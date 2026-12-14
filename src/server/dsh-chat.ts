@@ -7,7 +7,7 @@ import { planTools } from "../agent/tools/plan.ts";
 import { probeDoneTool } from "../agent/tools/probe.ts";
 import { deliverJobResult, noteSteersDurable } from "./jobs.ts";
 import { HANDOFF_TEXT, type ChatRecord, type SteerMessage } from "../core/contracts.ts";
-import type { LessonResult, LessonSpec, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
+import type { LessonOpenMode, LessonResult, LessonSpec, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
 import { emit } from "../core/events.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import type { SideChatService } from "./side-chat.ts";
@@ -29,6 +29,7 @@ interface Binding {
 	model: LessonSpec["model"];
 	ready: boolean;
 	handoff?: SteerMessage;
+	active?: { view: string; before: ChatRecord };
 }
 
 // Route bundles share one process. An opening or closing session still owns its chat.
@@ -51,7 +52,12 @@ export function releaseDshBindings(classroom: Classroom) {
 	}
 }
 
-function openPhase(binding: Binding, chatId: string, teacher: boolean, resume: boolean) {
+export function peerCheckpoint(chatId: string, view: string) {
+	const active = bindings.get(chatId)?.active;
+	if (active && active.view !== view && !hasUnresolvedQuestion(active.before.messages)) return active.before;
+}
+
+function openPhase(binding: Binding, chatId: string, teacher: boolean, mode: LessonOpenMode) {
 	const { agent } = effectiveSettings();
 	const ctx = { chatId, chatStore: stores.chatStore };
 	const recall = quizMechanics(agent.tools) === "free";
@@ -63,10 +69,10 @@ function openPhase(binding: Binding, chatId: string, teacher: boolean, resume: b
 	return binding.classroom.open({
 		sessionId: chatId, instructions: composeInstructions(teacher ? "teacher" : "prober", agent.prompts),
 		model: binding.model, tools: tools.map(withArgumentHeal),
-	}, resume);
+	}, mode);
 }
 
-export async function bindDshChat(classroom: Classroom, chatId: string, model: LessonSpec["model"]) {
+export async function bindDshChat(classroom: Classroom, chatId: string, model: LessonSpec["model"], forkFrom?: string) {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record || bindings.has(chatId) || isTurnRunning(chatId)) throw new Error("Chat unavailable");
 	if (!supportsDshCourse(record)) throw new Error("Chat requires migration");
@@ -74,7 +80,7 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 	bindings.set(chatId, binding);
 	let opened = false;
 	try {
-		const result = await openPhase(binding, chatId, hasProbeDone(record.messages), dshOwned(record));
+		const result = await openPhase(binding, chatId, hasProbeDone(record.messages), forkFrom ? { forkFrom } : dshOwned(record));
 		opened = true;
 		const current = stores.chatStore.getChat(chatId);
 		if (!current || !isDeepStrictEqual(current.messages, record.messages)) throw new Error("Chat changed during recovery");
@@ -99,7 +105,7 @@ function failure(error: string, status: number) {
 }
 
 /** Only a server-owned binding selects the DSH path. Never replay migrated input through another engine. */
-export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext: Pick<SideChatService, "snapshot">): Response | undefined {
+export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext: Pick<SideChatService, "snapshot">, view?: string): Response | undefined {
 	const chatId = record.id;
 	const binding = bindings.get(chatId);
 	if (!binding && !dshOwned(record)) return;
@@ -136,6 +142,7 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 	}
 
 	const { classroom, model } = binding;
+	if (view) binding.active = { view, before: record };
 	const wire = createTurnStream();
 	let cancelled = false;
 	claim.handoff({
@@ -201,6 +208,7 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 		rememberTurnFailure(chatId, errorText);
 		wire.send({ type: "error", errorText });
 	}).finally(() => {
+		binding.active = undefined;
 		try {
 			if (claim.isCurrent()) applyParkedDismissal(stores.chatStore, chatId);
 		} catch {

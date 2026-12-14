@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useRouter } from "next/navigation";
 import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
 
@@ -29,11 +30,15 @@ export interface UseChatSessionOptions {
 }
 
 export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight }: UseChatSessionOptions) {
+	const router = useRouter();
 	// The model is per-mount (chatId-keyed component); onChange forces the
 	// re-render. The ref pattern keeps it stable across renders.
 	const modelRef = useRef<SessionModel | null>(null);
 	if (modelRef.current === null) {
-		modelRef.current = new SessionModel({ chatId, initialMessages, initialError });
+		modelRef.current = new SessionModel({
+			chatId, initialMessages, initialError,
+			onFork: id => router.push("/chat/" + encodeURIComponent(id)),
+		});
 	}
 	const model = modelRef.current;
 	// The render VERSION — bumped by every model change, so the state memo

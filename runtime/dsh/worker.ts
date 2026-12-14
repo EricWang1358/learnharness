@@ -101,7 +101,7 @@ async function receive(message: FromApplication) {
 				...tool,
 				execute: (callId, input, signal) => execute(sessionId, tool.name, callId, input, signal),
 			})),
-		}, message.resume);
+		}, message.mode);
 		lessons.set(sessionId, lesson);
 		send({ type: "result", id, result: lesson.result("", true) });
 		return;

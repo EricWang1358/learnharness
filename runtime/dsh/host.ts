@@ -7,11 +7,12 @@ import type { AgentHandle, AgentSetup, ModelSelection } from "@deepseek-ai/dsh-a
 import type {} from "@deepseek-ai/dsh-agent-preset-registry";
 import type { PromptContentPart } from "@deepseek-ai/dsh-attachment";
 import { BlockAssembler, createAssistantMessage, createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm";
-import type { SessionId, TurnEndReason } from "@deepseek-ai/dsh-session";
+import { SessionSeq, type SessionId, type TurnEndReason } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-store";
+import type {} from "@deepseek-ai/dsh-session-query";
 import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
-import type { Answer, LessonPart, LessonPrompt, StreamUpdate, TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
+import type { Answer, LessonOpenMode, LessonPart, LessonPrompt, StreamUpdate, TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
 
 type Stream = (event: StreamUpdate) => void;
@@ -73,10 +74,15 @@ export async function startHost() {
 		return { text, outcome, usage };
 	}
 
-	async function activate(lesson: Lesson, sessionId: SessionId, resume: boolean) {
+	async function activate(lesson: Lesson, sessionId: SessionId, mode: LessonOpenMode) {
+		// Pin the cut before model resolution or disk access can race a parent reply.
+		const parent = typeof mode === "object"
+			? await lessons.get(brandString<SessionId>(mode.forkFrom)) : undefined;
+		const cut = parent?.forkPoint();
+		if (typeof mode === "object" && !cut) throw new Error("No active lesson to fork");
 		const selection = await resolveSelection(lesson.model);
 		const agentOptions = await ctx.llm.resolveCallConfig(selection);
-		const preset = resume ? undefined : (await ctx.agentPresets.resolve()).id;
+		const preset = mode === false ? (await ctx.agentPresets.resolve()).id : cut?.preset;
 		const setup: AgentSetup = async (scope, agent) => {
 			await ctx.agentPresets.mount(scope, ctx.agentPresets.presetForSession(agent.session) ?? preset);
 			scope.systemPrompt.section({
@@ -91,12 +97,19 @@ export async function startHost() {
 			}
 			agent.model.select(selection);
 		};
-		const handle = resume
-			? await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
-			: await ctx.agents.create({
+		async function acquire() {
+			if (cut) {
+				using source = await ctx.sessionQuery.observeSession(cut.id);
+				const data = await source.data.fork(sessionId, { at: cut.at, meta: { agentPreset: preset } });
+				return ctx.agents.createFromData(data, { mode: "create", agentOptions, setup });
+			}
+			if (mode === true) return ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup });
+			return ctx.agents.create({
 				sessionId, agentOptions, setup,
 				meta: { cwd: await realpath(process.cwd()), agentPreset: preset },
 			});
+		}
+		const handle = await acquire();
 		try {
 			await ctx.sessions.flush(handle.agent.session);
 			const log = new QuestionLog();
@@ -108,11 +121,11 @@ export async function startHost() {
 		}
 	}
 
-	async function openLesson(lesson: Lesson, resume = false) {
+	async function openLesson(lesson: Lesson, mode: LessonOpenMode = false) {
 		const sessionId = brandString<SessionId>(lesson.sessionId);
 		if (closing) throw new Error("DSH host is closing");
 		if (lessons.has(sessionId) || ctx.agents.get(sessionId)) throw new Error("Lesson is already active");
-		const pending = activate(lesson, sessionId, resume);
+		const pending = activate(lesson, sessionId, mode);
 		lessons.set(sessionId, pending);
 		try {
 			return await pending;
@@ -150,6 +163,7 @@ class ActiveLesson {
 	private readonly released: () => void;
 	private closing?: Promise<void>;
 	private pending?: Promise<string>;
+	private beforeInput?: SessionSeq;
 	private cancelled = false;
 	private readonly log: QuestionLog;
 
@@ -161,6 +175,12 @@ class ActiveLesson {
 
 	get questions() {
 		return this.log.batch.questions;
+	}
+
+	forkPoint() {
+		const { session } = this.handle.agent;
+		if (this.closing || this.beforeInput === undefined) throw new Error("Lesson is not generating");
+		return { id: session.id, at: this.beforeInput, preset: session.header.agentPreset };
 	}
 
 	result(text: string, recovering = false) {
@@ -190,11 +210,13 @@ class ActiveLesson {
 	private async submit(input: LessonInput, stream?: Stream) {
 		if (this.closing || this.pending || this.handle.agent.status !== "idle") throw new Error("Lesson is unavailable");
 		this.cancelled = false;
+		this.beforeInput = SessionSeq(this.handle.agent.session.seq - 1);
 		this.pending = this.run(input, stream);
 		try {
 			return await this.pending;
 		} finally {
 			this.pending = undefined;
+			this.beforeInput = undefined;
 		}
 	}
 

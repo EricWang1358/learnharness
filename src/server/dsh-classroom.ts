@@ -4,7 +4,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, questionStep } from "./dsh-questions.ts";
 import type {
-	Command, DshModel, FromApplication, FromHost, LessonPrompt, LessonResult, LessonSpec, QuestionBatch, StreamUpdate, TextRequest, TextResult,
+	Command, DshModel, FromApplication, FromHost, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, QuestionBatch, StreamUpdate, TextRequest, TextResult,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
@@ -128,12 +128,12 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 				if (event.type === "text") delta(event.text);
 			}, signal);
 		},
-		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, resume = false) {
+		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, mode: LessonOpenMode = false) {
 			if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
 			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } });
 			try {
 				return await run({
-					type: "open", lesson, resume,
+					type: "open", lesson, mode,
 					tools: registry.map(({ name, description, parameters }) => ({ name, description, parameters })),
 				});
 			} catch (error) {

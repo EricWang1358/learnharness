@@ -7,9 +7,9 @@ import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messa
 import type { ModelCatalogEntry } from "../core/contracts/models.ts";
 import { modelsNotConfigured, THINKING_LEVELS } from "../core/settings.ts";
 import { resolveConversationSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
-import { bindDshChat, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
+import { bindDshChat, peerCheckpoint, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
 import { startClassroom } from "./dsh-classroom.ts";
-import { effectiveSettings } from "./stores.ts";
+import { effectiveSettings, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 
 interface Runtime {
@@ -130,7 +130,24 @@ export async function dshTextRoute(spec: EffectiveModelSpec) {
 	};
 }
 
-async function activate(record: ChatRecord, directory: string): Promise<Response | undefined> {
+export async function forkDshCourse(chatId: string, view: string) {
+	const directory = process.env.LH_DSH_RUNTIME_DIR;
+	const before = peerCheckpoint(chatId, view);
+	if (!before || !directory) return;
+	if (stores.chatStore.getChat(chatId)?.createdAt !== before.createdAt) {
+		return Response.json({ error: "Unknown chat" }, { status: 404 });
+	}
+	// Copy learning state only. Billed steps, active jobs and provider credentials belong to the parent.
+	const child = stores.chatStore.createChat(before.title, undefined, before);
+	const failure = await activate(child, directory, chatId);
+	if (failure) {
+		stores.chatStore.deleteChat(child.id);
+		return failure;
+	}
+	return child.id;
+}
+
+async function activate(record: ChatRecord, directory: string, forkFrom?: string): Promise<Response | undefined> {
 	const { id } = record;
 	const settings = effectiveSettings();
 	const spec = resolveConversationSpec(record.settings, settings.models.strong);
@@ -151,7 +168,7 @@ async function activate(record: ChatRecord, directory: string): Promise<Response
 				await prior.release();
 				runtime.sessions.delete(id);
 			}
-			const release = await bindDshChat(runtime.classroom, id, model);
+			const release = await bindDshChat(runtime.classroom, id, model, forkFrom);
 			runtime.sessions.set(id, { key, release });
 		} finally {
 			runtime.opening.delete(id);

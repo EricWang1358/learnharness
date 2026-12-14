@@ -101,8 +101,10 @@ export interface LessonResult {
 	receipt?: { ownerId: string; answerIds: string[] } | { inputId: string };
 }
 
+export type LessonOpenMode = boolean | { forkFrom: string };
+
 export type Command =
-	| { type: "open"; lesson: LessonSpec; resume: boolean; tools: {
+	| { type: "open"; lesson: LessonSpec; mode: LessonOpenMode; tools: {
 		name: string; description: string; parameters: Record<string, unknown>;
 	}[] }
 	| { type: "prompt"; sessionId: string; input: LessonPrompt }

@@ -284,6 +284,7 @@ export function visibleQueuedSteers(
 }
 
 export interface SessionModelOptions extends SessionModelDeps {
+	onFork?: (chatId: string) => void;
 	chatId: string;
 	initialMessages: LhMessage[];
 	/** Retained, memory-only server failure when reopening a session. */
@@ -296,6 +297,8 @@ export interface SessionModelOptions extends SessionModelDeps {
 }
 
 export class SessionModel {
+	private readonly view = crypto.getRandomValues(new Uint32Array(4)).join("-");
+	private readonly onFork?: (chatId: string) => void;
 	readonly chatId: string;
 	/** Injectable fetch (tests); defaults to the global. */
 	fetch: typeof globalThis.fetch;
@@ -364,6 +367,7 @@ export class SessionModel {
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
 
 	constructor(opts: SessionModelOptions) {
+		this.onFork = opts.onFork;
 		this.chatId = opts.chatId;
 		this.base = copyImmutableData(opts.initialMessages);
 		this.tail = copyImmutableData(this.tail);
@@ -607,7 +611,7 @@ export class SessionModel {
 		const body = JSON.stringify({ chatId: this.chatId, input });
 		const init: RequestInit = {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: { "Content-Type": "application/json", ...(this.onFork && { "x-lh-view": this.view }) },
 			body,
 			signal,
 		};
@@ -1055,6 +1059,11 @@ export class SessionModel {
 			// flight: the turn is live server-side either way — do not attach
 			// a stream from a view that is gone or superseded.
 			if (this.consumeAbort !== controller) return true;
+			const fork = res.headers.get("x-lh-fork");
+			if (fork && this.onFork) {
+				this.onFork(fork);
+				return true;
+			}
 			await this.resumeStream(true);
 			return true;
 		} catch (err) {

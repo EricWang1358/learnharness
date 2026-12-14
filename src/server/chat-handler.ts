@@ -29,7 +29,7 @@ import {
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
 import { handleDshChat } from "./dsh-chat.ts";
-import { prepareDshChat } from "./dsh-runtime.ts";
+import { forkDshCourse, prepareDshChat } from "./dsh-runtime.ts";
 import { NativeConfirmedInputs } from "./pi/native-confirmed-inputs.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
@@ -281,7 +281,12 @@ export async function handleChatRequest(
 		}
 		throw err;
 	}
-	return handleChatInput(chatId, input, buildAgent, sideContext);
+	const view = req.headers.get("x-lh-view") || undefined;
+	const branch = view && input.type === "text" ? await forkDshCourse(chatId, view) : undefined;
+	if (branch instanceof Response) return branch;
+	const response = await handleChatInput(branch ?? chatId, input, buildAgent, sideContext, view);
+	if (branch && response.ok) response.headers.set("x-lh-fork", branch);
+	return response;
 }
 
 /**
@@ -294,6 +299,7 @@ export async function handleChatInput(
 	input: TurnInput,
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
+	view?: string,
 ): Promise<Response> {
 	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
 	const initialRecord = stores.chatStore.getChat(chatId);
@@ -370,7 +376,7 @@ export async function handleChatInput(
 		}
 	}
 
-	const dsh = handleDshChat(record, input, sideContext);
+	const dsh = handleDshChat(record, input, sideContext, view);
 	if (dsh) return dsh;
 
 	// THE UNIVERSAL TURN GATE (BYOK, owner, 2026-09-22): a turn needs the
