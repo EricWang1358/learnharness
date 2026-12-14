@@ -5,8 +5,24 @@ export interface LessonSpec {
 	model: { provider: string; model: string; reasoningEffort?: string };
 }
 
+export interface LessonResponse {
+	id: string;
+	timestamp: number;
+	provider: string;
+	model: string;
+	parts: ({ type: "text" | "reasoning"; text: string } | { type: "call"; callId: string })[];
+	usage?: {
+		inputTokens: number;
+		outputTokens: number;
+		totalTokens?: number;
+		cacheReadTokens?: number;
+		cacheWriteTokens?: number;
+		reasoningTokens?: number;
+	};
+}
+
 export interface LessonCall {
-	owner: { id: string; timestamp: number; provider: string; model: string };
+	owner: LessonResponse;
 	seq: number;
 	callId: string;
 	name: string;
@@ -38,6 +54,7 @@ export interface Answer {
 }
 
 export type StreamUpdate =
+	| { type: "response"; response: LessonResponse }
 	| { type: "tool"; tool: CompletedTool }
 	| { type: "start"; attempt: string }
 	| { type: "text"; attempt: string; text: string }

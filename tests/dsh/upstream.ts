@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 
-type Response = 429 | string | object[] | { name: string; input: object } | undefined;
+type Response = 429 | string | object[] | { name: string; input: object; text?: string } | undefined;
 
 /** A private model endpoint. Undefined holds a request open for cancellation tests. */
 export async function tutorFixture(t: TestContext, reply: (attempt: number) => Response, stop?: () => Promise<void> | undefined) {
@@ -35,13 +35,15 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 		const calls = typeof response === "string" ? [] : Array.isArray(response)
 			? response.map(input => ({ name: "probe", input })) : [response];
 		const delta = typeof response === "string" ? { role: "assistant", content: response } : {
-			role: "assistant", tool_calls: calls.map(({ name, input }, index) => ({
+			role: "assistant", content: typeof response === "object" && !Array.isArray(response) ? response.text : undefined,
+			tool_calls: calls.map(({ name, input }, index) => ({
 				index, id: `${name}-${index + 1}`, type: "function",
 				function: { name, arguments: JSON.stringify(input) },
 			})),
 		};
 		const event = {
 			id: "test", object: "chat.completion.chunk", model: "tutor",
+			usage: { prompt_tokens: 32, completion_tokens: 9, total_tokens: 41 },
 			choices: [{ index: 0, delta, finish_reason: calls.length ? "tool_calls" : "stop" }],
 		};
 		res.writeHead(200, { "Content-Type": "text/event-stream" });

@@ -1,39 +1,52 @@
 import type { AssistantMessage, JsonObject, ToolResultMessage } from "@earendil-works/pi-ai";
 import { isDeepStrictEqual } from "node:util";
-import type { Answer, CompletedTool, Question } from "../core/contracts/dsh-classroom.ts";
+import type { Answer, CompletedTool, LessonCall, LessonResponse, Question } from "../core/contracts/dsh-classroom.ts";
 import { isNeutralTailMarker, questionCallsOf, type LhMessage } from "../core/native-messages.ts";
 import { ToolCallIdUniquifier, collectToolCallIds } from "./pi/call-ids.ts";
-import { QUESTION_TOOLS } from "../core/pending.ts";
 
 type Assistant = LhMessage & AssistantMessage;
 
-export function dshResponse(owner: Question["owner"]): Assistant {
+export function dshResponse(owner: LessonResponse, calls: readonly LessonCall[] = []): Assistant {
+	const { id, timestamp, provider, model, usage } = owner;
+	const content: Assistant["content"] = [];
+	const byId = new Map(calls.map(call => [call.callId, call]));
+	if (byId.size !== calls.length) throw new Error("Ambiguous DSH call batch");
+	for (const part of owner.parts) {
+		if (part.type === "text") content.push({ type: "text", text: part.text });
+		if (part.type === "reasoning") content.push({ type: "thinking", thinking: part.text });
+		if (part.type !== "call") continue;
+		const call = byId.get(part.callId);
+		if (!call) continue;
+		const { input, name, callId } = call;
+		if (call.owner.id !== id || !input || typeof input !== "object" || Array.isArray(input)) {
+			throw new Error("Invalid DSH tool occurrence");
+		}
+		content.push({ type: "toolCall", name, id: callId, arguments: input as JsonObject });
+		byId.delete(callId);
+	}
+	if (byId.size) throw new Error("Unmatched DSH tool result");
+	const input = usage?.inputTokens ?? 0;
+	const output = usage?.outputTokens ?? 0;
+	const cacheRead = usage?.cacheReadTokens ?? 0;
+	const cacheWrite = usage?.cacheWriteTokens ?? 0;
 	return {
-		...owner, role: "assistant", api: "dsh", stopReason: "stop", content: [],
+		id, timestamp, provider, model, role: "assistant", api: "dsh", content,
+		stopReason: calls.length ? "toolUse" : "stop",
 		usage: {
-			input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+			input, output, cacheRead, cacheWrite, ...(usage?.reasoningTokens === undefined ? {} : { reasoning: usage.reasoningTokens }),
+			totalTokens: usage?.totalTokens ?? input + output + cacheRead + cacheWrite,
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 		},
 	};
 }
 
-/** Restore the dock's question batch only. Never replay this view as model history or as a billable step. */
 export function dshQuestionMessage(questions: readonly Question[]): Assistant {
 	const owner = questions[0]?.owner;
 	if (!owner) throw new Error("Missing DSH question batch");
-	const seen = new Set<string>();
-	const message: Assistant = {
-		...dshResponse(owner), stopReason: "toolUse",
-		content: questions.map(({ owner: source, callId, name, input }) => {
-			if (source.id !== owner.id || seen.has(callId) || !QUESTION_TOOLS.some(tool => tool === name)) {
-				throw new Error("Ambiguous DSH question batch");
-			}
-			seen.add(callId);
-			if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid DSH question arguments");
-			return { type: "toolCall", id: callId, name, arguments: input as JsonObject };
-		}),
-	};
-	if (questionCallsOf([message]).filter(call => call.status === "answerable").length !== questions.length) throw new Error("Question is not answerable");
+	const message = dshResponse(owner, questions);
+	if (questionCallsOf([message]).filter(call => call.status === "answerable").length !== questions.length) {
+		throw new Error("Question is not answerable");
+	}
 	return message;
 }
 
@@ -45,18 +58,18 @@ export function questionForHistory(question: Assistant, history: readonly LhMess
 	return event.message as Assistant;
 }
 
-export function toolMessages(tool: CompletedTool, history: readonly LhMessage[]): LhMessage[] {
-	const call = questionForHistory({
-		...dshResponse(tool.owner), stopReason: "toolUse",
-		content: [{ type: "toolCall", name: tool.name, id: tool.callId, arguments: tool.input as JsonObject }],
-	}, history);
-	const block = call.content[0];
-	if (block?.type !== "toolCall") throw new Error("Missing committed tool call");
-	return [call, {
-		id: `${tool.owner.id}_${tool.seq}`, timestamp: tool.owner.timestamp, role: "toolResult",
-		toolName: tool.name, toolCallId: block.id, content: [{ type: "text", text: tool.text }],
-		isError: false, details: tool.details as ToolResultMessage["details"],
-	}];
+export function stepMessages(owner: LessonResponse, tools: CompletedTool[], history: readonly LhMessage[]): LhMessage[] {
+	const message = questionForHistory(dshResponse(owner, tools), history);
+	if (!message.content.length) return [];
+	const results = message.content.filter(block => block.type === "toolCall").map((block, i): LhMessage => {
+		const tool = tools[i]!;
+		return {
+			id: `${owner.id}_${tool.seq}`, timestamp: owner.timestamp, role: "toolResult",
+			toolName: tool.name, toolCallId: block.id, content: [{ type: "text", text: tool.text }],
+			isError: false, details: tool.details as ToolResultMessage["details"],
+		};
+	});
+	return [message, ...results];
 }
 
 /** Use the compact results already encoded by inputAppends. Bind only to the adjacent batch. */
@@ -69,8 +82,9 @@ export function dshAnswers(questions: readonly Question[], messages: readonly Lh
 	}
 	const results = messages.slice(index + 1).filter(message => !isNeutralTailMarker(message));
 	if (results.length !== questions.length) throw new Error("Incomplete DSH question batch");
+	const calls = expected.content.filter(block => block.type === "toolCall");
 	return questions.map(({ seq, name }, i) => {
-		const block = expected.content[i];
+		const block = calls[i];
 		const result = results[i];
 		if (block?.type !== "toolCall" || result?.role !== "toolResult" || result.isError || result.toolName !== name || result.toolCallId !== block.id ||
 			result.details == null || result.content.length !== 1 || result.content[0]?.type !== "text") {

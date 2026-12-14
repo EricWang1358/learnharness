@@ -7,12 +7,12 @@ import { planTools } from "../agent/tools/plan.ts";
 import { probeDoneTool } from "../agent/tools/probe.ts";
 import { deliverJobResult, noteSteersDurable } from "./jobs.ts";
 import { HANDOFF_TEXT, type ChatRecord, type SteerMessage } from "../core/contracts.ts";
-import type { CompletedTool, LessonSpec, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
+import type { CompletedTool, LessonResponse, LessonSpec, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
 import { emit } from "../core/events.ts";
 import { ChatInputError, inputAppends, type TurnInput } from "../core/input-events.ts";
 import { asAgentMessages, hasProbeDone, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, type LhMessage } from "../core/native-messages.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
-import { dshResponse, questionForHistory, toolMessages } from "./dsh-questions.ts";
+import { dshResponse, questionForHistory, stepMessages } from "./dsh-questions.ts";
 import { createTurnStream } from "./pi/ui-stream.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -130,14 +130,19 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 			void classroom.cancel(chatId).catch(() => undefined);
 		},
 	});
-	const draft = dshResponse({ ...model, id: newMessageId(), timestamp: Date.now() });
+	const draft = dshResponse({ ...model, parts: [], id: newMessageId(), timestamp: Date.now() });
 	draft.stopReason = "pending";
 	binding.handoff = undefined;
 	const completed: CompletedTool[] = [];
+	const steps: LessonResponse[] = [];
 	let committed = "";
 	let live = "";
 	const stream = (event: StreamUpdate) => {
 		if (!claim.isCurrent() || cancelled) return;
+		if (event.type === "response") {
+			steps.push(event.response);
+			return;
+		}
 		if (event.type === "tool") {
 			completed.push(event.tool);
 			return;
@@ -159,16 +164,23 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 			: await classroom.prompt(chatId, input.type === "text" ? { text: input.text, images: input.images } : HANDOFF_TEXT, stream);
 		if (!claim?.isCurrent()) return;
 		const replies: LhMessage[] = [];
-		for (const tool of completed) replies.push(...toolMessages(tool, [...merged, ...replies]));
-		const final = result.question ? questionForHistory(result.question, [...merged, ...replies]) : { ...draft, stopReason: "stop" as const };
-		if (result.text) {
-			const prose = { ...draft, stopReason: "stop" as const, content: [{ type: "text" as const, text: result.text }] };
-			if (result.question) replies.push(prose);
-			else final.content = prose.content;
+		for (const step of steps) {
+			const history = [...merged, ...replies];
+			if (result.question?.id === step.id) replies.push(questionForHistory(result.question, history));
+			else replies.push(...stepMessages(step, completed.filter(tool => tool.owner.id === step.id), history));
 		}
-		if (result.text || result.question || !replies.length) replies.push(final);
 		const messages = asAgentMessages([...merged, ...replies]);
 		persistTurn(stores.chatStore, chatId, merged.length, messages, false);
+		const response = replies.find(m => m.role === "assistant");
+		const measured = steps.flatMap(step => step.usage ? [{
+			inputTokens: step.usage.inputTokens, outputTokens: step.usage.outputTokens,
+			cacheReadTokens: step.usage.cacheReadTokens, cacheWriteTokens: step.usage.cacheWriteTokens,
+			reasoningTokens: step.usage.reasoningTokens,
+		}] : []);
+		if (response && measured.length) stores.chatStore.appendTurnUsage(chatId, {
+			id: response.id, messageId: response.id, at: new Date(response.timestamp).toISOString(),
+			model: `${response.provider}:${response.model}`, steps: measured,
+		});
 		for (const [i, message] of replies.entries()) {
 			if (message.role !== "assistant") continue;
 			if (i > 0) wire.send({ type: "message_start", message });
@@ -176,8 +188,7 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 			for (const block of message.content) {
 				if (block.type !== "toolCall") continue;
 				const tool = { toolName: block.name, toolCallId: block.id };
-				const next = replies[i + 1];
-				const output = next?.role === "toolResult" ? next : questionResult();
+				const output = replies.find(m => m.role === "toolResult" && m.toolCallId === block.id) ?? questionResult();
 				wire.send({ type: "tool_execution_start", ...tool, args: block.arguments });
 				wire.send({ type: "tool_execution_end", ...tool, result: output, isError: false });
 			}

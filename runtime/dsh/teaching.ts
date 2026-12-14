@@ -1,4 +1,4 @@
-import type { Answer, Question, TeachingResult, CompletedTool } from "../../src/core/contracts/dsh-classroom.ts";
+import type { Answer, Question, TeachingResult, CompletedTool, LessonResponse, StreamUpdate } from "../../src/core/contracts/dsh-classroom.ts";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
 import { SessionLogOffset, type Session, type SessionEvent } from "@deepseek-ai/dsh-session";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
@@ -50,10 +50,11 @@ export class QuestionLog {
 	private readonly calls = new Map<number, SessionEvent<"tool/call">["data"]>();
 	private readonly pending = new Map<number, Question>();
 
-	async sync(session: Session, completed?: (tool: CompletedTool) => void) {
+	async sync(session: Session, stream?: (update: StreamUpdate) => void) {
 		for (const event of await session.readEvents(this.offset)) {
 			const tool = this.apply(event);
-			if (tool) completed?.(tool);
+			if (tool) stream?.({ type: "tool", tool });
+			if (event.type === "assistant/message" && this.lastResponse) stream?.({ type: "response", response: this.lastResponse.owner });
 			this.offset = SessionLogOffset(event.seq + 1);
 		}
 	}
@@ -62,7 +63,14 @@ export class QuestionLog {
 		if (event.type === "assistant/message") {
 			const { turn, step, message } = event.data;
 			const { provider, model } = message.source;
-			this.lastResponse = { turn, step, owner: { id: message.id, timestamp: event.time, provider, model } };
+			const parts: LessonResponse["parts"] = [];
+			for (const block of message.content) {
+				if (block.type === "text" || block.type === "reasoning") parts.push({ type: block.type, text: block.text });
+				if (block.type === "tool-call") parts.push({ type: "call", callId: block.id });
+			}
+			this.lastResponse = {
+				turn, step, owner: { id: message.id, timestamp: event.time, provider, model, parts, usage: event.data.usage },
+			};
 		}
 		if (event.type === "tool/call") this.calls.set(event.seq, event.data);
 		if (event.type === "tool/result") {

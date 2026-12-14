@@ -4,7 +4,7 @@ import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { tutorFixture } from "./upstream.ts";
 
-test("H16–H17: persisted assessment wakes the teacher, builds a plan and checks a real node", {
+test("H16–H18: persisted assessment wakes the teacher, builds a plan and checks a real node", {
 	timeout: 90_000,
 }, async t => {
 	let close: (() => Promise<void>) | undefined;
@@ -12,7 +12,7 @@ test("H16–H17: persisted assessment wakes the teacher, builds a plan and check
 		if (n === 1) return { name: "probe_done", input: {
 			assessment: { strands: [{ strand: "Counting", assessment: "Ready for addition." }] },
 		} };
-		if (n === 2) return { name: "plan_init", input: {
+		if (n === 2) return { name: "plan_init", text: "Here is our map.", input: {
 			mermaid: "graph TD\ncount[Counting] --> add[Addition]",
 		} };
 		if (n === 3) return "Start with the plan.";
@@ -52,6 +52,11 @@ test("H16–H17: persisted assessment wakes the teacher, builds a plan and check
 	assert.equal(turnFailure(id), undefined);
 	assert.deepEqual(record().tree?.nodes.map(node => node.id), ["count", "add"]);
 	assert.equal(requests.length, 3);
+	const plan = record().messages.find(m => m.role === "assistant" && m.content.some(b => b.type === "toolCall" && b.name === "plan_init"));
+	assert.ok(plan?.role === "assistant");
+	assert.deepEqual(plan.content.map(b => b.type), ["text", "toolCall"]);
+	assert.equal(plan.usage.totalTokens, 41);
+	assert.deepEqual(record().turns?.map(turn => turn.steps.length), [1, 2]);
 	for (const marker of ["probe-handoff", "plan-block"]) {
 		assert.equal(record().messages.filter(message => message.role === "custom" && message.customType === marker).length, 1);
 	}
