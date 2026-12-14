@@ -18,6 +18,7 @@ type Stream = (event: StreamUpdate) => void;
 interface LessonInput {
 	parts: readonly LessonPart[];
 	inputId?: string;
+	sideUpdates?: LessonPrompt["sideUpdates"];
 	answers?: readonly Answer[];
 }
 
@@ -173,12 +174,13 @@ class ActiveLesson {
 	}
 
 	prompt(input: string | LessonPrompt, stream?: Stream, answers?: readonly Answer[]) {
-		const { text, graphContext, images, inputId } = typeof input === "string" ? { text: input } : input;
+		const { text, graphContext, images, inputId, sideUpdates } = typeof input === "string" ? { text: input } : input;
 		const parts = answers?.flatMap(answer => answer.content) ?? [];
 		if (graphContext) parts.push({ type: "text", text: graphContext });
+		for (const update of sideUpdates ?? []) parts.push({ type: "text", text: update.content });
 		if (text) parts.push({ type: "text", text });
 		if (images) parts.push(...images);
-		return this.submit({ parts, inputId, answers }, stream);
+		return this.submit({ parts, inputId, answers, sideUpdates }, stream);
 	}
 
 	answer(answers: readonly Answer[], stream?: Stream, followup?: LessonPrompt) {
@@ -196,7 +198,7 @@ class ActiveLesson {
 		}
 	}
 
-	private async run({ parts, inputId, answers }: LessonInput, stream?: Stream) {
+	private async run({ parts, inputId, answers, sideUpdates }: LessonInput, stream?: Stream) {
 		const { agent } = this.handle;
 		await this.log.sync(agent.session);
 		this.log.check(answers);
@@ -210,7 +212,10 @@ class ActiveLesson {
 			questions: answers.map(a => a.seq), answerIds: answers.map(a => a.id),
 			...(inputId ? { inputId } : {}),
 		} : { kind: "user" as const, ...(inputId ? { learnharnessInputId: inputId } : {}) };
-		const message = createUserMessage({ source, content });
+		const message = createUserMessage({
+			source: sideUpdates?.length ? { ...source, learnharnessSideUpdates: sideUpdates } : source,
+			content,
+		});
 		let turn: number | undefined;
 		let end: TurnEndReason | undefined;
 		const replies: string[] = [];

@@ -158,6 +158,25 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 		assert.equal((await post({ threadId, text: "Offline" })).status, 503);
 		process.env.LH_DSH_RUNTIME_DIR = runtime;
 	});
+	await t.test("H38: recover side delivery with the main answer and never duplicate it on resume", async () => {
+		const record = () => chatStore.getChat(id)!;
+		const before = record().messages.length;
+		await turn("Resume the lesson");
+		const saved = record().messages;
+		assert.equal(saved[before]?.content, "Resume the lesson");
+		const sent = JSON.stringify(requests.at(-1)!.messages);
+		assert.ok(/Explain the example.*stopped this helper reply.*Resume the lesson/.test(sent));
+		assert.ok(!sent.includes("side-1"));
+		assert.equal(saved.filter(m => m.role === "custom" && m.customType === "side-question").length, 6);
+		await shutdown!();
+		chatStore.saveMessages(id, saved.slice(0, before + 1));
+		const count = requests.length;
+		await prepareDshChat(record());
+		assert.deepEqual(record().messages, saved);
+		assert.equal(requests.length, count);
+		await turn("More please");
+		assert.equal(JSON.stringify(requests.at(-1)!.messages).match(/Explain the example/g)?.length, 1);
+	});
 	await t.test("H25: a map-seeded course keeps context separate across restart", async () => {
 		writeSettings({ models: { strong: { model: { provider: "openrouter", id: "openai/gpt-4o-mini" } } } });
 		const graphContext = { propositions: [{ id: "map-id-25", name: "Add", statement: "Addition combines counts." }] };

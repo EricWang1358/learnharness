@@ -58,7 +58,16 @@ export interface LessonPrompt {
 	text: string;
 	inputId?: string;
 	graphContext?: string;
+	sideUpdates?: SideUpdate[];
 	images?: readonly { type: "image"; data: string; mimeType: string }[];
+}
+
+/** Only content is model-facing. The remaining fields restore the delivery ledger on recovery. */
+export interface SideUpdate {
+	id: string;
+	timestamp: number;
+	content: string;
+	details: unknown;
 }
 
 export type LessonPart = { type: "text"; text: string } | NonNullable<LessonPrompt["images"]>[number];
@@ -86,6 +95,7 @@ export interface LessonStep {
 
 export interface LessonResult {
 	text: string;
+	sideUpdates?: SideUpdate[];
 	batch: QuestionBatch;
 	steps: LessonStep[];
 	receipt?: { ownerId: string; answerIds: string[] } | { inputId: string };

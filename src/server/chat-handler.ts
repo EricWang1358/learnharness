@@ -370,7 +370,7 @@ export async function handleChatInput(
 		}
 	}
 
-	const dsh = handleDshChat(record, input);
+	const dsh = handleDshChat(record, input, sideContext);
 	if (dsh) return dsh;
 
 	// THE UNIVERSAL TURN GATE (BYOK, owner, 2026-09-22): a turn needs the

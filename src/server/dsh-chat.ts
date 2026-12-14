@@ -9,6 +9,8 @@ import { deliverJobResult, noteSteersDurable } from "./jobs.ts";
 import { HANDOFF_TEXT, type ChatRecord, type SteerMessage } from "../core/contracts.ts";
 import type { LessonResult, LessonSpec, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
 import { emit } from "../core/events.ts";
+import { sideConversationEntries } from "../core/side-chat.ts";
+import type { SideChatService } from "./side-chat.ts";
 import { ChatInputError, inputAppends, type TurnInput } from "../core/input-events.ts";
 import { asAgentMessages, isNeutralTailMarker, hasProbeDone, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, type LhMessage } from "../core/native-messages.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
@@ -97,7 +99,7 @@ function failure(error: string, status: number) {
 }
 
 /** Only a server-owned binding selects the DSH path. Never replay migrated input through another engine. */
-export function handleDshChat(record: ChatRecord, input: TurnInput): Response | undefined {
+export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext: Pick<SideChatService, "snapshot">): Response | undefined {
 	const chatId = record.id;
 	const binding = bindings.get(chatId);
 	if (!binding && !dshOwned(record)) return;
@@ -162,11 +164,14 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 		wire.send({ type: "agent_start" });
 		wire.send({ type: "turn_start" });
 		wire.send({ type: "message_start", message: draft });
+		const sideUpdates = sideConversationEntries({ messages: merged, sideChats: sideContext.snapshot(chatId) })
+			.map(({ id, timestamp, content, details }) => ({ id, timestamp, content, details }));
+		const prompt = input.type === "text" ? {
+			text: input.text, images: input.images, graphContext: initialGraphContext(record), inputId: merged.at(-1)?.id, sideUpdates,
+		} : { text: input.type === "steers" ? HANDOFF_TEXT : "", sideUpdates };
 		const result = input.type === "answer"
-			? await classroom.answer(chatId, merged, stream)
-			: await classroom.prompt(chatId, input.type === "text" ? {
-				text: input.text, images: input.images, graphContext: initialGraphContext(record), inputId: merged.at(-1)?.id,
-			} : HANDOFF_TEXT, stream, record.messages);
+			? await classroom.answer(chatId, merged, stream, prompt)
+			: await classroom.prompt(chatId, prompt, stream, record.messages);
 		if (!claim?.isCurrent()) return;
 		const { replies, snapshots } = persistLesson(chatId, merged, result);
 		for (const [i, { message, results }] of snapshots.entries()) {
@@ -232,7 +237,9 @@ function reconcileLesson(chatId: string, messages: LhMessage[], result: LessonRe
 }
 
 function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult) {
-	const replies: LhMessage[] = [];
+	const replies: LhMessage[] = (result.sideUpdates ?? []).map(({ id, timestamp, content, details }) => ({
+		id, timestamp, content, details, role: "custom", customType: "side-question", display: false,
+	}));
 	const snapshots: ReturnType<typeof stepMessages>[] = [];
 	for (const { response: step, tools } of result.steps) {
 		const history = [...merged, ...replies];

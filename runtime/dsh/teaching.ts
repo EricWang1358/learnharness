@@ -52,6 +52,7 @@ export class QuestionLog {
 	private turn?: number;
 	private steps: LessonStep[] = [];
 	private receipt?: LessonResult["receipt"];
+	private sideUpdates?: LessonResult["sideUpdates"];
 	private committed = false;
 
 	async sync(session: Session) {
@@ -66,6 +67,7 @@ export class QuestionLog {
 			this.turn = event.data.turn;
 			this.steps = [];
 			this.receipt = undefined;
+			this.sideUpdates = undefined;
 			this.committed = false;
 		}
 		if (event.type === "turn/end" && this.turn === event.data.turn) {
@@ -107,14 +109,17 @@ export class QuestionLog {
 			}
 			this.pending.set(seq, entry);
 		}
-		if (event.type === "user/message" && event.data.source.kind === "user") {
-			const source = event.data.source;
+		if (event.type !== "user/message") return;
+		const { source } = event.data;
+		if ("learnharnessSideUpdates" in source && Array.isArray(source.learnharnessSideUpdates)) {
+			this.sideUpdates = source.learnharnessSideUpdates;
+		}
+		if (source.kind === "user") {
 			if ("learnharnessInputId" in source && typeof source.learnharnessInputId === "string") {
 				this.receipt = { inputId: source.learnharnessInputId };
 			}
-		}
-		if (event.type === "user/message" && event.data.source.kind === "learnharness-answer") {
-			const { questions, answerIds, inputId } = event.data.source;
+		} else if (source.kind === "learnharness-answer") {
+			const { questions, answerIds, inputId } = source;
 			const ownerId = this.pending.get(questions[0]!)?.owner.id;
 			if (ownerId && answerIds?.length === questions.length) this.receipt = inputId ? { inputId } : { ownerId, answerIds };
 			for (const seq of questions) this.pending.delete(seq);
@@ -134,7 +139,7 @@ export class QuestionLog {
 	result(text: string, recovering = false): LessonResult {
 		const receipt = this.committed ? this.receipt : undefined;
 		const steps = this.committed && (!recovering || receipt) ? this.steps : [];
-		return { text, batch: this.batch, steps, receipt };
+		return { text, batch: this.batch, steps, receipt, sideUpdates: this.committed ? this.sideUpdates : undefined };
 	}
 
 	assertCommitted(turn: number | undefined) {

@@ -86,9 +86,15 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 	assert.equal((await send(second)).status, 503);
 	release = await bindDshChat(classroom, chat.id, model);
 	await t.test("H28: partial grades survive reopening without replaying a previous receipt", async () => {
+		const { newSideQuestion, newSideThread } = await import("../../src/core/side-chat.ts");
+		const messageId = pendingQuestionOf(record())!.messageId;
+		const thread = newSideThread({ messageId, partId: messageId + "-t0", blockIndex: 0, blockText: "Quiz" });
+		thread.messages.push(newSideQuestion("Can I count in pairs?", []));
+		chatStore.updateSideChats(chat.id, () => [thread]);
 		const accepted = await send(second);
 		assert.ok(accepted.ok);
 		assert.equal(requests.length, 2);
+		assert.ok(!record().some(m => m.role === "custom" && m.customType === "side-question"));
 		const pending = pendingQuestionOf(record());
 		assert.ok(pending && pending.toolCallId !== second.toolCallId);
 		await release();
@@ -97,7 +103,7 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 		assert.equal((await send(second)).status, 400);
 	});
 	const third = await answer();
-	await t.test("H26: restore an answer with separate answer and thinking images", async () => {
+	await t.test("H26, H39: deliver side questions after grades and separate answer and thinking images", async () => {
 		const image = {
 			type: "image", mimeType: "image/png",
 			data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -110,9 +116,10 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 		assert.match(payload, /Answer images:.*image\/webp.*Question thinking images:.*image\/webp/);
 		assert.equal(payload.match(/data:image\/webp/g)?.length, 2);
 		assert.doesNotMatch(payload, /Two pairs/);
+		assert.ok(/Question thinking images:.*Can I count in pairs/.test(payload));
 	});
 	assert.equal(pendingQuestionOf(record()), null);
-	assert.deepEqual(record().map(m => m.role), ["user", "assistant", "toolResult", "assistant", "toolResult", "toolResult", "assistant"]);
+	assert.deepEqual(record().map(m => m.role), ["user", "assistant", "toolResult", "assistant", "toolResult", "toolResult", "custom", "assistant"]);
 	assert.equal(requests.length, 3);
 	assert.equal((await send(second)).status, 400);
 	await t.test("H30: Esc stays silent until the next user message, including across reopen", async () => {

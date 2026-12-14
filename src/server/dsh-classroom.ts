@@ -146,11 +146,11 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 			}
 			return run({ type: "prompt", sessionId, input: prompt }, stream);
 		},
-		async answer(sessionId: string, messages: readonly LhMessage[], stream?: Stream) {
+		async answer(sessionId: string, messages: readonly LhMessage[], stream?: Stream, followup?: LessonPrompt) {
 			const lesson = lessons.get(sessionId);
 			if (!lesson) throw new Error("Lesson is not active");
 			const answers = dshAnswers(lesson.batch, messages);
-			return run({ type: "answer", sessionId, answers }, stream);
+			return run({ type: "answer", sessionId, answers, followup }, stream);
 		},
 		cancel: (sessionId: string) => request({ type: "cancel", sessionId }),
 		async release(sessionId: string) {
