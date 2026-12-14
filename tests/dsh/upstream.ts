@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 
-type Call = { name: string; input: object };
+type Call = { name: string; input: object; id?: string };
 type Response = 429 | string | object[] | (Call & { text?: string }) | { calls: Call[]; text?: string } | undefined;
 
 /** A DSH session reminder may follow the learner's answer on the provider wire. */
@@ -40,12 +40,12 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 			res.end(JSON.stringify({ error: { message: "Rate limited" } }));
 			return;
 		}
-		const calls = typeof response === "string" ? [] : Array.isArray(response)
+		const calls: Call[] = typeof response === "string" ? [] : Array.isArray(response)
 			? response.map(input => ({ name: "probe", input })) : "calls" in response ? response.calls : [response];
 		const delta = typeof response === "string" ? { role: "assistant", content: response } : {
 			role: "assistant", content: typeof response === "object" && !Array.isArray(response) ? response.text : undefined,
-			tool_calls: calls.map(({ name, input }, index) => ({
-				index, id: `${name}-${requests.length}-${index + 1}`, type: "function",
+			tool_calls: calls.map(({ name, input, id }, index) => ({
+				index, id: id ?? `${name}-${index + 1}`, type: "function",
 				function: { name, arguments: JSON.stringify(input) },
 			})),
 		};

@@ -13,6 +13,7 @@ test("H40–H44: the View menu connects to the live classroom and native approva
 	const { home, env, requests } = await tutorFixture(t, attempt => {
 		if (attempt === 1) return "Shared classroom answer";
 		if (attempt === 2 || attempt === 4) return {
+			id: `arithmetic-${attempt}`,
 			name: windows ? "pwsh" : "bash",
 			input: {
 				command: windows ? "Write-Output (237 * 183)" : "echo $((237 * 183))",
