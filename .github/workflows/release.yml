@@ -134,7 +134,9 @@ jobs:
       # Check the fresh trace before any static copying/curation.
       - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
+      - run: npm run desktop:dsh
       - run: node scripts/smoke-server.mjs --electron
+      - run: node --import tsx --test tests/dsh/standalone.smoke.ts
       - name: Validate macOS release secrets
         if: github.event_name == 'push' && runner.os == 'macOS'
         env:
@@ -192,6 +194,7 @@ jobs:
           esac
           node scripts/smoke-provider-runtime.mjs --standalone "$payload"
           node scripts/smoke-provider-runtime.mjs --standalone "$payload" --runtime "$runtime"
+          LH_DSH_SMOKE_SERVER="${payload%/standalone}" LH_DSH_SMOKE_ELECTRON="$runtime" node --import tsx --test tests/dsh/standalone.smoke.ts
       - name: Exercise packaged demo runtime (own Electron, no system Chrome)
         run: |
           case "$RUNNER_OS" in

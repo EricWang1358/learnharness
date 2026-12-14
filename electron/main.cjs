@@ -62,6 +62,7 @@ const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 // Resolve the saved palette before window creation; renderer reports keep
 // it current after live saves. This helper needs no compiled server bundle.
 const { normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors } = require("./appearance-chrome.cjs");
+const { bundledDsh } = require("./dsh-runtime.cjs");
 let appearance = normalizeAppearance(null);
 
 function applyChrome(win) {
@@ -228,6 +229,7 @@ function startServer(port) {
 				cwd: path.dirname(serverEntry()),
 				env: {
 					...process.env,
+					...(process.env.LH_DSH_BUNDLED === "1" ? bundledDsh(path.join(process.resourcesPath, "server")) : {}),
 					ELECTRON_RUN_AS_NODE: "1",
 					NODE_ENV: "production",
 					PORT: String(port),

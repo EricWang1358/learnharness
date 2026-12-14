@@ -93,11 +93,9 @@ jobs:
       # Plan map labels fit their boxes in real Chrome, in any font (#671).
       - run: node scripts/smoke-plan-labels.mjs
       - run: node scripts/build-server.mjs
+      - run: npm run desktop:dsh
       - run: node scripts/smoke-server.mjs --electron
-      - name: Exercise DSH through the built chat routes and question dock
-        if: matrix.platform == 'linux-x64'
+      - name: Exercise bundled DSH through Electron and the built chat routes
         env:
-          LH_DSH_BROWSER_TEST: "1"
-        run: |
-          npm ci --prefix runtime/dsh
-          node --import tsx --test tests/dsh/standalone.smoke.ts
+          LH_DSH_BROWSER_TEST: ${{ matrix.platform == 'linux-x64' && '1' || '0' }}
+        run: node --import tsx --test tests/dsh/standalone.smoke.ts

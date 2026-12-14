@@ -159,6 +159,8 @@ flowchart TD
 | H30 | 原 Esc 跳题接口写入跳过记录，重开课程后发新消息 | 跳过和重开均不生成。新消息携带已跳过的题目回执并只触发一次推理，保留原学员消息。重复跳过无效，已完成的题目不会再次出现 |
 | H31 | 启用 DSH，模型只在其 provider 中声明，等待原聊天页完成目录加载后再按 Enter | GET /api/models 包含 DSH 实际可用模型、能力和支持档位，保留旧连接条目。同一 provider 的重名模型由 DSH 决定。响应不含密钥、地址、私有配置，加载目录不发起推理。原输入框可直接发送 |
 | H32 | 通过原设置接口保存 DSH 专有模型到课程和默认槽位 | 逐路由校验，未知模型拒绝，已保存的离线默认项保留。思考档位按运行时能力调整，非推理模型保存 off，切换后下一轮由该路由处理 |
+| H33 | 在三种桌面目标上从干净目录组装 DSH，启用随包运行时 | 随包 Node 满足子包 engines，附带对应许可。仅打包宿主入口、配置补丁和锁定的生产依赖。Electron 从应用资源目录解析绝对路径，启动时无需系统 Node、源码、npm 或开发配置 |
+| H34 | 通过 Electron 的 Node 模式运行生产服务，调用随包 DSH，退出后再检查 | 复用 H21 的真实课堂和本地模型，检查原生终端依赖可加载。构建产物和发行包各自验证。关闭服务后 DSH 进程随 IPC 断开退出 |
 
 服务端在课程开始前绑定课程和同 ID 的 DSH session。绑定不接受浏览器传入的可执行路径、环境变量或工具实现。该入口先供隔离课程使用，桌面自动绑定和旧历史迁入在后续阶段启用。
 
@@ -177,12 +179,20 @@ npm --prefix runtime/dsh run typecheck
 npm test --prefix runtime/dsh
 node --import tsx --test tests/dsh/*.test.ts
 npm run build
+node scripts/build-server.mjs
+npm run desktop:dsh
 node --import tsx --test tests/dsh/standalone.smoke.ts
 ```
 
 `runtime/dsh/providers.example.yml` 给出可合并到 DSH_HOME 下 `cordis.patch.yml` 的 provider 配置示例。已有同名 provider 应在原配置上修改，保留其余配置和凭据。`runtime/dsh/routes.test.ts` 对应 H11–H13，使用专用环境和本地端点验证模型、认证引用、图片、取消与重试次数。
 
 **覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。`tests/dsh/chat.test.ts` 覆盖 H14–H15、H26–H28、H30，经原聊天和订阅路由、真实临时聊天存储、重启后的 DSH 会话及原题卡提交完成验证。`tests/dsh/handoff.test.ts` 验证 H16–H18、H23 的自动交接、混合工具批次、节点校验和分步计量。`tests/dsh/boot.test.ts` 验证 H19–H20、H24–H25、H29、H31–H32 的服务启动、模型目录与设置、图谱开课和会话恢复。`tests/dsh/standalone.smoke.ts` 经生产构建和本地 HTTP 验证 H21。运行 `node scripts/build-server.mjs` 补齐静态资源后，设置 `LH_DSH_BROWSER_TEST=1` 再执行同一测试，使用本机 Chrome 额外验证 H22 和 H31 的原界面发送。Linux 打包任务执行这两项验证。桌面打包、布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
+
+### 桌面运行时验证
+
+按目标平台构建。使用满足子包 engines 且带 LICENSE 的官方 Node 发行包执行 `npm run desktop:dsh`。Electron Builder 把 `.next/dsh` 和 `.next/standalone` 并排放在应用资源目录的 `server` 下。迁移验收时用 `LH_DSH_BUNDLED=1` 启动桌面应用，宿主路径由 Electron 主进程从安装位置解析。阶段 F 负责默认切换。
+
+三平台 CI 在 Electron Node 模式下运行 H21、H33 和 H34。终端用随包 Node 输出版本号，宿主使用临时数据目录，调用模型目录后断开 IPC 并等待退出。发行流程用成品中的应用可执行文件和资源目录再次运行同一套测试。Linux CI 额外用 Chrome 检查 H22 和 H31。
 
 ### 开发环境试用
 

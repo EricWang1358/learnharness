@@ -1,12 +1,51 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { tutorFixture } from "./upstream.ts";
+import { startClassroom } from "../../src/server/dsh-classroom.ts";
+
+const require = createRequire(import.meta.url);
+const serverRoot = resolve(process.env.LH_DSH_SMOKE_SERVER ?? resolve(import.meta.dirname, "../../.next"));
+const electron = process.env.LH_DSH_SMOKE_ELECTRON ? resolve(process.env.LH_DSH_SMOKE_ELECTRON) : require("electron");
+const { bundledDsh } = require("../../electron/dsh-runtime.cjs");
+const bundled = bundledDsh(serverRoot);
+
+test("H33–H34: the desktop worker loads native tools and exits on IPC disconnect", {
+	timeout: 60_000,
+}, async t => {
+	const { home, env } = await tutorFixture(t, () => undefined);
+	const { LH_DSH_NODE: node, LH_DSH_RUNTIME_DIR: cwd } = bundled;
+	assert.equal(cwd, resolve(serverRoot, "dsh"));
+	const entries = await readdir(cwd);
+	assert.ok(entries.includes("LICENSE-node"));
+	assert.ok(!entries.some(name => /fixture|test|example|^\.env/.test(name)));
+	const manifest = JSON.parse(await readFile(resolve(cwd, "package.json"), "utf8"));
+	// Windows loads the native ConPTY addon only when a terminal starts.
+	const version = execFileSync(node, ["-e", `
+		const terminal = require("node-pty").spawn(process.execPath, ["--version"]);
+		let output = "";
+		terminal.onData(text => { output += text; });
+		terminal.onExit(({ exitCode }) => {
+			if (exitCode || !output.includes(process.version)) process.exit(1);
+			process.stdout.write(process.version, () => process.exit(0));
+		});
+	`], {
+		cwd, env, encoding: "utf8", windowsHide: true, timeout: 15_000,
+	});
+	assert.ok(require("semver").satisfies(version.trim(), manifest.engines.node));
+	const classroom = startClassroom({ node, cwd: home, entry: resolve(cwd, "worker.ts"), env });
+	try {
+		assert.ok((await classroom.catalog()).some(item => item.provider === "classroom"));
+	} finally {
+		await classroom.close();
+	}
+});
 
 test("H21: standalone Next server routes a new course to the isolated DSH runtime", {
 	timeout: 120_000,
@@ -31,14 +70,13 @@ test("H21: standalone Next server routes a new course to the isolated DSH runtim
 	assert.ok(address && typeof address === "object");
 	socket.close();
 	await once(socket, "close");
-	const root = resolve(import.meta.dirname, "../..");
 	const base = `http://127.0.0.1:${address.port}`;
-	const server = spawn(process.execPath, ["server.js"], {
-		cwd: resolve(root, ".next/standalone"), stdio: "ignore", windowsHide: true,
+	const server = spawn(electron, ["server.js"], {
+		cwd: resolve(serverRoot, "standalone"), stdio: "ignore", windowsHide: true,
 		env: {
 			...env, NODE_ENV: "production", PORT: String(address.port), HOSTNAME: "127.0.0.1",
 			NEXT_TELEMETRY_DISABLED: "1", OPENROUTER_API_KEY: "local-fixture",
-			LH_DATA_DIR: data, LH_DSH_RUNTIME_DIR: resolve(root, "runtime/dsh"),
+			LH_DATA_DIR: data, ELECTRON_RUN_AS_NODE: "1", ...bundled,
 		},
 	});
 	const exited = once(server, "exit");
