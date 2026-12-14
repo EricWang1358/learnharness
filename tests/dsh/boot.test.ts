@@ -52,7 +52,19 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 	process.env.LH_DSH_RUNTIME_DIR = runtime;
 	await turn("More algebra");
 	assert.match(JSON.stringify(requests[1]!.messages), /Start algebra/);
-	chatStore.saveSettings(id, { model: { provider: "openrouter", id: "openai/gpt-4o-mini" }, thinkingLevel: "off" });
+	await t.test("H24: a live binding cannot bypass a missing model or disabled runtime", async () => {
+		writeSettings({});
+		chatStore.saveSettings(id, {});
+		const missing = await send("No model");
+		assert.equal(missing.status, 503);
+		assert.deepEqual((await missing.json()).missing, ["strong"]);
+		chatStore.saveSettings(id, { model: { provider: "openrouter", id: "openai/gpt-4o-mini" }, thinkingLevel: "off" });
+		delete process.env.LH_DSH_RUNTIME_DIR;
+		assert.equal((await send("Disabled")).status, 503);
+		assert.equal(chatStore.getChat(id)!.messages.length, 4);
+		assert.equal(requests.length, 2);
+		process.env.LH_DSH_RUNTIME_DIR = runtime;
+	});
 	await turn("Next example");
 	assert.equal(requests[2]?.model, "openai/gpt-4o-mini");
 	assert.equal(chatStore.getChat(id)!.messages.length, 6);

@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { PATHS } from "../../config.ts";
 import type { ChatRecord } from "../core/contracts.ts";
+import { modelsNotConfigured } from "../core/settings.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { bindDshChat, dshOwned, releaseDshBindings } from "./dsh-chat.ts";
 import { startClassroom } from "./dsh-classroom.ts";
@@ -50,6 +51,9 @@ export async function shutdownDshRuntime() {
 /** Migration switch for server-created courses. Historical records require a separate import. */
 export function prepareDshChat(record: ChatRecord): Promise<Response | undefined> | undefined {
 	const dir = process.env.LH_DSH_RUNTIME_DIR;
+	if (!dir && shared.__lhDshRuntime?.sessions.has(record.id)) {
+		return Promise.resolve(Response.json({ error: "DSH classroom is unavailable" }, { status: 503 }));
+	}
 	if (!dir || record.kind === "practice" || (record.messages.length && !dshOwned(record))) return;
 	return activate(record, dir);
 }
@@ -58,7 +62,7 @@ async function activate(record: ChatRecord, directory: string): Promise<Response
 	const { id } = record;
 	const settings = effectiveSettings();
 	const spec = resolveConversationSpec(record.settings, settings.models.strong);
-	if (!spec) return;
+	if (!spec) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
 	const provider = spec.provider === "custom" && settings.customProvider.baseUrl.replace(/\/+$/, "") === "https://openrouter.ai/api/v1"
 		? "openrouter" : spec.provider;
 	const model = { provider, model: spec.id, reasoningEffort: spec.thinkingLevel };
