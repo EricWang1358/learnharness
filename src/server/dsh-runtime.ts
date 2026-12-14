@@ -7,7 +7,7 @@ import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messa
 import type { ModelCatalogEntry } from "../core/contracts/models.ts";
 import { modelsNotConfigured, THINKING_LEVELS } from "../core/settings.ts";
 import { resolveConversationSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
-import { bindDshChat, peerCheckpoint, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
+import { bindDshChat, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
 import { startClassroom } from "./dsh-classroom.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -57,7 +57,10 @@ function createRuntime(directory: string): Runtime {
 		if (value !== undefined) env[name] = value;
 	}
 	const entry = join(/* turbopackIgnore: true */ directory, "worker.ts");
-	const classroom = startClassroom({ entry, cwd, node, env });
+	const classroom = startClassroom({
+		entry, cwd, node, env,
+		onNativeTurn: (id, busy) => nativeTurnChanged(classroom, id, busy),
+	});
 	const runtime: Runtime = { classroom, sessions: new Map(), opening: new Set() };
 	void classroom.exited.then(() => {
 		releaseDshBindings(classroom);
@@ -157,7 +160,7 @@ async function activate(record: ChatRecord, directory: string, forkFrom?: string
 	try {
 		const runtime = shared.__lhDshRuntime ??= createRuntime(directory);
 		if (runtime.closing) return Response.json({ error: "DSH is closing" }, { status: 503 });
-		if (runtime.opening.has(id) || isTurnRunning(id)) {
+		if (runtime.opening.has(id) || isTurnRunning(id) || nativeTurnRunning(id)) {
 			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 		}
 		const prior = runtime.sessions.get(id);

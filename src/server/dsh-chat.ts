@@ -29,7 +29,7 @@ interface Binding {
 	model: LessonSpec["model"];
 	ready: boolean;
 	handoff?: SteerMessage;
-	active?: { view: string; before: ChatRecord };
+	active?: { view?: string; before: ChatRecord };
 }
 
 // Route bundles share one process. An opening or closing session still owns its chat.
@@ -50,6 +50,18 @@ export function releaseDshBindings(classroom: Classroom) {
 	for (const [id, binding] of bindings) {
 		if (binding.classroom === classroom) bindings.delete(id);
 	}
+}
+
+export function nativeTurnChanged(classroom: Classroom, chatId: string, busy: boolean) {
+	const binding = bindings.get(chatId);
+	if (!binding || binding.classroom !== classroom || binding.active?.view) return;
+	const before = busy && stores.chatStore.getChat(chatId);
+	binding.active = before ? { before } : undefined;
+}
+
+export function nativeTurnRunning(chatId: string) {
+	const active = bindings.get(chatId)?.active;
+	return !!active && !active.view;
 }
 
 export function peerCheckpoint(chatId: string, view: string) {

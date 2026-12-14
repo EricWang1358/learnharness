@@ -44,6 +44,11 @@ async function checkApproval(lesson, contents, chatId, allow) {
 		const record = await (await fetch("/api/chats/${chatId}")).json();
 		return record.messages.at(-1)?.content[0]?.text === "${allow ? "Approved" : "Rejected"} example";
 	})()`);
+	await answerCard(contents, allow);
+	assert.ok(await complete);
+}
+
+async function answerCard(contents, allow) {
 	const labels = allow ? ["允许一次", "Allow once"] : ["拒绝", "Reject"];
 	await until(() => contents.executeJavaScript(`(() => {
 		const card = document.querySelector('[data-approval-key]');
@@ -54,7 +59,38 @@ async function checkApproval(lesson, contents, chatId, allow) {
 		button.click();
 		return true;
 	})()`), allow ? "native allow" : "native reject");
-	assert.ok(await complete);
+}
+
+async function checkNativeFork(lesson, contents, chatId) {
+	await until(() => contents.executeJavaScript("document.body.innerText.includes('Approved example')"), "native prior reply");
+	await until(() => contents.executeJavaScript(`(() => {
+		const editor = document.querySelector('[data-composer-input][contenteditable="true"]');
+		if (!editor || document.querySelector('[data-approval-key]')) return false;
+		editor.focus();
+		return true;
+	})()`), "native editor");
+	await contents.insertText("Native pending");
+	await until(() => contents.executeJavaScript(`(() => {
+		const button = document.querySelector('[data-composer-seat] button[aria-label="发送消息"]:not(:disabled),[data-composer-seat] button[aria-label="Send message"]:not(:disabled)');
+		button?.click();
+		return !!button;
+	})()`), "native send");
+	await until(() => contents.executeJavaScript("!!document.querySelector('[data-approval-key]')"), "native waiting");
+	console.log("DSH smoke: native waiting");
+	const branched = await lesson.webContents.executeJavaScript(`(async () => {
+		const ack = await fetch("/api/chat", {
+			method: "POST", headers: { "Content-Type": "application/json", "x-lh-view": "lesson" },
+			body: JSON.stringify({ chatId: "${chatId}", input: { type: "text", text: "Independent input" } }),
+		});
+		const child = ack.headers.get("x-lh-fork");
+		if (!ack.ok || !child || child === "${chatId}") return false;
+		await (await fetch("/api/chats/" + child + "/stream")).text();
+		const record = await (await fetch("/api/chats/" + child)).json();
+		return record.messages.at(-1)?.content[0]?.text === "Independent reply";
+	})()`);
+	assert.ok(branched);
+	await answerCard(contents, false);
+	await until(() => contents.executeJavaScript("document.body.innerText.includes('Native finished')"), "native settled");
 }
 
 async function verify() {
@@ -105,6 +141,15 @@ async function verify() {
 		if (attempt === 1) {
 			await checkApproval(lesson, contents, chatId, false);
 			await checkApproval(lesson, contents, chatId, true);
+			await checkNativeFork(lesson, contents, chatId);
+			await until(() => contents.executeJavaScript(`(() => {
+				const plugins = document.querySelector('button[aria-label="插件"],button[aria-label="Plugins"]');
+				plugins?.click();
+				return !!plugins;
+			})()`), "plugin manager");
+			await until(() => contents.executeJavaScript(
+				"/已安装插件|内置插件配置|Installed plugins|Built-in plugin settings/i.test(document.body.innerText)"
+			), "plugin list");
 		}
 		native.destroy();
 		assert.ok(!lesson.isDestroyed());

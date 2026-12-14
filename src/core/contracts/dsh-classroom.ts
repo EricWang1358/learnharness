@@ -129,7 +129,7 @@ export type FromApplication = { id: number } & (Command
 	| { type: "tool-result"; result: TeachingResult }
 	| { type: "tool-error"; error: string });
 
-export type FromHost = { id: number } & (
+export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean } | { id: number } & (
 	| { type: "desktop-entry"; url: string }
 	| { type: "generated"; result: TextResult }
 	| { type: "catalog"; models: DshModel[] }

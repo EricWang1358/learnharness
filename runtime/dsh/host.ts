@@ -31,7 +31,7 @@ interface Lesson {
 }
 
 /** Run once in the Node process that owns DSH_HOME and its shutdown hooks. */
-export async function startHost() {
+export async function startHost(onNativeTurn?: (sessionId: string, busy: boolean) => void) {
 	const { ctx, shutdown } = await runProfile({
 		environment: loadLayeredEnv("dsh"),
 		profile: "web",
@@ -114,7 +114,7 @@ export async function startHost() {
 			await ctx.sessions.flush(handle.agent.session);
 			const log = new QuestionLog();
 			await log.sync(handle.agent.session);
-			return new ActiveLesson(handle, log, () => lessons.delete(sessionId));
+			return new ActiveLesson(handle, log, () => lessons.delete(sessionId), onNativeTurn);
 		} catch (error) {
 			await handle.dispose();
 			throw error;
@@ -167,10 +167,25 @@ class ActiveLesson {
 	private cancelled = false;
 	private readonly log: QuestionLog;
 
-	constructor(handle: AgentHandle, log: QuestionLog, released: () => void) {
+	constructor(handle: AgentHandle, log: QuestionLog, released: () => void, onNativeTurn?: (sessionId: string, busy: boolean) => void) {
 		this.handle = handle;
 		this.log = log;
 		this.released = released;
+		const { agent } = handle;
+		// A native composer bypasses submit(). Capture its cut before the inbox
+		// insertion so a branch never replays the still-unclaimed user message.
+		agent.ctx.on("session/event", (session, event) => {
+			if (session !== agent.session || this.pending || this.closing) return;
+			if (event.type === "agent/inbox/spliced" && event.data.inserted.some(m => m.source.kind === "user")
+				&& this.beforeInput === undefined && event.seq > 0) {
+				this.beforeInput = SessionSeq(event.seq - 1);
+				onNativeTurn?.(session.id, true);
+			}
+			if (event.type === "turn/end" && this.beforeInput !== undefined) {
+				this.beforeInput = undefined;
+				onNativeTurn?.(session.id, false);
+			}
+		});
 	}
 
 	get questions() {

@@ -282,10 +282,16 @@ export async function handleChatRequest(
 		throw err;
 	}
 	const view = req.headers.get("x-lh-view") || undefined;
-	const branch = view && input.type === "text" ? await forkDshCourse(chatId, view) : undefined;
-	if (branch instanceof Response) return branch;
-	const response = await handleChatInput(branch ?? chatId, input, buildAgent, sideContext, view);
-	if (branch && response.ok) response.headers.set("x-lh-fork", branch);
+	const fork = input.type === "text" && view ? await tryForkInput(chatId, input, view) : undefined;
+	return fork ?? handleChatInput(chatId, input, buildAgent, sideContext, view);
+}
+
+/** A message typed in a second window may arrive via either composer route. */
+export async function tryForkInput(chatId: string, input: Extract<TurnInput, { type: "text" }>, view: string) {
+	const branch = await forkDshCourse(chatId, view);
+	if (typeof branch !== "string") return branch;
+	const response = await handleChatInput(branch, input, undefined, sideChats, view);
+	if (response.ok) response.headers.set("x-lh-fork", branch);
 	return response;
 }
 

@@ -7,11 +7,13 @@ import { promisify } from "node:util";
 
 test("H45: fork only the settled classroom prefix and resume the branch independently", { timeout: 75_000 }, async t => {
 	const { home, env, requests } = await tutorFixture(t, index =>
-		["shared answer", "empty fork answer", undefined, "branch answer", "restored answer"][index - 1]);
+		["shared answer", "empty fork answer", undefined, "branch answer", "restored answer", undefined, "peer answer"][index - 1]);
 	await promisify(execFile)(process.execPath, [join(import.meta.dirname, "fork.fixture.ts")], {
 		cwd: home, env, timeout: 60_000, windowsHide: true, signal: t.signal,
 	});
-	assert.equal(requests.length, 5);
+	assert.equal(requests.length, 7);
+	assert.match(JSON.stringify(requests[6]!.messages), /restored answer.*classroom peer/);
+	assert.doesNotMatch(JSON.stringify(requests[6]!.messages), /native pending/);
 	assert.doesNotMatch(JSON.stringify(requests[1]!.messages), /shared question|shared answer/);
 	for (const step of [3, 4]) {
 		const history = JSON.stringify(requests[step]!.messages);

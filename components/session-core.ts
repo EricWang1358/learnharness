@@ -298,6 +298,9 @@ export interface SessionModelOptions extends SessionModelDeps {
 
 export class SessionModel {
 	private readonly view = crypto.getRandomValues(new Uint32Array(4)).join("-");
+	private inputHeaders() {
+		return { "Content-Type": "application/json", ...(this.onFork && { "x-lh-view": this.view }) };
+	}
 	private readonly onFork?: (chatId: string) => void;
 	readonly chatId: string;
 	/** Injectable fetch (tests); defaults to the global. */
@@ -611,7 +614,7 @@ export class SessionModel {
 		const body = JSON.stringify({ chatId: this.chatId, input });
 		const init: RequestInit = {
 			method: "POST",
-			headers: { "Content-Type": "application/json", ...(this.onFork && { "x-lh-view": this.view }) },
+			headers: this.inputHeaders(),
 			body,
 			signal,
 		};
@@ -1123,6 +1126,7 @@ export class SessionModel {
 		if (!t && !images?.length) { settleDelivery(); return false; }
 		this.invalidateCanonicalReads();
 		const id = `steer_${localId()}`;
+		const generation = this.connectionGeneration;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
 		this.onChange?.();
 		const dropSteer = () => {
@@ -1132,10 +1136,21 @@ export class SessionModel {
 		try {
 			const res = await this.fetch(`/api/chats/${this.chatId}/steer`, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: this.inputHeaders(),
 				body: JSON.stringify({ input: { type: "steer", id, text: t, ...(images?.length ? { images } : {}) } }),
 			});
-			if (res.ok) { this.invalidateCanonicalReads(); onAccepted?.(); settleDelivery(); await res.text().catch(() => {}); return true; } // parked or delivered — the stream lands the card
+			if (res.ok) {
+				this.invalidateCanonicalReads();
+				onAccepted?.();
+				settleDelivery();
+				await res.text().catch(() => {});
+				const fork = res.headers.get("x-lh-fork");
+				if (fork) {
+					dropSteer();
+					if (generation === this.connectionGeneration) this.onFork?.(fork);
+				}
+				return true;
+			}
 			if (res.status === 409) {
 				dropSteer();
 				return await this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, onAccepted, undefined, settleDelivery); // reuse the prepared payload

@@ -24,6 +24,7 @@ test("H46: only the second sending view moves to a new course with independent p
 	const { chatStore } = await import("../../src/store/chats.ts");
 	const { writeSettings } = await import("../../src/store/settings.ts");
 	const { POST } = await import("../../app/api/chat/route.ts");
+	const { POST: steer } = await import("../../app/api/chats/[id]/steer/route.ts");
 	const { runningTurn, abortTurn } = await import("../../src/server/turn-runs.ts");
 	writeSettings({ models: { strong: { model: { provider: "classroom", id: "tutor" } } } });
 	const { id } = chatStore.createChat("Original");
@@ -57,6 +58,27 @@ test("H46: only the second sending view moves to a new course with independent p
 		assert.match(JSON.stringify(branch.messages), /Peer only.*Branch answer/);
 		assert.doesNotMatch(JSON.stringify(requests[2]!.messages), /Parent only|Same view/);
 		assert.doesNotMatch(JSON.stringify(chatStore.getChat(id)), /Peer only|Branch answer/);
+		await t.test("H49: a reattached composer forks without a duplicate POST or a parked steer", async () => {
+			let next = "";
+			let posts = 0;
+			const peer = new SessionModel({
+				chatId: id, initialMessages, waitMaxMs: 0, onFork: child => { next = child; },
+				fetch: async (url, init) => {
+					posts++;
+					assert.equal(url, `/api/chats/${id}/steer`);
+					return steer(new Request("http://localhost" + url, init), { params: Promise.resolve({ id }) });
+				},
+			});
+			assert.ok(await peer.steer("Peer in flight"));
+			assert.equal(posts, 1);
+			assert.deepEqual(peer.getState().steerQueue, []);
+			assert.ok(next && next !== branchId && next !== id);
+			await new Response(runningTurn(next)?.subscribe()).text();
+			assert.equal(chatStore.listChats().length, 3);
+			assert.match(JSON.stringify(chatStore.getChat(next)?.messages), /Peer in flight.*Branch answer/);
+			assert.doesNotMatch(JSON.stringify(chatStore.getChat(id)), /Peer in flight/);
+			assert.ok(runningTurn(id));
+		});
 	} finally {
 		abortTurn(id);
 	}

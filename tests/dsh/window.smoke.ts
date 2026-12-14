@@ -8,11 +8,11 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 import { tutorFixture } from "./upstream.ts";
 
-test("H40–H44: the View menu connects to the live classroom and native approvals", { timeout: 135_000 }, async t => {
+test("H40–H44, H47–H48: native approvals, concurrent courses and plugin management", { timeout: 135_000 }, async t => {
 	const windows = process.platform === "win32";
 	const { home, env, requests } = await tutorFixture(t, attempt => {
 		if (attempt === 1) return "Shared classroom answer";
-		if (attempt === 2 || attempt === 4) return {
+		if (attempt === 2 || attempt === 4 || attempt === 6) return {
 			id: `arithmetic-${attempt}`,
 			name: windows ? "pwsh" : "bash",
 			input: {
@@ -22,6 +22,8 @@ test("H40–H44: the View menu connects to the live classroom and native approva
 				justification: "Test the local arithmetic approval card",
 			},
 		};
+		if (attempt === 7) return "Independent reply";
+		if (attempt === 8) return "Native finished";
 		return attempt === 3 ? "Rejected example" : "Approved example";
 	});
 	const dsh = join(home, "data/dsh/home");
@@ -51,7 +53,11 @@ test("H40–H44: the View menu connects to the live classroom and native approva
 		const [code] = await once(child, "close");
 		assert.equal(code, 0);
 		assert.ok(verified);
-		assert.equal(requests.length, 5);
+		assert.equal(requests.length, 8);
+		const branch = JSON.stringify(requests[6]!.messages);
+		assert.match(branch, /Shared classroom answer.*Approved example.*Independent input/);
+		assert.doesNotMatch(branch, /Native pending/);
+		assert.doesNotMatch(JSON.stringify(requests[7]!.messages), /Independent input/);
 		const result = (index: number) => JSON.stringify(requests[index]!.messages.filter(message =>
 			(message as { role: string }).role === "tool"));
 		assert.doesNotMatch(result(2), /43371/);
