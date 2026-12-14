@@ -61,20 +61,24 @@ async function answerCard(contents, allow) {
 	})()`), allow ? "native allow" : "native reject");
 }
 
-async function checkNativeFork(lesson, contents, chatId) {
-	await until(() => contents.executeJavaScript("document.body.innerText.includes('Approved example')"), "native prior reply");
+async function sendNative(contents, text) {
 	await until(() => contents.executeJavaScript(`(() => {
 		const editor = document.querySelector('[data-composer-input][contenteditable="true"]');
 		if (!editor || document.querySelector('[data-approval-key]')) return false;
 		editor.focus();
 		return true;
 	})()`), "native editor");
-	await contents.insertText("Native pending");
+	await contents.insertText(text);
 	await until(() => contents.executeJavaScript(`(() => {
 		const button = document.querySelector('[data-composer-seat] button[aria-label="发送消息"]:not(:disabled),[data-composer-seat] button[aria-label="Send message"]:not(:disabled)');
 		button?.click();
 		return !!button;
 	})()`), "native send");
+}
+
+async function checkNativeFork(lesson, contents, chatId) {
+	await until(() => contents.executeJavaScript("document.body.innerText.includes('Approved example')"), "native prior reply");
+	await sendNative(contents, "Native pending");
 	await until(() => contents.executeJavaScript("!!document.querySelector('[data-approval-key]')"), "native waiting");
 	console.log("DSH smoke: native waiting");
 	const branched = await lesson.webContents.executeJavaScript(`(async () => {
@@ -97,6 +101,27 @@ async function checkNativeFork(lesson, contents, chatId) {
 		return text.split("Native pending").length === 2 && text.split("Native finished").length === 2
 			&& record.turns.length === 4 && !text.includes("Independent input") && !text.includes("237 * 183");
 	})()`), "classroom native history");
+}
+
+async function checkNativeSkip(lesson, contents, chatId) {
+	const quiz = await lesson.webContents.executeJavaScript(`(async () => {
+		const ack = await fetch("/api/chat", {
+			method: "POST", headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ chatId: "${chatId}", input: { type: "text", text: "Ask a quiz" } }),
+		});
+		if (!ack.ok) return false;
+		await (await fetch("/api/chats/${chatId}/stream")).text();
+		const { messages } = await (await fetch("/api/chats/${chatId}")).json();
+		return messages.at(-1)?.content.some(part => part.type === "toolCall" && part.name === "probe");
+	})()`);
+	assert.ok(quiz, "expected a pending classroom quiz");
+	await sendNative(contents, "Switch topic");
+	await until(() => lesson.webContents.executeJavaScript(`(async () => {
+		const { messages } = await (await fetch("/api/chats/${chatId}")).json();
+		const [skip, input, reply] = messages.slice(-3);
+		return skip?.role === "toolResult" && skip.details?.dismissed === true
+			&& input?.content === "Switch topic" && reply?.content[0]?.text === "Topic switched";
+	})()`), "native dismissal");
 }
 
 async function verify() {
@@ -148,6 +173,7 @@ async function verify() {
 			await checkApproval(lesson, contents, chatId, false);
 			await checkApproval(lesson, contents, chatId, true);
 			await checkNativeFork(lesson, contents, chatId);
+			await checkNativeSkip(lesson, contents, chatId);
 			await until(() => contents.executeJavaScript(`(() => {
 				const plugins = document.querySelector('button[aria-label="插件"],button[aria-label="Plugins"]');
 				plugins?.click();

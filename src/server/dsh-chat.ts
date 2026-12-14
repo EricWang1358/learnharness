@@ -11,8 +11,10 @@ import type { LessonOpenMode, LessonResult, LessonSpec, StreamUpdate } from "../
 import { emit } from "../core/events.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import type { SideChatService } from "./side-chat.ts";
-import { ChatInputError, inputAppends, type TurnInput } from "../core/input-events.ts";
-import { asAgentMessages, isNeutralTailMarker, hasProbeDone, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, type LhMessage } from "../core/native-messages.ts";
+import { ChatInputError, dismissAppends, inputAppends, type TurnInput } from "../core/input-events.ts";
+import { asAgentMessages, isNeutralTailMarker, hasProbeDone, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, pendingQuestionOf, type LhMessage } from "../core/native-messages.ts";
+import { toolQuestionKind } from "../core/pending.ts";
+import { dismissedAnswer } from "../core/question-core.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
 import { dshResponse, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
 import { createTurnStream } from "./pi/ui-stream.ts";
@@ -57,7 +59,7 @@ export function nativeTurnChanged(classroom: Classroom, chatId: string, busy: bo
 	const binding = bindings.get(chatId);
 	if (!binding || binding.classroom !== classroom) return;
 	try {
-		if (result?.nativeInputs?.length) {
+		if (result?.nativeInputs?.length || result?.skippedOwnerId) {
 			const record = stores.chatStore.getChat(chatId);
 			if (record) reconcileLesson(chatId, record.messages, result);
 		}
@@ -251,6 +253,23 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 function reconcileLesson(chatId: string, messages: LhMessage[], result: LessonResult) {
 	const { batch, receipt } = result;
 	const owner = messages.findLast(m => m.role === "assistant");
+	if (result.skippedOwnerId) {
+		// Native input advances the whole batch. Only unresolved siblings need
+		// the same dismissal the classroom would append for Esc.
+		if (result.skippedOwnerId !== owner?.id && !result.nativeInputs?.length) return;
+		const resolved = [...messages];
+		for (let q = pendingQuestionOf(resolved); q?.messageId === result.skippedOwnerId; q = pendingQuestionOf(resolved)) {
+			const question = (q.input as { question?: string } | null)?.question ?? "";
+			resolved.push(...dismissAppends({ messages: resolved }, {
+				type: "dismiss", toolCallId: q.toolCallId, answer: dismissedAnswer(toolQuestionKind(q.tool), question),
+			}));
+		}
+		if (resolved.length > messages.length) {
+			stores.chatStore.saveMessages(chatId, resolved);
+			messages = resolved;
+			emit("record-changed", { chatId });
+		}
+	}
 	const tail = messages.findLast(m => !isNeutralTailMarker(m));
 	let missing = receipt && "inputId" in receipt && tail?.role === "user" && tail.dshInput && tail.id === receipt.inputId;
 	if (!receipt && result.nativeInputs?.length && result.steps.length && !hasUnresolvedQuestion(messages)) {

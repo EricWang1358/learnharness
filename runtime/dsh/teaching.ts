@@ -52,6 +52,7 @@ export class QuestionLog {
 	private turn?: number;
 	private steps: LessonStep[] = [];
 	private receipt?: LessonResult["receipt"];
+	private skippedOwnerId?: string;
 	private sideUpdates?: LessonResult["sideUpdates"];
 	private nativeInputs: NonNullable<LessonResult["nativeInputs"]> = [];
 	private committed = false;
@@ -70,6 +71,7 @@ export class QuestionLog {
 			this.steps = [];
 			this.nativeInputs = [];
 			this.receipt = undefined;
+			this.skippedOwnerId = undefined;
 			this.sideUpdates = undefined;
 			this.committed = false;
 		}
@@ -119,6 +121,11 @@ export class QuestionLog {
 		}
 		if (source.kind === "user") {
 			if ("rpcId" in source) {
+				const pending = this.pending.values().next().value;
+				if (pending) {
+					this.skippedOwnerId = pending.owner.id;
+					this.pending.clear();
+				}
 				const text = event.data.content.map(block => block.type === "text" ? block.text : "").join("");
 				if (text) this.nativeInputs.push({ id: event.data.id, text, timestamp: event.time, beforeStep: this.steps.length });
 			}
@@ -147,7 +154,10 @@ export class QuestionLog {
 		const receipt = this.committed ? this.receipt : undefined;
 		const nativeInputs = this.committed && this.nativeInputs.length ? this.nativeInputs : undefined;
 		const steps = this.committed && (!recovering || receipt || nativeInputs) ? this.steps : [];
-		return { text, batch: this.batch, steps, receipt, sideUpdates: this.committed ? this.sideUpdates : undefined, nativeInputs };
+		return {
+			text, batch: this.batch, steps, receipt, nativeInputs, skippedOwnerId: this.skippedOwnerId,
+			sideUpdates: this.committed ? this.sideUpdates : undefined,
+		};
 	}
 
 	assertCommitted(turn: number | undefined) {

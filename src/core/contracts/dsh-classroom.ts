@@ -95,6 +95,8 @@ export interface LessonStep {
 
 export interface LessonResult {
 	text: string;
+	/** Only the question batch that was pending when DSH claimed native input. */
+	skippedOwnerId?: string;
 	/** Native text sent before a model step, including steering messages. */
 	nativeInputs?: { id: string; text: string; timestamp: number; beforeStep: number }[];
 	sideUpdates?: SideUpdate[];

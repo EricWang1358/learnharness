@@ -85,7 +85,7 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 	const second = await answer();
 	assert.equal((await send(second)).status, 503);
 	release = await bindDshChat(classroom, chat.id, model);
-	await t.test("H28: partial grades survive reopening without replaying a previous receipt", async () => {
+	await t.test("H28: partial grades survive reopening without replaying a previous receipt", async t => {
 		const { newSideQuestion, newSideThread } = await import("../../src/core/side-chat.ts");
 		const messageId = pendingQuestionOf(record())!.messageId;
 		const thread = newSideThread({ messageId, partId: messageId + "-t0", blockIndex: 0, blockText: "Quiz" });
@@ -97,6 +97,28 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 		assert.ok(!record().some(m => m.role === "custom" && m.customType === "side-question"));
 		const pending = pendingQuestionOf(record());
 		assert.ok(pending && pending.toolCallId !== second.toolCallId);
+		await t.test("H52: native input skips only ungraded siblings and a replay cannot skip another batch", async () => {
+			const { nativeTurnChanged } = await import("../../src/server/dsh-chat.ts");
+			const saved = record();
+			const skip = (skippedOwnerId: string) => nativeTurnChanged(classroom, chat.id, true, {
+				text: "", steps: [], skippedOwnerId, batch: { questions: [], companions: [] },
+			});
+			try {
+				skip(first.occurrence.messageId);
+				assert.deepEqual(record(), saved);
+				skip(pending.messageId);
+				skip(pending.messageId);
+				assert.equal(pendingQuestionOf(record()), null);
+				assert.deepEqual(record().slice(0, -1), saved);
+				const last = record().at(-1);
+				assert.ok(last?.role === "toolResult" && last.toolCallId === pending.toolCallId);
+				assert.equal((last.details as { dismissed: boolean }).dismissed, true);
+				assert.equal(requests.length, 2);
+			} finally {
+				nativeTurnChanged(classroom, chat.id, false);
+				chatStore.saveMessages(chat.id, saved);
+			}
+		});
 		await release();
 		release = await bindDshChat(classroom, chat.id, model);
 		assert.deepEqual(pendingQuestionOf(record()), pending);

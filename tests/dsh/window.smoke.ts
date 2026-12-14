@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 import { tutorFixture } from "./upstream.ts";
 
-test("H40–H44, H47–H48, H51: native approvals, concurrent courses, history and plugin management", { timeout: 135_000 }, async t => {
+test("H40–H44, H47–H48, H51–H52: native approvals, concurrent courses, history and plugin management", { timeout: 135_000 }, async t => {
 	const windows = process.platform === "win32";
 	const { home, env, requests } = await tutorFixture(t, attempt => {
 		if (attempt === 1) return "Shared classroom answer";
@@ -24,6 +24,11 @@ test("H40–H44, H47–H48, H51: native approvals, concurrent courses, history a
 		};
 		if (attempt === 7) return "Independent reply";
 		if (attempt === 8) return "Native finished";
+		if (attempt === 9) return [{
+			question: "2 + 2?", explanation: "Two pairs.",
+			options: [{ value: "four", label: "4" }, { value: "five", label: "5" }], correctAnswer: "four",
+		}];
+		if (attempt === 10) return "Topic switched";
 		return attempt === 3 ? "Rejected example" : "Approved example";
 	});
 	const dsh = join(home, "data/dsh/home");
@@ -53,7 +58,8 @@ test("H40–H44, H47–H48, H51: native approvals, concurrent courses, history a
 		const [code] = await once(child, "close");
 		assert.equal(code, 0);
 		assert.ok(verified);
-		assert.equal(requests.length, 8);
+		assert.equal(requests.length, 10);
+		assert.match(JSON.stringify(requests[9]!.messages), /Ask a quiz.*Switch topic/);
 		const branch = JSON.stringify(requests[6]!.messages);
 		assert.match(branch, /Shared classroom answer.*Approved example.*Independent input/);
 		assert.doesNotMatch(branch, /Native pending/);

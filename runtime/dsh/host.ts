@@ -188,20 +188,27 @@ class ActiveLesson {
 				this.nativeCut = SessionSeq(event.seq - 1);
 				onNativeTurn?.(session.id, true);
 			}
-			if (event.type !== "turn/end") return;
-			const queued = agent.inbox.nextTurn.length > 0;
-			const native = event.data.turn !== this.classroomTurn && this.nativeCut !== undefined;
-			this.nativeCut = queued ? event.seq : undefined;
-			if (queued && !native) onNativeTurn?.(session.id, true);
-			if (native) {
-				const pending = this.pending;
-				this.nativeWrites = this.nativeWrites.then(async () => {
-					await pending?.catch(() => undefined);
-					await agent.ctx.sessions.flush(session);
-					await log.sync(session, SessionLogOffset(event.seq + 1));
-					onNativeTurn?.(session.id, queued, log.result(""));
-				}).catch(() => onNativeTurn?.(session.id, queued));
+			const claimed = event.type === "user/message" && event.data.source.kind === "user" && "rpcId" in event.data.source;
+			if (event.type !== "turn/end" && !claimed) return;
+			if (event.type === "turn/end") {
+				const queued = agent.inbox.nextTurn.length > 0;
+				const native = event.data.turn !== this.classroomTurn && this.nativeCut !== undefined;
+				this.nativeCut = queued ? event.seq : undefined;
+				if (!native) {
+					if (queued) onNativeTurn?.(session.id, true);
+					return;
+				}
+			} else if (this.nativeCut === undefined) {
+				return; // Steering within the active classroom turn settles with its receipt.
 			}
+			const pending = this.pending;
+			this.nativeWrites = this.nativeWrites.then(async () => {
+				await pending?.catch(() => undefined);
+				await agent.ctx.sessions.flush(session);
+				await log.sync(session, SessionLogOffset(event.seq + 1));
+				const result = log.result("");
+				if (!claimed || result.skippedOwnerId) onNativeTurn?.(session.id, claimed || this.nativeCut !== undefined, result);
+			}).catch(() => onNativeTurn?.(session.id, this.nativeCut !== undefined));
 		});
 	}
 

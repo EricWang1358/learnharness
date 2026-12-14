@@ -5,13 +5,16 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-test("H50: native steering and queue preserve the original classroom receipt", { timeout: 60_000 }, async t => {
-	const { home, env, requests } = await tutorFixture(t, index =>
-		["Step one.", "Step two.", "Separate example.", "Continued."][index - 1]);
+test("H50–H52: native queue, steering and dismissal preserve classroom receipts", { timeout: 60_000 }, async t => {
+	const { home, env, requests } = await tutorFixture(t, index => [
+		"Step one.", "Step two.", "Separate example.", "Continued.",
+		[{ question: "1+1?" }], "New topic.", "Resumed.",
+	][index - 1]);
 	await promisify(execFile)(process.execPath, [join(import.meta.dirname, "native.fixture.ts")], {
 		cwd: home, env, timeout: 50_000, windowsHide: true, signal: t.signal,
 	});
-	assert.equal(requests.length, 4);
+	assert.equal(requests.length, 7);
+	assert.match(JSON.stringify(requests[6]!.messages), /Skip this quiz.*New topic.*Resume after skip/);
 	assert.match(JSON.stringify(requests[1]!.messages), /Step one.*Explain step two/);
 	assert.doesNotMatch(JSON.stringify(requests[1]!.messages), /Queue a separate example/);
 	assert.match(JSON.stringify(requests[2]!.messages), /Step two.*Queue a separate example/);
