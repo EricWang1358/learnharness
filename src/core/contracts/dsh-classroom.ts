@@ -95,6 +95,8 @@ export interface LessonStep {
 
 export interface LessonResult {
 	text: string;
+	/** Native text sent before a model step, including steering messages. */
+	nativeInputs?: { id: string; text: string; timestamp: number; beforeStep: number }[];
 	sideUpdates?: SideUpdate[];
 	batch: QuestionBatch;
 	steps: LessonStep[];
@@ -129,7 +131,7 @@ export type FromApplication = { id: number } & (Command
 	| { type: "tool-result"; result: TeachingResult }
 	| { type: "tool-error"; error: string });
 
-export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean } | { id: number } & (
+export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; result?: LessonResult } | { id: number } & (
 	| { type: "desktop-entry"; url: string }
 	| { type: "generated"; result: TextResult }
 	| { type: "catalog"; models: DshModel[] }

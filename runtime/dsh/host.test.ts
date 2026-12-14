@@ -5,6 +5,19 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
+test("H50: native steering and queue preserve the original classroom receipt", { timeout: 60_000 }, async t => {
+	const { home, env, requests } = await tutorFixture(t, index =>
+		["Step one.", "Step two.", "Separate example.", "Continued."][index - 1]);
+	await promisify(execFile)(process.execPath, [join(import.meta.dirname, "native.fixture.ts")], {
+		cwd: home, env, timeout: 50_000, windowsHide: true, signal: t.signal,
+	});
+	assert.equal(requests.length, 4);
+	assert.match(JSON.stringify(requests[1]!.messages), /Step one.*Explain step two/);
+	assert.doesNotMatch(JSON.stringify(requests[1]!.messages), /Queue a separate example/);
+	assert.match(JSON.stringify(requests[2]!.messages), /Step two.*Queue a separate example/);
+	assert.match(JSON.stringify(requests[3]!.messages), /Separate example.*Continue classroom/);
+});
+
 test("H45: fork only the settled classroom prefix and resume the branch independently", { timeout: 75_000 }, async t => {
 	const { home, env, requests } = await tutorFixture(t, index =>
 		["shared answer", "empty fork answer", undefined, "branch answer", "restored answer", undefined, "peer answer"][index - 1]);

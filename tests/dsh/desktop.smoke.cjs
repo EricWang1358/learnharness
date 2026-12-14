@@ -91,6 +91,12 @@ async function checkNativeFork(lesson, contents, chatId) {
 	assert.ok(branched);
 	await answerCard(contents, false);
 	await until(() => contents.executeJavaScript("document.body.innerText.includes('Native finished')"), "native settled");
+	await until(() => lesson.webContents.executeJavaScript(`(async () => {
+		const record = await (await fetch("/api/chats/${chatId}")).json();
+		const text = JSON.stringify(record.messages);
+		return text.split("Native pending").length === 2 && text.split("Native finished").length === 2
+			&& record.turns.length === 4 && !text.includes("Independent input") && !text.includes("237 * 183");
+	})()`), "classroom native history");
 }
 
 async function verify() {

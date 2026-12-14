@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 import { tutorFixture } from "./upstream.ts";
 
-test("H40–H44, H47–H48: native approvals, concurrent courses and plugin management", { timeout: 135_000 }, async t => {
+test("H40–H44, H47–H48, H51: native approvals, concurrent courses, history and plugin management", { timeout: 135_000 }, async t => {
 	const windows = process.platform === "win32";
 	const { home, env, requests } = await tutorFixture(t, attempt => {
 		if (attempt === 1) return "Shared classroom answer";

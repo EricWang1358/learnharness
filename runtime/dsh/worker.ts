@@ -4,7 +4,7 @@ import type { DshModel, FromApplication, FromHost, LessonSpec, StreamUpdate, Tea
 import { startHost } from "./host.ts";
 
 if (!process.send) throw new Error("DSH classroom requires a private IPC channel");
-const host = startHost((sessionId, busy) => send({ type: "native-turn", sessionId, busy }));
+const host = startHost((sessionId, busy, result) => send({ type: "native-turn", sessionId, busy, result }));
 type ActiveLesson = Awaited<ReturnType<Awaited<typeof host>["openLesson"]>>;
 const lessons = new Map<string, ActiveLesson>();
 const calls = new Map<number, PromiseWithResolvers<TeachingResult>>();

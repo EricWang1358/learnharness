@@ -59,7 +59,7 @@ function createRuntime(directory: string): Runtime {
 	const entry = join(/* turbopackIgnore: true */ directory, "worker.ts");
 	const classroom = startClassroom({
 		entry, cwd, node, env,
-		onNativeTurn: (id, busy) => nativeTurnChanged(classroom, id, busy),
+		onNativeTurn: (id, busy, result) => nativeTurnChanged(classroom, id, busy, result),
 	});
 	const runtime: Runtime = { classroom, sessions: new Map(), opening: new Set() };
 	void classroom.exited.then(() => {

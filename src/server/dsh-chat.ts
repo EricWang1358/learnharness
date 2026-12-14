@@ -29,7 +29,8 @@ interface Binding {
 	model: LessonSpec["model"];
 	ready: boolean;
 	handoff?: SteerMessage;
-	active?: { view?: string; before: ChatRecord };
+	active?: { view: string; before: ChatRecord };
+	nativeBefore?: ChatRecord;
 }
 
 // Route bundles share one process. An opening or closing session still owns its chat.
@@ -52,21 +53,32 @@ export function releaseDshBindings(classroom: Classroom) {
 	}
 }
 
-export function nativeTurnChanged(classroom: Classroom, chatId: string, busy: boolean) {
+export function nativeTurnChanged(classroom: Classroom, chatId: string, busy: boolean, result?: LessonResult) {
 	const binding = bindings.get(chatId);
-	if (!binding || binding.classroom !== classroom || binding.active?.view) return;
-	const before = busy && stores.chatStore.getChat(chatId);
-	binding.active = before ? { before } : undefined;
+	if (!binding || binding.classroom !== classroom) return;
+	try {
+		if (result?.nativeInputs?.length) {
+			const record = stores.chatStore.getChat(chatId);
+			if (record) reconcileLesson(chatId, record.messages, result);
+		}
+		// Native tools can edit the plan before their turn commits. Keep the
+		// application checkpoint aligned with the host's pre-input log cut.
+		binding.nativeBefore = busy ? stores.chatStore.getChat(chatId) ?? undefined : undefined;
+	} catch {
+		binding.nativeBefore = undefined;
+		rememberTurnFailure(chatId, "Could not sync the native DSH reply.");
+	}
 }
 
 export function nativeTurnRunning(chatId: string) {
-	const active = bindings.get(chatId)?.active;
-	return !!active && !active.view;
+	return !!bindings.get(chatId)?.nativeBefore;
 }
 
 export function peerCheckpoint(chatId: string, view: string) {
-	const active = bindings.get(chatId)?.active;
-	if (active && active.view !== view && !hasUnresolvedQuestion(active.before.messages)) return active.before;
+	const binding = bindings.get(chatId);
+	const before = binding?.active ? (binding.active.view !== view && binding.active.before)
+		: binding?.nativeBefore;
+	if (before && !hasUnresolvedQuestion(before.messages)) return before;
 }
 
 function openPhase(binding: Binding, chatId: string, teacher: boolean, mode: LessonOpenMode) {
@@ -193,6 +205,8 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 			: await classroom.prompt(chatId, prompt, stream, record.messages);
 		if (!claim?.isCurrent()) return;
 		const { replies, snapshots } = persistLesson(chatId, merged, result);
+		// A queued native turn can start before the classroom receipt reaches IPC.
+		if (binding?.nativeBefore) binding.nativeBefore.messages = [...merged, ...replies];
 		for (const [i, { message, results }] of snapshots.entries()) {
 			if (i > 0) wire.send({ type: "message_start", message });
 			wire.send({ type: "message_end", message });
@@ -239,6 +253,11 @@ function reconcileLesson(chatId: string, messages: LhMessage[], result: LessonRe
 	const owner = messages.findLast(m => m.role === "assistant");
 	const tail = messages.findLast(m => !isNeutralTailMarker(m));
 	let missing = receipt && "inputId" in receipt && tail?.role === "user" && tail.dshInput && tail.id === receipt.inputId;
+	if (!receipt && result.nativeInputs?.length && result.steps.length && !hasUnresolvedQuestion(messages)) {
+		const saved = new Set(messages.map(message => message.id));
+		missing = result.nativeInputs.every(input => !saved.has(input.id))
+			&& result.steps.every(step => !saved.has(step.response.id));
+	}
 	if (receipt && "ownerId" in receipt && owner?.id === receipt.ownerId) {
 		const grades = messages.filter(m => !isNeutralTailMarker(m)).slice(-receipt.answerIds.length);
 		if (grades.length !== receipt.answerIds.length || grades.some((m, i) =>
@@ -261,7 +280,10 @@ function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult
 		id, timestamp, content, details, role: "custom", customType: "side-question", display: false,
 	}));
 	const snapshots: ReturnType<typeof stepMessages>[] = [];
-	for (const { response: step, tools } of result.steps) {
+	for (const [index, { response: step, tools }] of result.steps.entries()) {
+		for (const { id, text, timestamp, beforeStep } of result.nativeInputs ?? []) {
+			if (beforeStep === index) replies.push({ id, timestamp, role: "user", content: text, dshInput: true });
+		}
 		const history = [...merged, ...replies];
 		const snapshot = result.batch.questions[0]?.owner.id === step.id ? questionStep(result.batch, history)
 			: stepMessages(step, tools, history);

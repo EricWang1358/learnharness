@@ -142,5 +142,25 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 		assert.match(JSON.stringify(requests[4]!.messages), /dismissed.*Change the topic/);
 		assert.equal(record().at(-2)?.content, "Change the topic");
 	});
+	await t.test("H51: a native reply is projected once and its in-flight plan stays with the parent", async () => {
+		const { nativeTurnChanged, peerCheckpoint } = await import("../../src/server/dsh-chat.ts");
+		const before = chatStore.getChat(chat.id)!;
+		nativeTurnChanged(classroom, chat.id, true);
+		chatStore.saveTree(chat.id, { nodes: [{ id: "pending", title: "Pending" }], edges: [], version: 1 });
+		assert.deepEqual(peerCheckpoint(chat.id, "peer")?.tree, before.tree);
+		const timestamp = Date.now();
+		const result = {
+			text: "", batch: { questions: [], companions: [] },
+			nativeInputs: [{ id: "native", text: "New example", timestamp, beforeStep: 0 }],
+			steps: [{ tools: [], response: {
+				...model, id: "reply", timestamp, parts: [{ type: "text" as const, text: "Here you go" }],
+				usage: { inputTokens: 2, outputTokens: 3 },
+			} }],
+		};
+		for (let i = 0; i < 2; i++) nativeTurnChanged(classroom, chat.id, false, result);
+		assert.equal(peerCheckpoint(chat.id, "peer"), undefined);
+		assert.deepEqual(record().slice(before.messages.length).map(m => m.id), ["native", "reply"]);
+		assert.equal(chatStore.getChat(chat.id)!.turns?.length, (before.turns?.length ?? 0) + 1);
+	});
 	await release();
 });

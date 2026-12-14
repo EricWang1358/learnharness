@@ -53,10 +53,12 @@ export class QuestionLog {
 	private steps: LessonStep[] = [];
 	private receipt?: LessonResult["receipt"];
 	private sideUpdates?: LessonResult["sideUpdates"];
+	private nativeInputs: NonNullable<LessonResult["nativeInputs"]> = [];
 	private committed = false;
 
-	async sync(session: Session) {
-		for (const event of await session.readEvents(this.offset)) {
+	async sync(session: Session, through?: SessionLogOffset) {
+		for (const event of await session.readEvents(this.offset, through)) {
+			if (event.seq < this.offset) continue;
 			this.apply(event);
 			this.offset = SessionLogOffset(event.seq + 1);
 		}
@@ -66,6 +68,7 @@ export class QuestionLog {
 		if (event.type === "turn/start") {
 			this.turn = event.data.turn;
 			this.steps = [];
+			this.nativeInputs = [];
 			this.receipt = undefined;
 			this.sideUpdates = undefined;
 			this.committed = false;
@@ -115,6 +118,10 @@ export class QuestionLog {
 			this.sideUpdates = source.learnharnessSideUpdates;
 		}
 		if (source.kind === "user") {
+			if ("rpcId" in source) {
+				const text = event.data.content.map(block => block.type === "text" ? block.text : "").join("");
+				if (text) this.nativeInputs.push({ id: event.data.id, text, timestamp: event.time, beforeStep: this.steps.length });
+			}
 			if ("learnharnessInputId" in source && typeof source.learnharnessInputId === "string") {
 				this.receipt = { inputId: source.learnharnessInputId };
 			}
@@ -138,8 +145,9 @@ export class QuestionLog {
 	/** Only the final, fully committed turn can repair a missing application write. */
 	result(text: string, recovering = false): LessonResult {
 		const receipt = this.committed ? this.receipt : undefined;
-		const steps = this.committed && (!recovering || receipt) ? this.steps : [];
-		return { text, batch: this.batch, steps, receipt, sideUpdates: this.committed ? this.sideUpdates : undefined };
+		const nativeInputs = this.committed && this.nativeInputs.length ? this.nativeInputs : undefined;
+		const steps = this.committed && (!recovering || receipt || nativeInputs) ? this.steps : [];
+		return { text, batch: this.batch, steps, receipt, sideUpdates: this.committed ? this.sideUpdates : undefined, nativeInputs };
 	}
 
 	assertCommitted(turn: number | undefined) {

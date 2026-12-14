@@ -36,7 +36,7 @@ async function executeTeachingTool(tool: Tool, call: Extract<FromHost, { type: "
 
 export function startClassroom(options: {
 	node: string; entry: string; cwd: string; env: NodeJS.ProcessEnv;
-	onNativeTurn?: (sessionId: string, busy: boolean) => void;
+	onNativeTurn?: (sessionId: string, busy: boolean, result?: LessonResult) => void;
 }) {
 	const child = fork(options.entry, [], {
 		execPath: options.node, execArgv: [], cwd: options.cwd, env: options.env,
@@ -84,7 +84,11 @@ export function startClassroom(options: {
 	}
 
 	child.on("message", (message: FromHost) => {
-		if (message.type === "native-turn") return options.onNativeTurn?.(message.sessionId, message.busy);
+		if (message.type === "native-turn") {
+			const lesson = lessons.get(message.sessionId);
+			if (lesson && message.result) lesson.batch = message.result.batch;
+			return options.onNativeTurn?.(message.sessionId, message.busy, message.result);
+		}
 		if (message.type === "execute") return void execute(message);
 		if (message.type === "abort") return executions.get(message.id)?.abort();
 		const pending = requests.get(message.id);

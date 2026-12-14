@@ -5,7 +5,11 @@ import type { SessionId } from "@deepseek-ai/dsh-session";
 import { startHost } from "./host.ts";
 
 const activity: boolean[] = [];
-const host = await startHost((_id, busy) => activity.push(busy));
+const settled = Promise.withResolvers<void>();
+const host = await startHost((_id, busy) => {
+	activity.push(busy);
+	if (!busy) settled.resolve();
+});
 const options = { instructions: "Shared teaching instructions", model: { provider: "classroom", model: "tutor" } };
 const source = { ...options, sessionId: "parent-course" };
 const branch = { ...options, sessionId: "child-course" };
@@ -32,7 +36,7 @@ try {
 	const peer = await host.openLesson({ ...options, sessionId: "native-fork" }, { forkFrom: branch.sessionId });
 	assert.equal(await peer.prompt("classroom peer"), "peer answer");
 	agent.cancel({ kind: "user" });
-	await agent.whenIdle();
+	await Promise.all([agent.whenIdle(), settled.promise]);
 	assert.deepEqual(activity, [true, false]);
 } finally {
 	await host.close();

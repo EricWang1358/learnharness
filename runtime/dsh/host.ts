@@ -7,15 +7,16 @@ import type { AgentHandle, AgentSetup, ModelSelection } from "@deepseek-ai/dsh-a
 import type {} from "@deepseek-ai/dsh-agent-preset-registry";
 import type { PromptContentPart } from "@deepseek-ai/dsh-attachment";
 import { BlockAssembler, createAssistantMessage, createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm";
-import { SessionSeq, type SessionId, type TurnEndReason } from "@deepseek-ai/dsh-session";
+import { SessionLogOffset, SessionSeq, type SessionId, type TurnEndReason } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-store";
 import type {} from "@deepseek-ai/dsh-session-query";
 import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
-import type { Answer, LessonOpenMode, LessonPart, LessonPrompt, StreamUpdate, TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
+import type { Answer, LessonOpenMode, LessonPart, LessonPrompt, LessonResult, StreamUpdate, TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
 
 type Stream = (event: StreamUpdate) => void;
+type NativeTurn = (sessionId: string, busy: boolean, result?: LessonResult) => void;
 interface LessonInput {
 	parts: readonly LessonPart[];
 	inputId?: string;
@@ -31,7 +32,7 @@ interface Lesson {
 }
 
 /** Run once in the Node process that owns DSH_HOME and its shutdown hooks. */
-export async function startHost(onNativeTurn?: (sessionId: string, busy: boolean) => void) {
+export async function startHost(onNativeTurn?: NativeTurn) {
 	const { ctx, shutdown } = await runProfile({
 		environment: loadLayeredEnv("dsh"),
 		profile: "web",
@@ -96,6 +97,8 @@ export async function startHost(onNativeTurn?: (sessionId: string, busy: boolean
 				scope.tools.register(teachingTool(tool));
 			}
 			agent.model.select(selection);
+			// DSH forks inherit queued prompts. They belong to the original course only.
+			if (cut && (agent.inbox.nextTurn.length || agent.inbox.nextStep.length)) agent.inbox.clear();
 		};
 		async function acquire() {
 			if (cut) {
@@ -164,10 +167,14 @@ class ActiveLesson {
 	private closing?: Promise<void>;
 	private pending?: Promise<string>;
 	private beforeInput?: SessionSeq;
+	private nativeWrites = Promise.resolve();
+	private nativeCut?: SessionSeq;
+	private classroomTurn?: number;
+	private settled?: LessonResult;
 	private cancelled = false;
 	private readonly log: QuestionLog;
 
-	constructor(handle: AgentHandle, log: QuestionLog, released: () => void, onNativeTurn?: (sessionId: string, busy: boolean) => void) {
+	constructor(handle: AgentHandle, log: QuestionLog, released: () => void, onNativeTurn?: NativeTurn) {
 		this.handle = handle;
 		this.log = log;
 		this.released = released;
@@ -175,15 +182,25 @@ class ActiveLesson {
 		// A native composer bypasses submit(). Capture its cut before the inbox
 		// insertion so a branch never replays the still-unclaimed user message.
 		agent.ctx.on("session/event", (session, event) => {
-			if (session !== agent.session || this.pending || this.closing) return;
+			if (session !== agent.session || this.closing) return;
 			if (event.type === "agent/inbox/spliced" && event.data.inserted.some(m => m.source.kind === "user")
-				&& this.beforeInput === undefined && event.seq > 0) {
-				this.beforeInput = SessionSeq(event.seq - 1);
+				&& !this.pending && this.nativeCut === undefined && event.seq > 0) {
+				this.nativeCut = SessionSeq(event.seq - 1);
 				onNativeTurn?.(session.id, true);
 			}
-			if (event.type === "turn/end" && this.beforeInput !== undefined) {
-				this.beforeInput = undefined;
-				onNativeTurn?.(session.id, false);
+			if (event.type !== "turn/end") return;
+			const queued = agent.inbox.nextTurn.length > 0;
+			const native = event.data.turn !== this.classroomTurn && this.nativeCut !== undefined;
+			this.nativeCut = queued ? event.seq : undefined;
+			if (queued && !native) onNativeTurn?.(session.id, true);
+			if (native) {
+				const pending = this.pending;
+				this.nativeWrites = this.nativeWrites.then(async () => {
+					await pending?.catch(() => undefined);
+					await agent.ctx.sessions.flush(session);
+					await log.sync(session, SessionLogOffset(event.seq + 1));
+					onNativeTurn?.(session.id, queued, log.result(""));
+				}).catch(() => onNativeTurn?.(session.id, queued));
 			}
 		});
 	}
@@ -194,12 +211,13 @@ class ActiveLesson {
 
 	forkPoint() {
 		const { session } = this.handle.agent;
-		if (this.closing || this.beforeInput === undefined) throw new Error("Lesson is not generating");
-		return { id: session.id, at: this.beforeInput, preset: session.header.agentPreset };
+		const at = this.beforeInput ?? this.nativeCut;
+		if (this.closing || at === undefined) throw new Error("Lesson is not generating");
+		return { id: session.id, at, preset: session.header.agentPreset };
 	}
 
 	result(text: string, recovering = false) {
-		return this.log.result(text, recovering);
+		return !recovering && this.settled ? this.settled : this.log.result(text, recovering);
 	}
 
 	cancel() {
@@ -225,18 +243,21 @@ class ActiveLesson {
 	private async submit(input: LessonInput, stream?: Stream) {
 		if (this.closing || this.pending || this.handle.agent.status !== "idle") throw new Error("Lesson is unavailable");
 		this.cancelled = false;
+		this.settled = undefined;
 		this.beforeInput = SessionSeq(this.handle.agent.session.seq - 1);
 		this.pending = this.run(input, stream);
 		try {
 			return await this.pending;
 		} finally {
 			this.pending = undefined;
+			this.classroomTurn = undefined;
 			this.beforeInput = undefined;
 		}
 	}
 
 	private async run({ parts, inputId, answers, sideUpdates }: LessonInput, stream?: Stream) {
 		const { agent } = this.handle;
+		await this.nativeWrites;
 		await this.log.sync(agent.session);
 		this.log.check(answers);
 		if (this.cancelled) throw new Error("Lesson cancelled");
@@ -255,9 +276,11 @@ class ActiveLesson {
 		});
 		let turn: number | undefined;
 		let end: TurnEndReason | undefined;
+		let through: SessionLogOffset | undefined;
+		const queued = Promise.withResolvers<void>();
 		const replies: string[] = [];
 		const unclaim = agent.ctx.on("agent/inbox/claimed", input => {
-			if (input.message.id === message.id) turn = input.turn;
+			if (input.message.id === message.id) this.classroomTurn = turn = input.turn;
 		});
 		let attempt: string | undefined;
 		const unstream = agent.ctx.on("agent/assistant-stream", payload => {
@@ -276,7 +299,11 @@ class ActiveLesson {
 		});
 		const unsubscribe = agent.ctx.on("session/event", (session, event) => {
 			if (session !== agent.session || turn === undefined) return;
-			if (event.type === "turn/end" && event.data.turn === turn) end = event.data.reason;
+			if (event.type === "turn/end" && event.data.turn === turn) {
+				end = event.data.reason;
+				through = SessionLogOffset(event.seq + 1);
+				if (agent.inbox.nextTurn.length) queued.resolve();
+			}
 			if (event.type === "assistant/message" && event.data.turn === turn) {
 				for (const block of event.data.message.content) {
 					if (block.type === "text") replies.push(block.text);
@@ -285,13 +312,15 @@ class ActiveLesson {
 		});
 		try {
 			agent.followup(message);
-			await agent.whenIdle();
+			await Promise.race([agent.whenIdle(), queued.promise]);
 			await agent.ctx.sessions.flush(agent.session);
-			await this.log.sync(agent.session);
+			await this.log.sync(agent.session, through);
 			if (end?.kind === "error") throw new Error(`DSH request failed: ${end.error.code}`);
 			if (end?.kind !== "completed") throw new Error(`Lesson ended: ${end?.kind ?? "unknown"}`);
 			this.log.assertCommitted(turn);
-			return replies.join("");
+			const text = replies.join("");
+			this.settled = this.log.result(text);
+			return text;
 		} finally {
 			unstream();
 			unsubscribe();
@@ -309,6 +338,7 @@ class ActiveLesson {
 			if (agent.status !== "idle") agent.cancel({ kind: "disposed" });
 			await agent.whenIdle();
 			await this.pending?.catch(() => undefined);
+			await this.nativeWrites;
 			await agent.ctx.sessions.flush(agent.session);
 		} finally {
 			await this.handle.dispose();
