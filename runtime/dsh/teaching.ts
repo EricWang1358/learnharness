@@ -1,4 +1,4 @@
-import type { Answer, Question, TeachingResult, CompletedTool, LessonResponse, StreamUpdate } from "../../src/core/contracts/dsh-classroom.ts";
+import type { Answer, Question, TeachingResult, LessonResponse, LessonResult, LessonStep } from "../../src/core/contracts/dsh-classroom.ts";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
 import { SessionLogOffset, type Session, type SessionEvent } from "@deepseek-ai/dsh-session";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
@@ -9,7 +9,7 @@ export interface TeachingTool extends ToolSchema {
 
 declare module "@deepseek-ai/dsh-llm" {
 	interface MessageSourceMap {
-		"learnharness-answer": { kind: "learnharness-answer"; questions: number[] };
+		"learnharness-answer": { kind: "learnharness-answer"; questions: number[]; answerIds?: string[] };
 	}
 }
 
@@ -49,20 +49,29 @@ export class QuestionLog {
 	private lastResponse?: { turn: number; step: number; owner: Question["owner"] };
 	private readonly calls = new Map<number, SessionEvent<"tool/call">["data"]>();
 	private readonly pending = new Map<number, Question>();
-	private readonly completed: CompletedTool[] = [];
+	private turn?: number;
+	private steps: LessonStep[] = [];
+	private receipt?: LessonResult["receipt"];
+	private committed = false;
 
-	async sync(session: Session, stream?: (update: StreamUpdate) => void) {
+	async sync(session: Session) {
 		for (const event of await session.readEvents(this.offset)) {
-			const tool = this.apply(event);
-			if (tool) stream?.({ type: "tool", tool });
-			if (event.type === "assistant/message" && this.lastResponse) stream?.({ type: "response", response: this.lastResponse.owner });
+			this.apply(event);
 			this.offset = SessionLogOffset(event.seq + 1);
 		}
 	}
 
-	private apply(event: SessionEvent): CompletedTool | undefined {
+	private apply(event: SessionEvent) {
+		if (event.type === "turn/start") {
+			this.turn = event.data.turn;
+			this.steps = [];
+			this.receipt = undefined;
+			this.committed = false;
+		}
+		if (event.type === "turn/end" && this.turn === event.data.turn) {
+			this.committed = event.data.reason.kind === "completed";
+		}
 		if (event.type === "assistant/message") {
-			this.completed.length = 0;
 			const { turn, step, message } = event.data;
 			const { provider, model } = message.source;
 			const parts: LessonResponse["parts"] = [];
@@ -73,6 +82,7 @@ export class QuestionLog {
 			this.lastResponse = {
 				turn, step, owner: { id: message.id, timestamp: event.time, provider, model, parts, usage: event.data.usage },
 			};
+			if (turn === this.turn) this.steps.push({ response: this.lastResponse.owner, tools: [] });
 		}
 		if (event.type === "tool/call") this.calls.set(event.seq, event.data);
 		if (event.type === "tool/result") {
@@ -91,13 +101,17 @@ export class QuestionLog {
 			if (typeof result === "string") {
 				const text = message.content.map(block => block.type === "text" ? block.text : "").join("\n");
 				const tool = { ...entry, text, details: JSON.parse(result) };
-				this.completed.push(tool);
-				return tool;
+				const step = this.steps.at(-1);
+				if (step?.response === entry.owner) step.tools.push(tool);
+				return;
 			}
 			this.pending.set(seq, entry);
 		}
 		if (event.type === "user/message" && event.data.source.kind === "learnharness-answer") {
-			for (const seq of event.data.source.questions) this.pending.delete(seq);
+			const { questions, answerIds } = event.data.source;
+			const ownerId = this.pending.get(questions[0]!)?.owner.id;
+			if (ownerId && answerIds?.length === questions.length) this.receipt = { ownerId, answerIds };
+			for (const seq of questions) this.pending.delete(seq);
 		}
 	}
 
@@ -107,7 +121,18 @@ export class QuestionLog {
 		if (owner && (this.lastResponse?.owner !== owner || questions.some(q => q.owner !== owner))) {
 			throw new Error("Question batch spans multiple responses");
 		}
-		return structuredClone({ questions, companions: owner ? this.completed : [] });
+		return structuredClone({ questions, companions: owner ? this.steps.at(-1)?.tools ?? [] : [] });
+	}
+
+	/** Only the final, fully committed turn can repair a missing application write. */
+	result(text: string, recovering = false): LessonResult {
+		const receipt = this.committed ? this.receipt : undefined;
+		const steps = this.committed && (!recovering || receipt) ? this.steps : [];
+		return { text, batch: this.batch, steps, receipt };
+	}
+
+	assertCommitted(turn: number | undefined) {
+		if (!this.committed || turn === undefined || turn !== this.turn) throw new Error("DSH turn changed during settlement");
 	}
 
 	check(answers?: readonly Answer[]) {

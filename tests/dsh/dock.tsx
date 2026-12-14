@@ -7,8 +7,8 @@ import { pendingQuestionOf, type LhMessage } from "../../src/core/native-message
 import type { QuestionAnswerData } from "../../src/core/question-core.ts";
 import { parseQuizInput } from "../../src/core/tool-parts.ts";
 
-export async function useProbeDock(message: LhMessage, submit: boolean, tool: "probe" | "quiz" = "probe") {
-	const pending = pendingQuestionOf([message]);
+export async function useProbeDock(message: LhMessage | LhMessage[], submit: boolean, tool: "probe" | "quiz" = "probe") {
+	const pending = pendingQuestionOf(Array.isArray(message) ? message : [message]);
 	assert.ok(pending);
 	assert.equal(pending.tool, tool);
 	const input = parseQuizInput(pending.input);

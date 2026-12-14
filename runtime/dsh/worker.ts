@@ -52,7 +52,7 @@ async function receive(message: FromApplication) {
 			})),
 		}, message.resume);
 		lessons.set(sessionId, lesson);
-		send({ type: "result", id, result: { text: "", ...lesson.batch } });
+		send({ type: "result", id, result: lesson.result("", true) });
 		return;
 	}
 	const lesson = lessons.get(message.sessionId);
@@ -68,7 +68,7 @@ async function receive(message: FromApplication) {
 			lessons.delete(message.sessionId);
 			break;
 	}
-	send({ type: "result", id, result: { text, ...lesson.batch } });
+	send({ type: "result", id, result: lesson.result(text) });
 }
 
 process.on("message", (message: FromApplication) => {

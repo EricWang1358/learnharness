@@ -130,8 +130,8 @@ class ActiveLesson {
 		return this.log.batch.questions;
 	}
 
-	get batch() {
-		return this.log.batch;
+	result(text: string, recovering = false) {
+		return this.log.result(text, recovering);
 	}
 
 	cancel() {
@@ -174,7 +174,7 @@ class ActiveLesson {
 		if (this.cancelled) throw new Error("Lesson cancelled");
 		if (this.closing || agent.status !== "idle") throw new Error("Lesson is unavailable");
 		const message = createUserMessage({
-			source: answers ? { kind: "learnharness-answer", questions: answers.map(a => a.seq) } : { kind: "user" },
+			source: answers ? { kind: "learnharness-answer", questions: answers.map(a => a.seq), answerIds: answers.map(a => a.id) } : { kind: "user" },
 			content,
 		});
 		let turn: number | undefined;
@@ -211,9 +211,10 @@ class ActiveLesson {
 			agent.followup(message);
 			await agent.whenIdle();
 			await agent.ctx.sessions.flush(agent.session);
-			await this.log.sync(agent.session, stream);
+			await this.log.sync(agent.session);
 			if (end?.kind === "error") throw new Error(`DSH request failed: ${end.error.code}`);
 			if (end?.kind !== "completed") throw new Error(`Lesson ended: ${end?.kind ?? "unknown"}`);
+			this.log.assertCommitted(turn);
 			return replies.join("");
 		} finally {
 			unstream();

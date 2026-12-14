@@ -95,6 +95,6 @@ export function dshAnswers(batch: QuestionBatch, messages: readonly LhMessage[])
 			result.details == null || result.content[0]?.type !== "text") {
 			throw new Error("Expected the matching graded answer");
 		}
-		return { seq, content: result.content };
+		return { id: result.id, seq, content: result.content };
 	});
 }

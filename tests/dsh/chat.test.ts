@@ -8,11 +8,13 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 	timeout: 120_000,
 }, async t => {
 	let close: (() => Promise<void>) | undefined;
-	const { home, env, requests } = await tutorFixture(t, n => n > 2 ? "Good work" : [{
+	const question = {
 		question: "2 + 2?", explanation: "Two pairs.",
 		options: [{ value: "four", label: "4" }, { value: "five", label: "5" }],
 		correctAnswer: "four",
-	}], () => close?.());
+	};
+	const pair = [question, { ...question, question: "Check again: 2 + 2?" }];
+	const { home, env, requests } = await tutorFixture(t, n => n === 1 ? [question] : n === 2 ? pair : "Good work", () => close?.());
 	await appendFile(resolve(home, "cordis.patch.yml"), "            input: [text, image]\n");
 	process.env.LH_DATA_DIR = resolve(home, "learnharness");
 	const { bindDshChat } = await import("../../src/server/dsh-chat.ts");
@@ -46,7 +48,7 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 		return wire;
 	};
 	const answer = async () => {
-		const { pending, answer } = await useProbeDock(record().at(-1)!, true);
+		const { pending, answer } = await useProbeDock(record(), true);
 		assert.ok(answer?.correct);
 		const { toolCallId, tool, messageId, contentIndex } = pending;
 		return { type: "answer", toolCallId, answer, occurrence: { messageId, contentIndex, toolCallId, toolName: tool } };
@@ -61,26 +63,56 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 	assert.notEqual(secondId, first.toolCallId);
 	await release();
 	await classroom.close();
+	classroom = startClassroom(options);
+	await t.test("H27: a committed answer reply can be recovered without replaying the grade", async () => {
+		const saved = record();
+		const turns = chatStore.getChat(chat.id)!.turns;
+		const grade = saved.at(-2);
+		assert.ok(grade?.role === "toolResult");
+		// Simulate interruption after the write-ahead grade, before persisting its DSH reply.
+		chatStore.saveMessages(chat.id, [...saved.slice(0, -2), { ...grade, id: "unrelated" }]);
+		await assert.rejects(bindDshChat(classroom, chat.id, model), /reconcil|match/i);
+		chatStore.saveMessages(chat.id, saved.slice(0, -1));
+		for (let i = 0; i < 2; i++) {
+			const unbind = await bindDshChat(classroom, chat.id, model);
+			assert.deepEqual(record(), saved);
+			assert.deepEqual(chatStore.getChat(chat.id)!.turns, turns);
+			assert.equal(requests.length, 2);
+			await unbind();
+		}
+	});
 	assert.equal((await send(first)).status, 400);
 	const second = await answer();
 	assert.equal((await send(second)).status, 503);
-	classroom = startClassroom(options);
 	release = await bindDshChat(classroom, chat.id, model);
+	await t.test("H28: partial grades survive reopening without replaying a previous receipt", async () => {
+		const accepted = await send(second);
+		assert.ok(accepted.ok);
+		assert.equal(requests.length, 2);
+		const pending = pendingQuestionOf(record());
+		assert.ok(pending && pending.toolCallId !== second.toolCallId);
+		await release();
+		release = await bindDshChat(classroom, chat.id, model);
+		assert.deepEqual(pendingQuestionOf(record()), pending);
+		assert.equal((await send(second)).status, 400);
+	});
+	const third = await answer();
 	await t.test("H26: restore an answer with separate answer and thinking images", async () => {
 		const image = {
 			type: "image", mimeType: "image/png",
 			data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
 		};
-		const answer = { ...second.answer, images: { answer: [image], thinking: [image] } };
-		assert.equal((await send({ ...second, answer, occurrence: undefined })).status, 400);
-		assert.match(await start({ ...second, answer }), /Good work/);
+		const answer = { ...third.answer, images: { answer: [image], thinking: [image] } };
+		assert.equal((await send({ ...third, answer, occurrence: undefined })).status, 400);
+		assert.match(await start({ ...third, answer }), /Good work/);
 		const payload = gradedMessage(requests.at(-1)!.messages, 2);
+		assert.equal(payload.match(/optionOrder/g)?.length, 2);
 		assert.match(payload, /Answer images:.*image\/webp.*Question thinking images:.*image\/webp/);
 		assert.equal(payload.match(/data:image\/webp/g)?.length, 2);
 		assert.doesNotMatch(payload, /Two pairs/);
 	});
 	assert.equal(pendingQuestionOf(record()), null);
-	assert.deepEqual(record().map(m => m.role), ["user", "assistant", "toolResult", "assistant", "toolResult", "assistant"]);
+	assert.deepEqual(record().map(m => m.role), ["user", "assistant", "toolResult", "assistant", "toolResult", "toolResult", "assistant"]);
 	assert.equal(requests.length, 3);
 	assert.equal((await send(second)).status, 400);
 	await release();

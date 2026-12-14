@@ -7,10 +7,10 @@ import { planTools } from "../agent/tools/plan.ts";
 import { probeDoneTool } from "../agent/tools/probe.ts";
 import { deliverJobResult, noteSteersDurable } from "./jobs.ts";
 import { HANDOFF_TEXT, type ChatRecord, type SteerMessage } from "../core/contracts.ts";
-import type { CompletedTool, LessonResponse, LessonSpec, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
+import type { LessonResult, LessonSpec, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
 import { emit } from "../core/events.ts";
 import { ChatInputError, inputAppends, type TurnInput } from "../core/input-events.ts";
-import { asAgentMessages, hasProbeDone, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, type LhMessage } from "../core/native-messages.ts";
+import { asAgentMessages, isNeutralTailMarker, hasProbeDone, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, type LhMessage } from "../core/native-messages.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
 import { dshResponse, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
 import { createTurnStream } from "./pi/ui-stream.ts";
@@ -71,12 +71,11 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 	bindings.set(chatId, binding);
 	let opened = false;
 	try {
-		const { batch } = await openPhase(binding, chatId, hasProbeDone(record.messages), dshOwned(record));
+		const result = await openPhase(binding, chatId, hasProbeDone(record.messages), dshOwned(record));
 		opened = true;
 		const current = stores.chatStore.getChat(chatId);
 		if (!current || !isDeepStrictEqual(current.messages, record.messages)) throw new Error("Chat changed during recovery");
-		if (batch.questions.length) reconcileBatch(batch, current.messages);
-		else if (hasUnresolvedQuestion(current.messages)) throw new Error("Question history requires reconciliation");
+		reconcileLesson(chatId, current.messages, result);
 		binding.ready = true;
 	} catch (error) {
 		bindings.delete(chatId);
@@ -146,20 +145,10 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 	const draft = dshResponse({ ...model, parts: [], id: newMessageId(), timestamp: Date.now() });
 	draft.stopReason = "pending";
 	binding.handoff = undefined;
-	const completed: CompletedTool[] = [];
-	const steps: LessonResponse[] = [];
 	let committed = "";
 	let live = "";
 	const stream = (event: StreamUpdate) => {
 		if (!claim.isCurrent() || cancelled) return;
-		if (event.type === "response") {
-			steps.push(event.response);
-			return;
-		}
-		if (event.type === "tool") {
-			completed.push(event.tool);
-			return;
-		}
 		if (event.type === "start") live = "";
 		if (event.type === "text") live += event.text;
 		if (event.type === "end") {
@@ -178,28 +167,7 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 				text: input.text, images: input.images, graphContext: initialGraphContext(record),
 			} : HANDOFF_TEXT, stream);
 		if (!claim?.isCurrent()) return;
-		const replies: LhMessage[] = [];
-		const snapshots: ReturnType<typeof stepMessages>[] = [];
-		for (const step of steps) {
-			const history = [...merged, ...replies];
-			const snapshot = result.question?.id === step.id ? questionStep(result.batch, history)
-				: stepMessages(step, completed.filter(tool => tool.owner.id === step.id), history);
-			if (!snapshot.message.content.length) continue;
-			snapshots.push(snapshot);
-			replies.push(snapshot.message, ...snapshot.results);
-		}
-		const messages = asAgentMessages([...merged, ...replies]);
-		persistTurn(stores.chatStore, chatId, merged.length, messages, false);
-		const response = replies.find(m => m.role === "assistant");
-		const measured = steps.flatMap(step => step.usage ? [{
-			inputTokens: step.usage.inputTokens, outputTokens: step.usage.outputTokens,
-			cacheReadTokens: step.usage.cacheReadTokens, cacheWriteTokens: step.usage.cacheWriteTokens,
-			reasoningTokens: step.usage.reasoningTokens,
-		}] : []);
-		if (response && measured.length) stores.chatStore.appendTurnUsage(chatId, {
-			id: response.id, messageId: response.id, at: new Date(response.timestamp).toISOString(),
-			model: `${response.provider}:${response.model}`, steps: measured,
-		});
+		const { replies, snapshots } = persistLesson(chatId, merged, result);
 		for (const [i, { message, results }] of snapshots.entries()) {
 			if (i > 0) wire.send({ type: "message_start", message });
 			wire.send({ type: "message_end", message });
@@ -231,4 +199,48 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 		claim.finish();
 	});
 	return Response.json({ ok: true });
+}
+
+/** A prior receipt must never consume a partial submission for the new question set. */
+function reconcileLesson(chatId: string, messages: LhMessage[], result: LessonResult) {
+	const { batch, receipt } = result;
+	const owner = messages.findLast(m => m.role === "assistant");
+	if (receipt && owner?.id === receipt.ownerId) {
+		const grades = messages.filter(m => !isNeutralTailMarker(m)).slice(-receipt.answerIds.length);
+		if (grades.length !== receipt.answerIds.length || grades.some((m, i) =>
+			m.role !== "toolResult" || !m.dshInput || m.id !== receipt.answerIds[i])) {
+			throw new Error("DSH answer receipt does not match stored grades");
+		}
+		const { replies } = persistLesson(chatId, messages, result);
+		messages = [...messages, ...replies];
+		emit("record-changed", { chatId });
+	}
+	if (batch.questions.length) reconcileBatch(batch, messages);
+	else if (hasUnresolvedQuestion(messages)) throw new Error("Question history requires reconciliation");
+}
+
+function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult) {
+	const replies: LhMessage[] = [];
+	const snapshots: ReturnType<typeof stepMessages>[] = [];
+	for (const { response: step, tools } of result.steps) {
+		const history = [...merged, ...replies];
+		const snapshot = result.batch.questions[0]?.owner.id === step.id ? questionStep(result.batch, history)
+			: stepMessages(step, tools, history);
+		if (!snapshot.message.content.length) continue;
+		snapshots.push(snapshot);
+		replies.push(snapshot.message, ...snapshot.results);
+	}
+	const messages = asAgentMessages([...merged, ...replies]);
+	persistTurn(stores.chatStore, chatId, merged.length, messages, false);
+	const response = replies.find(m => m.role === "assistant");
+	const measured = result.steps.flatMap(({ response: step }) => step.usage ? [{
+		inputTokens: step.usage.inputTokens, outputTokens: step.usage.outputTokens,
+		cacheReadTokens: step.usage.cacheReadTokens, cacheWriteTokens: step.usage.cacheWriteTokens,
+		reasoningTokens: step.usage.reasoningTokens,
+	}] : []);
+	if (response && measured.length) stores.chatStore.appendTurnUsage(chatId, {
+		id: response.id, messageId: response.id, at: new Date(response.timestamp).toISOString(),
+		model: `${response.provider}:${response.model}`, steps: measured,
+	});
+	return { replies, snapshots };
 }

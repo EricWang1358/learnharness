@@ -102,9 +102,10 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		const sessionId = command.type === "open" ? command.lesson.sessionId : command.sessionId;
 		const lesson = lessons.get(sessionId);
 		if (!lesson) throw new Error("Lesson is not active");
-		const { text, ...batch } = await request(command, stream);
+		const result = await request(command, stream);
+		const { batch } = result;
 		lesson.batch = batch;
-		return { text, batch, question: batch.questions.length ? questionStep(batch).message : undefined };
+		return { ...result, question: batch.questions.length ? questionStep(batch).message : undefined };
 	}
 
 	return {

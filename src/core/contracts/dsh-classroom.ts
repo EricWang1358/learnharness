@@ -52,13 +52,12 @@ export interface LessonPrompt {
 export type LessonPart = { type: "text"; text: string } | NonNullable<LessonPrompt["images"]>[number];
 
 export interface Answer {
+	id: string;
 	seq: number;
 	content: readonly LessonPart[];
 }
 
 export type StreamUpdate =
-	| { type: "response"; response: LessonResponse }
-	| { type: "tool"; tool: CompletedTool }
 	| { type: "start"; attempt: string }
 	| { type: "text"; attempt: string; text: string }
 	| { type: "end"; attempt: string; committed: boolean };
@@ -68,8 +67,16 @@ export interface QuestionBatch {
 	companions: CompletedTool[];
 }
 
-export interface LessonResult extends QuestionBatch {
+export interface LessonStep {
+	response: LessonResponse;
+	tools: CompletedTool[];
+}
+
+export interface LessonResult {
 	text: string;
+	batch: QuestionBatch;
+	steps: LessonStep[];
+	receipt?: { ownerId: string; answerIds: string[] };
 }
 
 export type Command =

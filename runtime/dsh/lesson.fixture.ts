@@ -41,9 +41,9 @@ try {
 		assert.equal(pending.callId, "probe-1");
 		assert.equal(executions, 0);
 		await assert.rejects(algebra.prompt("bypass"), /pending/);
-		const answer = { seq: pending.seq, content: [{ type: "text" as const, text: "Learner chose four" }] };
+		const answer = { id: "grade-one", seq: pending.seq, content: [{ type: "text" as const, text: "Learner chose four" }] };
 		await assert.rejects(algebra.answer([{ ...answer, seq: pending.seq + 1 }]), /pending/);
-		const next = { seq: second.seq, content: [{ type: "text" as const, text: "Learner chose six" }] };
+		const next = { id: "grade-two", seq: second.seq, content: [{ type: "text" as const, text: "Learner chose six" }] };
 		await assert.rejects(algebra.answer([answer]), /pending/);
 		await assert.rejects(algebra.answer([next, answer]), /pending/);
 		const submitted = algebra.answer([answer, next]);
