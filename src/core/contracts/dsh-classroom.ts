@@ -13,6 +13,11 @@ export interface Question {
 	input: unknown;
 }
 
+export interface LessonPrompt {
+	text: string;
+	images?: readonly { type: "image"; data: string; mimeType: string }[];
+}
+
 export interface Answer {
 	seq: number;
 	text: string;
@@ -32,7 +37,7 @@ export type Command =
 	| { type: "open"; lesson: LessonSpec; resume: boolean; tools: {
 		name: string; description: string; parameters: Record<string, unknown>;
 	}[] }
-	| { type: "prompt"; sessionId: string; text: string }
+	| { type: "prompt"; sessionId: string; input: LessonPrompt }
 	| { type: "answer"; sessionId: string; answers: readonly Answer[] }
 	| { type: "cancel" | "release"; sessionId: string };
 

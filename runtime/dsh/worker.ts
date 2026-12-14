@@ -61,7 +61,7 @@ async function receive(message: FromApplication) {
 	const stream = (event: StreamUpdate) => send({ type: "stream", id, event });
 	let text = "";
 	switch (type) {
-		case "prompt": text = await lesson.prompt(message.text, stream); break;
+		case "prompt": text = await lesson.prompt(message.input, stream); break;
 		case "answer": text = await lesson.answer(message.answers, stream); break;
 		case "cancel": lesson.cancel(); break;
 		case "release":

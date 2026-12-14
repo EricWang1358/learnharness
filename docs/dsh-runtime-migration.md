@@ -92,7 +92,7 @@ flowchart TD
 | vision | opencode-go | `deepseek-v4.1-flash` | low |
 
 - OpenRouter API 地址为 `https://openrouter.ai/api/v1`。由 DSH 的 `dsh-llm-pi-ai` 管理路由和 `apiKeyEnv` 引用，凭据通过 DSH 的 credentials 服务解析。Magpie 可作为一次性导入来源。凭据只进入所选凭据库。端点变更需核对凭据作用域。
-- 复用 DSH 的 `listProviders`、`listModels` 和 `resolveModelInfo`。只按选中模型核验思考档位。本机 RC 依赖目录列出 Ember 的 max 和 high。网关实际接受值、OpenCode Go 目录及视觉输入仍需实测。若某路由缺失，先通过 DSH provider 配置补齐，并保留精确的原始模型 ID。
+- 复用 DSH 的 `listProviders`、`listModels` 和 `resolveModelInfo`。只按选中模型核验思考档位。RC 的目录与本地 HTTP 请求均验证了表中三个档位，视觉路由发送经 DSH 规范化的 WebP 图片。外部网关实际接受值仍需实测。若某路由缺失，先通过 DSH provider 配置补齐，并保留精确的原始模型 ID。
 - 自动重试交给 DSH Agent Loop 内的 `dsh-llm-retry`。provider 的 `retryPolicy.mode=normal` 默认 `maxRetries=5`，允许设为 0。同一符合条件的失败步骤含首次最多尝试 6 次。按原生策略处理空响应、无效工具参数、限流、服务器错误、超时与传输失败。手动重试需保留原有用户语义。
 - RC 普通模式退避从 500 ms 起，上限 10 s，抖动 10%。通过 `llm/retry-started` 核对实际次数。取消应中断等待，已完成的工具副作用只记一次。原生其他策略保留可配置性。单次裸流接口不享有 Agent 步骤重试语义。
 
@@ -137,6 +137,9 @@ flowchart TD
 | H8 | 应用服务启动独立 Node 进程，通过私有 IPC 打开课程并使用原 `probeQuizTool` | 模型拿到原工具 schema。执行复用参数修复、校验和题目规则，服务端可将待答题交给原题卡解析器。关闭重开后，原评分函数的精简结果准确进入下一轮 |
 | H9 | 上游先失败再成功，用户随后停止正在等待的请求 | 每次尝试按 DSH 的开始、文本增量与结束事件区分，失败草稿不并入最终正文。取消只作用于目标课程，退出不遗留等待者 |
 | H10 | 恢复诊断题后用原版 React `QuestionDock` 选择答案并提交 | 恢复前后题目身份和选项顺序一致，作答前不显示解析。沿用 `pendingQuestionOf` 与 `inputAppends`，旧题提交无法命中新题。只向 DSH 提交与该批题目相符的已评分结果 |
+| H11 | 在隔离 DSH_HOME 声明 OpenRouter 和 OpenCode Go，将端点指向模拟服务器 | 用真实模型 ID 和所选思考档位逐一调用，核对请求参数、认证引用和视觉模型图片能力。测试不依赖服务商在线状态 |
+| H12 | 上游连续限流，分别使用默认重试次数和显式 0 | 默认模式在首次调用后最多重试五次。禁用重试的路由只发一次请求，应用层不额外重试 |
+| H13 | 用视觉路由发送原应用格式的文字和 PNG，再试损坏的图片 | 由 DSH 附件服务校验和存储。模型请求包含图片，损坏数据在推理前被拒绝。准备期间取消也不得产生新请求 |
 
 Host 子进程显式接收工作目录、Node 路径和运行环境，不继承应用的调试参数与桌面凭据。私有 IPC 传递课程操作、工具声明和调用回执，应用侧保留工具闭包。原生 Web 与教学会话共享同一个 Host。模型地址与认证由 DSH 解析，课程操作不接受 API key。
 
@@ -153,6 +156,8 @@ npm --prefix runtime/dsh run typecheck
 npm test --prefix runtime/dsh
 node --import tsx --test tests/dsh/classroom.test.ts
 ```
+
+`runtime/dsh/providers.example.yml` 给出可合并到 DSH_HOME 下 `cordis.patch.yml` 的 provider 配置示例。已有同名 provider 应在原配置上修改，保留其余配置和凭据。`runtime/dsh/routes.test.ts` 对应 H11–H13，使用专用环境和本地端点验证模型、认证引用、图片、取消与重试次数。
 
 **覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。当前 IPC 只接收返回文本的教学问题工具，保留 LearnHarness 的参数校验与评分。实际聊天路由、桌面布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
 

@@ -11,11 +11,20 @@ type Response = 429 | string | object[] | undefined;
 /** A private model endpoint. Undefined holds a request open for cancellation tests. */
 export async function tutorFixture(t: TestContext, reply: (attempt: number) => Response, stop?: () => Promise<void> | undefined) {
 	const home = await mkdtemp(join(tmpdir(), "lh-dsh-"));
-	const requests: { messages: unknown[]; tools: { function: { name: string; parameters: unknown } }[] }[] = [];
+	const requests: {
+		model: string;
+		reasoning_effort?: string;
+		reasoning?: { effort?: string };
+		messages: unknown[];
+		tools: { function: { name: string; parameters: unknown } }[];
+	}[] = [];
+	const auth: string[] = [];
 	const upstream = createServer(async (req, res) => {
 		let body = "";
 		for await (const chunk of req) body += chunk;
 		requests.push(JSON.parse(body));
+		const bearer = req.headers.authorization;
+		auth.push(bearer === "Bearer fixture-router" ? "router" : bearer === "Bearer fixture-go" ? "go" : "other");
 		const response = reply(requests.length);
 		if (response === undefined) return;
 		if (response === 429) {
@@ -68,5 +77,5 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 		HOME: home, USERPROFILE: home, PATH: process.env.PATH,
 		SystemRoot: process.env.SystemRoot, TEMP: tmpdir(), TMP: tmpdir(),
 	};
-	return { home, env, requests };
+	return { home, env, requests, auth, endpoint: `http://127.0.0.1:${address.port}/v1` };
 }

@@ -1,0 +1,17 @@
+# Optional DSH_HOME/cordis.patch.yml entries for the example lesson routes.
+# Secrets are resolved by DSH. Existing provider rows should be edited in place.
+- insert:
+    - id: llm-pi-ai-openrouter
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: openrouter
+        apiKeyEnv: OPENROUTER_API_KEY
+        baseURL: https://openrouter.ai/api/v1
+        retryPolicy:
+          mode: normal
+          maxRetries: 5
+    - id: llm-pi-ai-opencode-go
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: opencode-go
+        apiKeyEnv: OPENCODE_API_KEY

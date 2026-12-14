@@ -5,12 +5,13 @@ import { loadLayeredEnv } from "@deepseek-ai/dsh-app-boot";
 import { brandString } from "@deepseek-ai/dsh-brand";
 import type { AgentHandle, AgentSetup, ModelSelection } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-agent-preset-registry";
-import { createUserMessage } from "@deepseek-ai/dsh-llm";
+import { admitEncodedImages, type EncodedImageAttachment } from "@deepseek-ai/dsh-attachment";
+import { createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm";
 import type { SessionId, TurnEndReason } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-store";
 import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
-import type { Answer, StreamUpdate } from "../../src/core/contracts/dsh-classroom.ts";
+import type { Answer, LessonPrompt, StreamUpdate } from "../../src/core/contracts/dsh-classroom.ts";
 import { QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
 
 type Stream = (event: StreamUpdate) => void;
@@ -91,12 +92,27 @@ export async function startHost() {
 	return { ctx, openLesson, close: () => closing ??= drain() };
 }
 
+async function promptContent(handle: AgentHandle, { text, images }: LessonPrompt) {
+	const blocks: ContentBlock[] = [{ type: "text", text }];
+	if (!images?.length) return blocks;
+	const attachments = handle.agent.ctx.get("attachments");
+	if (!attachments) throw new Error("This DSH profile has no attachment store");
+	const refs = await admitEncodedImages(attachments, images.map(({ data, mimeType }): EncodedImageAttachment => {
+		if (mimeType !== "image/png" && mimeType !== "image/jpeg" && mimeType !== "image/webp" && mimeType !== "image/gif") {
+			throw new Error("Unsupported image format");
+		}
+		return { data, mediaType: mimeType };
+	}));
+	for (const attachment of refs) blocks.push({ type: "image", attachment });
+	return blocks;
+}
+
 class ActiveLesson {
 	private readonly handle: AgentHandle;
 	private readonly released: () => void;
 	private closing?: Promise<void>;
 	private pending?: Promise<string>;
-
+	private cancelled = false;
 	private readonly log: QuestionLog;
 
 	constructor(handle: AgentHandle, log: QuestionLog, released: () => void) {
@@ -110,20 +126,23 @@ class ActiveLesson {
 	}
 
 	cancel() {
-		this.handle.agent.cancel({ kind: "user" });
+		if (!this.pending) return;
+		this.cancelled = true;
+		if (this.handle.agent.status === "running") this.handle.agent.cancel({ kind: "user" });
 	}
 
-	prompt(text: string, stream?: Stream) {
-		return this.submit(text, stream);
+	prompt(input: string | LessonPrompt, stream?: Stream) {
+		return this.submit(typeof input === "string" ? { text: input } : input, stream);
 	}
 
 	answer(answers: readonly Answer[], stream?: Stream) {
-		return this.submit(answers.map(answer => answer.text).join("\n"), stream, structuredClone(answers));
+		return this.submit({ text: answers.map(answer => answer.text).join("\n") }, stream, structuredClone(answers));
 	}
 
-	private async submit(text: string, stream?: Stream, answers?: readonly Answer[]) {
+	private async submit(input: LessonPrompt, stream?: Stream, answers?: readonly Answer[]) {
 		if (this.closing || this.pending || this.handle.agent.status !== "idle") throw new Error("Lesson is unavailable");
-		this.pending = this.run(text, stream, answers);
+		this.cancelled = false;
+		this.pending = this.run(input, stream, answers);
 		try {
 			return await this.pending;
 		} finally {
@@ -131,14 +150,17 @@ class ActiveLesson {
 		}
 	}
 
-	private async run(text: string, stream?: Stream, answers?: readonly Answer[]) {
+	private async run(input: LessonPrompt, stream?: Stream, answers?: readonly Answer[]) {
 		const { agent } = this.handle;
 		await this.log.sync(agent.session);
 		this.log.check(answers);
-		if (this.closing) throw new Error("Lesson is unavailable");
+		if (this.cancelled) throw new Error("Lesson cancelled");
+		const content = await promptContent(this.handle, input);
+		if (this.cancelled) throw new Error("Lesson cancelled");
+		if (this.closing || agent.status !== "idle") throw new Error("Lesson is unavailable");
 		const message = createUserMessage({
 			source: answers ? { kind: "learnharness-answer", questions: answers.map(a => a.seq) } : { kind: "user" },
-			content: [{ type: "text", text }],
+			content,
 		});
 		let turn: number | undefined;
 		let end: TurnEndReason | undefined;

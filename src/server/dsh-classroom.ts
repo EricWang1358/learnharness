@@ -4,7 +4,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, dshQuestionMessage } from "./dsh-questions.ts";
 import type {
-	Command, FromApplication, FromHost, LessonResult, LessonSpec, StreamUpdate,
+	Command, FromApplication, FromHost, LessonPrompt, LessonResult, LessonSpec, StreamUpdate,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
@@ -117,7 +117,8 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 				throw error;
 			}
 		},
-		prompt: (sessionId: string, text: string, stream?: Stream) => run({ type: "prompt", sessionId, text }, stream),
+		prompt: (sessionId: string, input: string | LessonPrompt, stream?: Stream) =>
+			run({ type: "prompt", sessionId, input: typeof input === "string" ? { text: input } : input }, stream),
 		async answer(sessionId: string, messages: readonly LhMessage[], stream?: Stream) {
 			const answers = dshAnswers(lessons.get(sessionId)?.questions ?? [], messages);
 			return run({ type: "answer", sessionId, answers }, stream);
