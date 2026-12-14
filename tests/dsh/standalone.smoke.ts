@@ -9,6 +9,7 @@ import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { tutorFixture } from "./upstream.ts";
 import { startClassroom } from "../../src/server/dsh-classroom.ts";
+import { DSH_RUNTIME_FILES } from "../../scripts/dsh-runtime-files.mjs";
 
 const require = createRequire(import.meta.url);
 const serverRoot = resolve(process.env.LH_DSH_SMOKE_SERVER ?? resolve(import.meta.dirname, "../../.next"));
@@ -23,6 +24,7 @@ test("H33–H34: the desktop worker loads native tools and exits on IPC disconne
 	const { LH_DSH_NODE: node, LH_DSH_RUNTIME_DIR: cwd } = bundled;
 	assert.equal(cwd, resolve(serverRoot, "dsh"));
 	const entries = await readdir(cwd);
+	for (const file of DSH_RUNTIME_FILES) assert.ok(entries.includes(file), `Bundled DSH runtime is missing ${file}`);
 	assert.ok(entries.includes("LICENSE-node"));
 	assert.ok(!entries.some(name => /fixture|test|example|^\.env/.test(name)));
 	const manifest = JSON.parse(await readFile(resolve(cwd, "package.json"), "utf8"));

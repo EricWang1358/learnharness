@@ -233,8 +233,16 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 		}
 		wire.send({ type: "agent_end", messages: asAgentMessages(replies) });
 	}
-	void execute().catch(() => {
-		if (!claim.isCurrent() || cancelled) return;
+	void execute().catch(error => {
+		const disconnected = error instanceof Error && error.message === "DSH classroom disconnected";
+		if (disconnected || !claim.isCurrent() || cancelled) return;
+		if (process.env.LH_DSH_DEBUG === "1") {
+			console.error("[lh-dsh-chat] classroom turn failed", chatId, error instanceof Error ? error.stack ?? error.message : error);
+			const errorText = error instanceof Error ? `DSH could not complete this turn (${error.message}).` : "DSH could not complete this turn.";
+			rememberTurnFailure(chatId, errorText);
+			wire.send({ type: "error", errorText });
+			return;
+		}
 		const errorText = "DSH could not complete this turn.";
 		rememberTurnFailure(chatId, errorText);
 		wire.send({ type: "error", errorText });

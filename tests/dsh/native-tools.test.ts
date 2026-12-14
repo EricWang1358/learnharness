@@ -36,7 +36,7 @@ test("H37: a classroom discovers shared skills and DSH executes native tools alo
 	const response = await POST(new Request("http://localhost/api/chat", {
 		method: "POST", body: JSON.stringify({ chatId: id, input: { type: "text", text: "Find my example" } }),
 	}));
-	assert.equal(response.status, 200);
+	assert.equal(response.status, 200, await response.text());
 	await new Response(runningTurn(id)?.subscribe()).text();
 	assert.equal(turnFailure(id), undefined);
 	const tools = requests[0]!.tools.map(tool => tool.function.name);

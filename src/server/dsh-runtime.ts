@@ -149,7 +149,7 @@ export function dshPluginRoute(input: Omit<PluginStreamRequest, "provider" | "mo
 export async function dshPluginEngine(spec: PluginModelSpec, context: Context, options: SimpleStreamOptions, signal: AbortSignal) {
 	const catalog = await dshCatalog();
 	const selected = catalog.find(model => model.provider === spec.provider && model.id === spec.id);
-	if (!selected) throw new Error("DSH model unavailable");
+	if (!selected) throw new Error(`DSH model unavailable: ${spec.provider}/${spec.id} (${catalog.length} models)`);
 	return dshPluginRoute({
 		provider: selected.provider, model: selected.id, ...(spec.thinkingLevel ? { reasoningEffort: spec.thinkingLevel } : {}),
 		systemPrompt: context.systemPrompt, messages: context.messages,
@@ -205,7 +205,10 @@ async function activate(record: ChatRecord, directory: string, forkFrom?: string
 		} finally {
 			runtime.opening.delete(id);
 		}
-	} catch {
+	} catch (error) {
+		if (process.env.LH_DSH_DEBUG === "1") {
+			console.error("[lh-dsh] session open failed", error instanceof Error ? error.stack ?? error.message : error);
+		}
 		return Response.json({ error: "Could not open the DSH session. Check the runtime and model settings." }, { status: 503 });
 	}
 }

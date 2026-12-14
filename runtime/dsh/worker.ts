@@ -135,9 +135,14 @@ async function receive(message: FromApplication) {
 }
 
 process.on("message", (message: FromApplication) => {
-	void receive(message).catch(error => send({
-		type: "error", id: message.id, error: error instanceof Error ? error.message : "Classroom request failed",
-	}));
+	void receive(message).catch(error => {
+		if (process.env.LH_DSH_DEBUG === "1") {
+			console.error("[lh-dsh-worker] request failed", message.type, message.id, error instanceof Error ? error.stack ?? error.message : error);
+		}
+		send({
+			type: "error", id: message.id, error: error instanceof Error ? error.message : "Classroom request failed",
+		});
+	});
 });
 
 process.once("disconnect", async () => {

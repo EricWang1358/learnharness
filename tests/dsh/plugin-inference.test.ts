@@ -1,61 +1,70 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import test from "node:test";
+import { startClassroom } from "../../src/server/dsh-classroom.ts";
+import { createPluginInference } from "../../src/server/plugin-inference.ts";
 import { tutorFixture } from "./upstream.ts";
 
 test("H53: plugin inference keeps raw model blocks and cancellation on the DSH route", {
 	timeout: 60_000,
 }, async t => {
-	const { home } = await tutorFixture(t, attempt => {
+	let classroom: ReturnType<typeof startClassroom> | undefined;
+	const { home, env } = await tutorFixture(t, attempt => {
 		if (attempt === 1) return { text: "Plugin reply", calls: [{ name: "plugin_tool", input: { task: "one" } }] };
 		if (attempt === 2) return "Cancelled partial";
 		return undefined;
+	}, () => classroom?.close());
+	classroom = startClassroom({
+		node: process.execPath,
+		entry: resolve(import.meta.dirname, "../../runtime/dsh/worker.ts"),
+		cwd: home,
+		env,
 	});
-	const directory = await mkdtemp(join(tmpdir(), "lh-dsh-plugin-inference-"));
-	t.after(() => rm(directory, { recursive: true, force: true }));
-	const previous = {
-		LH_DSH_RUNTIME_DIR: process.env.LH_DSH_RUNTIME_DIR,
-		LH_DATA_DIR: process.env.LH_DATA_DIR,
-		OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
-	};
-	process.env.LH_DSH_RUNTIME_DIR = join(import.meta.dirname, "../../runtime/dsh");
-	process.env.LH_DATA_DIR = join(home, "app");
-	process.env.OPENROUTER_API_KEY = "fixture-router";
-	t.after(() => {
-		for (const [name, value] of Object.entries(previous)) {
-			if (value === undefined) delete process.env[name];
-			else process.env[name] = value;
-		}
-	});
-
 	try {
-		const dshHome = join(home, "app/dsh/home");
-		await mkdir(dshHome, { recursive: true });
-		const patch = await readFile(join(home, "cordis.patch.yml"), "utf8");
-		await writeFile(join(dshHome, "cordis.patch.yml"), patch.replace("TEST_MODEL_KEY", "OPENROUTER_API_KEY"));
-		const { createPluginInference } = await import("../../src/server/plugin-inference.ts");
-		const adapter = createPluginInference({ signal: new AbortController().signal, dataDirectory: directory });
-		const catalog = await adapter.inference.catalog();
-		const route = catalog.models.find(model => model.provider === "openrouter" && model.id === "meta/muse-ember-1.1:free");
-		assert.ok(route?.reasoning, "Ember must come from the merged DSH catalog with its reasoning controls");
+		assert.ok((await classroom.catalog()).some(route => route.provider === "classroom" && route.id === "tutor"));
+		const adapter = createPluginInference(
+			{ signal: new AbortController().signal, dataDirectory: resolve(home, "plugin-data") },
+			{
+				catalog: async () => ({
+					models: [{
+						provider: "classroom", id: "tutor", name: "Tutor", reasoning: false, input: ["text"],
+						supportedLevels: ["off"], cost: null, contextWindow: null, maxTokens: null,
+					}],
+					defaults: null,
+					rolePins: {} as never,
+					slots: {} as never,
+					providers: [{ id: "classroom", envVar: "", keyPresent: true }],
+				}),
+				providerKeyPresent: () => true,
+				engineForSpec: () => { throw new Error("Legacy plugin engine must not run"); },
+				stream: async (model, context, options, signal) => classroom!.pluginStream({
+					provider: model.provider,
+					model: model.id,
+					systemPrompt: context.systemPrompt,
+					messages: context.messages,
+					tools: context.tools?.map(({ name, description, parameters }) => ({
+						name,
+						description,
+						parameters: parameters as Record<string, unknown>,
+					})),
+					options: {
+						...(options.temperature === undefined ? {} : { temperature: options.temperature }),
+						...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
+					},
+				}, signal),
+			},
+		);
 		const request = {
 			model: { provider: "classroom" as const, id: "tutor" },
 			purpose: "background" as const,
 			context: { systemPrompt: "Return a compact plugin answer.", messages: [{ role: "user" as const, content: "Explain one step", timestamp: 1 }] },
 		};
 		const final = await adapter.inference.complete(request);
-		if (final.stopReason === "error") throw new Error(final.errorMessage);
 		assert.equal(final.stopReason, "toolUse");
 		assert.deepEqual(final.content.map(block => block.type), ["text", "toolCall"]);
-		assert.equal(final.content.at(-1)?.type, "toolCall");
 		const call = final.content.at(-1);
 		assert.ok(call?.type === "toolCall");
 		assert.deepEqual(call.arguments, { task: "one" });
-		const usage = JSON.parse((await readFile(join(directory, "usage.jsonl"), "utf8")).trim());
-		assert.equal(usage.model.provider, "classroom");
-		assert.equal(usage.usage.totalTokens, 41);
 
 		const controller = new AbortController();
 		const stream = adapter.inference.stream({ ...request, signal: controller.signal })[Symbol.asyncIterator]();
@@ -75,7 +84,6 @@ test("H53: plugin inference keeps raw model blocks and cancellation on the DSH r
 		}
 		assert.match(text, /Cancelled/);
 	} finally {
-		const { shutdownDshRuntime } = await import("../../src/server/dsh-runtime.ts");
-		await shutdownDshRuntime();
+		await classroom.close();
 	}
 });

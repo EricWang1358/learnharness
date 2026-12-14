@@ -247,13 +247,39 @@ export function createPluginInference(
 				const combined = AbortSignal.any([signal, ...(runtime?.signal ? [runtime.signal] : [])]);
 				const providerStream = deps.stream!;
 				const stream = new AssistantMessageEventStream();
+				let terminal: AssistantMessage | undefined;
+				let eventCount = 0;
 				void (async () => {
 					try {
-						for await (const event of await providerStream(spec, context, { ...(runtime ?? {}), ...boundOptions }, combined)) stream.push(event);
+						for await (const event of await providerStream(spec, context, { ...(runtime ?? {}), ...boundOptions }, combined)) {
+							if (process.env.LH_DSH_DEBUG_PLUGIN === "1") console.error("[lh-plugin-stream]", event.type);
+							eventCount++;
+							if (event.type === "done") terminal = event.message;
+							else if (event.type === "error") terminal = event.error;
+							stream.push(event);
+						}
+						if (!terminal && eventCount === 0) throw new Error("DSH plugin stream ended without model events");
+						if (!terminal) {
+							const message = failure(
+								{ model: metadata, level: spec.thinkingLevel ?? "off", streamFn: () => stream },
+								undefined,
+								combined.aborted,
+							);
+							stream.push({ type: "error", reason: message.stopReason as "error" | "aborted", error: message });
+						}
 					} finally {
-						stream.end();
+						stream.end(terminal);
 					}
-				})().catch(() => stream.end());
+				})().catch(error => {
+					const message = failure(
+						{ model: metadata, level: spec.thinkingLevel ?? "off", streamFn: () => stream },
+						undefined,
+						combined.aborted,
+						error,
+					);
+					stream.push({ type: "error", reason: message.stopReason as "error" | "aborted", error: message });
+					stream.end(message);
+				});
 				return stream;
 			},
 		};
@@ -272,12 +298,18 @@ export function createPluginInference(
 		// Claude Code must not retain/reuse a live process for a one-shot request.
 		const sessionId = model.provider === CLAUDE_CODE_PROVIDER ? undefined : randomUUID();
 		const source = engine.streamFn(engine.model, normalizeContext(request.context), { ...options, signal: combined, ...(sessionId ? { sessionId } : {}) });
+		let terminal = false;
 		for await (const event of source) {
 			if (event.type === "done" || event.type === "error") {
+				terminal = true;
 				const message = event.type === "done" ? event.message : event.error;
 				if (message.stopReason !== "aborted" && usageWasAdmitted(message.usage)) onUsage(model, message.usage);
 			}
 			yield event;
+		}
+		if (!terminal) {
+			const message = failure(engine, undefined, combined.aborted);
+			yield { type: "error", reason: message.stopReason as "error" | "aborted", error: message };
 		}
 	};
 	return {

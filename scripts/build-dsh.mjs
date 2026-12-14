@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync }
 import { dirname, join, resolve } from "node:path";
 import semver from "semver";
 import { bundledDsh } from "../electron/dsh-runtime.cjs";
+import { DSH_RUNTIME_FILES } from "./dsh-runtime-files.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const source = join(root, "runtime", "dsh");
@@ -25,7 +26,7 @@ rmSync(staging, { recursive: true, force: true });
 mkdirSync(directory, { recursive: true });
 try {
 	// Install from the lock in an empty tree. Never copy a developer's runtime home or modules.
-	for (const name of ["package.json", "package-lock.json", "worker.ts", "host.ts", "teaching.ts", "host.patch.yml"]) {
+	for (const name of DSH_RUNTIME_FILES) {
 		copyFileSync(join(source, name), join(directory, name));
 	}
 	execFileSync(process.execPath, [

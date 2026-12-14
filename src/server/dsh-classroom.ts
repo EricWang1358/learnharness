@@ -55,7 +55,7 @@ export function startClassroom(options: {
 	try {
 		child = fork(options.entry, [], {
 			execPath: options.node, execArgv: [], cwd: options.cwd, env: options.env,
-			stdio: ["ignore", "ignore", "ignore", "ipc"],
+			stdio: ["ignore", "ignore", options.env.LH_DSH_DEBUG === "1" ? "pipe" : "ignore", "ipc"],
 		});
 	} catch (error) {
 		throw new Error("DSH classroom could not start", { cause: error });
@@ -69,6 +69,9 @@ export function startClassroom(options: {
 	const exited = new Promise<void>(resolve => {
 		child.once("exit", () => resolve());
 		child.once("close", () => resolve());
+	});
+	if (child.stderr) child.stderr.on("data", chunk => {
+		for (const line of String(chunk).trimEnd().split("\n")) console.error(`[lh-dsh-worker] ${line}`);
 	});
 
 	function disconnect() {

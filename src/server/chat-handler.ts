@@ -382,10 +382,8 @@ export async function handleChatInput(
 		}
 	}
 
-	if (!preparingDsh) {
-		const dsh = handleDshChat(record, input, sideContext, view);
-		if (dsh) return dsh;
-	}
+	const dsh = handleDshChat(record, input, sideContext, view);
+	if (dsh) return dsh;
 
 	// THE UNIVERSAL TURN GATE (BYOK, owner, 2026-09-22): a turn needs the
 	// CONVERSATION chain — the chat's own model override over the strong

@@ -32,10 +32,12 @@ test("H46: only the second sending view moves to a new course with independent p
 		method: "POST", headers: { "x-lh-view": "parent" },
 		body: JSON.stringify({ chatId: id, input: { type: "text", text } }),
 	}));
-	assert.ok((await send("Before fork")).ok);
+	const initial = await send("Before fork");
+	assert.equal(initial.status, 200, await initial.text());
 	await new Response(runningTurn(id)?.subscribe()).text();
 	const initialMessages = chatStore.getChat(id)!.messages;
-	assert.ok((await send("Parent only")).ok);
+	const parent = await send("Parent only");
+	assert.equal(parent.status, 200, await parent.text());
 	await waiting.promise;
 	assert.equal((await send("Same view")).status, 409);
 	let branchId = "";

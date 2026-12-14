@@ -65,7 +65,7 @@ function runtime(): Runtime {
 			const inference = createPluginInference({ signal, dataDirectory });
 			const agents = createPluginAgentService({
 				store: createPluginAgentRecordStore(path.join(/* turbopackIgnore: true */ dataDirectory, "agents")),
-				engineFor: inference.engineFor, onUsage: inference.onUsage, signal,
+				engineFor: inference.managedEngineFor, onUsage: inference.onUsage, signal,
 				onChange: () => { if (!signal.aborted) emit("plugin-message", { pluginId: manifest.id, topic: "agents-changed" }); },
 			});
 			const workerActivity = registerPluginWorkerActivity({
