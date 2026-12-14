@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import test from "node:test";
+import { tutorFixture } from "./upstream.ts";
+
+test("H14–H15: original routes persist DSH questions, reattach and reject stale answers after reopen", {
+	timeout: 120_000,
+}, async t => {
+	let close: (() => Promise<void>) | undefined;
+	const { home, env, requests } = await tutorFixture(t, n => n > 2 ? "Good work" : [{
+		question: "2 + 2?", explanation: "Two pairs.",
+		options: [{ value: "four", label: "4" }, { value: "five", label: "5" }],
+		correctAnswer: "four",
+	}], () => close?.());
+	process.env.LH_DATA_DIR = resolve(home, "learnharness");
+	const { bindDshChat } = await import("../../src/server/dsh-chat.ts");
+	const { startClassroom } = await import("../../src/server/dsh-classroom.ts");
+	const { chatStore } = await import("../../src/store/chats.ts");
+	const { POST } = await import("../../app/api/chat/route.ts");
+	const { GET } = await import("../../app/api/chats/[id]/stream/route.ts");
+	const { useProbeDock } = await import("./dock.tsx");
+	const { isTurnRunning } = await import("../../src/server/turn-liveness.ts");
+	const { pendingQuestionOf } = await import("../../src/core/native-messages.ts");
+	const chat = chatStore.createChat("Arithmetic");
+	const options = { node: process.execPath, entry: resolve(import.meta.dirname, "../../runtime/dsh/worker.ts"), cwd: home, env };
+	const model = { provider: "classroom", model: "tutor" };
+	let classroom = startClassroom(options);
+	close = () => classroom.close();
+	let release = await bindDshChat(classroom, chat.id, model);
+	const send = (input: unknown) => POST(new Request("http://localhost/api/chat", {
+		method: "POST", body: JSON.stringify({ chatId: chat.id, input }),
+	}));
+	const view = () => GET(new Request("http://localhost/stream"), { params: Promise.resolve({ id: chat.id }) });
+	const record = () => chatStore.getChat(chat.id)!.messages;
+	const start = async (input: unknown) => {
+		const ack = await send(input);
+		assert.equal(ack.status, 200, await ack.text());
+		const detached = await view();
+		await detached.body!.cancel();
+		const wire = await (await view()).text();
+		assert.match(wire, /\[DONE\]/);
+		assert.doesNotMatch(wire, /"type":"error"/);
+		assert.equal(isTurnRunning(chat.id), false);
+		return wire;
+	};
+	const answer = async () => {
+		const { pending, answer } = await useProbeDock(record().at(-1)!, true);
+		assert.ok(answer?.correct);
+		const { toolCallId, tool, messageId, contentIndex } = pending;
+		return { type: "answer", toolCallId, answer, occurrence: { messageId, contentIndex, toolCallId, toolName: tool } };
+	};
+
+	assert.match(await start({ type: "text", text: "Test me" }), /tool_execution_end/);
+	assert.deepEqual(record().map(m => m.role), ["user", "assistant"]);
+	assert.equal((await send({ type: "text", text: "bypass" })).status, 409);
+	const first = await answer();
+	await start(first);
+	const secondId = pendingQuestionOf(record())!.toolCallId;
+	assert.notEqual(secondId, first.toolCallId);
+	await release();
+	await classroom.close();
+	assert.equal((await send(first)).status, 400);
+	const second = await answer();
+	assert.equal((await send(second)).status, 503);
+	classroom = startClassroom(options);
+	release = await bindDshChat(classroom, chat.id, model);
+	assert.match(await start(second), /Good work/);
+	assert.equal(pendingQuestionOf(record()), null);
+	assert.deepEqual(record().map(m => m.role), ["user", "assistant", "toolResult", "assistant", "toolResult", "assistant"]);
+	assert.equal(requests.length, 3);
+	assert.equal((await send(second)).status, 400);
+	await release();
+});

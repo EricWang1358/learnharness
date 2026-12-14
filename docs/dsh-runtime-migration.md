@@ -140,6 +140,10 @@ flowchart TD
 | H11 | 在隔离 DSH_HOME 声明 OpenRouter 和 OpenCode Go，将端点指向模拟服务器 | 用真实模型 ID 和所选思考档位逐一调用，核对请求参数、认证引用和视觉模型图片能力。测试不依赖服务商在线状态 |
 | H12 | 上游连续限流，分别使用默认重试次数和显式 0 | 默认模式在首次调用后最多重试五次。禁用重试的路由只发一次请求，应用层不额外重试 |
 | H13 | 用视觉路由发送原应用格式的文字和 PNG，再试损坏的图片 | 由 DSH 附件服务校验和存储。模型请求包含图片，损坏数据在推理前被拒绝。准备期间取消也不得产生新请求 |
+| H14 | 服务端绑定一门新课。通过原 POST /api/chat 发送，使用原 GET /api/chats/[id]/stream 订阅，再从磁盘读取 | 请求只由 DSH 执行。多个视图复用原 SSE 回放与结束逻辑，一个视图断开不终止生成。待答题不落占位结果，原题卡提交后只持久化一次答案 |
+| H15 | 同一模型多次返回相同调用 ID，重开课程并继续回答 | 应用层沿用原 ID 去重规则。旧提交无法冒充新题。未绑定的 DSH 记录拒绝误入旧引擎，原聊天不自动改写 |
+
+服务端在课程开始前绑定课程和同 ID 的 DSH session。绑定不接受浏览器传入的可执行路径、环境变量或工具实现。该入口先供隔离课程使用，桌面自动绑定和旧历史迁入在后续阶段启用。
 
 Host 子进程显式接收工作目录、Node 路径和运行环境，不继承应用的调试参数与桌面凭据。私有 IPC 传递课程操作、工具声明和调用回执，应用侧保留工具闭包。原生 Web 与教学会话共享同一个 Host。模型地址与认证由 DSH 解析，课程操作不接受 API key。
 
@@ -159,6 +163,6 @@ node --import tsx --test tests/dsh/classroom.test.ts
 
 `runtime/dsh/providers.example.yml` 给出可合并到 DSH_HOME 下 `cordis.patch.yml` 的 provider 配置示例。已有同名 provider 应在原配置上修改，保留其余配置和凭据。`runtime/dsh/routes.test.ts` 对应 H11–H13，使用专用环境和本地端点验证模型、认证引用、图片、取消与重试次数。
 
-**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。当前 IPC 只接收返回文本的教学问题工具，保留 LearnHarness 的参数校验与评分。实际聊天路由、桌面布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
+**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。当前 IPC 只接收返回文本的教学问题工具，保留 LearnHarness 的参数校验与评分。`tests/dsh/chat.test.ts` 覆盖 H14–H15，经原聊天和订阅路由、真实临时聊天存储、重启后的 DSH 会话及原题卡提交完成验证。桌面自动绑定、布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
 
 **核对依据**　LearnHarness 的 `src/agent/app-agent.ts`、`src/server/chat-handler.ts`、`src/core/settings.ts`、`app/api/` 和 `components/`。DSH RC 包内 `dsh-agent`、`dsh-agent-loop`、`dsh-system-prompt`、`dsh-tools`、`dsh-user-questions`、`dsh-session-projection`、`dsh-llm-pi-ai`、`dsh-llm-retry`、`dsh-web-app`、`dsh-sdk-preset` 与 `dsh-acp` 的 README 及相应源码。

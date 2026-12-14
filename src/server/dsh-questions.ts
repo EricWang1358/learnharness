@@ -1,20 +1,29 @@
-import type { JsonObject } from "@earendil-works/pi-ai";
+import type { AssistantMessage, JsonObject } from "@earendil-works/pi-ai";
 import { isDeepStrictEqual } from "node:util";
 import type { Answer, Question } from "../core/contracts/dsh-classroom.ts";
 import { isNeutralTailMarker, questionCallsOf, type LhMessage } from "../core/native-messages.ts";
+import { ToolCallIdUniquifier, collectToolCallIds } from "./pi/call-ids.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 
-/** Restore the dock's question batch only. Never replay this view as model history or as a billable step. */
-export function dshQuestionMessage(questions: readonly Question[]): LhMessage {
-	const owner = questions[0]?.owner;
-	if (!owner) throw new Error("Missing DSH question batch");
-	const seen = new Set<string>();
-	const message: LhMessage = {
-		...owner, role: "assistant", api: "dsh", stopReason: "toolUse",
+type Assistant = LhMessage & AssistantMessage;
+
+export function dshResponse(owner: Question["owner"]): Assistant {
+	return {
+		...owner, role: "assistant", api: "dsh", stopReason: "stop", content: [],
 		usage: {
 			input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 		},
+	};
+}
+
+/** Restore the dock's question batch only. Never replay this view as model history or as a billable step. */
+export function dshQuestionMessage(questions: readonly Question[]): Assistant {
+	const owner = questions[0]?.owner;
+	if (!owner) throw new Error("Missing DSH question batch");
+	const seen = new Set<string>();
+	const message: Assistant = {
+		...dshResponse(owner), stopReason: "toolUse",
 		content: questions.map(({ owner: source, callId, name, input }) => {
 			if (source.id !== owner.id || seen.has(callId) || !QUESTION_TOOLS.some(tool => tool === name)) {
 				throw new Error("Ambiguous DSH question batch");
@@ -28,19 +37,28 @@ export function dshQuestionMessage(questions: readonly Question[]): LhMessage {
 	return message;
 }
 
+/** Apply the same deterministic aliases on live display and answer reconciliation. */
+export function questionForHistory(question: Assistant, history: readonly LhMessage[]): Assistant {
+	const ids = new ToolCallIdUniquifier(collectToolCallIds(history));
+	const event = ids.event({ type: "message_start", message: question });
+	if (event.type !== "message_start") throw new Error("Expected question snapshot");
+	return event.message as Assistant;
+}
+
 /** Use the compact results already encoded by inputAppends. Bind only to the adjacent batch. */
 export function dshAnswers(questions: readonly Question[], messages: readonly LhMessage[]): Answer[] {
-	const expected = dshQuestionMessage(questions);
 	const index = messages.findLastIndex(message => message.role === "assistant");
+	const expected = questionForHistory(dshQuestionMessage(questions), messages.slice(0, index));
 	const actual = messages[index];
 	if (actual?.role !== "assistant" || actual.id !== expected.id || !isDeepStrictEqual(actual.content, expected.content)) {
 		throw new Error("DSH question batch does not match this response");
 	}
 	const results = messages.slice(index + 1).filter(message => !isNeutralTailMarker(message));
 	if (results.length !== questions.length) throw new Error("Incomplete DSH question batch");
-	return questions.map(({ seq, callId, name }, i) => {
+	return questions.map(({ seq, name }, i) => {
+		const block = expected.content[i];
 		const result = results[i];
-		if (result?.role !== "toolResult" || result.isError || result.toolName !== name || result.toolCallId !== callId ||
+		if (block?.type !== "toolCall" || result?.role !== "toolResult" || result.isError || result.toolName !== name || result.toolCallId !== block.id ||
 			result.details == null || result.content.length !== 1 || result.content[0]?.type !== "text") {
 			throw new Error("Expected the matching graded text answer");
 		}

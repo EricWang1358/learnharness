@@ -132,10 +132,110 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	const uniquifier = usedToolCallIds ? new ToolCallIdUniquifier(usedToolCallIds) : undefined;
 	const questions = pluginQuestionLedgerFor(agent);
 
-	let settled = false;
 	let sawAbort = false;
 	let reportedErrorText: string | undefined;
 
+	const { send, closeAll, subscribe, isClosed } = createTurnStream(updateFlushMs);
+	// The settle seam: the record write is the agent's OWN final state
+	// (native history — signatures, usage, provider stamps all real).
+	// Copy the array: the agent may outlive this call's read.
+	// 0.87.1 (transcript rework): the Agent seeds a leading SystemMessage
+	// from initialState.systemPrompt (prompt + tool declarations) — it is
+	// synthesized per turn and must NEVER persist (the record would bloat
+	// with tool declarations AND replay would see messages[0] === system,
+	// suppressing the fresh per-turn re-seed). Our app mints no system
+	// messages of its own (the prompt is composed per turn), so dropping
+	// the role wholesale is exact; revisit if prompt-updates ever land.
+	const settleWith = () => {
+		try {
+			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system");
+			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
+			onFinish(questions?.settled(settled_, mapped) ?? mapped, sawAbort);
+		} catch (err) {
+			console.error("[turn] settlement failed:", err);
+			try { onSettleFailure?.(err, reportedErrorText); }
+			catch (cleanupError) { console.error("[turn] settlement cleanup failed:", cleanupError); }
+			if (reportedErrorText === undefined) {
+				reportedErrorText = onSettleError?.(err) ?? "An error occurred.";
+				send({ type: "error", errorText: reportedErrorText });
+			}
+		}
+	};
+
+	const handle = (event: AgentEvent) => {
+		if (isClosed()) return;
+		// THE LACAN FIX: ids uniquify HERE, before any view — the one seam
+		// every consumer downstream shares. No uniquifier → verbatim.
+		const mapped = uniquifier ? uniquifier.event(event) : event;
+		const uniqued = questions ? questions.wire(event, mapped) : mapped;
+		// WIRE DIET: slim the one event pi double-stuffs — our views read
+		// `message`, never `assistantMessageEvent` (same full partial twice).
+		if (uniqued) {
+			const wire: TurnWireEvent = uniqued.type === "message_update"
+				? { type: "message_update", message: uniqued.message } : uniqued;
+			send(wire);
+		}
+		if (event.type === "message_end") {
+			const m = event.message as { role?: string; stopReason?: string } | undefined;
+			if (m?.role === "assistant" && m.stopReason === "aborted") sawAbort = true;
+		}
+		if (event.type === "agent_end") {
+			// Persist/report before the terminal closes every view to new frames.
+			settleWith();
+			closeAll();
+		}
+	};
+	requestCycle?.bindRelease(handle);
+	agent.subscribe((event) => {
+		if (!requestCycle?.hold(event)) handle(event);
+	});
+
+	void (async () => {
+		try {
+			do {
+				spec.beforeCycle?.();
+				await agent.continue();
+				if (!requestCycle) break;
+				const denied = requestCycle.deniedBeforeDispatch;
+				const locallyRejected = requestCycle.locallyRejected;
+				const outcome = requestCycle.finishNativeCycle(agent.state.messages);
+				if (denied || locallyRejected) agent.state.messages = outcome.messages;
+				if (outcome.action !== "resumeForeground") {
+					handle({ type: "agent_end", messages: [...agent.state.messages] });
+					break;
+				}
+			} while (!sawAbort);
+		} catch (err) {
+			// A loop-level failure (not a provider error — those ride the
+			// stream as stopReason "error"): surface, close, persist. If the
+			// agent already settled (agent_end reached before the throw),
+			// the seam has run — never settle twice.
+			if (isClosed()) {
+				console.error("[turn] error after settlement:", err);
+				return;
+			}
+			console.error("[turn] agent loop failed:", err);
+			reportedErrorText = onError?.(err) ?? "An error occurred.";
+			send({ type: "error", errorText: reportedErrorText });
+			settleWith();
+			closeAll();
+		}
+	})();
+
+	return {
+		subscribe,
+		abort() {
+			if (isClosed()) return;
+			sawAbort = true;
+			requestCycle?.abort();
+			agent.abort();
+		},
+	};
+}
+
+/** The same replay, coalescing and detach semantics for native DSH and legacy turns. */
+export function createTurnStream(updateFlushMs = 100) {
+	let settled = false;
 	// THE PER-TURN STATE LOG (memory-only — the settle-only disk writes
 	// are unchanged). COMPACTION LAW (owner, 2026-10-09, supersedes the
 	// 2026-09-25 unbounded-log ruling): settled events append verbatim;
@@ -221,93 +321,8 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		for (const sub of subscribers) sub.done();
 		subscribers.clear();
 	};
-	// The settle seam: the record write is the agent's OWN final state
-	// (native history — signatures, usage, provider stamps all real).
-	// Copy the array: the agent may outlive this call's read.
-	// 0.87.1 (transcript rework): the Agent seeds a leading SystemMessage
-	// from initialState.systemPrompt (prompt + tool declarations) — it is
-	// synthesized per turn and must NEVER persist (the record would bloat
-	// with tool declarations AND replay would see messages[0] === system,
-	// suppressing the fresh per-turn re-seed). Our app mints no system
-	// messages of its own (the prompt is composed per turn), so dropping
-	// the role wholesale is exact; revisit if prompt-updates ever land.
-	const settleWith = () => {
-		try {
-			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system");
-			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
-			onFinish(questions?.settled(settled_, mapped) ?? mapped, sawAbort);
-		} catch (err) {
-			console.error("[turn] settlement failed:", err);
-			try { onSettleFailure?.(err, reportedErrorText); }
-			catch (cleanupError) { console.error("[turn] settlement cleanup failed:", cleanupError); }
-			if (reportedErrorText === undefined) {
-				reportedErrorText = onSettleError?.(err) ?? "An error occurred.";
-				send({ type: "error", errorText: reportedErrorText });
-			}
-		}
-	};
-
-	const handle = (event: AgentEvent) => {
-		if (settled) return;
-		// THE LACAN FIX: ids uniquify HERE, before any view — the one seam
-		// every consumer downstream shares. No uniquifier → verbatim.
-		const mapped = uniquifier ? uniquifier.event(event) : event;
-		const uniqued = questions ? questions.wire(event, mapped) : mapped;
-		// WIRE DIET: slim the one event pi double-stuffs — our views read
-		// `message`, never `assistantMessageEvent` (same full partial twice).
-		if (uniqued) {
-			const wire: TurnWireEvent = uniqued.type === "message_update"
-				? { type: "message_update", message: uniqued.message } : uniqued;
-			send(wire);
-		}
-		if (event.type === "message_end") {
-			const m = event.message as { role?: string; stopReason?: string } | undefined;
-			if (m?.role === "assistant" && m.stopReason === "aborted") sawAbort = true;
-		}
-		if (event.type === "agent_end") {
-			// Persist/report before the terminal closes every view to new frames.
-			settleWith();
-			closeAll();
-		}
-	};
-	requestCycle?.bindRelease(handle);
-	agent.subscribe((event) => {
-		if (!requestCycle?.hold(event)) handle(event);
-	});
-
-	void (async () => {
-		try {
-			do {
-				spec.beforeCycle?.();
-				await agent.continue();
-				if (!requestCycle) break;
-				const denied = requestCycle.deniedBeforeDispatch;
-				const locallyRejected = requestCycle.locallyRejected;
-				const outcome = requestCycle.finishNativeCycle(agent.state.messages);
-				if (denied || locallyRejected) agent.state.messages = outcome.messages;
-				if (outcome.action !== "resumeForeground") {
-					handle({ type: "agent_end", messages: [...agent.state.messages] });
-					break;
-				}
-			} while (!sawAbort);
-		} catch (err) {
-			// A loop-level failure (not a provider error — those ride the
-			// stream as stopReason "error"): surface, close, persist. If the
-			// agent already settled (agent_end reached before the throw),
-			// the seam has run — never settle twice.
-			if (settled) {
-				console.error("[turn] error after settlement:", err);
-				return;
-			}
-			console.error("[turn] agent loop failed:", err);
-			reportedErrorText = onError?.(err) ?? "An error occurred.";
-			send({ type: "error", errorText: reportedErrorText });
-			settleWith();
-			closeAll();
-		}
-	})();
-
 	return {
+		send, closeAll, isClosed: () => settled,
 		subscribe() {
 			let sub: PiTurnSubscriber | undefined;
 			const stream = new ReadableStream<Uint8Array>({
@@ -355,12 +370,6 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 				},
 			});
 			return stream;
-		},
-		abort() {
-			if (settled) return;
-			sawAbort = true;
-			requestCycle?.abort();
-			agent.abort();
 		},
 	};
 }

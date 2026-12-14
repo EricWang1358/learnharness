@@ -105,6 +105,8 @@ declare module "@earendil-works/pi-agent-core" {
 /** A record message: a native pi message (or our marker) plus the record id. */
 export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | LhMarkerMessage) & {
 	id: string;
+	/** Write-ahead ownership survives even if the first DSH reply never arrives. */
+	dshInput?: true;
 	/** CLI-reported effective context budget, not a catalog model maximum.
 	 * App-only metadata: never transmitted as provider/model message content. */
 	cliContextWindow?: number;
