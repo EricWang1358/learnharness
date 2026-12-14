@@ -107,6 +107,12 @@ export class QuestionLog {
 			}
 			this.pending.set(seq, entry);
 		}
+		if (event.type === "user/message" && event.data.source.kind === "user") {
+			const source = event.data.source;
+			if ("learnharnessInputId" in source && typeof source.learnharnessInputId === "string") {
+				this.receipt = { inputId: source.learnharnessInputId };
+			}
+		}
 		if (event.type === "user/message" && event.data.source.kind === "learnharness-answer") {
 			const { questions, answerIds } = event.data.source;
 			const ownerId = this.pending.get(questions[0]!)?.owner.id;

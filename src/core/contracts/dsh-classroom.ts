@@ -45,6 +45,7 @@ export interface CompletedTool extends LessonCall {
 
 export interface LessonPrompt {
 	text: string;
+	inputId?: string;
 	graphContext?: string;
 	images?: readonly { type: "image"; data: string; mimeType: string }[];
 }
@@ -76,7 +77,7 @@ export interface LessonResult {
 	text: string;
 	batch: QuestionBatch;
 	steps: LessonStep[];
-	receipt?: { ownerId: string; answerIds: string[] };
+	receipt?: { ownerId: string; answerIds: string[] } | { inputId: string };
 }
 
 export type Command =

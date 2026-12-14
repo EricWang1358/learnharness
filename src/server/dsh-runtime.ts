@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { PATHS } from "../../config.ts";
 import type { ChatRecord } from "../core/contracts.ts";
+import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messages.ts";
 import { modelsNotConfigured } from "../core/settings.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { bindDshChat, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
@@ -46,6 +47,14 @@ function createRuntime(directory: string): Runtime {
 export async function shutdownDshRuntime() {
 	const runtime = shared.__lhDshRuntime;
 	if (runtime) await (runtime.closing ??= runtime.classroom.close());
+}
+
+/** Reading a course may repair a missing reply, but must never enqueue input or block offline history. */
+export function recoverDshReply(record: ChatRecord) {
+	if (!process.env.LH_DSH_RUNTIME_DIR || isTurnRunning(record.id)) return;
+	const last = record.messages.findLast(message => !isNeutralTailMarker(message));
+	if (!last?.dshInput || hasUnresolvedQuestion(record.messages)) return;
+	return prepareDshChat(record);
 }
 
 /** Migration switch for server-created courses. Historical records require a separate import. */

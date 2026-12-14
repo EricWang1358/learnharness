@@ -5,6 +5,7 @@
  */
 
 export * from "./chat-handler.ts";
+export { recoverDshReply } from "./dsh-runtime.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
 export { projectNativePoseMessages } from "./antigravity-pose.ts";

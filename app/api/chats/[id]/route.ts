@@ -1,5 +1,6 @@
 import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver, projectNativePoseMessages, sideChats } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
+import { recoverDshReply } from "@/src/server";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
@@ -12,6 +13,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
 	let chat = getChat(id);
 	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
+	const recovery = recoverDshReply(chat);
+	if (recovery) {
+		await recovery;
+		chat = getChat(id);
+		if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
+	}
 	let questionResolver: QuestionTypeResolver | undefined;
 	if (pendingPluginQuestionOf(projectNativePoseMessages(chat))) {
 		try { questionResolver = await getPluginQuestionTypeResolver(); } catch { /* unavailable fallback */ }

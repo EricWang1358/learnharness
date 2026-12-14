@@ -164,7 +164,7 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 		const result = input.type === "answer"
 			? await classroom.answer(chatId, merged, stream)
 			: await classroom.prompt(chatId, input.type === "text" ? {
-				text: input.text, images: input.images, graphContext: initialGraphContext(record),
+				text: input.text, images: input.images, graphContext: initialGraphContext(record), inputId: merged.at(-1)?.id,
 			} : HANDOFF_TEXT, stream);
 		if (!claim?.isCurrent()) return;
 		const { replies, snapshots } = persistLesson(chatId, merged, result);
@@ -205,12 +205,17 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 function reconcileLesson(chatId: string, messages: LhMessage[], result: LessonResult) {
 	const { batch, receipt } = result;
 	const owner = messages.findLast(m => m.role === "assistant");
-	if (receipt && owner?.id === receipt.ownerId) {
+	const tail = messages.findLast(m => !isNeutralTailMarker(m));
+	let missing = receipt && "inputId" in receipt && tail?.role === "user" && tail.dshInput && tail.id === receipt.inputId;
+	if (receipt && "ownerId" in receipt && owner?.id === receipt.ownerId) {
 		const grades = messages.filter(m => !isNeutralTailMarker(m)).slice(-receipt.answerIds.length);
 		if (grades.length !== receipt.answerIds.length || grades.some((m, i) =>
 			m.role !== "toolResult" || !m.dshInput || m.id !== receipt.answerIds[i])) {
 			throw new Error("DSH answer receipt does not match stored grades");
 		}
+		missing = true;
+	}
+	if (missing) {
 		const { replies } = persistLesson(chatId, messages, result);
 		messages = [...messages, ...replies];
 		emit("record-changed", { chatId });

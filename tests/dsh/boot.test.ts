@@ -50,6 +50,19 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 	assert.equal((await send("unavailable")).status, 503);
 	assert.equal(chatStore.getChat(id)!.messages.length, 2);
 	process.env.LH_DSH_RUNTIME_DIR = runtime;
+	await t.test("H29: opening the course restores a committed text reply after restart", async () => {
+		const { GET } = await import("../../app/api/chats/[id]/route.ts");
+		const saved = chatStore.getChat(id)!;
+		const read = (suffix = "") => GET(new Request("http://localhost/api/chats/" + id + suffix), { params: Promise.resolve({ id }) });
+		chatStore.saveMessages(id, saved.messages.slice(0, -1));
+		await read("?view=stats");
+		assert.equal(chatStore.getChat(id)!.messages.length, 1);
+		const response = await read();
+		assert.equal(response.status, 200);
+		assert.deepEqual((await response.json()).messages, saved.messages);
+		assert.deepEqual(chatStore.getChat(id)!.turns, saved.turns);
+		assert.equal(requests.length, 1);
+	});
 	await turn("More algebra");
 	assert.match(JSON.stringify(requests[1]!.messages), /Start algebra/);
 	await t.test("H24: a live binding cannot bypass a missing model or disabled runtime", async () => {

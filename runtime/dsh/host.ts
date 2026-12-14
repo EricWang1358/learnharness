@@ -15,6 +15,11 @@ import type { Answer, LessonPart, LessonPrompt, StreamUpdate } from "../../src/c
 import { QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
 
 type Stream = (event: StreamUpdate) => void;
+interface LessonInput {
+	parts: readonly LessonPart[];
+	inputId?: string;
+	answers?: readonly Answer[];
+}
 
 interface Lesson {
 	tools?: readonly TeachingTool[];
@@ -141,23 +146,23 @@ class ActiveLesson {
 	}
 
 	prompt(input: string | LessonPrompt, stream?: Stream) {
-		const { text, graphContext, images } = typeof input === "string" ? { text: input } : input;
+		const { text, graphContext, images, inputId } = typeof input === "string" ? { text: input } : input;
 		const parts: LessonPart[] = [];
 		if (graphContext) parts.push({ type: "text", text: graphContext });
 		if (text) parts.push({ type: "text", text });
 		if (images) parts.push(...images);
-		return this.submit(parts, stream);
+		return this.submit({ parts, inputId }, stream);
 	}
 
 	answer(answers: readonly Answer[], stream?: Stream) {
 		const batch = structuredClone(answers);
-		return this.submit(batch.flatMap(answer => answer.content), stream, batch);
+		return this.submit({ parts: batch.flatMap(answer => answer.content), answers: batch }, stream);
 	}
 
-	private async submit(input: readonly LessonPart[], stream?: Stream, answers?: readonly Answer[]) {
+	private async submit(input: LessonInput, stream?: Stream) {
 		if (this.closing || this.pending || this.handle.agent.status !== "idle") throw new Error("Lesson is unavailable");
 		this.cancelled = false;
-		this.pending = this.run(input, stream, answers);
+		this.pending = this.run(input, stream);
 		try {
 			return await this.pending;
 		} finally {
@@ -165,16 +170,17 @@ class ActiveLesson {
 		}
 	}
 
-	private async run(input: readonly LessonPart[], stream?: Stream, answers?: readonly Answer[]) {
+	private async run({ parts, inputId, answers }: LessonInput, stream?: Stream) {
 		const { agent } = this.handle;
 		await this.log.sync(agent.session);
 		this.log.check(answers);
 		if (this.cancelled) throw new Error("Lesson cancelled");
-		const content = await promptContent(this.handle, input);
+		const content = await promptContent(this.handle, parts);
 		if (this.cancelled) throw new Error("Lesson cancelled");
 		if (this.closing || agent.status !== "idle") throw new Error("Lesson is unavailable");
+		const source = { kind: "user" as const, learnharnessInputId: inputId };
 		const message = createUserMessage({
-			source: answers ? { kind: "learnharness-answer", questions: answers.map(a => a.seq), answerIds: answers.map(a => a.id) } : { kind: "user" },
+			source: answers ? { kind: "learnharness-answer", questions: answers.map(a => a.seq), answerIds: answers.map(a => a.id) } : source,
 			content,
 		});
 		let turn: number | undefined;
