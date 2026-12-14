@@ -63,6 +63,7 @@ const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 // it current after live saves. This helper needs no compiled server bundle.
 const { normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors } = require("./appearance-chrome.cjs");
 const { bundledDsh } = require("./dsh-runtime.cjs");
+const { createDshWindow } = require("./dsh-window.cjs");
 let appearance = normalizeAppearance(null);
 
 function applyChrome(win) {
@@ -142,7 +143,7 @@ if (process.argv.includes("--browser-service")) {
 		app.quit();
 	} else {
 		app.on("second-instance", () => {
-			const win = BrowserWindow.getAllWindows()[0];
+			const win = trustedAppWindows.values().next().value ?? reopenWindow?.();
 			if (win) {
 				if (win.isMinimized()) win.restore();
 				win.focus();
@@ -153,6 +154,7 @@ if (process.argv.includes("--browser-service")) {
 }
 
 let serverProcess = null;
+let dshWindow = null;
 let chatgpt = null;
 let chatgptChild = null;
 let subscriptions = null;
@@ -246,6 +248,9 @@ function startServer(port) {
 			},
 		);
 		serverProcess = child;
+		if (process.env.LH_DSH_BUNDLED === "1" || process.env.LH_DSH_RUNTIME_DIR) {
+			dshWindow = createDshWindow(child, { BrowserWindow, session, dialog, openExternalLink });
+		}
 		chatgptChild = attachChatGPTChild(child, chatgpt);
 		subscriptionChild = attachSubscriptionChild(child, subscriptions);
 		const fwd = (buf) => buf.toString().trimEnd().split("\n").forEach((l) => l && log(`server: ${l}`));
@@ -283,6 +288,8 @@ function waitUntilUp(url, tries = 150) {
 }
 
 function killServer() {
+	dshWindow?.dispose();
+	dshWindow = null;
 	chatgpt?.close();
 	subscriptions?.close();
 	if (!serverProcess) return;
@@ -488,7 +495,7 @@ function reportUpdateStatus(status, version = null) {
 		// A later check/error must not hide an update already staged for quit.
 		if (updateState.status === "downloaded" && status !== "downloaded") return;
 		updateState = { status, version: typeof version === "string" ? version : null, revision: updateState.revision + 1 };
-		for (const win of BrowserWindow.getAllWindows()) {
+		for (const win of trustedAppWindows) {
 			try {
 				win.webContents.send("lh:update-status", updateState);
 			} catch {
@@ -604,7 +611,7 @@ function setupAutoUpdater() {
  * request until React subscribes, including when all macOS windows closed. */
 function checkForUpdatesFromMenu() {
 	try {
-		const win = BrowserWindow.getAllWindows()[0] ?? reopenWindow?.();
+		const win = trustedAppWindows.values().next().value ?? reopenWindow?.();
 		if (win) {
 			if (win.isMinimized()) win.restore();
 			win.focus();
@@ -621,6 +628,7 @@ function checkForUpdatesFromMenu() {
 }
 
 function zoomStep(win, dir) {
+	if (!win) return;
 	const current = win.webContents.getZoomFactor();
 	const next =
 		dir > 0
@@ -630,9 +638,10 @@ function zoomStep(win, dir) {
 }
 
 function applyZoom(win, factor) {
+	if (!win) return;
 	factor = Math.min(2, Math.max(0.75, factor)); // ladder clamps; ⌘0 = 1
 	win.webContents.setZoomFactor(factor);
-	win.webContents.send("lh:zoom", factor);
+	if (trustedAppWindows.has(win)) win.webContents.send("lh:zoom", factor);
 }
 
 /** macOS needs an application menu with the Edit roles — without one,
@@ -656,6 +665,7 @@ function installMenu() {
 		{
 			label: "View",
 			submenu: [
+				...(dshWindow ? [{ label: "Open DSH", click: () => dshWindow?.open() }, { type: "separator" }] : []),
 				{ role: "reload" },
 				{ role: "toggleDevTools" },
 				{ type: "separator" },
@@ -666,17 +676,17 @@ function installMenu() {
 				{
 					label: "Actual Size",
 					accelerator: "CommandOrControl+0",
-					click: () => applyZoom(BrowserWindow.getAllWindows()[0], 1),
+					click: (_, win) => applyZoom(win, 1),
 				},
 				{
 					label: "Zoom In",
 					accelerator: "CommandOrControl+Plus",
-					click: () => zoomStep(BrowserWindow.getAllWindows()[0], +1),
+					click: (_, win) => zoomStep(win, +1),
 				},
 				{
 					label: "Zoom Out",
 					accelerator: "CommandOrControl+-",
-					click: () => zoomStep(BrowserWindow.getAllWindows()[0], -1),
+					click: (_, win) => zoomStep(win, -1),
 				},
 				{ type: "separator" },
 				{ role: "togglefullscreen" },
@@ -728,7 +738,7 @@ async function main() {
 			openExternal: (target) => shell.openExternal(target),
 			onChange: (value) => {
 				chatgptChild?.send(value);
-				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:chatgpt:changed", value.notifyCatalogReaders);
+				for (const win of trustedAppWindows) win.webContents.send("lh:chatgpt:changed", value.notifyCatalogReaders);
 			},
 		});
 		subscriptions = createSubscriptions({
@@ -737,7 +747,7 @@ async function main() {
 			openExternal: (target) => shell.openExternal(target),
 			onChange: (snapshot) => {
 				subscriptionChild?.send(snapshot);
-				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
+				for (const win of trustedAppWindows) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
 		await subscriptions.ready;
@@ -847,11 +857,11 @@ async function main() {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return;
 		appearance = normalizeAppearance(next);
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);
-		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
+		for (const win of trustedAppWindows) applyChrome(win);
 	});
 	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
 	app.on("activate", () => {
-		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
+		if (!trustedAppWindows.size) reopenWindow();
 	});
 	createWindow(url, firstWindow => {
 		const fromFirstWindow = event => !firstWindow.isDestroyed() && event.sender === firstWindow.webContents &&

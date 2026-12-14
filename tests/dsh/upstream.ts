@@ -45,7 +45,7 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 		const delta = typeof response === "string" ? { role: "assistant", content: response } : {
 			role: "assistant", content: typeof response === "object" && !Array.isArray(response) ? response.text : undefined,
 			tool_calls: calls.map(({ name, input }, index) => ({
-				index, id: `${name}-${index + 1}`, type: "function",
+				index, id: `${name}-${requests.length}-${index + 1}`, type: "function",
 				function: { name, arguments: JSON.stringify(input) },
 			})),
 		};

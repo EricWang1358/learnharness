@@ -9,8 +9,10 @@ import type {
 
 type Stream = (event: StreamUpdate) => void;
 type Tool = AgentTool<any>;
+type ResponseValue = LessonResult | DshModel[] | TextResult | string;
+type Operation = Command | { type: "catalog" | "desktop-entry" } | { type: "generate"; input: TextRequest };
 interface Request {
-	resolve: (value: LessonResult | DshModel[] | TextResult) => void;
+	resolve: (value: ResponseValue) => void;
 	reject: (error: Error) => void;
 	stream?: Stream;
 }
@@ -87,16 +89,18 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		requests.delete(message.id);
 		if (message.type === "result" || message.type === "generated") pending.resolve(message.result);
 		else if (message.type === "catalog") pending.resolve(message.models);
+		else if (message.type === "desktop-entry") pending.resolve(message.url);
 		else pending.reject(new Error(message.error));
 	});
 
 	function request(command: Command, stream?: Stream): Promise<LessonResult>;
 	function request(command: { type: "catalog" }): Promise<DshModel[]>;
+	function request(command: { type: "desktop-entry" }): Promise<string>;
 	function request(command: { type: "generate"; input: TextRequest }, stream: Stream, signal: AbortSignal): Promise<TextResult>;
-	function request(command: Command | { type: "catalog" } | { type: "generate"; input: TextRequest }, stream?: Stream, signal?: AbortSignal) {
+	function request(command: Operation, stream?: Stream, signal?: AbortSignal) {
 		const id = ++nextId;
 		const cancel = () => send({ id, type: "cancel-generation" });
-		return new Promise<LessonResult | DshModel[] | TextResult>((resolve, reject) => {
+		return new Promise<ResponseValue>((resolve, reject) => {
 			signal?.throwIfAborted();
 			if (!child.connected) return reject(new Error("DSH classroom disconnected"));
 			signal?.addEventListener("abort", cancel, { once: true });
@@ -118,6 +122,7 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 	return {
 		exited,
 		catalog: () => request({ type: "catalog" }),
+		desktopEntry: () => request({ type: "desktop-entry" }),
 		generate(input: TextRequest, signal: AbortSignal, delta: (text: string) => void) {
 			return request({ type: "generate", input }, event => {
 				if (event.type === "text") delta(event.text);

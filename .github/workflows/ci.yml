@@ -99,3 +99,6 @@ jobs:
         env:
           LH_DSH_BROWSER_TEST: ${{ matrix.platform == 'linux-x64' && '1' || '0' }}
         run: node --import tsx --test tests/dsh/standalone.smoke.ts
+      - name: Verify native DSH window and Shell approvals
+        if: matrix.platform == 'windows-x64'
+        run: node --import tsx --test tests/dsh/window.smoke.ts

@@ -120,6 +120,7 @@ export interface DshModel {
 }
 
 export type FromApplication = { id: number } & (Command
+	| { type: "desktop-entry" }
 	| { type: "generate"; input: TextRequest }
 	| { type: "cancel-generation" }
 	| { type: "catalog" }
@@ -127,6 +128,7 @@ export type FromApplication = { id: number } & (Command
 	| { type: "tool-error"; error: string });
 
 export type FromHost = { id: number } & (
+	| { type: "desktop-entry"; url: string }
 	| { type: "generated"; result: TextResult }
 	| { type: "catalog"; models: DshModel[] }
 	| { type: "result"; result: LessonResult }

@@ -20,7 +20,25 @@ interface Runtime {
 	catalog?: Promise<DshModel[]>;
 }
 
-const shared = globalThis as typeof globalThis & { __lhDshRuntime?: Runtime };
+const shared = globalThis as typeof globalThis & { __lhDshRuntime?: Runtime; __lhDshDesktop?: boolean };
+
+/** The parent Electron process is the sole recipient of the native launch URL. */
+export function attachDshDesktop() {
+	const directory = process.env.LH_DSH_RUNTIME_DIR;
+	if (shared.__lhDshDesktop || !directory || !process.send || !process.connected ||
+		process.env.LH_DESKTOP_SERVER !== "1" || (process.env.LH_DESKTOP_API_SECRET?.length ?? 0) < 64) return;
+	shared.__lhDshDesktop = true;
+	process.on("message", async (packet: unknown) => {
+		const message = packet as { channel?: string; op?: string; id?: string };
+		if (message?.channel !== "lh:dsh" || message.op !== "open" || typeof message.id !== "string") return;
+		let url: string | undefined;
+		try {
+			const runtime = shared.__lhDshRuntime ??= createRuntime(directory);
+			if (!runtime.closing) url = await runtime.classroom.desktopEntry();
+		} catch { /* Keep provider and launch errors inside the runtime. */ }
+		if (process.connected) process.send?.({ channel: "lh:dsh", op: "entry", id: message.id, url }, () => {});
+	});
+}
 
 function createRuntime(directory: string): Runtime {
 	const node = process.env.LH_DSH_NODE || process.execPath;
@@ -43,7 +61,10 @@ function createRuntime(directory: string): Runtime {
 	const runtime: Runtime = { classroom, sessions: new Map(), opening: new Set() };
 	void classroom.exited.then(() => {
 		releaseDshBindings(classroom);
-		if (shared.__lhDshRuntime === runtime) delete shared.__lhDshRuntime;
+		if (shared.__lhDshRuntime === runtime) {
+			delete shared.__lhDshRuntime;
+			if (shared.__lhDshDesktop && process.connected) process.send?.({ channel: "lh:dsh", op: "closed" }, () => {});
+		}
 	});
 	return runtime;
 }

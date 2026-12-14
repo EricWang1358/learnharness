@@ -1,4 +1,5 @@
 import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
+import type { WebEntryUrl } from "@deepseek-ai/dsh-host-webserver";
 import type { DshModel, FromApplication, FromHost, LessonSpec, StreamUpdate, TeachingResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { startHost } from "./host.ts";
 
@@ -63,6 +64,15 @@ async function receive(message: FromApplication) {
 		return;
 	}
 	const { openLesson, ctx } = await host;
+	if (type === "desktop-entry") {
+		const origin = ctx.webServer.getOrigin();
+		const entries: WebEntryUrl[] = [];
+		ctx.emit(ctx.webServer, "webserver/entry-url", origin, entries);
+		const entry = entries.find(item => item.open && new URL(item.url).origin === origin);
+		if (!entry) throw new Error("DSH client unavailable");
+		send({ type, id, url: entry.url });
+		return;
+	}
 	if (type === "catalog") {
 		const models: DshModel[] = [];
 		for (const { id: provider } of ctx.llm.listProviders()) {

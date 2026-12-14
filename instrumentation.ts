@@ -4,6 +4,10 @@ export async function register() {
 	if (process.env.NEXT_RUNTIME === "nodejs") {
 		// Node's 250 ms per-address default abandons slow IPv4 connects on DNS64 networks with no IPv6 route.
 		(await import("node:net")).setDefaultAutoSelectFamilyAttemptTimeout(2000);
+		if (process.env.LH_DESKTOP_SERVER === "1" && process.env.LH_DSH_RUNTIME_DIR) {
+			const { attachDshDesktop } = await import("./src/server/dsh-runtime.ts");
+			attachDshDesktop();
+		}
 		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
 		initializeModelCatalog();
 		const { initializePlugins } = await import("./src/server/plugins.ts");
