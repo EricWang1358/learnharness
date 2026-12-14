@@ -6,7 +6,7 @@ import type { DshModel } from "../core/contracts/dsh-classroom.ts";
 import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messages.ts";
 import type { ModelCatalogEntry } from "../core/contracts/models.ts";
 import { modelsNotConfigured, THINKING_LEVELS } from "../core/settings.ts";
-import { resolveConversationSpec } from "../core/settings-resolution.ts";
+import { resolveConversationSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
 import { bindDshChat, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
 import { startClassroom } from "./dsh-classroom.ts";
 import { effectiveSettings } from "./stores.ts";
@@ -32,6 +32,7 @@ function createRuntime(directory: string): Runtime {
 	const env: NodeJS.ProcessEnv = { DSH_HOME: home, NODE_ENV: process.env.NODE_ENV };
 	for (const name of [
 		"PATH", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "TMPDIR", "LANG", "APPDATA", "LOCALAPPDATA",
+		"DSH_AGENTS_HOME", "SHELL", "ComSpec", "PATHEXT", "ProgramFiles", "PSModulePath",
 		"OPENROUTER_API_KEY", "OPENCODE_API_KEY", "DSH_TELEMETRY_DISABLED",
 	]) {
 		const value = process.env[name];
@@ -91,14 +92,29 @@ export function prepareDshChat(record: ChatRecord): Promise<Response | undefined
 	return activate(record, dir);
 }
 
+function dshSelection(spec: EffectiveModelSpec) {
+	const provider = spec.provider === "custom" && effectiveSettings().customProvider.baseUrl.replace(/\/+$/, "") === "https://openrouter.ai/api/v1"
+		? "openrouter" : spec.provider;
+	return { provider, model: spec.id, reasoningEffort: spec.thinkingLevel };
+}
+
+export async function dshTextRoute(spec: EffectiveModelSpec) {
+	const selection = dshSelection(spec);
+	const entry = (await dshCatalog()).find(model => model.provider === selection.provider && model.id === selection.model);
+	const runtime = shared.__lhDshRuntime;
+	if (!entry || !runtime || runtime.closing) throw new Error("DSH model unavailable");
+	return {
+		model: { provider: entry.provider, id: entry.id, contextWindow: entry.contextWindow ?? 0, maxTokens: null },
+		dsh: { selection, generate: runtime.classroom.generate },
+	};
+}
+
 async function activate(record: ChatRecord, directory: string): Promise<Response | undefined> {
 	const { id } = record;
 	const settings = effectiveSettings();
 	const spec = resolveConversationSpec(record.settings, settings.models.strong);
 	if (!spec) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
-	const provider = spec.provider === "custom" && settings.customProvider.baseUrl.replace(/\/+$/, "") === "https://openrouter.ai/api/v1"
-		? "openrouter" : spec.provider;
-	const model = { provider, model: spec.id, reasoningEffort: spec.thinkingLevel };
+	const model = dshSelection(spec);
 	const key = JSON.stringify([model, settings.agent.tools, settings.agent.prompts]);
 	try {
 		const runtime = shared.__lhDshRuntime ??= createRuntime(directory);

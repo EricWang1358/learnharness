@@ -6,12 +6,12 @@ import { brandString } from "@deepseek-ai/dsh-brand";
 import type { AgentHandle, AgentSetup, ModelSelection } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-agent-preset-registry";
 import type { PromptContentPart } from "@deepseek-ai/dsh-attachment";
-import { createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm";
+import { BlockAssembler, createAssistantMessage, createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm";
 import type { SessionId, TurnEndReason } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-store";
 import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
-import type { Answer, LessonPart, LessonPrompt, StreamUpdate } from "../../src/core/contracts/dsh-classroom.ts";
+import type { Answer, LessonPart, LessonPrompt, StreamUpdate, TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
 
 type Stream = (event: StreamUpdate) => void;
@@ -39,14 +39,41 @@ export async function startHost() {
 	const lessons = new Map<SessionId, Promise<ActiveLesson>>();
 	let closing: Promise<void> | undefined;
 
-	async function activate(lesson: Lesson, sessionId: SessionId, resume: boolean) {
+	async function resolveSelection(model: ModelSelection) {
 		// LearnHarness stores "off" even for a model without reasoning controls.
 		// Such DSH routes require the field to be absent. Other selections must validate exactly.
-		let selection = lesson.model;
-		if (selection.reasoningEffort === "off") {
-			const info = await ctx.llm.resolveModelInfo(selection.provider, selection.model);
-			if (!info.reasoning) selection = { provider: selection.provider, model: selection.model };
+		if (model.reasoningEffort === "off") {
+			const info = await ctx.llm.resolveModelInfo(model.provider, model.model);
+			if (!info.reasoning) return { provider: model.provider, model: model.model };
 		}
+		return model;
+	}
+
+	async function generate(input: Omit<TextRequest, "model">, model: ModelSelection, signal: AbortSignal, delta: (text: string) => void): Promise<TextResult> {
+		if (closing) throw new Error("DSH host is closing");
+		const selection = await ctx.llm.resolveCallConfig(await resolveSelection(model), signal);
+		const messages = input.turns.map(({ role, text }) => {
+			const content = [{ type: "text" as const, text }];
+			if (role === "user") return { role, content };
+			return createAssistantMessage({ content, source: { provider: model.provider, model: model.model } });
+		});
+		const assembler = new BlockAssembler();
+		for await (const chunk of ctx.llm.stream({
+			...selection, messages, system: input.instructions, signal, sessionId: brandString<SessionId>(input.sessionId),
+		})) {
+			assembler.push(chunk);
+			if (chunk.type === "text-delta") delta(chunk.text);
+		}
+		const { finish, usage } = assembler;
+		const outcome = signal.aborted || finish.kind === "aborted" ? "aborted"
+			: finish.kind === "stop" || finish.kind === "max-tokens" ? "done" : "error";
+		const blocks = outcome === "done" ? assembler.blocks() : assembler.interruptedBlocks();
+		const text = blocks.map(block => block.type === "text" ? block.text : "").join("");
+		return { text, outcome, usage };
+	}
+
+	async function activate(lesson: Lesson, sessionId: SessionId, resume: boolean) {
+		const selection = await resolveSelection(lesson.model);
 		const agentOptions = await ctx.llm.resolveCallConfig(selection);
 		const preset = resume ? undefined : (await ctx.agentPresets.resolve()).id;
 		const setup: AgentSetup = async (scope, agent) => {
@@ -101,7 +128,7 @@ export async function startHost() {
 		await shutdown.shutdown(failures.length ? 1 : 0);
 		if (failures.length) throw new AggregateError(failures.map(result => result.reason), "DSH shutdown failed");
 	}
-	return { ctx, openLesson, close: () => closing ??= drain() };
+	return { ctx, openLesson, generate, close: () => closing ??= drain() };
 }
 
 async function promptContent(handle: AgentHandle, parts: readonly LessonPart[]): Promise<ContentBlock[]> {

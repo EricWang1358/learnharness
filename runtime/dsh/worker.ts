@@ -1,5 +1,5 @@
 import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
-import type { DshModel, FromApplication, FromHost, StreamUpdate, TeachingResult } from "../../src/core/contracts/dsh-classroom.ts";
+import type { DshModel, FromApplication, FromHost, LessonSpec, StreamUpdate, TeachingResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { startHost } from "./host.ts";
 
 if (!process.send) throw new Error("DSH classroom requires a private IPC channel");
@@ -7,10 +7,15 @@ const host = startHost();
 type ActiveLesson = Awaited<ReturnType<Awaited<typeof host>["openLesson"]>>;
 const lessons = new Map<string, ActiveLesson>();
 const calls = new Map<number, PromiseWithResolvers<TeachingResult>>();
+const generations = new Map<number, AbortController>();
 let nextCall = 0;
 
 function send(message: FromHost) {
 	if (process.connected) process.send!(message);
+}
+
+function modelSelection(model: LessonSpec["model"]) {
+	return { ...model, reasoningEffort: model.reasoningEffort ? ReasoningEffortId(model.reasoningEffort) : undefined };
 }
 
 async function execute(sessionId: string, name: string, callId: string, input: unknown, signal: AbortSignal) {
@@ -40,6 +45,23 @@ async function receive(message: FromApplication) {
 		calls.get(id)?.reject(new Error(message.error));
 		return;
 	}
+	if (type === "cancel-generation") {
+		generations.get(id)?.abort();
+		return;
+	}
+	if (type === "generate") {
+		const controller = new AbortController();
+		generations.set(id, controller);
+		try {
+			const { model, ...input } = message.input;
+			const delta = (text: string) => send({ type: "stream", id, event: { type: "text", attempt: String(id), text } });
+			const result = await (await host).generate(input, modelSelection(model), controller.signal, delta);
+			send({ type: "generated", id, result });
+		} finally {
+			generations.delete(id);
+		}
+		return;
+	}
 	const { openLesson, ctx } = await host;
 	if (type === "catalog") {
 		const models: DshModel[] = [];
@@ -64,7 +86,7 @@ async function receive(message: FromApplication) {
 		const { sessionId, instructions, model } = message.lesson;
 		const lesson = await openLesson({
 			sessionId, instructions,
-			model: { ...model, reasoningEffort: model.reasoningEffort ? ReasoningEffortId(model.reasoningEffort) : undefined },
+			model: modelSelection(model),
 			tools: message.tools.map(tool => ({
 				...tool,
 				execute: (callId, input, signal) => execute(sessionId, tool.name, callId, input, signal),
@@ -97,6 +119,7 @@ process.on("message", (message: FromApplication) => {
 });
 
 process.once("disconnect", async () => {
+	for (const controller of generations.values()) controller.abort();
 	for (const call of calls.values()) call.reject(new Error("Classroom disconnected"));
 	await (await host).close();
 });

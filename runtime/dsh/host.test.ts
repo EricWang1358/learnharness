@@ -30,6 +30,9 @@ test("H1–H7: the real DSH host isolates lessons, retries a step and resumes af
 	assert.ok(requests[1]!.tools.some(tool => tool.function.name === "read"));
 	assert.ok(requests[1]!.tools.some(tool => tool.function.name === "probe"));
 	assert.ok(!requests[2]!.tools.some(tool => tool.function.name === "probe"));
+	// H37: preserve even tools introduced by a future DSH preset.
+	const native = requests[2]!.tools.map(tool => tool.function.name);
+	assert.deepEqual(requests[1]!.tools.map(tool => tool.function.name).filter(name => name !== "probe"), native);
 	assert.match(JSON.stringify(requests[4]!.messages), /Please correct the question/);
 	await run("resume");
 	assert.equal(requests.length, 6);

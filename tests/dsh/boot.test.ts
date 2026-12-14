@@ -8,7 +8,8 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 	timeout: 120_000,
 }, async t => {
 	let shutdown: (() => Promise<void>) | undefined;
-	const { home, requests } = await tutorFixture(t, n => "Reply " + n, () => shutdown?.());
+	let hold = false;
+	const { home, requests } = await tutorFixture(t, n => hold ? undefined : "Reply " + n, () => shutdown?.());
 	const data = process.env.LH_DATA_DIR = resolve(home, "app");
 	const runtime = process.env.LH_DSH_RUNTIME_DIR = resolve(import.meta.dirname, "../../runtime/dsh");
 	const dshHome = resolve(data, "dsh/home");
@@ -112,6 +113,50 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 		assert.deepEqual(readSettings()?.models?.cheap, { model, thinkingLevel: "off" });
 		await turn("Try this route");
 		assert.equal(requests.at(-1)!.model, "tutor");
+	});
+	await t.test("H35–H36: side questions use the DSH route, stream, deduplicate and cancel independently", async () => {
+		const { POST: ask } = await import("../../app/api/chats/[id]/side-chats/route.ts");
+		const { sideChats } = await import("../../src/server/side-chat.ts");
+		const post = (body: unknown) => ask(new Request("http://localhost/side-chats", {
+			method: "POST", body: JSON.stringify(body),
+		}), { params: Promise.resolve({ id }) });
+		const record = () => chatStore.getChat(id)!;
+		const before = record();
+		const messageId = before.messages.at(-1)!.id;
+		const first = {
+			anchor: { messageId, partId: messageId + "-t0", blockIndex: 0, blockText: "Reply" },
+			text: "Explain the example", quotes: ["Reply"], requestId: "side-1",
+		};
+		const count = requests.length;
+		const response = await post(first);
+		assert.equal(response.status, 200);
+		const wire = await response.text();
+		assert.match(wire, /"type":"text"/);
+		assert.match(wire, /"type":"done"/);
+		const thread = record().sideChats![0]!;
+		const threadId = thread.id;
+		assert.equal(thread.messages.at(-1)?.text, "Reply " + (count + 1));
+		assert.equal(requests.at(-1)?.model, "tutor");
+		assert.ok(!requests.at(-1)?.tools?.length);
+		assert.match(JSON.stringify(requests.at(-1)?.messages), /Explain the example/);
+		assert.deepEqual(record().messages, before.messages);
+		assert.equal(record().turns?.length, (before.turns?.length ?? 0) + 1);
+		await (await post(first)).text();
+		assert.equal(requests.length, count + 1);
+		hold = true;
+		const pending = await post({ threadId, text: "Stop this one" });
+		for (let i = 0; i < 200 && requests.length === count + 1; i++) await new Promise(resolve => setTimeout(resolve, 20));
+		assert.equal(requests.length, count + 2);
+		assert.ok(sideChats.stop(id, threadId));
+		await pending.text();
+		assert.equal(record().sideChats![0]!.messages.at(-1)?.stopped, true);
+		hold = false;
+		await (await post({ threadId, text: "Continue" })).text();
+		assert.ok(JSON.stringify(requests.at(-1)?.messages).includes(thread.messages.at(-1)!.text));
+		assert.equal(record().sideChats![0]!.messages.at(-1)?.text, "Reply " + (count + 3));
+		delete process.env.LH_DSH_RUNTIME_DIR;
+		assert.equal((await post({ threadId, text: "Offline" })).status, 503);
+		process.env.LH_DSH_RUNTIME_DIR = runtime;
 	});
 	await t.test("H25: a map-seeded course keeps context separate across restart", async () => {
 		writeSettings({ models: { strong: { model: { provider: "openrouter", id: "openai/gpt-4o-mini" } } } });

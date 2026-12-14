@@ -32,7 +32,7 @@ interface Binding {
 // Route bundles share one process. An opening or closing session still owns its chat.
 const registry = globalThis as typeof globalThis & { __lhDshChats?: Map<string, Binding> };
 const bindings = registry.__lhDshChats ??= new Map<string, Binding>();
-const dshOwned = (record: ChatRecord) => record.messages.some(message => message.dshInput);
+export const dshOwned = (record: ChatRecord) => record.messages.some(message => message.dshInput);
 
 function initialGraphContext({ messages }: ChatRecord) {
 	const [first] = messages;

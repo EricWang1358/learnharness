@@ -51,11 +51,17 @@ test("H21: standalone Next server routes a new course to the isolated DSH runtim
 	timeout: 120_000,
 }, async t => {
 	let stop: (() => Promise<void>) | undefined;
-	const { home, env, requests } = await tutorFixture(t, n => n === 2 ? [{
-		question: "What is two plus two?", explanation: "Each pair has two items.",
-		options: [{ label: "Four", value: "four" }, { label: "Five", value: "five" }],
-		correctAnswer: "four",
-	}] : n === 1 ? "Arithmetic works." : "You chose four.", () => stop?.());
+	let sideQuestion = false;
+	const { home, env, requests } = await tutorFixture(t, n => {
+		if (sideQuestion) return "A pair means two.";
+		if (n === 1) return "Arithmetic works.";
+		if (n === 2) return [{
+			question: "What is two plus two?", explanation: "Each pair has two items.",
+			options: [{ label: "Four", value: "four" }, { label: "Five", value: "five" }],
+			correctAnswer: "four",
+		}];
+		return "You chose four.";
+	}, () => stop?.());
 	const data = resolve(home, "app");
 	const dsh = resolve(data, "dsh/home");
 	await mkdir(dsh, { recursive: true });
@@ -104,9 +110,11 @@ test("H21: standalone Next server routes a new course to the isolated DSH runtim
 	assert.equal(record.messages.at(-1)?.api, "dsh");
 	assert.equal(record.messages.at(-1)?.content[0]?.text, "Arithmetic works.");
 	assert.equal(requests.length, 1);
-	if (process.env.LH_DSH_BROWSER_TEST !== "1") return;
-
-	await t.test("H22: send, refresh, and answer from the original page", async () => {
+	const available = new Set(requests[0]!.tools.map(tool => tool.function.name));
+	for (const name of ["probe", "skill", "web_fetch", "plugin_manager", process.platform === "win32" ? "pwsh" : "bash"]) {
+		assert.ok(available.has(name), `Missing desktop tool: ${name}`);
+	}
+	if (process.env.LH_DSH_BROWSER_TEST === "1") await t.test("H22: send, refresh, and answer from the original page", async () => {
 		const { default: puppeteer } = await import("puppeteer-core");
 		const browser = await puppeteer.launch({
 			headless: true,
@@ -163,5 +171,17 @@ test("H21: standalone Next server routes a new course to the isolated DSH runtim
 		} finally {
 			await browser.close();
 		}
+	});
+	await t.test("H35: a desktop side question uses the same DSH provider without classroom tools", async () => {
+		sideQuestion = true;
+		const messageId = record.messages.at(-1).id;
+		const answer = await post(`/api/chats/${id}/side-chats`, {
+			text: "What is a pair?",
+			anchor: { messageId, partId: messageId + "-t0", blockIndex: 0, blockText: "Arithmetic works." },
+		});
+		assert.equal(answer.status, 200);
+		assert.match(await answer.text(), /A pair means two\./);
+		assert.equal(requests.at(-1)?.model, "tutor");
+		assert.ok(!requests.at(-1)?.tools?.length);
 	});
 });

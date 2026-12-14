@@ -5,6 +5,17 @@ export interface LessonSpec {
 	model: { provider: string; model: string; reasoningEffort?: string };
 }
 
+/** A tool-free call with caller-owned, already projected history. */
+export interface TextRequest extends LessonSpec {
+	turns: readonly { role: "user" | "assistant"; text: string }[];
+}
+
+export interface TextResult {
+	text: string;
+	outcome: "done" | "aborted" | "error";
+	usage?: LessonResponse["usage"];
+}
+
 export interface LessonResponse {
 	id: string;
 	timestamp: number;
@@ -99,11 +110,14 @@ export interface DshModel {
 }
 
 export type FromApplication = { id: number } & (Command
+	| { type: "generate"; input: TextRequest }
+	| { type: "cancel-generation" }
 	| { type: "catalog" }
 	| { type: "tool-result"; result: TeachingResult }
 	| { type: "tool-error"; error: string });
 
 export type FromHost = { id: number } & (
+	| { type: "generated"; result: TextResult }
 	| { type: "catalog"; models: DshModel[] }
 	| { type: "result"; result: LessonResult }
 	| { type: "error"; error: string }

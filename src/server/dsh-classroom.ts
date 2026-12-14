@@ -4,13 +4,13 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, questionStep } from "./dsh-questions.ts";
 import type {
-	Command, DshModel, FromApplication, FromHost, LessonPrompt, LessonResult, LessonSpec, QuestionBatch, StreamUpdate,
+	Command, DshModel, FromApplication, FromHost, LessonPrompt, LessonResult, LessonSpec, QuestionBatch, StreamUpdate, TextRequest, TextResult,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
 type Tool = AgentTool<any>;
 interface Request {
-	resolve: (value: LessonResult | DshModel[]) => void;
+	resolve: (value: LessonResult | DshModel[] | TextResult) => void;
 	reject: (error: Error) => void;
 	stream?: Stream;
 }
@@ -85,20 +85,24 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		if (!pending) return;
 		if (message.type === "stream") return pending.stream?.(message.event);
 		requests.delete(message.id);
-		if (message.type === "result") pending.resolve(message.result);
+		if (message.type === "result" || message.type === "generated") pending.resolve(message.result);
 		else if (message.type === "catalog") pending.resolve(message.models);
 		else pending.reject(new Error(message.error));
 	});
 
 	function request(command: Command, stream?: Stream): Promise<LessonResult>;
 	function request(command: { type: "catalog" }): Promise<DshModel[]>;
-	function request(command: Command | { type: "catalog" }, stream?: Stream) {
-		return new Promise<LessonResult | DshModel[]>((resolve, reject) => {
+	function request(command: { type: "generate"; input: TextRequest }, stream: Stream, signal: AbortSignal): Promise<TextResult>;
+	function request(command: Command | { type: "catalog" } | { type: "generate"; input: TextRequest }, stream?: Stream, signal?: AbortSignal) {
+		const id = ++nextId;
+		const cancel = () => send({ id, type: "cancel-generation" });
+		return new Promise<LessonResult | DshModel[] | TextResult>((resolve, reject) => {
+			signal?.throwIfAborted();
 			if (!child.connected) return reject(new Error("DSH classroom disconnected"));
-			const id = ++nextId;
+			signal?.addEventListener("abort", cancel, { once: true });
 			requests.set(id, { resolve, reject, stream });
 			send({ id, ...command });
-		});
+		}).finally(() => signal?.removeEventListener("abort", cancel));
 	}
 
 	async function run(command: Extract<Command, { type: "open" | "prompt" | "answer" }>, stream?: Stream) {
@@ -114,6 +118,11 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 	return {
 		exited,
 		catalog: () => request({ type: "catalog" }),
+		generate(input: TextRequest, signal: AbortSignal, delta: (text: string) => void) {
+			return request({ type: "generate", input }, event => {
+				if (event.type === "text") delta(event.text);
+			}, signal);
+		},
 		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, resume = false) {
 			if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
 			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } });

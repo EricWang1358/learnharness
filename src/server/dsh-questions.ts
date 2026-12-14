@@ -25,18 +25,22 @@ export function dshResponse(owner: LessonResponse, calls: readonly LessonCall[] 
 		byId.delete(callId);
 	}
 	if (byId.size) throw new Error("Unmatched DSH tool result");
+	return {
+		id, timestamp, provider, model, role: "assistant", api: "dsh", content,
+		stopReason: calls.length ? "toolUse" : "stop",
+		usage: dshUsage(usage),
+	};
+}
+
+export function dshUsage(usage: LessonResponse["usage"]) {
 	const input = usage?.inputTokens ?? 0;
 	const output = usage?.outputTokens ?? 0;
 	const cacheRead = usage?.cacheReadTokens ?? 0;
 	const cacheWrite = usage?.cacheWriteTokens ?? 0;
 	return {
-		id, timestamp, provider, model, role: "assistant", api: "dsh", content,
-		stopReason: calls.length ? "toolUse" : "stop",
-		usage: {
-			input, output, cacheRead, cacheWrite, ...(usage?.reasoningTokens === undefined ? {} : { reasoning: usage.reasoningTokens }),
-			totalTokens: usage?.totalTokens ?? input + output + cacheRead + cacheWrite,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
+		input, output, cacheRead, cacheWrite, ...(usage?.reasoningTokens === undefined ? {} : { reasoning: usage.reasoningTokens }),
+		totalTokens: usage?.totalTokens ?? input + output + cacheRead + cacheWrite,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};
 }
 
