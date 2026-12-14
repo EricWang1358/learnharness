@@ -80,11 +80,18 @@ test("H21: standalone Next server routes a new course to the isolated DSH runtim
 			const page = await browser.newPage();
 			page.setDefaultTimeout(20_000);
 			await page.goto(base + "/chat/" + id, { waitUntil: "load" });
+			// An editable composer can mount before the selected course has loaded.
+			await page.waitForFunction(() => document.body.innerText.includes("Arithmetic works."));
 			const editor = '[data-testid="composer"] [contenteditable="true"]';
 			await page.waitForSelector(editor, { visible: true });
 			await page.click(editor);
 			await page.keyboard.type("Quiz me");
-			await page.keyboard.press("Enter");
+			await page.waitForSelector('[data-testid="composer"] button[aria-label="Send"]:enabled');
+			const [sent] = await Promise.all([
+				page.waitForResponse(r => r.url() === base + "/api/chat" && r.request().method() === "POST"),
+				page.keyboard.press("Enter"),
+			]);
+			assert.equal(sent.status(), 200);
 			const choices = '[data-testid="question-dock"] [role="radio"]';
 			const labels = async () => {
 				await page.waitForSelector(choices, { visible: true });
