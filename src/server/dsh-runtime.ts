@@ -4,7 +4,7 @@ import { PATHS } from "../../config.ts";
 import type { ChatRecord } from "../core/contracts.ts";
 import { modelsNotConfigured } from "../core/settings.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
-import { bindDshChat, dshOwned, releaseDshBindings } from "./dsh-chat.ts";
+import { bindDshChat, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
 import { startClassroom } from "./dsh-classroom.ts";
 import { effectiveSettings } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -54,7 +54,7 @@ export function prepareDshChat(record: ChatRecord): Promise<Response | undefined
 	if (!dir && shared.__lhDshRuntime?.sessions.has(record.id)) {
 		return Promise.resolve(Response.json({ error: "DSH classroom is unavailable" }, { status: 503 }));
 	}
-	if (!dir || record.kind === "practice" || (record.messages.length && !dshOwned(record))) return;
+	if (!dir || !supportsDshCourse(record)) return;
 	return activate(record, dir);
 }
 

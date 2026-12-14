@@ -31,7 +31,16 @@ interface Binding {
 // Route bundles share one process. An opening or closing session still owns its chat.
 const registry = globalThis as typeof globalThis & { __lhDshChats?: Map<string, Binding> };
 const bindings = registry.__lhDshChats ??= new Map<string, Binding>();
-export const dshOwned = (record: ChatRecord) => record.messages.some(message => message.dshInput);
+const dshOwned = (record: ChatRecord) => record.messages.some(message => message.dshInput);
+
+function initialGraphContext({ messages }: ChatRecord) {
+	const [first] = messages;
+	if (messages.length === 1 && first?.role === "custom" && first.customType === "graph-context") return first.content;
+}
+
+export function supportsDshCourse(record: ChatRecord) {
+	return record.kind !== "practice" && (!record.messages.length || initialGraphContext(record) !== undefined || dshOwned(record));
+}
 
 export function releaseDshBindings(classroom: Classroom) {
 	for (const [id, binding] of bindings) {
@@ -57,7 +66,7 @@ function openPhase(binding: Binding, chatId: string, teacher: boolean, resume: b
 export async function bindDshChat(classroom: Classroom, chatId: string, model: LessonSpec["model"]) {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record || bindings.has(chatId) || isTurnRunning(chatId)) throw new Error("Chat unavailable");
-	if (record.kind === "practice" || (record.messages.length && !dshOwned(record))) throw new Error("Chat requires migration");
+	if (!supportsDshCourse(record)) throw new Error("Chat requires migration");
 	const binding: Binding = { classroom, model, ready: false };
 	bindings.set(chatId, binding);
 	let opened = false;
@@ -166,7 +175,9 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 		wire.send({ type: "message_start", message: draft });
 		const result = input.type === "answer"
 			? await classroom.answer(chatId, merged, stream)
-			: await classroom.prompt(chatId, input.type === "text" ? { text: input.text, images: input.images } : HANDOFF_TEXT, stream);
+			: await classroom.prompt(chatId, input.type === "text" ? {
+				text: input.text, images: input.images, graphContext: initialGraphContext(record),
+			} : HANDOFF_TEXT, stream);
 		if (!claim?.isCurrent()) return;
 		const replies: LhMessage[] = [];
 		const snapshots: ReturnType<typeof stepMessages>[] = [];

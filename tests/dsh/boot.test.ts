@@ -20,7 +20,7 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 		.replace("        models:\n          - id: tutor", "");
 	await writeFile(resolve(dshHome, "cordis.patch.yml"), patch);
 	process.env.OPENROUTER_API_KEY = "fixture-router";
-	const { shutdownDshRuntime } = await import("../../src/server/dsh-runtime.ts");
+	const { shutdownDshRuntime, prepareDshChat } = await import("../../src/server/dsh-runtime.ts");
 	shutdown = shutdownDshRuntime;
 	const { POST: create } = await import("../../app/api/chats/route.ts");
 	const { POST } = await import("../../app/api/chat/route.ts");
@@ -68,4 +68,30 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 	await turn("Next example");
 	assert.equal(requests[2]?.model, "openai/gpt-4o-mini");
 	assert.equal(chatStore.getChat(id)!.messages.length, 6);
+	await t.test("H25: a map-seeded course keeps context separate across restart", async () => {
+		writeSettings({ models: { strong: { model: { provider: "openrouter", id: "openai/gpt-4o-mini" } } } });
+		const graphContext = { propositions: [{ id: "map-id-25", name: "Add", statement: "Addition combines counts." }] };
+		const { id: course } = await (await create(new Request("http://localhost/api/chats", {
+			method: "POST", body: JSON.stringify({ title: "Map", graphContext }),
+		}))).json();
+		const record = () => chatStore.getChat(course)!;
+		const ready = prepareDshChat(record());
+		assert.ok(ready, "A map card alone is not legacy conversation history");
+		assert.equal(await ready, undefined);
+		for (const text of ["Use my map", "Another example"]) {
+			const response = await POST(new Request("http://localhost/api/chat", {
+				method: "POST", body: JSON.stringify({ chatId: course, input: { type: "text", text } }),
+			}));
+			assert.equal(response.status, 200, await response.text());
+			await new Response(runningTurn(course)?.subscribe()).text();
+			assert.equal(turnFailure(course), undefined);
+			const history = JSON.stringify(requests.at(-1)!.messages);
+			assert.equal(history.match(/map-id-25/g)?.length, 1);
+			assert.match(history, /Addition combines counts\..*Use my map/);
+			await shutdown!();
+		}
+		const messages = record().messages;
+		assert.deepEqual(messages.map(m => m.role), ["custom", "user", "assistant", "user", "assistant"]);
+		assert.doesNotMatch(JSON.stringify(messages[1]), /map-id-25/);
+	});
 });

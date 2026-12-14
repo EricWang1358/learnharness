@@ -99,8 +99,10 @@ export async function startHost() {
 	return { ctx, openLesson, close: () => closing ??= drain() };
 }
 
-async function promptContent(handle: AgentHandle, { text, images }: LessonPrompt) {
-	const blocks: ContentBlock[] = [{ type: "text", text }];
+async function promptContent(handle: AgentHandle, { text, images, graphContext }: LessonPrompt) {
+	const blocks: ContentBlock[] = [];
+	if (graphContext) blocks.push({ type: "text", text: graphContext });
+	blocks.push({ type: "text", text });
 	if (!images?.length) return blocks;
 	const attachments = handle.agent.ctx.get("attachments");
 	if (!attachments) throw new Error("This DSH profile has no attachment store");

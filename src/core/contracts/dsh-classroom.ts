@@ -45,6 +45,7 @@ export interface CompletedTool extends LessonCall {
 
 export interface LessonPrompt {
 	text: string;
+	graphContext?: string;
 	images?: readonly { type: "image"; data: string; mimeType: string }[];
 }
 
