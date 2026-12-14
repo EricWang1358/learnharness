@@ -9,6 +9,9 @@ import { modelsNotConfigured, THINKING_LEVELS } from "../core/settings.ts";
 import { resolveConversationSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
 import { bindDshChat, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
 import { startClassroom } from "./dsh-classroom.ts";
+import type { PluginStreamRequest } from "../core/contracts/dsh-classroom.ts";
+import type { PluginModelSpec } from "../core/plugin-agents.ts";
+import type { Context, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { effectiveSettings, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 
@@ -131,6 +134,32 @@ export async function dshTextRoute(spec: EffectiveModelSpec) {
 		model: { provider: entry.provider, id: entry.id, contextWindow: entry.contextWindow ?? 0, maxTokens: null },
 		dsh: { selection, generate: runtime.classroom.generate },
 	};
+}
+
+/** Raw plugin calls use DSH routing while retaining their original event contract. */
+export function dshPluginRoute(input: Omit<PluginStreamRequest, "provider" | "model" | "reasoningEffort"> & {
+	provider: string; model: string; reasoningEffort?: string;
+}, signal: AbortSignal) {
+	const runtime = shared.__lhDshRuntime;
+	if (!runtime || runtime.closing) throw new Error("DSH runtime unavailable");
+	return runtime.classroom.pluginStream(input, signal);
+}
+
+/** The runtime is started lazily by the same catalog path that validates the route. */
+export async function dshPluginEngine(spec: PluginModelSpec, context: Context, options: SimpleStreamOptions, signal: AbortSignal) {
+	const catalog = await dshCatalog();
+	const selected = catalog.find(model => model.provider === spec.provider && model.id === spec.id);
+	if (!selected) throw new Error("DSH model unavailable");
+	return dshPluginRoute({
+		provider: selected.provider, model: selected.id, ...(spec.thinkingLevel ? { reasoningEffort: spec.thinkingLevel } : {}),
+		systemPrompt: context.systemPrompt, messages: context.messages,
+		tools: context.tools?.map(({ name, description, parameters }) => ({ name, description, parameters: parameters as Record<string, unknown> })),
+		options: {
+			...(options.temperature === undefined ? {} : { temperature: options.temperature }),
+			...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
+			...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
+		},
+	}, signal);
 }
 
 export async function forkDshCourse(chatId: string, view: string) {

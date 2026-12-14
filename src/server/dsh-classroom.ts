@@ -4,7 +4,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, questionStep } from "./dsh-questions.ts";
 import type {
-	Command, DshModel, FromApplication, FromHost, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, QuestionBatch, StreamUpdate, TextRequest, TextResult,
+	Command, DshModel, FromApplication, FromHost, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, PluginStreamRequest, QuestionBatch, StreamUpdate, TextRequest, TextResult,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
@@ -15,6 +15,19 @@ interface Request {
 	resolve: (value: ResponseValue) => void;
 	reject: (error: Error) => void;
 	stream?: Stream;
+}
+
+function abortError(): Error {
+	return Object.assign(new Error("Plugin inference cancelled or disabled"), { name: "AbortError" });
+}
+
+function bounded<T>(value: Promise<T>, signal: AbortSignal): Promise<T> {
+	if (signal.aborted) return Promise.reject(abortError());
+	return new Promise<T>((resolve, reject) => {
+		const abort = () => reject(abortError());
+		signal.addEventListener("abort", abort, { once: true });
+		void value.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+	});
 }
 
 /** Keep closures and LearnHarness data in the application. DSH owns the loop. */
@@ -38,14 +51,20 @@ export function startClassroom(options: {
 	node: string; entry: string; cwd: string; env: NodeJS.ProcessEnv;
 	onNativeTurn?: (sessionId: string, busy: boolean, result?: LessonResult) => void;
 }) {
-	const child = fork(options.entry, [], {
-		execPath: options.node, execArgv: [], cwd: options.cwd, env: options.env,
-		stdio: ["ignore", "ignore", "ignore", "ipc"],
-	});
+	let child: ReturnType<typeof fork>;
+	try {
+		child = fork(options.entry, [], {
+			execPath: options.node, execArgv: [], cwd: options.cwd, env: options.env,
+			stdio: ["ignore", "ignore", "ignore", "ipc"],
+		});
+	} catch (error) {
+		throw new Error("DSH classroom could not start", { cause: error });
+	}
 	const requests = new Map<number, Request>();
 	const lessons = new Map<string, { tools: Map<string, Tool>; batch: QuestionBatch }>();
 	const executions = new Map<number, AbortController>();
 	let nextId = 0;
+	const pluginStreams = new Map<number, (message: Extract<FromHost, { type: "plugin-stream" }>) => void>();
 	// On Windows disconnect can be followed by exit without a close event.
 	const exited = new Promise<void>(resolve => {
 		child.once("exit", () => resolve());
@@ -84,6 +103,10 @@ export function startClassroom(options: {
 	}
 
 	child.on("message", (message: FromHost) => {
+		if (message.type === "plugin-stream") {
+			pluginStreams.get(message.id)?.(message);
+			return;
+		}
 		if (message.type === "native-turn") {
 			const lesson = lessons.get(message.sessionId);
 			if (lesson && message.result) lesson.batch = message.result.batch;
@@ -127,6 +150,34 @@ export function startClassroom(options: {
 		return { ...result, question: batch.questions.length ? questionStep(batch).message : undefined };
 	}
 
+	function pluginStream(input: Extract<FromApplication, { type: "plugin-stream" }>["input"], signal: AbortSignal) {
+		const id = ++nextId;
+		let pending = Promise.withResolvers<Extract<FromHost, { type: "plugin-stream" }>>();
+		const cancel = () => send({ id, type: "cancel-generation" });
+		const next = () => bounded(pending.promise, signal);
+		pluginStreams.set(id, message => {
+			const current = pending;
+			pending = Promise.withResolvers();
+			current.resolve(message);
+		});
+		signal.addEventListener("abort", cancel, { once: true });
+		send({ id, type: "plugin-stream", input });
+		return {
+			async *[Symbol.asyncIterator]() {
+				try {
+					for (;;) {
+						const { event } = await next();
+						yield event;
+						if (event.type === "done" || event.type === "error") return;
+					}
+				} finally {
+					signal.removeEventListener("abort", cancel);
+					pluginStreams.delete(id);
+				}
+			},
+		};
+	}
+
 	return {
 		exited,
 		catalog: () => request({ type: "catalog" }),
@@ -136,6 +187,7 @@ export function startClassroom(options: {
 				if (event.type === "text") delta(event.text);
 			}, signal);
 		},
+		pluginStream,
 		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, mode: LessonOpenMode = false) {
 			if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
 			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } });

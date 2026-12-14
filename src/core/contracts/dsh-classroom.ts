@@ -1,3 +1,16 @@
+import type { AssistantMessageEvent, Message } from "@earendil-works/pi-ai";
+import type { PluginInferenceOptions } from "../plugins.ts";
+
+export interface PluginStreamRequest {
+	provider: string;
+	model: string;
+	reasoningEffort?: string;
+	systemPrompt?: string;
+	messages: readonly Message[];
+	tools?: readonly { name: string; description: string; parameters: Record<string, unknown> }[];
+	options: PluginInferenceOptions;
+}
+
 /** Private Node IPC. Only serializable data crosses the application/runtime boundary. */
 export interface LessonSpec {
 	sessionId: string;
@@ -128,6 +141,7 @@ export interface DshModel {
 export type FromApplication = { id: number } & (Command
 	| { type: "desktop-entry" }
 	| { type: "generate"; input: TextRequest }
+	| { type: "plugin-stream"; input: PluginStreamRequest }
 	| { type: "cancel-generation" }
 	| { type: "catalog" }
 	| { type: "tool-result"; result: TeachingResult }
@@ -136,6 +150,7 @@ export type FromApplication = { id: number } & (Command
 export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; result?: LessonResult } | { id: number } & (
 	| { type: "desktop-entry"; url: string }
 	| { type: "generated"; result: TextResult }
+	| { type: "plugin-stream"; event: AssistantMessageEvent }
 	| { type: "catalog"; models: DshModel[] }
 	| { type: "result"; result: LessonResult }
 	| { type: "error"; error: string }

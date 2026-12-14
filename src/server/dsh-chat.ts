@@ -134,7 +134,10 @@ function failure(error: string, status: number) {
 export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext: Pick<SideChatService, "snapshot">, view?: string): Response | undefined {
 	const chatId = record.id;
 	const binding = bindings.get(chatId);
-	if (!binding && !dshOwned(record)) return;
+	if (!binding && !dshOwned(record)) {
+		if (supportsDshCourse(record)) return failure("The DSH classroom is still opening. Try again.", 409);
+		return;
+	}
 	if (!binding?.ready) return failure("DSH classroom is unavailable", 503);
 	if (isTurnRunning(chatId)) return failure("A turn is already running for this session", 409);
 	if (input.type !== "text" && input.type !== "answer" && input.type !== "steers") return failure("Unsupported classroom input", 409);
@@ -278,7 +281,9 @@ function reconcileLesson(chatId: string, messages: LhMessage[], result: LessonRe
 			&& result.steps.every(step => !saved.has(step.response.id));
 	}
 	if (receipt && "ownerId" in receipt && owner?.id === receipt.ownerId) {
-		const grades = messages.filter(m => !isNeutralTailMarker(m)).slice(-receipt.answerIds.length);
+		const sinceOwner = messages.slice(messages.indexOf(owner) + 1)
+			.filter(m => m.role === "toolResult" && m.dshInput);
+		const grades = sinceOwner.slice(-receipt.answerIds.length);
 		if (grades.length !== receipt.answerIds.length || grades.some((m, i) =>
 			m.role !== "toolResult" || !m.dshInput || m.id !== receipt.answerIds[i])) {
 			throw new Error("DSH answer receipt does not match stored grades");

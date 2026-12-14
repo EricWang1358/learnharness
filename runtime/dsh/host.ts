@@ -14,6 +14,7 @@ import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
 import type { Answer, LessonOpenMode, LessonPart, LessonPrompt, LessonResult, StreamUpdate, TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
+import { streamPluginInference } from "./plugin-inference.ts";
 
 type Stream = (event: StreamUpdate) => void;
 type NativeTurn = (sessionId: string, busy: boolean, result?: LessonResult) => void;
@@ -145,7 +146,15 @@ export async function startHost(onNativeTurn?: NativeTurn) {
 		await shutdown.shutdown(failures.length ? 1 : 0);
 		if (failures.length) throw new AggregateError(failures.map(result => result.reason), "DSH shutdown failed");
 	}
-	return { ctx, openLesson, generate, close: () => closing ??= drain() };
+	return {
+		ctx, openLesson, generate,
+		pluginStream: (input: Parameters<typeof streamPluginInference>[2]) => {
+			const attachments = ctx.get("attachments");
+			if (!attachments) throw new Error("This DSH profile has no attachment store");
+			return streamPluginInference(options => ctx.llm.stream(options), attachments, input);
+		},
+		close: () => closing ??= drain(),
+	};
 }
 
 async function promptContent(handle: AgentHandle, parts: readonly LessonPart[]): Promise<ContentBlock[]> {

@@ -63,6 +63,18 @@ async function receive(message: FromApplication) {
 		}
 		return;
 	}
+	if (type === "plugin-stream") {
+		const controller = new AbortController();
+		generations.set(id, controller);
+		try {
+			for await (const event of (await host).pluginStream({ ...message.input, signal: controller.signal })) {
+				send({ type, id, event });
+			}
+		} finally {
+			generations.delete(id);
+		}
+		return;
+	}
 	const { openLesson, ctx } = await host;
 	if (type === "desktop-entry") {
 		const origin = ctx.webServer.getOrigin();

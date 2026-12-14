@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type SimpleStreamOptions, type Usage } from "@earendil-works/pi-ai";
+import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type Context, type SimpleStreamOptions, type Usage } from "@earendil-works/pi-ai";
+import { modelCatalog, pickerCatalog } from "./model-catalog.ts";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { PiEngine } from "../agent/models.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
@@ -22,10 +23,13 @@ export interface PluginInferenceDeps {
 	prepareModel?(provider: string): Promise<void> | undefined;
 	providerKeyPresent(provider: string): boolean | Promise<boolean>;
 	engineForSpec(model: PluginModelSpec, background: boolean, lifecycle?: SubscriptionDispatchLifecycle): PiEngine | Promise<PiEngine>;
+	/** Host-owned raw route. Kept separate from the managed tool-loop engine seam. */
+	stream?(model: PluginModelSpec, context: Context, options: SimpleStreamOptions, signal: AbortSignal): Promise<AsyncIterable<AssistantMessageEvent>> | AsyncIterable<AssistantMessageEvent>;
 }
 export interface PluginInferenceAdapter {
 	inference: PluginInference;
 	engineFor(model: PluginModelSpec, purpose: PluginCallPurpose, options?: PluginInferenceOptions): Promise<PiEngine>;
+	managedEngineFor(model: PluginModelSpec, purpose: PluginCallPurpose, options?: PluginInferenceOptions): Promise<PiEngine>;
 	onUsage(model: PluginModelSpec, usage: Usage): void;
 }
 const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -87,9 +91,18 @@ export function createPluginInference(
 	const dependencies = (): Promise<PluginInferenceDeps> => {
 		check(signal);
 		if (injected) return Promise.resolve(injected);
-		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts")]).then(([catalog, models, keys]) => ({
-			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: models.piEngineForSpec,
-			prepareModel: (provider) => provider === ANTIGRAVITY_PROVIDER ? catalog.refreshConnectionCatalog(provider) : undefined,
+		return defaults ??= Promise.all([import("../agent/models.ts"), import("./keys.ts"), import("./dsh-runtime.ts")]).then(([models, keys, dsh]) => ({
+			catalog: async () => pickerCatalog(await dsh.dshPickerModels()),
+			providerKeyPresent: async provider => {
+				if (keys.providerKeyPresent(provider)) return true;
+				try { return (await dsh.dshPickerModels()).some(model => model.provider === provider); }
+				catch { return false; }
+			},
+			engineForSpec: models.piEngineForSpec,
+			stream: (model, context, options, signal) => dsh.dshPluginEngine(model, context, options, signal),
+			prepareModel: (provider) => provider === ANTIGRAVITY_PROVIDER
+				? import("./model-catalog.ts").then(catalog => catalog.refreshConnectionCatalog(provider))
+				: undefined,
 		}));
 	};
 	const catalog = async (caller = signal) => {
@@ -206,6 +219,45 @@ export function createPluginInference(
 			});
 		} };
 	};
+	const managedEngineFor = engineFor;
+	const dshEngineFor = async (model: PluginModelSpec, purpose: PluginCallPurpose, options?: PluginInferenceOptions): Promise<PiEngine> => {
+		check(signal);
+		const boundOptions = optionsFor(options);
+		const spec = modelSpec(model), classified = purposeOf(purpose);
+		const deps = await available(spec, signal);
+		if (!deps.stream) return engineFor(spec, classified, options);
+		let metadata: PiEngine["model"];
+		try {
+			const legacy = deps.engineForSpec(spec, classified === "background");
+			metadata = (await legacy).model;
+		}
+		catch {
+			const route = (await deps.catalog()).models.find(entry => entry.provider === spec.provider && entry.id === spec.id);
+			if (!route) throw new Error("DSH model unavailable");
+			metadata = {
+				api: "dsh" as never, provider: route.provider, id: route.id, name: route.name, baseUrl: "",
+				reasoning: route.reasoning, input: route.input, contextWindow: route.contextWindow ?? 0,
+				maxTokens: route.maxTokens ?? 0, cost: route.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			};
+		}
+		return {
+			model: metadata,
+			level: spec.thinkingLevel ?? "off",
+			streamFn: (_model, context, runtime) => {
+				const combined = AbortSignal.any([signal, ...(runtime?.signal ? [runtime.signal] : [])]);
+				const providerStream = deps.stream!;
+				const stream = new AssistantMessageEventStream();
+				void (async () => {
+					try {
+						for await (const event of await providerStream(spec, context, { ...(runtime ?? {}), ...boundOptions }, combined)) stream.push(event);
+					} finally {
+						stream.end();
+					}
+				})().catch(() => stream.end());
+				return stream;
+			},
+		};
+	};
 	const stream = async function* (request: PluginInferenceRequest): AsyncGenerator<AssistantMessageEvent> {
 		const combined = request.signal ? AbortSignal.any([signal, request.signal]) : signal;
 		check(combined);
@@ -213,7 +265,7 @@ export function createPluginInference(
 		// ACP is a native agent connection, not a raw model backend. Refuse
 		// before catalog discovery or engine construction can touch the CLI.
 		if (model.provider === ANTIGRAVITY_PROVIDER) throw new Error("Antigravity (ACP) is not available for raw plugin inference (stream/complete).");
-		const engine = await bounded(engineFor(model, purpose), combined);
+		const engine = await bounded(dshEngineFor(model, purpose), combined);
 		if (options.reasoning !== undefined && options.reasoning !== engine.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
 		// One-shot calls have no saved conversation. Own one routing identity per
 		// invocation (also stable across transport retries), never a plugin option.
@@ -237,6 +289,6 @@ export function createPluginInference(
 			}
 			if (!final) throw new Error("Inference stream ended without a final assistant message");
 			return final;
-		} }, engineFor, onUsage,
+		} }, engineFor: managedEngineFor, managedEngineFor, onUsage,
 	};
 }
