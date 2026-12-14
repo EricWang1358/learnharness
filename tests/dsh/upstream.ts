@@ -55,7 +55,7 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 		} finally {
 			upstream.close();
 			upstream.closeAllConnections();
-			await rm(home, { recursive: true, force: true });
+			await rm(home, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
 		}
 	});
 	upstream.listen(0, "127.0.0.1");

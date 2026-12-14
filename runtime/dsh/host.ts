@@ -35,7 +35,14 @@ export async function startHost() {
 	let closing: Promise<void> | undefined;
 
 	async function activate(lesson: Lesson, sessionId: SessionId, resume: boolean) {
-		const agentOptions = await ctx.llm.resolveCallConfig(lesson.model);
+		// LearnHarness stores "off" even for a model without reasoning controls.
+		// Such DSH routes require the field to be absent. Other selections must validate exactly.
+		let selection = lesson.model;
+		if (selection.reasoningEffort === "off") {
+			const info = await ctx.llm.resolveModelInfo(selection.provider, selection.model);
+			if (!info.reasoning) selection = { provider: selection.provider, model: selection.model };
+		}
+		const agentOptions = await ctx.llm.resolveCallConfig(selection);
 		const preset = resume ? undefined : (await ctx.agentPresets.resolve()).id;
 		const setup: AgentSetup = async (scope, agent) => {
 			await ctx.agentPresets.mount(scope, ctx.agentPresets.presetForSession(agent.session) ?? preset);
@@ -49,7 +56,7 @@ export async function startHost() {
 				if (scope.tools.get(tool.name)) throw new Error(`Tool already registered: ${tool.name}`);
 				scope.tools.register(teachingTool(tool));
 			}
-			agent.model.select(lesson.model);
+			agent.model.select(selection);
 		};
 		const handle = resume
 			? await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })

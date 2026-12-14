@@ -108,6 +108,7 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 	}
 
 	return {
+		exited,
 		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, resume = false) {
 			if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
 			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), questions: [] });

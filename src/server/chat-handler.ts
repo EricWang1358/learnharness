@@ -29,6 +29,7 @@ import {
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
 import { handleDshChat } from "./dsh-chat.ts";
+import { prepareDshChat } from "./dsh-runtime.ts";
 import { NativeConfirmedInputs } from "./pi/native-confirmed-inputs.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
@@ -300,6 +301,14 @@ export async function handleChatInput(
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
 	}
 	let record = initialRecord;
+	const preparingDsh = prepareDshChat(record);
+	if (preparingDsh) {
+		const failure = await preparingDsh;
+		if (failure) return failure;
+		const current = stores.chatStore.getChat(chatId);
+		if (!current || current.createdAt !== record.createdAt) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		record = current;
+	}
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
 	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";

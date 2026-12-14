@@ -31,7 +31,13 @@ interface Binding {
 // Route bundles share one process. An opening or closing session still owns its chat.
 const registry = globalThis as typeof globalThis & { __lhDshChats?: Map<string, Binding> };
 const bindings = registry.__lhDshChats ??= new Map<string, Binding>();
-const owned = (record: ChatRecord) => record.messages.some(message => message.dshInput);
+export const dshOwned = (record: ChatRecord) => record.messages.some(message => message.dshInput);
+
+export function releaseDshBindings(classroom: Classroom) {
+	for (const [id, binding] of bindings) {
+		if (binding.classroom === classroom) bindings.delete(id);
+	}
+}
 
 function openPhase(binding: Binding, chatId: string, teacher: boolean, resume: boolean) {
 	const { agent } = effectiveSettings();
@@ -51,12 +57,12 @@ function openPhase(binding: Binding, chatId: string, teacher: boolean, resume: b
 export async function bindDshChat(classroom: Classroom, chatId: string, model: LessonSpec["model"]) {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record || bindings.has(chatId) || isTurnRunning(chatId)) throw new Error("Chat unavailable");
-	if (record.kind === "practice" || (record.messages.length && !owned(record))) throw new Error("Chat requires migration");
+	if (record.kind === "practice" || (record.messages.length && !dshOwned(record))) throw new Error("Chat requires migration");
 	const binding: Binding = { classroom, model, ready: false };
 	bindings.set(chatId, binding);
 	let opened = false;
 	try {
-		const { question } = await openPhase(binding, chatId, hasProbeDone(record.messages), owned(record));
+		const { question } = await openPhase(binding, chatId, hasProbeDone(record.messages), dshOwned(record));
 		opened = true;
 		const current = stores.chatStore.getChat(chatId);
 		if (!current || !isDeepStrictEqual(current.messages, record.messages)) throw new Error("Chat changed during recovery");
@@ -86,7 +92,7 @@ function failure(error: string, status: number) {
 export function handleDshChat(record: ChatRecord, input: TurnInput): Response | undefined {
 	const chatId = record.id;
 	const binding = bindings.get(chatId);
-	if (!binding && !owned(record)) return;
+	if (!binding && !dshOwned(record)) return;
 	if (!binding?.ready) return failure("DSH classroom is unavailable", 503);
 	if (isTurnRunning(chatId)) return failure("A turn is already running for this session", 409);
 	if (input.type !== "text" && input.type !== "answer" && input.type !== "steers") return failure("Unsupported classroom input", 409);

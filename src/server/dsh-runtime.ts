@@ -1,0 +1,88 @@
+import { mkdirSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { PATHS } from "../../config.ts";
+import type { ChatRecord } from "../core/contracts.ts";
+import { resolveConversationSpec } from "../core/settings-resolution.ts";
+import { bindDshChat, dshOwned, releaseDshBindings } from "./dsh-chat.ts";
+import { startClassroom } from "./dsh-classroom.ts";
+import { effectiveSettings } from "./stores.ts";
+import { isTurnRunning } from "./turn-liveness.ts";
+
+interface Runtime {
+	classroom: ReturnType<typeof startClassroom>;
+	sessions: Map<string, { key: string; release: () => Promise<void> }>;
+	opening: Set<string>;
+	closing?: Promise<void>;
+}
+
+const shared = globalThis as typeof globalThis & { __lhDshRuntime?: Runtime };
+
+function createRuntime(directory: string): Runtime {
+	const node = process.env.LH_DSH_NODE || process.execPath;
+	if (!isAbsolute(directory) || !isAbsolute(node)) throw new Error("DSH runtime paths must be absolute");
+	const home = join(/* turbopackIgnore: true */ PATHS.data, "dsh", "home");
+	const cwd = join(/* turbopackIgnore: true */ PATHS.data, "dsh", "workspace");
+	mkdirSync(home, { recursive: true });
+	mkdirSync(cwd, { recursive: true });
+	const env: NodeJS.ProcessEnv = { DSH_HOME: home, NODE_ENV: process.env.NODE_ENV };
+	for (const name of [
+		"PATH", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "TMPDIR", "LANG", "APPDATA", "LOCALAPPDATA",
+		"OPENROUTER_API_KEY", "OPENCODE_API_KEY", "DSH_TELEMETRY_DISABLED",
+	]) {
+		const value = process.env[name];
+		if (value !== undefined) env[name] = value;
+	}
+	const entry = join(/* turbopackIgnore: true */ directory, "worker.ts");
+	const classroom = startClassroom({ entry, cwd, node, env });
+	const runtime: Runtime = { classroom, sessions: new Map(), opening: new Set() };
+	void classroom.exited.then(() => {
+		releaseDshBindings(classroom);
+		if (shared.__lhDshRuntime === runtime) delete shared.__lhDshRuntime;
+	});
+	return runtime;
+}
+
+export async function shutdownDshRuntime() {
+	const runtime = shared.__lhDshRuntime;
+	if (runtime) await (runtime.closing ??= runtime.classroom.close());
+}
+
+/** Migration switch for server-created courses. Historical records require a separate import. */
+export function prepareDshChat(record: ChatRecord): Promise<Response | undefined> | undefined {
+	const dir = process.env.LH_DSH_RUNTIME_DIR;
+	if (!dir || record.kind === "practice" || (record.messages.length && !dshOwned(record))) return;
+	return activate(record, dir);
+}
+
+async function activate(record: ChatRecord, directory: string): Promise<Response | undefined> {
+	const { id } = record;
+	const settings = effectiveSettings();
+	const spec = resolveConversationSpec(record.settings, settings.models.strong);
+	if (!spec) return;
+	const provider = spec.provider === "custom" && settings.customProvider.baseUrl.replace(/\/+$/, "") === "https://openrouter.ai/api/v1"
+		? "openrouter" : spec.provider;
+	const model = { provider, model: spec.id, reasoningEffort: spec.thinkingLevel };
+	const key = JSON.stringify([model, settings.agent.tools, settings.agent.prompts]);
+	try {
+		const runtime = shared.__lhDshRuntime ??= createRuntime(directory);
+		if (runtime.closing) return Response.json({ error: "DSH is closing" }, { status: 503 });
+		if (runtime.opening.has(id) || isTurnRunning(id)) {
+			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+		}
+		const prior = runtime.sessions.get(id);
+		if (prior?.key === key) return;
+		runtime.opening.add(id);
+		try {
+			if (prior) {
+				await prior.release();
+				runtime.sessions.delete(id);
+			}
+			const release = await bindDshChat(runtime.classroom, id, model);
+			runtime.sessions.set(id, { key, release });
+		} finally {
+			runtime.opening.delete(id);
+		}
+	} catch {
+		return Response.json({ error: "Could not open the DSH session. Check the runtime and model settings." }, { status: 503 });
+	}
+}

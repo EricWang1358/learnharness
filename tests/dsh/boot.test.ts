@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import test from "node:test";
+import { tutorFixture } from "./upstream.ts";
+
+test("H19–H20: lazy server boot uses settings and reopens the same DSH session after restart and model changes", {
+	timeout: 120_000,
+}, async t => {
+	let shutdown: (() => Promise<void>) | undefined;
+	const { home, requests } = await tutorFixture(t, n => "Reply " + n, () => shutdown?.());
+	const data = process.env.LH_DATA_DIR = resolve(home, "app");
+	const runtime = process.env.LH_DSH_RUNTIME_DIR = resolve(import.meta.dirname, "../../runtime/dsh");
+	const dshHome = resolve(data, "dsh/home");
+	await mkdir(dshHome, { recursive: true });
+	const patch = (await readFile(resolve(home, "cordis.patch.yml"), "utf8"))
+		.replace("TEST_MODEL_KEY", "OPENROUTER_API_KEY")
+		.replace("provider: classroom", "provider: openrouter")
+		.replace("        api: openai-completions\n", "")
+		.replace("        models:\n          - id: tutor", "");
+	await writeFile(resolve(dshHome, "cordis.patch.yml"), patch);
+	process.env.OPENROUTER_API_KEY = "fixture-router";
+	const { shutdownDshRuntime } = await import("../../src/server/dsh-runtime.ts");
+	shutdown = shutdownDshRuntime;
+	const { POST: create } = await import("../../app/api/chats/route.ts");
+	const { POST } = await import("../../app/api/chat/route.ts");
+	const { chatStore } = await import("../../src/store/chats.ts");
+	const { writeSettings } = await import("../../src/store/settings.ts");
+	const { runningTurn, turnFailure } = await import("../../src/server/turn-runs.ts");
+	writeSettings({
+		models: { strong: { model: { provider: "custom", id: "meta/muse-ember-1.1:free" }, thinkingLevel: "high" } },
+		customProvider: { baseUrl: "https://openrouter.ai/api/v1" },
+	});
+	const { id } = await (await create(new Request("http://localhost/api/chats", {
+		method: "POST", body: JSON.stringify({ title: "Algebra" }),
+	}))).json();
+	const send = (text: string) => POST(new Request("http://localhost/api/chat", {
+		method: "POST", body: JSON.stringify({ chatId: id, input: { type: "text", text } }),
+	}));
+	async function turn(text: string) {
+		const ack = await send(text);
+		assert.equal(ack.status, 200, await ack.text());
+		await new Response(runningTurn(id)?.subscribe()).text();
+		assert.equal(turnFailure(id), undefined);
+	}
+	await turn("Start algebra");
+	assert.equal(requests[0]?.model, "meta/muse-ember-1.1:free");
+	await shutdown();
+	delete process.env.LH_DSH_RUNTIME_DIR;
+	assert.equal((await send("unavailable")).status, 503);
+	assert.equal(chatStore.getChat(id)!.messages.length, 2);
+	process.env.LH_DSH_RUNTIME_DIR = runtime;
+	await turn("More algebra");
+	assert.match(JSON.stringify(requests[1]!.messages), /Start algebra/);
+	chatStore.saveSettings(id, { model: { provider: "openrouter", id: "openai/gpt-4o-mini" }, thinkingLevel: "off" });
+	await turn("Next example");
+	assert.equal(requests[2]?.model, "openai/gpt-4o-mini");
+	assert.equal(chatStore.getChat(id)!.messages.length, 6);
+});

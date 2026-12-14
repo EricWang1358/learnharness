@@ -145,6 +145,10 @@ flowchart TD
 | H16 | 诊断结束时模型调用 `probe_done`，下一步教师调用 `plan_init` | 成功回执写盘后才交接。复用已有自动唤醒队列，原 Session 中的角色指令和可用教学工具切换到教师。评估、交接标记、树和计划卡各写一次 |
 | H17 | 教师在计划节点上出题 | 复用原节点校验，拒绝无效节点。题卡与原生工具共存，重启后仍按已完成的诊断进入教师阶段 |
 | H18 | 同一模型步骤先写说明再调用教学工具，之后新步骤继续讲解 | 每个步骤按 DSH 消息 ID 和原始块顺序投影。一次工具调用只生成一份回执，前后文字不合并到另一条消息。只有上游报告的 usage 才进入原计量账本 |
+| H19 | 开发服务器指定独立的 DSH 运行目录，新建普通课程并发送第一条消息 | 自动从课程覆盖与 strong 槽位选模，启动一个长驻 Host。复用原页面和接口，无需测试代码手动绑定。未启用时维持原默认路径 |
+| H20 | 服务重启、切换模型或 DSH 不可用 | 沿用原 Session，恢复待答内容，后续推理使用新选择。不可用时保留聊天并返回可恢复的失败，禁止把 DSH 课程静默交给旧引擎 |
+| H21 | 以生产构建启动临时 Next.js 服务，走真实 HTTP 新建课程、发送消息并重新读取 | 子进程加载独立运行目录，聊天接口不依赖测试注入。SSE 正常结束，落盘助手记录来自 DSH |
+| H22 | 在本机 Chrome 打开打包后的原聊天页面，发送消息，刷新待答页并使用题卡交卷 | 原输入框和题卡能直接操作。刷新后顺序一致，答题前无解析，交卷后显示评分和后续教学消息，答案仅写入一次 |
 
 服务端在课程开始前绑定课程和同 ID 的 DSH session。绑定不接受浏览器传入的可执行路径、环境变量或工具实现。该入口先供隔离课程使用，桌面自动绑定和旧历史迁入在后续阶段启用。
 
@@ -161,11 +165,19 @@ npm ci --prefix runtime/dsh
 npm run typecheck
 npm --prefix runtime/dsh run typecheck
 npm test --prefix runtime/dsh
-node --import tsx --test tests/dsh/classroom.test.ts
+node --import tsx --test tests/dsh/*.test.ts
+npm run build
+node --import tsx --test tests/dsh/standalone.smoke.ts
 ```
 
 `runtime/dsh/providers.example.yml` 给出可合并到 DSH_HOME 下 `cordis.patch.yml` 的 provider 配置示例。已有同名 provider 应在原配置上修改，保留其余配置和凭据。`runtime/dsh/routes.test.ts` 对应 H11–H13，使用专用环境和本地端点验证模型、认证引用、图片、取消与重试次数。
 
-**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。当前 IPC 只接收返回文本的教学问题工具，保留 LearnHarness 的参数校验与评分。`tests/dsh/chat.test.ts` 覆盖 H14–H15，经原聊天和订阅路由、真实临时聊天存储、重启后的 DSH 会话及原题卡提交完成验证。桌面自动绑定、布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
+**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。`tests/dsh/chat.test.ts` 覆盖 H14–H15，经原聊天和订阅路由、真实临时聊天存储、重启后的 DSH 会话及原题卡提交完成验证。`tests/dsh/handoff.test.ts` 验证 H16–H18 的自动交接、计划生成、节点校验和分步计量。`tests/dsh/boot.test.ts` 验证 H19–H20 的服务启动、切换模型与会话恢复。`tests/dsh/standalone.smoke.ts` 经生产构建和本地 HTTP 验证 H21。运行 `node scripts/build-server.mjs` 补齐静态资源后，设置 `LH_DSH_BROWSER_TEST=1` 再执行同一测试，使用本机 Chrome 额外验证 H22。Linux 打包任务执行这两项验证。桌面打包、布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
+
+### 开发环境试用
+
+在启动应用服务前设置 `LH_DSH_RUNTIME_DIR` 为仓库中 `runtime/dsh` 的绝对路径。默认使用当前 Node 可执行文件，若应用进程版本不满足要求，可用 `LH_DSH_NODE` 指定受支持的独立 Node 绝对路径。建议使用隔离的 `LH_DATA_DIR`。运行时从其 `dsh/home` 读取 DSH 配置，以 `dsh/workspace` 为工作目录。浏览器不接收可执行路径和凭据。
+
+首条消息按原聊天模型设置、strong 槽位顺序选模。旧 custom 地址精确匹配 OpenRouter 官方端点时映射为 openrouter。其他中转需要在 DSH 核对对应路由。使用独立的 `OPENROUTER_API_KEY` 和 `OPENCODE_API_KEY` 引用，保留原 custom 绑定。仅为新建普通课程和已迁移课程启用。旧记录与练习仍由原流程处理。关闭开关前先结束当前轮次，已写入 DSH 的会话保留历史并等待运行时恢复。
 
 **核对依据**　LearnHarness 的 `src/agent/app-agent.ts`、`src/server/chat-handler.ts`、`src/core/settings.ts`、`app/api/` 和 `components/`。DSH RC 包内 `dsh-agent`、`dsh-agent-loop`、`dsh-system-prompt`、`dsh-tools`、`dsh-user-questions`、`dsh-session-projection`、`dsh-llm-pi-ai`、`dsh-llm-retry`、`dsh-web-app`、`dsh-sdk-preset` 与 `dsh-acp` 的 README 及相应源码。

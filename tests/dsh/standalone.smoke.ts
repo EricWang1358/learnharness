@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { resolve } from "node:path";
+import test from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import { tutorFixture } from "./upstream.ts";
+
+test("H21: standalone Next server routes a new course to the isolated DSH runtime", {
+	timeout: 120_000,
+}, async t => {
+	let stop: (() => Promise<void>) | undefined;
+	const { home, env, requests } = await tutorFixture(t, n => n === 2 ? [{
+		question: "What is two plus two?", explanation: "Each pair has two items.",
+		options: [{ label: "Four", value: "four" }, { label: "Five", value: "five" }],
+		correctAnswer: "four",
+	}] : n === 1 ? "Arithmetic works." : "You chose four.", () => stop?.());
+	const data = resolve(home, "app");
+	const dsh = resolve(data, "dsh/home");
+	await mkdir(dsh, { recursive: true });
+	const patch = await readFile(resolve(home, "cordis.patch.yml"), "utf8");
+	await writeFile(resolve(dsh, "cordis.patch.yml"), patch.replace("TEST_MODEL_KEY", "OPENROUTER_API_KEY"));
+	await writeFile(resolve(data, "settings.json"), JSON.stringify({
+		models: { strong: { model: { provider: "classroom", id: "tutor" } } },
+	}));
+	const socket = createServer().listen(0, "127.0.0.1");
+	await once(socket, "listening");
+	const address = socket.address();
+	assert.ok(address && typeof address === "object");
+	socket.close();
+	await once(socket, "close");
+	const root = resolve(import.meta.dirname, "../..");
+	const base = `http://127.0.0.1:${address.port}`;
+	const server = spawn(process.execPath, ["server.js"], {
+		cwd: resolve(root, ".next/standalone"), stdio: "ignore", windowsHide: true,
+		env: {
+			...env, NODE_ENV: "production", PORT: String(address.port), HOSTNAME: "127.0.0.1",
+			NEXT_TELEMETRY_DISABLED: "1", OPENROUTER_API_KEY: "local-fixture",
+			LH_DATA_DIR: data, LH_DSH_RUNTIME_DIR: resolve(root, "runtime/dsh"),
+		},
+	});
+	const exited = once(server, "exit");
+	stop = async () => {
+		server.kill();
+		await exited;
+	};
+	const post = (route: string, body: unknown) => fetch(base + route, {
+		method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: t.signal,
+	});
+	for (let i = 0; i < 200; i++) {
+		assert.equal(server.exitCode, null);
+		if (await fetch(base + "/api/chats", { signal: t.signal }).then(r => r.ok, () => false)) break;
+		await wait(100);
+	}
+	const created = await post("/api/chats", { title: "Arithmetic" });
+	assert.ok(created.ok);
+	const { id } = await created.json();
+	const ack = await post("/api/chat", { chatId: id, input: { type: "text", text: "Start" } });
+	assert.equal(ack.status, 200, (await ack.text()).slice(0, 180));
+	const wire = await fetch(base + `/api/chats/${id}/stream`, { signal: t.signal });
+	assert.match(await wire.text(), /\[DONE\]/);
+	const record = await (await fetch(base + `/api/chats/${id}`, { signal: t.signal })).json();
+	assert.equal(record.turnError, undefined);
+	assert.equal(record.messages.at(-1)?.api, "dsh");
+	assert.equal(record.messages.at(-1)?.content[0]?.text, "Arithmetic works.");
+	assert.equal(requests.length, 1);
+	if (process.env.LH_DSH_BROWSER_TEST !== "1") return;
+
+	await t.test("H22: send, refresh, and answer from the original page", async () => {
+		const { default: puppeteer } = await import("puppeteer-core");
+		const browser = await puppeteer.launch({
+			headless: true,
+			args: process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [],
+			...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" }),
+			defaultViewport: { width: 1360, height: 920 },
+		});
+		try {
+			const page = await browser.newPage();
+			page.setDefaultTimeout(20_000);
+			await page.goto(base + "/chat/" + id, { waitUntil: "load" });
+			const editor = '[data-testid="composer"] [contenteditable="true"]';
+			await page.waitForSelector(editor, { visible: true });
+			await page.click(editor);
+			await page.keyboard.type("Quiz me");
+			await page.keyboard.press("Enter");
+			const choices = '[data-testid="question-dock"] [role="radio"]';
+			const labels = async () => {
+				await page.waitForSelector(choices, { visible: true });
+				return page.$$eval(choices, nodes => nodes.map(node => node.textContent ?? ""));
+			};
+			const original = await labels();
+			assert.ok(original.length >= 2);
+			await page.reload({ waitUntil: "load" });
+			assert.deepEqual(await labels(), original);
+			assert.doesNotMatch(await page.$eval("body", body => body.innerText), /Each pair has two items/);
+			const correct = original.findIndex(label => label.includes("Four"));
+			assert.ok(correct >= 0);
+			await (await page.$$(choices))[correct]!.click();
+			await page.click('[data-testid="question-dock"] button[type="submit"]');
+			await page.waitForFunction(() => document.body.innerText.includes("You chose four."));
+			const current = await (await fetch(base + `/api/chats/${id}`, { signal: t.signal })).json();
+			const grades = current.messages.filter((m: { role: string }) => m.role === "toolResult");
+			assert.equal(grades.length, 1);
+			assert.equal(grades[0].details.correct, true);
+			assert.equal(requests.length, 3);
+		} finally {
+			await browser.close();
+		}
+	});
+});
