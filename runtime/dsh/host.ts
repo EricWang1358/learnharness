@@ -196,7 +196,7 @@ class ActiveLesson {
 			agent.followup(message);
 			await agent.whenIdle();
 			await agent.ctx.sessions.flush(agent.session);
-			await this.log.sync(agent.session);
+			await this.log.sync(agent.session, tool => stream?.({ type: "tool", tool }));
 			if (end?.kind === "error") throw new Error(`DSH request failed: ${end.error.code}`);
 			if (end?.kind !== "completed") throw new Error(`Lesson ended: ${end?.kind ?? "unknown"}`);
 			return replies.join("");

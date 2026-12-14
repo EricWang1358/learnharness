@@ -1,6 +1,6 @@
-import type { AssistantMessage, JsonObject } from "@earendil-works/pi-ai";
+import type { AssistantMessage, JsonObject, ToolResultMessage } from "@earendil-works/pi-ai";
 import { isDeepStrictEqual } from "node:util";
-import type { Answer, Question } from "../core/contracts/dsh-classroom.ts";
+import type { Answer, CompletedTool, Question } from "../core/contracts/dsh-classroom.ts";
 import { isNeutralTailMarker, questionCallsOf, type LhMessage } from "../core/native-messages.ts";
 import { ToolCallIdUniquifier, collectToolCallIds } from "./pi/call-ids.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
@@ -43,6 +43,20 @@ export function questionForHistory(question: Assistant, history: readonly LhMess
 	const event = ids.event({ type: "message_start", message: question });
 	if (event.type !== "message_start") throw new Error("Expected question snapshot");
 	return event.message as Assistant;
+}
+
+export function toolMessages(tool: CompletedTool, history: readonly LhMessage[]): LhMessage[] {
+	const call = questionForHistory({
+		...dshResponse(tool.owner), stopReason: "toolUse",
+		content: [{ type: "toolCall", name: tool.name, id: tool.callId, arguments: tool.input as JsonObject }],
+	}, history);
+	const block = call.content[0];
+	if (block?.type !== "toolCall") throw new Error("Missing committed tool call");
+	return [call, {
+		id: `${tool.owner.id}_${tool.seq}`, timestamp: tool.owner.timestamp, role: "toolResult",
+		toolName: tool.name, toolCallId: block.id, content: [{ type: "text", text: tool.text }],
+		isError: false, details: tool.details as ToolResultMessage["details"],
+	}];
 }
 
 /** Use the compact results already encoded by inputAppends. Bind only to the adjacent batch. */

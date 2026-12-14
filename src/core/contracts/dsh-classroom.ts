@@ -5,12 +5,26 @@ export interface LessonSpec {
 	model: { provider: string; model: string; reasoningEffort?: string };
 }
 
-export interface Question {
+export interface LessonCall {
 	owner: { id: string; timestamp: number; provider: string; model: string };
 	seq: number;
 	callId: string;
 	name: string;
 	input: unknown;
+}
+
+export type Question = LessonCall;
+
+export interface TeachingResult {
+	text: string;
+	waitForAnswer?: boolean;
+	conclude?: boolean;
+	detailsJson?: string;
+}
+
+export interface CompletedTool extends LessonCall {
+	text: string;
+	details: unknown;
 }
 
 export interface LessonPrompt {
@@ -24,6 +38,7 @@ export interface Answer {
 }
 
 export type StreamUpdate =
+	| { type: "tool"; tool: CompletedTool }
 	| { type: "start"; attempt: string }
 	| { type: "text"; attempt: string; text: string }
 	| { type: "end"; attempt: string; committed: boolean };
@@ -42,7 +57,7 @@ export type Command =
 	| { type: "cancel" | "release"; sessionId: string };
 
 export type FromApplication = { id: number } & (Command
-	| { type: "tool-result"; text: string; waitForAnswer: boolean }
+	| { type: "tool-result"; result: TeachingResult }
 	| { type: "tool-error"; error: string });
 
 export type FromHost = { id: number } & (

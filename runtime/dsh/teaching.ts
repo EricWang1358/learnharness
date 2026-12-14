@@ -1,10 +1,10 @@
-import type { Answer, Question } from "../../src/core/contracts/dsh-classroom.ts";
+import type { Answer, Question, TeachingResult, CompletedTool } from "../../src/core/contracts/dsh-classroom.ts";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
 import { SessionLogOffset, type Session, type SessionEvent } from "@deepseek-ai/dsh-session";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
 
 export interface TeachingTool extends ToolSchema {
-	execute(callId: string, input: unknown, signal: AbortSignal): Promise<{ text: string; waitForAnswer?: boolean }>;
+	execute(callId: string, input: unknown, signal: AbortSignal): Promise<TeachingResult>;
 }
 
 declare module "@deepseek-ai/dsh-llm" {
@@ -24,20 +24,21 @@ export function teachingTool(tool: TeachingTool): ToolDefinition {
 		output: {
 			schema: {
 				type: "object", additionalProperties: false,
-				properties: { text: { type: "string" }, waitForAnswer: { type: "boolean" } },
+				properties: { text: { type: "string" }, waitForAnswer: { type: "boolean" }, detailsJson: { type: "string" } },
 				required: ["text", "waitForAnswer"],
 			},
 			render(_args, value) {
 				return [{ type: "text", text: (value as { text: string }).text }];
 			},
 			presentationMeta(_args, value) {
-				return (value as { waitForAnswer: boolean }).waitForAnswer ? pendingMarker : null;
+				const output = value as unknown as TeachingResult;
+				return output.waitForAnswer ? pendingMarker : { learnharnessResult: output.detailsJson ?? "null" };
 			},
 		},
 		async execute(input, exec) {
-			const { text, waitForAnswer = false } = await tool.execute(exec.callId, input, exec.signal);
-			if (waitForAnswer) exec.concludeTurn();
-			return { text, waitForAnswer };
+			const { text, waitForAnswer = false, conclude, detailsJson = "null" } = await tool.execute(exec.callId, input, exec.signal);
+			if (waitForAnswer || conclude) exec.concludeTurn();
+			return { text, waitForAnswer, detailsJson };
 		},
 	};
 }
@@ -49,14 +50,15 @@ export class QuestionLog {
 	private readonly calls = new Map<number, SessionEvent<"tool/call">["data"]>();
 	private readonly pending = new Map<number, Question>();
 
-	async sync(session: Session) {
+	async sync(session: Session, completed?: (tool: CompletedTool) => void) {
 		for (const event of await session.readEvents(this.offset)) {
-			this.apply(event);
+			const tool = this.apply(event);
+			if (tool) completed?.(tool);
 			this.offset = SessionLogOffset(event.seq + 1);
 		}
 	}
 
-	private apply(event: SessionEvent) {
+	private apply(event: SessionEvent): CompletedTool | undefined {
 		if (event.type === "assistant/message") {
 			const { turn, step, message } = event.data;
 			const { provider, model } = message.source;
@@ -68,11 +70,19 @@ export class QuestionLog {
 			if (seq === undefined) return;
 			const call = this.calls.get(seq);
 			this.calls.delete(seq);
-			if (event.data.message.isError || event.data.meta !== pendingMarker) return;
+			const { meta, message } = event.data;
+			if (message.isError) return;
+			const result = meta && typeof meta === "object" && "learnharnessResult" in meta ? meta.learnharnessResult : null;
+			if (meta !== pendingMarker && typeof result !== "string") return;
 			if (!call || call.callId !== event.data.message.toolCallId) throw new Error("Missing question call");
 			const response = this.lastResponse;
 			if (!response || response.turn !== call.turn || response.step !== call.step) throw new Error("Missing question owner");
-			this.pending.set(seq, { owner: response.owner, seq, callId: call.callId, name: call.name, input: JSON.parse(call.arguments) });
+			const entry = { owner: response.owner, seq, callId: call.callId, name: call.name, input: JSON.parse(call.arguments) };
+			if (typeof result === "string") {
+				const text = message.content.map(block => block.type === "text" ? block.text : "").join("\n");
+				return { ...entry, text, details: JSON.parse(result) };
+			}
+			this.pending.set(seq, entry);
 		}
 		if (event.type === "user/message" && event.data.source.kind === "learnharness-answer") {
 			for (const seq of event.data.source.questions) this.pending.delete(seq);

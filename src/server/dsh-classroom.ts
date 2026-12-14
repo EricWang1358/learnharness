@@ -16,7 +16,7 @@ interface Request {
 }
 
 /** Keep closures and LearnHarness data in the application. DSH owns the loop. */
-async function executeQuestion(tool: Tool, call: Extract<FromHost, { type: "execute" }>, signal: AbortSignal) {
+async function executeTeachingTool(tool: Tool, call: Extract<FromHost, { type: "execute" }>, signal: AbortSignal) {
 	const input = tool.prepareArguments ? tool.prepareArguments(call.input) : call.input;
 	if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Expected question arguments");
 	const args = validateToolArguments(tool, {
@@ -25,7 +25,11 @@ async function executeQuestion(tool: Tool, call: Extract<FromHost, { type: "exec
 	const result = await tool.execute(call.callId, args, signal);
 	const text = result.content.map(block => block.type === "text" ? block.text : "").join("\n");
 	if (result.isError) throw new Error(text);
-	return { text, waitForAnswer: result.terminate === true };
+	return {
+		text, waitForAnswer: result.terminate === true,
+		conclude: tool.name === "probe_done" && result.details?.ok === true,
+		detailsJson: JSON.stringify(result.details ?? null),
+	};
 }
 
 export function startClassroom(options: { node: string; entry: string; cwd: string; env: NodeJS.ProcessEnv }) {
@@ -65,8 +69,8 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		try {
 			const tool = lessons.get(call.sessionId)?.tools.get(call.name);
 			if (!tool) throw new Error("Unknown teaching tool");
-			const result = await executeQuestion(tool, call, controller.signal);
-			send({ type: "tool-result", id: call.id, ...result });
+			const result = await executeTeachingTool(tool, call, controller.signal);
+			send({ type: "tool-result", id: call.id, result });
 		} catch (error) {
 			send({ type: "tool-error", id: call.id, error: error instanceof Error ? error.message : "Tool failed" });
 		} finally {

@@ -1,13 +1,12 @@
 import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
-import type { FromApplication, FromHost, StreamUpdate } from "../../src/core/contracts/dsh-classroom.ts";
+import type { FromApplication, FromHost, StreamUpdate, TeachingResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { startHost } from "./host.ts";
 
 if (!process.send) throw new Error("DSH classroom requires a private IPC channel");
 const host = startHost();
 type ActiveLesson = Awaited<ReturnType<Awaited<typeof host>["openLesson"]>>;
 const lessons = new Map<string, ActiveLesson>();
-type ToolResult = { text: string; waitForAnswer: boolean };
-const calls = new Map<number, PromiseWithResolvers<ToolResult>>();
+const calls = new Map<number, PromiseWithResolvers<TeachingResult>>();
 let nextCall = 0;
 
 function send(message: FromHost) {
@@ -18,7 +17,7 @@ async function execute(sessionId: string, name: string, callId: string, input: u
 	signal.throwIfAborted();
 	if (!process.connected) throw new Error("Classroom disconnected");
 	const id = ++nextCall;
-	const pending = Promise.withResolvers<ToolResult>();
+	const pending = Promise.withResolvers<TeachingResult>();
 	calls.set(id, pending);
 	const cancel = () => send({ type: "abort", id });
 	signal.addEventListener("abort", cancel, { once: true });
@@ -34,7 +33,7 @@ async function execute(sessionId: string, name: string, callId: string, input: u
 async function receive(message: FromApplication) {
 	const { id, type } = message;
 	if (type === "tool-result") {
-		calls.get(id)?.resolve({ text: message.text, waitForAnswer: message.waitForAnswer });
+		calls.get(id)?.resolve(message.result);
 		return;
 	}
 	if (type === "tool-error") {
