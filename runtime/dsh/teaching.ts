@@ -49,6 +49,7 @@ export class QuestionLog {
 	private lastResponse?: { turn: number; step: number; owner: Question["owner"] };
 	private readonly calls = new Map<number, SessionEvent<"tool/call">["data"]>();
 	private readonly pending = new Map<number, Question>();
+	private readonly completed: CompletedTool[] = [];
 
 	async sync(session: Session, stream?: (update: StreamUpdate) => void) {
 		for (const event of await session.readEvents(this.offset)) {
@@ -61,6 +62,7 @@ export class QuestionLog {
 
 	private apply(event: SessionEvent): CompletedTool | undefined {
 		if (event.type === "assistant/message") {
+			this.completed.length = 0;
 			const { turn, step, message } = event.data;
 			const { provider, model } = message.source;
 			const parts: LessonResponse["parts"] = [];
@@ -88,7 +90,9 @@ export class QuestionLog {
 			const entry = { owner: response.owner, seq, callId: call.callId, name: call.name, input: JSON.parse(call.arguments) };
 			if (typeof result === "string") {
 				const text = message.content.map(block => block.type === "text" ? block.text : "").join("\n");
-				return { ...entry, text, details: JSON.parse(result) };
+				const tool = { ...entry, text, details: JSON.parse(result) };
+				this.completed.push(tool);
+				return tool;
 			}
 			this.pending.set(seq, entry);
 		}
@@ -97,12 +101,17 @@ export class QuestionLog {
 		}
 	}
 
-	get questions() {
-		return structuredClone([...this.pending.values()]);
+	get batch() {
+		const questions = [...this.pending.values()].sort((a, b) => a.seq - b.seq);
+		const owner = questions[0]?.owner;
+		if (owner && (this.lastResponse?.owner !== owner || questions.some(q => q.owner !== owner))) {
+			throw new Error("Question batch spans multiple responses");
+		}
+		return structuredClone({ questions, companions: owner ? this.completed : [] });
 	}
 
 	check(answers?: readonly Answer[]) {
-		const ids = [...this.pending.keys()];
+		const ids = [...this.pending.keys()].sort((a, b) => a - b);
 		if (!answers && !ids.length) return;
 		if (!ids.length || answers?.length !== ids.length || ids.some((id, i) => id !== answers[i]?.seq)) {
 			throw new Error("Input does not match the pending questions");

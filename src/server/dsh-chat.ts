@@ -12,7 +12,7 @@ import { emit } from "../core/events.ts";
 import { ChatInputError, inputAppends, type TurnInput } from "../core/input-events.ts";
 import { asAgentMessages, hasProbeDone, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, type LhMessage } from "../core/native-messages.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
-import { dshResponse, questionForHistory, stepMessages } from "./dsh-questions.ts";
+import { dshResponse, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
 import { createTurnStream } from "./pi/ui-stream.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -62,13 +62,12 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 	bindings.set(chatId, binding);
 	let opened = false;
 	try {
-		const { question } = await openPhase(binding, chatId, hasProbeDone(record.messages), dshOwned(record));
+		const { batch } = await openPhase(binding, chatId, hasProbeDone(record.messages), dshOwned(record));
 		opened = true;
 		const current = stores.chatStore.getChat(chatId);
 		if (!current || !isDeepStrictEqual(current.messages, record.messages)) throw new Error("Chat changed during recovery");
-		const owner = current.messages.findLastIndex(m => m.role === "assistant");
-		if (question ? !isDeepStrictEqual(questionForHistory(question, current.messages.slice(0, owner)), current.messages[owner])
-			: hasUnresolvedQuestion(current.messages)) throw new Error("Question history requires reconciliation");
+		if (batch.questions.length) reconcileBatch(batch, current.messages);
+		else if (hasUnresolvedQuestion(current.messages)) throw new Error("Question history requires reconciliation");
 		binding.ready = true;
 	} catch (error) {
 		bindings.delete(chatId);
@@ -170,10 +169,14 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 			: await classroom.prompt(chatId, input.type === "text" ? { text: input.text, images: input.images } : HANDOFF_TEXT, stream);
 		if (!claim?.isCurrent()) return;
 		const replies: LhMessage[] = [];
+		const snapshots: ReturnType<typeof stepMessages>[] = [];
 		for (const step of steps) {
 			const history = [...merged, ...replies];
-			if (result.question?.id === step.id) replies.push(questionForHistory(result.question, history));
-			else replies.push(...stepMessages(step, completed.filter(tool => tool.owner.id === step.id), history));
+			const snapshot = result.question?.id === step.id ? questionStep(result.batch, history)
+				: stepMessages(step, completed.filter(tool => tool.owner.id === step.id), history);
+			if (!snapshot.message.content.length) continue;
+			snapshots.push(snapshot);
+			replies.push(snapshot.message, ...snapshot.results);
 		}
 		const messages = asAgentMessages([...merged, ...replies]);
 		persistTurn(stores.chatStore, chatId, merged.length, messages, false);
@@ -187,18 +190,17 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 			id: response.id, messageId: response.id, at: new Date(response.timestamp).toISOString(),
 			model: `${response.provider}:${response.model}`, steps: measured,
 		});
-		for (const [i, message] of replies.entries()) {
-			if (message.role !== "assistant") continue;
+		for (const [i, { message, results }] of snapshots.entries()) {
 			if (i > 0) wire.send({ type: "message_start", message });
 			wire.send({ type: "message_end", message });
 			for (const block of message.content) {
 				if (block.type !== "toolCall") continue;
 				const tool = { toolName: block.name, toolCallId: block.id };
-				const output = replies.find(m => m.role === "toolResult" && m.toolCallId === block.id) ?? questionResult();
+				const output = results.find(m => m.toolCallId === block.id) ?? questionResult();
 				wire.send({ type: "tool_execution_start", ...tool, args: block.arguments });
 				wire.send({ type: "tool_execution_end", ...tool, result: output, isError: false });
 			}
-			wire.send({ type: "turn_end", message, toolResults: [] });
+			wire.send({ type: "turn_end", message, toolResults: results });
 		}
 		if (binding?.handoff && hasProbeDone(replies)) {
 			const handoff = binding.handoff;

@@ -129,7 +129,11 @@ class ActiveLesson {
 	}
 
 	get questions() {
-		return this.log.questions;
+		return this.log.batch.questions;
+	}
+
+	get batch() {
+		return this.log.batch;
 	}
 
 	cancel() {

@@ -60,9 +60,13 @@ export type StreamUpdate =
 	| { type: "text"; attempt: string; text: string }
 	| { type: "end"; attempt: string; committed: boolean };
 
-export interface LessonResult {
-	text: string;
+export interface QuestionBatch {
 	questions: Question[];
+	companions: CompletedTool[];
+}
+
+export interface LessonResult extends QuestionBatch {
+	text: string;
 }
 
 export type Command =

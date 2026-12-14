@@ -16,12 +16,17 @@ test("H16–H18: persisted assessment wakes the teacher, builds a plan and check
 			mermaid: "graph TD\ncount[Counting] --> add[Addition]",
 		} };
 		if (n === 3) return "Start with the plan.";
-		if (n === 4 || n === 5) return { name: "quiz", input: {
+		const quiz = { name: "quiz", input: {
 			type: "check", nodeId: n === 4 ? "missing" : "add",
 			question: "2 + 2?", explanation: "Two pairs.", correctAnswer: "four",
 			options: [{ value: "four", label: "4" }, { value: "five", label: "5" }],
 		} };
-		return "Unexpected request";
+		if (n === 4) return quiz;
+		if (n === 5) return { calls: [
+			{ name: "plan_init", input: { mermaid: "graph TD\ncount[Counting] --> add[Addition] --> sub[Subtraction]" } },
+			quiz,
+		] };
+		return "Correct.";
 	}, () => close?.());
 	process.env.LH_DATA_DIR = resolve(home, "app");
 	const { POST } = await import("../../app/api/chat/route.ts");
@@ -38,13 +43,14 @@ test("H16–H18: persisted assessment wakes the teacher, builds a plan and check
 	const record = () => chatStore.getChat(id)!;
 	const model = { provider: "classroom", model: "tutor" };
 	const release = await bindDshChat(classroom, id, model);
-	async function send(text: string) {
+	async function send(input: string | object) {
 		const ack = await POST(new Request("http://localhost/api/chat", {
-			method: "POST", body: JSON.stringify({ chatId: id, input: { type: "text", text } }),
+			method: "POST", body: JSON.stringify({ chatId: id, input: typeof input === "string" ? { type: "text", text: input } : input }),
 		}));
 		assert.equal(ack.status, 200, await ack.text());
-		await new Response(runningTurn(id)?.subscribe()).text();
+		const wire = await new Response(runningTurn(id)?.subscribe()).text();
 		assert.equal(turnFailure(id), undefined);
+		return wire;
 	}
 	await send("Let's learn addition");
 	assert.ok(hasProbeDone(record().messages));
@@ -67,11 +73,32 @@ test("H16–H18: persisted assessment wakes the teacher, builds a plan and check
 	assert.match(JSON.stringify(requests[1]!.messages), /Ready for addition/);
 	await release();
 	const finish = await bindDshChat(classroom, id, model);
-	await send("Go ahead");
+	const wire = await send("Go ahead");
 	assert.ok(names(3).includes("quiz"));
 	assert.equal(requests.length, 5);
 	const pending = pendingQuestionOf(record().messages);
 	assert.equal(pending?.tool, "quiz");
 	assert.equal((pending?.input as { nodeId: string }).nodeId, "add");
 	await finish();
+	await t.test("H23: the plan result survives next to a pending quiz across resume", async () => {
+		assert.deepEqual(record().tree?.nodes.map(node => node.id), ["count", "add", "sub"]);
+		const owner = record().messages.findLast(m => m.role === "assistant");
+		assert.ok(owner?.role === "assistant");
+		assert.deepEqual(owner.content.flatMap(b => b.type === "toolCall" ? [b.name] : []), ["plan_init", "quiz"]);
+		const events = wire.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
+		const end = events.findLast(e => e.type === "turn_end");
+		assert.deepEqual(end.toolResults.map((r: { toolName: string }) => r.toolName), ["plan_init"]);
+		const after = record().messages.slice(record().messages.findIndex(m => m.id === owner.id) + 1);
+		assert.equal(after.filter(m => m.role === "toolResult").length, 1);
+		const releaseQuiz = await bindDshChat(classroom, id, model);
+		const { useProbeDock } = await import("./dock.tsx");
+		const { answer, pending: { messageId, contentIndex, toolCallId, tool } } = await useProbeDock(owner, true, "quiz");
+		assert.equal(answer?.correct, true);
+		await send({ type: "answer", answer, toolCallId, occurrence: { messageId, contentIndex, toolCallId, toolName: tool } });
+		assert.equal(requests.length, 6);
+		assert.doesNotMatch(JSON.stringify(requests.at(-1)!.messages.at(-1)), /nodeIds|reminder/);
+		assert.equal(pendingQuestionOf(record().messages), null);
+		assert.equal(record().messages.filter(m => m.role === "toolResult" && m.toolName === "plan_init").length, 2);
+		await releaseQuiz();
+	});
 });

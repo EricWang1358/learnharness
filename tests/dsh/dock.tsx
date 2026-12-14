@@ -7,10 +7,10 @@ import { pendingQuestionOf, type LhMessage } from "../../src/core/native-message
 import type { QuestionAnswerData } from "../../src/core/question-core.ts";
 import { parseQuizInput } from "../../src/core/tool-parts.ts";
 
-export async function useProbeDock(message: LhMessage, submit: boolean) {
+export async function useProbeDock(message: LhMessage, submit: boolean, tool: "probe" | "quiz" = "probe") {
 	const pending = pendingQuestionOf([message]);
 	assert.ok(pending);
-	assert.equal(pending.tool, "probe");
+	assert.equal(pending.tool, tool);
 	const input = parseQuizInput(pending.input);
 	assert.ok(input);
 	const { window, document } = parseHTML("<html><body><div></div></body></html>");
@@ -20,7 +20,7 @@ export async function useProbeDock(message: LhMessage, submit: boolean) {
 	let answer: QuestionAnswerData | undefined;
 	try {
 		await act(async () => root.render(<QuestionDock key={pending.key}
-			toolName="probe" toolCallId={pending.toolCallId} input={input} expanded
+			toolName={tool} toolCallId={pending.toolCallId} input={input} expanded
 			onExpand={() => {}} onSubmit={value => { answer = value; }} dictationClaim={false} />));
 		assert.match(host.textContent!, /2 \+ 2/);
 		assert.doesNotMatch(host.textContent!, /Two pairs/);

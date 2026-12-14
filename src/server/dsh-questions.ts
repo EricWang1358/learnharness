@@ -1,6 +1,6 @@
 import type { AssistantMessage, JsonObject, ToolResultMessage } from "@earendil-works/pi-ai";
 import { isDeepStrictEqual } from "node:util";
-import type { Answer, CompletedTool, LessonCall, LessonResponse, Question } from "../core/contracts/dsh-classroom.ts";
+import type { Answer, CompletedTool, LessonCall, LessonResponse, Question, QuestionBatch } from "../core/contracts/dsh-classroom.ts";
 import { isNeutralTailMarker, questionCallsOf, type LhMessage } from "../core/native-messages.ts";
 import { ToolCallIdUniquifier, collectToolCallIds } from "./pi/call-ids.ts";
 
@@ -40,53 +40,58 @@ export function dshResponse(owner: LessonResponse, calls: readonly LessonCall[] 
 	};
 }
 
-export function dshQuestionMessage(questions: readonly Question[]): Assistant {
-	const owner = questions[0]?.owner;
-	if (!owner) throw new Error("Missing DSH question batch");
-	const message = dshResponse(owner, questions);
-	if (questionCallsOf([message]).filter(call => call.status === "answerable").length !== questions.length) {
-		throw new Error("Question is not answerable");
-	}
-	return message;
-}
-
-/** Apply the same deterministic aliases on live display and answer reconciliation. */
-export function questionForHistory(question: Assistant, history: readonly LhMessage[]): Assistant {
+/** Apply deterministic aliases after joining tool results in original block order. */
+export function stepMessages(owner: LessonResponse, tools: CompletedTool[], history: readonly LhMessage[], questions: Question[] = []) {
+	const raw = dshResponse(owner, [...tools, ...questions]);
+	const byId = new Map(tools.map(tool => [tool.callId, tool]));
+	const ordered = raw.content.map(block => block.type === "toolCall" ? byId.get(block.id) : undefined);
 	const ids = new ToolCallIdUniquifier(collectToolCallIds(history));
-	const event = ids.event({ type: "message_start", message: question });
-	if (event.type !== "message_start") throw new Error("Expected question snapshot");
-	return event.message as Assistant;
-}
-
-export function stepMessages(owner: LessonResponse, tools: CompletedTool[], history: readonly LhMessage[]): LhMessage[] {
-	const message = questionForHistory(dshResponse(owner, tools), history);
-	if (!message.content.length) return [];
-	const results = message.content.filter(block => block.type === "toolCall").map((block, i): LhMessage => {
-		const tool = tools[i]!;
-		return {
+	const event = ids.event({ type: "message_start", message: raw });
+	if (event.type !== "message_start") throw new Error("Expected assistant snapshot");
+	const message = event.message as Assistant;
+	const results: (LhMessage & ToolResultMessage)[] = [];
+	for (const [i, block] of message.content.entries()) {
+		const tool = ordered[i];
+		if (!tool || block.type !== "toolCall") continue;
+		results.push({
 			id: `${owner.id}_${tool.seq}`, timestamp: owner.timestamp, role: "toolResult",
 			toolName: tool.name, toolCallId: block.id, content: [{ type: "text", text: tool.text }],
 			isError: false, details: tool.details as ToolResultMessage["details"],
-		};
-	});
-	return [message, ...results];
+		});
+	}
+	return { message, results };
 }
 
-/** Use the compact results already encoded by inputAppends. Bind only to the adjacent batch. */
-export function dshAnswers(questions: readonly Question[], messages: readonly LhMessage[]): Answer[] {
+export function questionStep({ questions, companions }: QuestionBatch, history: readonly LhMessage[] = []) {
+	const owner = questions[0]?.owner;
+	if (!owner) throw new Error("Missing DSH question batch");
+	const step = stepMessages(owner, companions, history, questions);
+	const calls = questionCallsOf([step.message, ...step.results]);
+	if (calls.length !== questions.length || calls.some(call => call.status !== "answerable")) {
+		throw new Error("Question is not answerable");
+	}
+	return { ...step, calls };
+}
+
+/** Reconstruct the same assistant and completed siblings on both resume and submission. */
+export function reconcileBatch(batch: QuestionBatch, messages: readonly LhMessage[]) {
 	const index = messages.findLastIndex(message => message.role === "assistant");
-	const expected = questionForHistory(dshQuestionMessage(questions), messages.slice(0, index));
-	const actual = messages[index];
-	if (actual?.role !== "assistant" || actual.id !== expected.id || !isDeepStrictEqual(actual.content, expected.content)) {
+	const { message, results, calls } = questionStep(batch, messages.slice(0, index));
+	const tail = messages.slice(index + 1).filter(m => !isNeutralTailMarker(m));
+	if (!isDeepStrictEqual(messages[index], message) || !isDeepStrictEqual(tail.slice(0, results.length), results)) {
 		throw new Error("DSH question batch does not match this response");
 	}
-	const results = messages.slice(index + 1).filter(message => !isNeutralTailMarker(message));
-	if (results.length !== questions.length) throw new Error("Incomplete DSH question batch");
-	const calls = expected.content.filter(block => block.type === "toolCall");
-	return questions.map(({ seq, name }, i) => {
-		const block = calls[i];
-		const result = results[i];
-		if (block?.type !== "toolCall" || result?.role !== "toolResult" || result.isError || result.toolName !== name || result.toolCallId !== block.id ||
+	return { calls, grades: tail.slice(results.length) };
+}
+
+/** Use only the compact grading results already encoded by inputAppends. */
+export function dshAnswers(batch: QuestionBatch, messages: readonly LhMessage[]): Answer[] {
+	const { calls, grades } = reconcileBatch(batch, messages);
+	if (grades.length !== batch.questions.length) throw new Error("Incomplete DSH question batch");
+	return batch.questions.map(({ seq, name }, i) => {
+		const call = calls[i];
+		const result = grades[i];
+		if (!call || result?.role !== "toolResult" || result.isError || result.toolName !== name || result.toolCallId !== call.toolCallId ||
 			result.details == null || result.content.length !== 1 || result.content[0]?.type !== "text") {
 			throw new Error("Expected the matching graded text answer");
 		}

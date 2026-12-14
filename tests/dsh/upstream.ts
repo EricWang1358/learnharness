@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 
-type Response = 429 | string | object[] | { name: string; input: object; text?: string } | undefined;
+type Call = { name: string; input: object };
+type Response = 429 | string | object[] | (Call & { text?: string }) | { calls: Call[]; text?: string } | undefined;
 
 /** A private model endpoint. Undefined holds a request open for cancellation tests. */
 export async function tutorFixture(t: TestContext, reply: (attempt: number) => Response, stop?: () => Promise<void> | undefined) {
@@ -33,7 +34,7 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 			return;
 		}
 		const calls = typeof response === "string" ? [] : Array.isArray(response)
-			? response.map(input => ({ name: "probe", input })) : [response];
+			? response.map(input => ({ name: "probe", input })) : "calls" in response ? response.calls : [response];
 		const delta = typeof response === "string" ? { role: "assistant", content: response } : {
 			role: "assistant", content: typeof response === "object" && !Array.isArray(response) ? response.text : undefined,
 			tool_calls: calls.map(({ name, input }, index) => ({

@@ -2,9 +2,9 @@ import { fork } from "node:child_process";
 import { validateToolArguments, type JsonObject } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../core/native-messages.ts";
-import { dshAnswers, dshQuestionMessage } from "./dsh-questions.ts";
+import { dshAnswers, questionStep } from "./dsh-questions.ts";
 import type {
-	Command, FromApplication, FromHost, LessonPrompt, LessonResult, LessonSpec, StreamUpdate,
+	Command, FromApplication, FromHost, LessonPrompt, LessonResult, LessonSpec, QuestionBatch, StreamUpdate,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
@@ -38,7 +38,7 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		stdio: ["ignore", "ignore", "ignore", "ipc"],
 	});
 	const requests = new Map<number, Request>();
-	const lessons = new Map<string, { tools: Map<string, Tool>; questions: LessonResult["questions"] }>();
+	const lessons = new Map<string, { tools: Map<string, Tool>; batch: QuestionBatch }>();
 	const executions = new Map<number, AbortController>();
 	let nextId = 0;
 	// On Windows disconnect can be followed by exit without a close event.
@@ -102,16 +102,16 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		const sessionId = command.type === "open" ? command.lesson.sessionId : command.sessionId;
 		const lesson = lessons.get(sessionId);
 		if (!lesson) throw new Error("Lesson is not active");
-		const { text, questions } = await request(command, stream);
-		lesson.questions = questions;
-		return { text, question: questions.length ? dshQuestionMessage(questions) : undefined };
+		const { text, ...batch } = await request(command, stream);
+		lesson.batch = batch;
+		return { text, batch, question: batch.questions.length ? questionStep(batch).message : undefined };
 	}
 
 	return {
 		exited,
 		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, resume = false) {
 			if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
-			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), questions: [] });
+			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } });
 			try {
 				return await run({
 					type: "open", lesson, resume,
@@ -125,7 +125,9 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		prompt: (sessionId: string, input: string | LessonPrompt, stream?: Stream) =>
 			run({ type: "prompt", sessionId, input: typeof input === "string" ? { text: input } : input }, stream),
 		async answer(sessionId: string, messages: readonly LhMessage[], stream?: Stream) {
-			const answers = dshAnswers(lessons.get(sessionId)?.questions ?? [], messages);
+			const lesson = lessons.get(sessionId);
+			if (!lesson) throw new Error("Lesson is not active");
+			const answers = dshAnswers(lesson.batch, messages);
 			return run({ type: "answer", sessionId, answers }, stream);
 		},
 		cancel: (sessionId: string) => request({ type: "cancel", sessionId }),
