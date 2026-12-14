@@ -17,6 +17,21 @@ env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
+  dsh:
+    name: DSH host and session recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.22.3"
+          cache: npm
+          cache-dependency-path: runtime/dsh/package-lock.json
+      - run: npm ci --prefix runtime/dsh
+      - run: npm run typecheck --prefix runtime/dsh
+      - run: npm test --prefix runtime/dsh
+
   quality:
     name: Typecheck, tests, lint
     runs-on: ubuntu-24.04

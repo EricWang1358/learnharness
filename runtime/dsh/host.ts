@@ -1,0 +1,151 @@
+import { realpath } from "node:fs/promises";
+import { join } from "node:path";
+import { runProfile } from "@deepseek-ai/dsh/profile-boot";
+import { loadLayeredEnv } from "@deepseek-ai/dsh-app-boot";
+import { brandString } from "@deepseek-ai/dsh-brand";
+import type { AgentHandle, AgentSetup, ModelSelection } from "@deepseek-ai/dsh-agent";
+import type {} from "@deepseek-ai/dsh-agent-preset-registry";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
+import type { SessionId, TurnEndReason } from "@deepseek-ai/dsh-session";
+import type {} from "@deepseek-ai/dsh-session-store";
+import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
+import type {} from "@deepseek-ai/dsh-web-app";
+
+interface Lesson {
+	sessionId: string;
+	instructions: string;
+	model: ModelSelection;
+}
+
+/** Run once in the Node process that owns DSH_HOME and its shutdown hooks. */
+export async function startHost() {
+	const { ctx, shutdown } = await runProfile({
+		environment: loadLayeredEnv("dsh"),
+		profile: "web",
+		args: ["--host", "127.0.0.1", "--port", "0", "--no-open"],
+		patchFiles: [join(import.meta.dirname, "host.patch.yml")],
+	});
+	const lessons = new Map<SessionId, Promise<ActiveLesson>>();
+	let closing: Promise<void> | undefined;
+
+	async function activate(lesson: Lesson, sessionId: SessionId, resume: boolean) {
+		const agentOptions = await ctx.llm.resolveCallConfig(lesson.model);
+		const preset = resume ? undefined : (await ctx.agentPresets.resolve()).id;
+		const setup: AgentSetup = async (scope, agent) => {
+			await ctx.agentPresets.mount(scope, ctx.agentPresets.presetForSession(agent.session) ?? preset);
+			scope.systemPrompt.section({
+				name: PERSONA_PREFIX_SECTION,
+				order: scope.systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX"),
+				text: lesson.instructions,
+				interpolate: false,
+			});
+			agent.model.select(lesson.model);
+		};
+		const handle = resume
+			? await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
+			: await ctx.agents.create({
+				sessionId, agentOptions, setup,
+				meta: { cwd: await realpath(process.cwd()), agentPreset: preset },
+			});
+		try {
+			await ctx.sessions.flush(handle.agent.session);
+			return new ActiveLesson(handle, () => lessons.delete(sessionId));
+		} catch (error) {
+			await handle.dispose();
+			throw error;
+		}
+	}
+
+	async function openLesson(lesson: Lesson, resume = false) {
+		const sessionId = brandString<SessionId>(lesson.sessionId);
+		if (closing) throw new Error("DSH host is closing");
+		if (lessons.has(sessionId) || ctx.agents.get(sessionId)) throw new Error("Lesson is already active");
+		const pending = activate(lesson, sessionId, resume);
+		lessons.set(sessionId, pending);
+		try {
+			return await pending;
+		} catch (error) {
+			lessons.delete(sessionId);
+			throw error;
+		}
+	}
+
+	async function drain() {
+		// Wait for every owned writer, including lessons still opening.
+		const results = await Promise.allSettled([...lessons.values()].map(async pending => (await pending).close()));
+		const failures = results.filter(result => result.status === "rejected");
+		await shutdown.shutdown(failures.length ? 1 : 0);
+		if (failures.length) throw new AggregateError(failures.map(result => result.reason), "DSH shutdown failed");
+	}
+	return { ctx, openLesson, close: () => closing ??= drain() };
+}
+
+class ActiveLesson {
+	private readonly handle: AgentHandle;
+	private readonly released: () => void;
+	private closing?: Promise<void>;
+	private pending?: Promise<string>;
+
+	constructor(handle: AgentHandle, released: () => void) {
+		this.handle = handle;
+		this.released = released;
+	}
+
+	async prompt(text: string) {
+		if (this.closing || this.pending || this.handle.agent.status !== "idle") throw new Error("Lesson is unavailable");
+		this.pending = this.run(text);
+		try {
+			return await this.pending;
+		} finally {
+			this.pending = undefined;
+		}
+	}
+
+	private async run(text: string) {
+		const { agent } = this.handle;
+		const message = createUserMessage({ source: { kind: "user" }, content: [{ type: "text", text }] });
+		let turn: number | undefined;
+		let end: TurnEndReason | undefined;
+		const replies: string[] = [];
+		const unclaim = agent.ctx.on("agent/inbox/claimed", input => {
+			if (input.message.id === message.id) turn = input.turn;
+		});
+		const unsubscribe = agent.ctx.on("session/event", (session, event) => {
+			if (session !== agent.session || turn === undefined) return;
+			if (event.type === "turn/end" && event.data.turn === turn) end = event.data.reason;
+			if (event.type === "assistant/message" && event.data.turn === turn) {
+				for (const block of event.data.message.content) {
+					if (block.type === "text") replies.push(block.text);
+				}
+			}
+		});
+		try {
+			agent.followup(message);
+			await agent.whenIdle();
+			await agent.ctx.sessions.flush(agent.session);
+			if (end?.kind === "error") throw new Error(`DSH request failed: ${end.error.code}`);
+			if (end?.kind !== "completed") throw new Error(`Lesson ended: ${end?.kind ?? "unknown"}`);
+			return replies.join("");
+		} finally {
+			unsubscribe();
+			unclaim();
+		}
+	}
+
+	close() {
+		return this.closing ??= this.release();
+	}
+
+	private async release() {
+		const { agent } = this.handle;
+		try {
+			if (agent.status !== "idle") agent.cancel({ kind: "disposed" });
+			await agent.whenIdle();
+			await this.pending?.catch(() => undefined);
+			await agent.ctx.sessions.flush(agent.session);
+		} finally {
+			await this.handle.dispose();
+			this.released();
+		}
+	}
+}
