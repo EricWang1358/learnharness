@@ -85,7 +85,7 @@ export type Command =
 		name: string; description: string; parameters: Record<string, unknown>;
 	}[] }
 	| { type: "prompt"; sessionId: string; input: LessonPrompt }
-	| { type: "answer"; sessionId: string; answers: readonly Answer[] }
+	| { type: "answer"; sessionId: string; answers: readonly Answer[]; followup?: LessonPrompt }
 	| { type: "cancel" | "release"; sessionId: string };
 
 export type FromApplication = { id: number } & (Command

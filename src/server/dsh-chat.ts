@@ -14,6 +14,7 @@ import { asAgentMessages, isNeutralTailMarker, hasProbeDone, probeHandoffOwed, h
 import type { startClassroom } from "./dsh-classroom.ts";
 import { dshResponse, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
 import { createTurnStream } from "./pi/ui-stream.ts";
+import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn } from "./turn-preparation.ts";
@@ -165,7 +166,7 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 			? await classroom.answer(chatId, merged, stream)
 			: await classroom.prompt(chatId, input.type === "text" ? {
 				text: input.text, images: input.images, graphContext: initialGraphContext(record), inputId: merged.at(-1)?.id,
-			} : HANDOFF_TEXT, stream);
+			} : HANDOFF_TEXT, stream, record.messages);
 		if (!claim?.isCurrent()) return;
 		const { replies, snapshots } = persistLesson(chatId, merged, result);
 		for (const [i, { message, results }] of snapshots.entries()) {
@@ -195,8 +196,14 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 		rememberTurnFailure(chatId, errorText);
 		wire.send({ type: "error", errorText });
 	}).finally(() => {
-		wire.closeAll();
-		claim.finish();
+		try {
+			if (claim.isCurrent()) applyParkedDismissal(stores.chatStore, chatId);
+		} catch {
+			rememberTurnFailure(chatId, "Could not save the question dismissal.");
+		} finally {
+			wire.closeAll();
+			claim.finish();
+		}
 	});
 	return Response.json({ ok: true });
 }

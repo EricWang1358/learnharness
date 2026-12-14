@@ -145,18 +145,17 @@ class ActiveLesson {
 		if (this.handle.agent.status === "running") this.handle.agent.cancel({ kind: "user" });
 	}
 
-	prompt(input: string | LessonPrompt, stream?: Stream) {
+	prompt(input: string | LessonPrompt, stream?: Stream, answers?: readonly Answer[]) {
 		const { text, graphContext, images, inputId } = typeof input === "string" ? { text: input } : input;
-		const parts: LessonPart[] = [];
+		const parts = answers?.flatMap(answer => answer.content) ?? [];
 		if (graphContext) parts.push({ type: "text", text: graphContext });
 		if (text) parts.push({ type: "text", text });
 		if (images) parts.push(...images);
-		return this.submit({ parts, inputId }, stream);
+		return this.submit({ parts, inputId, answers }, stream);
 	}
 
-	answer(answers: readonly Answer[], stream?: Stream) {
-		const batch = structuredClone(answers);
-		return this.submit({ parts: batch.flatMap(answer => answer.content), answers: batch }, stream);
+	answer(answers: readonly Answer[], stream?: Stream, followup?: LessonPrompt) {
+		return this.prompt(followup ?? "", stream, structuredClone(answers));
 	}
 
 	private async submit(input: LessonInput, stream?: Stream) {
@@ -178,11 +177,13 @@ class ActiveLesson {
 		const content = await promptContent(this.handle, parts);
 		if (this.cancelled) throw new Error("Lesson cancelled");
 		if (this.closing || agent.status !== "idle") throw new Error("Lesson is unavailable");
-		const source = { kind: "user" as const, learnharnessInputId: inputId };
-		const message = createUserMessage({
-			source: answers ? { kind: "learnharness-answer", questions: answers.map(a => a.seq), answerIds: answers.map(a => a.id) } : source,
-			content,
-		});
+		// The DSH log requires JSON values, including every optional source field.
+		const source = answers ? {
+			kind: "learnharness-answer" as const,
+			questions: answers.map(a => a.seq), answerIds: answers.map(a => a.id),
+			...(inputId ? { inputId } : {}),
+		} : { kind: "user" as const, ...(inputId ? { learnharnessInputId: inputId } : {}) };
+		const message = createUserMessage({ source, content });
 		let turn: number | undefined;
 		let end: TurnEndReason | undefined;
 		const replies: string[] = [];

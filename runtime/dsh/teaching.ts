@@ -9,7 +9,7 @@ export interface TeachingTool extends ToolSchema {
 
 declare module "@deepseek-ai/dsh-llm" {
 	interface MessageSourceMap {
-		"learnharness-answer": { kind: "learnharness-answer"; questions: number[]; answerIds?: string[] };
+		"learnharness-answer": { kind: "learnharness-answer"; questions: number[]; answerIds?: string[]; inputId?: string };
 	}
 }
 
@@ -114,9 +114,9 @@ export class QuestionLog {
 			}
 		}
 		if (event.type === "user/message" && event.data.source.kind === "learnharness-answer") {
-			const { questions, answerIds } = event.data.source;
+			const { questions, answerIds, inputId } = event.data.source;
 			const ownerId = this.pending.get(questions[0]!)?.owner.id;
-			if (ownerId && answerIds?.length === questions.length) this.receipt = { ownerId, answerIds };
+			if (ownerId && answerIds?.length === questions.length) this.receipt = inputId ? { inputId } : { ownerId, answerIds };
 			for (const seq of questions) this.pending.delete(seq);
 		}
 	}

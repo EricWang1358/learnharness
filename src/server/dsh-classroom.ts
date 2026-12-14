@@ -123,8 +123,16 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 				throw error;
 			}
 		},
-		prompt: (sessionId: string, input: string | LessonPrompt, stream?: Stream) =>
-			run({ type: "prompt", sessionId, input: typeof input === "string" ? { text: input } : input }, stream),
+		async prompt(sessionId: string, input: string | LessonPrompt, stream?: Stream, history?: readonly LhMessage[]) {
+			const prompt = typeof input === "string" ? { text: input } : input;
+			const batch = lessons.get(sessionId)?.batch;
+			if (history && batch?.questions.length) {
+				// Silent dismissals stay local until the next learner message.
+				const answers = dshAnswers(batch, history);
+				return run({ type: "answer", sessionId, answers, followup: prompt }, stream);
+			}
+			return run({ type: "prompt", sessionId, input: prompt }, stream);
+		},
 		async answer(sessionId: string, messages: readonly LhMessage[], stream?: Stream) {
 			const lesson = lessons.get(sessionId);
 			if (!lesson) throw new Error("Lesson is not active");

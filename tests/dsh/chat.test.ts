@@ -14,7 +14,7 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 		correctAnswer: "four",
 	};
 	const pair = [question, { ...question, question: "Check again: 2 + 2?" }];
-	const { home, env, requests } = await tutorFixture(t, n => n === 1 ? [question] : n === 2 ? pair : "Good work", () => close?.());
+	const { home, env, requests } = await tutorFixture(t, n => n === 1 || n === 4 ? [question] : n === 2 ? pair : "Good work", () => close?.());
 	await appendFile(resolve(home, "cordis.patch.yml"), "            input: [text, image]\n");
 	process.env.LH_DATA_DIR = resolve(home, "learnharness");
 	const { bindDshChat } = await import("../../src/server/dsh-chat.ts");
@@ -115,5 +115,25 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 	assert.deepEqual(record().map(m => m.role), ["user", "assistant", "toolResult", "assistant", "toolResult", "toolResult", "assistant"]);
 	assert.equal(requests.length, 3);
 	assert.equal((await send(second)).status, 400);
+	await t.test("H30: Esc stays silent until the next user message, including across reopen", async () => {
+		const { POST: dismiss } = await import("../../app/api/chats/[id]/dismiss/route.ts");
+		await start({ type: "text", text: "One more quiz" });
+		const pending = pendingQuestionOf(record())!;
+		const skip = () => dismiss(new Request("http://localhost/dismiss", {
+			method: "POST", body: JSON.stringify({ input: {
+				type: "dismiss", toolCallId: pending.toolCallId, answer: { kind: "quiz", dismissed: true },
+			} }),
+		}), { params: Promise.resolve({ id: chat.id }) });
+		assert.equal((await skip()).status, 200);
+		assert.equal((await skip()).status, 400);
+		assert.equal(pendingQuestionOf(record()), null);
+		await release();
+		release = await bindDshChat(classroom, chat.id, model);
+		assert.equal(requests.length, 4);
+		await start({ type: "text", text: "Change the topic" });
+		assert.equal(requests.length, 5);
+		assert.match(JSON.stringify(requests[4]!.messages), /dismissed.*Change the topic/);
+		assert.equal(record().at(-2)?.content, "Change the topic");
+	});
 	await release();
 });
