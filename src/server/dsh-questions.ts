@@ -92,9 +92,9 @@ export function dshAnswers(batch: QuestionBatch, messages: readonly LhMessage[])
 		const call = calls[i];
 		const result = grades[i];
 		if (!call || result?.role !== "toolResult" || result.isError || result.toolName !== name || result.toolCallId !== call.toolCallId ||
-			result.details == null || result.content.length !== 1 || result.content[0]?.type !== "text") {
-			throw new Error("Expected the matching graded text answer");
+			result.details == null || result.content[0]?.type !== "text") {
+			throw new Error("Expected the matching graded answer");
 		}
-		return { seq, text: result.content[0].text };
+		return { seq, content: result.content };
 	});
 }

@@ -152,6 +152,7 @@ flowchart TD
 | H23 | 教师在同一回复中更新计划并出题，随后关闭再恢复会话并作答 | 按模型原顺序保留调用。计划结果在记录和 `turn_end` 中各出现一次。待答题没有持久占位结果。恢复核对同批调用和结果，交卷只发送该题答案，禁止再次执行计划 |
 | H24 | 已绑定课程清空模型配置，或在进程内关闭迁移开关后发送消息 | 保留原应用的缺少模型提示或返回运行时不可用。禁止调用旧配置、写入新消息或回退另一执行引擎。恢复配置后仍能继续原会话 |
 | H25 | 从知识图谱选择命题开始新课，重启后继续 | 仅有初始图谱卡片的课程走 DSH。保留原卡片和学员原文。图谱快照作为独立用户上下文块置于首条正文前，后续请求通过历史只读到一次。含旧对话的课程仍须先导入 |
+| H26 | 使用支持图片的课程模型，恢复待答题后附上答案图和思路图 | 要求精确题目位置。沿用原评分和图片分组顺序，DSH 附件服务处理每张图。模型只读精简作答、通道标签和已规范化的图片。旧题重复交卷不发送请求 |
 
 服务端在课程开始前绑定课程和同 ID 的 DSH session。绑定不接受浏览器传入的可执行路径、环境变量或工具实现。该入口先供隔离课程使用，桌面自动绑定和旧历史迁入在后续阶段启用。
 
@@ -175,7 +176,7 @@ node --import tsx --test tests/dsh/standalone.smoke.ts
 
 `runtime/dsh/providers.example.yml` 给出可合并到 DSH_HOME 下 `cordis.patch.yml` 的 provider 配置示例。已有同名 provider 应在原配置上修改，保留其余配置和凭据。`runtime/dsh/routes.test.ts` 对应 H11–H13，使用专用环境和本地端点验证模型、认证引用、图片、取消与重试次数。
 
-**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。`tests/dsh/chat.test.ts` 覆盖 H14–H15，经原聊天和订阅路由、真实临时聊天存储、重启后的 DSH 会话及原题卡提交完成验证。`tests/dsh/handoff.test.ts` 验证 H16–H18 的自动交接、计划生成、节点校验和分步计量。`tests/dsh/boot.test.ts` 验证 H19–H20 的服务启动、切换模型与会话恢复。`tests/dsh/standalone.smoke.ts` 经生产构建和本地 HTTP 验证 H21。运行 `node scripts/build-server.mjs` 补齐静态资源后，设置 `LH_DSH_BROWSER_TEST=1` 再执行同一测试，使用本机 Chrome 额外验证 H22。Linux 打包任务执行这两项验证。桌面打包、布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
+**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。`tests/dsh/chat.test.ts` 覆盖 H14–H15、H26，经原聊天和订阅路由、真实临时聊天存储、重启后的 DSH 会话及原题卡提交完成验证。`tests/dsh/handoff.test.ts` 验证 H16–H18、H23 的自动交接、混合工具批次、节点校验和分步计量。`tests/dsh/boot.test.ts` 验证 H19–H20、H24–H25 的服务启动、切换与清除模型、图谱开课和会话恢复。`tests/dsh/standalone.smoke.ts` 经生产构建和本地 HTTP 验证 H21。运行 `node scripts/build-server.mjs` 补齐静态资源后，设置 `LH_DSH_BROWSER_TEST=1` 再执行同一测试，使用本机 Chrome 额外验证 H22。Linux 打包任务执行这两项验证。桌面打包、布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
 
 ### 开发环境试用
 

@@ -110,7 +110,6 @@ export function handleDshChat(record: ChatRecord, input: TurnInput): Response | 
 			!probeHandoffOwed(record.messages)) return failure("Unexpected classroom wake", 409);
 	}
 	if (input.type === "text" && hasUnresolvedQuestion(record.messages)) return failure("A question is pending", 409);
-	if (input.type === "answer" && input.answer.images) return failure("Question attachments require migration", 409);
 	let merged: LhMessage[];
 	try {
 		const appends = input.type === "steers" ? input.steers : inputAppends(record, input).map(m => ({ ...m, dshInput: true as const }));

@@ -5,13 +5,13 @@ import { loadLayeredEnv } from "@deepseek-ai/dsh-app-boot";
 import { brandString } from "@deepseek-ai/dsh-brand";
 import type { AgentHandle, AgentSetup, ModelSelection } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-agent-preset-registry";
-import { admitEncodedImages, type EncodedImageAttachment } from "@deepseek-ai/dsh-attachment";
+import type { PromptContentPart } from "@deepseek-ai/dsh-attachment";
 import { createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm";
 import type { SessionId, TurnEndReason } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-store";
 import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
-import type { Answer, LessonPrompt, StreamUpdate } from "../../src/core/contracts/dsh-classroom.ts";
+import type { Answer, LessonPart, LessonPrompt, StreamUpdate } from "../../src/core/contracts/dsh-classroom.ts";
 import { QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
 
 type Stream = (event: StreamUpdate) => void;
@@ -99,21 +99,17 @@ export async function startHost() {
 	return { ctx, openLesson, close: () => closing ??= drain() };
 }
 
-async function promptContent(handle: AgentHandle, { text, images, graphContext }: LessonPrompt) {
-	const blocks: ContentBlock[] = [];
-	if (graphContext) blocks.push({ type: "text", text: graphContext });
-	blocks.push({ type: "text", text });
-	if (!images?.length) return blocks;
+async function promptContent(handle: AgentHandle, parts: readonly LessonPart[]): Promise<ContentBlock[]> {
 	const attachments = handle.agent.ctx.get("attachments");
 	if (!attachments) throw new Error("This DSH profile has no attachment store");
-	const refs = await admitEncodedImages(attachments, images.map(({ data, mimeType }): EncodedImageAttachment => {
+	return attachments.admitPromptContent(parts.map((part): PromptContentPart => {
+		if (part.type === "text") return { type: "text", text: part.text };
+		const { data, mimeType } = part;
 		if (mimeType !== "image/png" && mimeType !== "image/jpeg" && mimeType !== "image/webp" && mimeType !== "image/gif") {
 			throw new Error("Unsupported image format");
 		}
-		return { data, mediaType: mimeType };
+		return { type: "image", data, mediaType: mimeType };
 	}));
-	for (const attachment of refs) blocks.push({ type: "image", attachment });
-	return blocks;
 }
 
 class ActiveLesson {
@@ -145,14 +141,20 @@ class ActiveLesson {
 	}
 
 	prompt(input: string | LessonPrompt, stream?: Stream) {
-		return this.submit(typeof input === "string" ? { text: input } : input, stream);
+		const { text, graphContext, images } = typeof input === "string" ? { text: input } : input;
+		const parts: LessonPart[] = [];
+		if (graphContext) parts.push({ type: "text", text: graphContext });
+		if (text) parts.push({ type: "text", text });
+		if (images) parts.push(...images);
+		return this.submit(parts, stream);
 	}
 
 	answer(answers: readonly Answer[], stream?: Stream) {
-		return this.submit({ text: answers.map(answer => answer.text).join("\n") }, stream, structuredClone(answers));
+		const batch = structuredClone(answers);
+		return this.submit(batch.flatMap(answer => answer.content), stream, batch);
 	}
 
-	private async submit(input: LessonPrompt, stream?: Stream, answers?: readonly Answer[]) {
+	private async submit(input: readonly LessonPart[], stream?: Stream, answers?: readonly Answer[]) {
 		if (this.closing || this.pending || this.handle.agent.status !== "idle") throw new Error("Lesson is unavailable");
 		this.cancelled = false;
 		this.pending = this.run(input, stream, answers);
@@ -163,7 +165,7 @@ class ActiveLesson {
 		}
 	}
 
-	private async run(input: LessonPrompt, stream?: Stream, answers?: readonly Answer[]) {
+	private async run(input: readonly LessonPart[], stream?: Stream, answers?: readonly Answer[]) {
 		const { agent } = this.handle;
 		await this.log.sync(agent.session);
 		this.log.check(answers);

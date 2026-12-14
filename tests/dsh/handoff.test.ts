@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { tutorFixture } from "./upstream.ts";
+import { gradedMessage, tutorFixture } from "./upstream.ts";
 
 test("H16–H18: persisted assessment wakes the teacher, builds a plan and checks a real node", {
 	timeout: 90_000,
@@ -96,7 +96,7 @@ test("H16–H18: persisted assessment wakes the teacher, builds a plan and check
 		assert.equal(answer?.correct, true);
 		await send({ type: "answer", answer, toolCallId, occurrence: { messageId, contentIndex, toolCallId, toolName: tool } });
 		assert.equal(requests.length, 6);
-		assert.doesNotMatch(JSON.stringify(requests.at(-1)!.messages.at(-1)), /nodeIds|reminder/);
+		assert.doesNotMatch(gradedMessage(requests.at(-1)!.messages, 1), /nodeIds|reminder/);
 		assert.equal(pendingQuestionOf(record().messages), null);
 		assert.equal(record().messages.filter(m => m.role === "toolResult" && m.toolName === "plan_init").length, 2);
 		await releaseQuiz();

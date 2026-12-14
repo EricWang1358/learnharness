@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { appendFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
-import { tutorFixture } from "./upstream.ts";
+import { gradedMessage, tutorFixture } from "./upstream.ts";
 
 test("H14–H15: original routes persist DSH questions, reattach and reject stale answers after reopen", {
 	timeout: 120_000,
@@ -12,6 +13,7 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 		options: [{ value: "four", label: "4" }, { value: "five", label: "5" }],
 		correctAnswer: "four",
 	}], () => close?.());
+	await appendFile(resolve(home, "cordis.patch.yml"), "            input: [text, image]\n");
 	process.env.LH_DATA_DIR = resolve(home, "learnharness");
 	const { bindDshChat } = await import("../../src/server/dsh-chat.ts");
 	const { startClassroom } = await import("../../src/server/dsh-classroom.ts");
@@ -64,7 +66,19 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 	assert.equal((await send(second)).status, 503);
 	classroom = startClassroom(options);
 	release = await bindDshChat(classroom, chat.id, model);
-	assert.match(await start(second), /Good work/);
+	await t.test("H26: restore an answer with separate answer and thinking images", async () => {
+		const image = {
+			type: "image", mimeType: "image/png",
+			data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+		};
+		const answer = { ...second.answer, images: { answer: [image], thinking: [image] } };
+		assert.equal((await send({ ...second, answer, occurrence: undefined })).status, 400);
+		assert.match(await start({ ...second, answer }), /Good work/);
+		const payload = gradedMessage(requests.at(-1)!.messages, 2);
+		assert.match(payload, /Answer images:.*image\/webp.*Question thinking images:.*image\/webp/);
+		assert.equal(payload.match(/data:image\/webp/g)?.length, 2);
+		assert.doesNotMatch(payload, /Two pairs/);
+	});
 	assert.equal(pendingQuestionOf(record()), null);
 	assert.deepEqual(record().map(m => m.role), ["user", "assistant", "toolResult", "assistant", "toolResult", "assistant"]);
 	assert.equal(requests.length, 3);

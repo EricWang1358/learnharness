@@ -49,9 +49,11 @@ export interface LessonPrompt {
 	images?: readonly { type: "image"; data: string; mimeType: string }[];
 }
 
+export type LessonPart = { type: "text"; text: string } | NonNullable<LessonPrompt["images"]>[number];
+
 export interface Answer {
 	seq: number;
-	text: string;
+	content: readonly LessonPart[];
 }
 
 export type StreamUpdate =

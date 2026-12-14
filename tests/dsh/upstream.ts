@@ -9,6 +9,13 @@ import type { TestContext } from "node:test";
 type Call = { name: string; input: object };
 type Response = 429 | string | object[] | (Call & { text?: string }) | { calls: Call[]; text?: string } | undefined;
 
+/** A DSH session reminder may follow the learner's answer on the provider wire. */
+export function gradedMessage(messages: unknown[], expectedCount: number) {
+	const grades = messages.map(message => JSON.stringify(message)).filter(text => text.includes("optionOrder"));
+	assert.equal(grades.length, expectedCount);
+	return grades.at(-1)!;
+}
+
 /** A private model endpoint. Undefined holds a request open for cancellation tests. */
 export async function tutorFixture(t: TestContext, reply: (attempt: number) => Response, stop?: () => Promise<void> | undefined) {
 	const home = await mkdtemp(join(tmpdir(), "lh-dsh-"));
