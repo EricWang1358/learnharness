@@ -4,13 +4,13 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, questionStep } from "./dsh-questions.ts";
 import type {
-	Command, FromApplication, FromHost, LessonPrompt, LessonResult, LessonSpec, QuestionBatch, StreamUpdate,
+	Command, DshModel, FromApplication, FromHost, LessonPrompt, LessonResult, LessonSpec, QuestionBatch, StreamUpdate,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
 type Tool = AgentTool<any>;
 interface Request {
-	resolve: (value: LessonResult) => void;
+	resolve: (value: LessonResult | DshModel[]) => void;
 	reject: (error: Error) => void;
 	stream?: Stream;
 }
@@ -86,11 +86,14 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		if (message.type === "stream") return pending.stream?.(message.event);
 		requests.delete(message.id);
 		if (message.type === "result") pending.resolve(message.result);
+		else if (message.type === "catalog") pending.resolve(message.models);
 		else pending.reject(new Error(message.error));
 	});
 
-	function request(command: Command, stream?: Stream) {
-		return new Promise<LessonResult>((resolve, reject) => {
+	function request(command: Command, stream?: Stream): Promise<LessonResult>;
+	function request(command: { type: "catalog" }): Promise<DshModel[]>;
+	function request(command: Command | { type: "catalog" }, stream?: Stream) {
+		return new Promise<LessonResult | DshModel[]>((resolve, reject) => {
 			if (!child.connected) return reject(new Error("DSH classroom disconnected"));
 			const id = ++nextId;
 			requests.set(id, { resolve, reject, stream });
@@ -110,6 +113,7 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 
 	return {
 		exited,
+		catalog: () => request({ type: "catalog" }),
 		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, resume = false) {
 			if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
 			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } });

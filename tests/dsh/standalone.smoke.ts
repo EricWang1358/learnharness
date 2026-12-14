@@ -79,7 +79,17 @@ test("H21: standalone Next server routes a new course to the isolated DSH runtim
 		try {
 			const page = await browser.newPage();
 			page.setDefaultTimeout(20_000);
-			await page.goto(base + "/chat/" + id, { waitUntil: "load" });
+			const [catalogResponse] = await Promise.all([
+				page.waitForResponse(r => new URL(r.url()).pathname === "/api/models" && r.request().method() === "GET"),
+				page.goto(base + "/chat/" + id, { waitUntil: "load" }),
+			]);
+			// H31: the actual picker must know the DSH-only route before submission.
+			assert.equal(catalogResponse.status(), 200);
+			const catalog = await catalogResponse.json();
+			assert.ok(catalog.models.some((m: { provider: string; id: string }) => m.provider === "classroom" && m.id === "tutor"));
+			assert.ok(catalog.providers.some((p: { id: string; keyPresent: boolean }) => p.id === "classroom" && p.keyPresent));
+			assert.ok(!/local-fixture|127\.0\.0\.1/.test(JSON.stringify(catalog)));
+			assert.equal(requests.length, 1);
 			// An editable composer can mount before the selected course has loaded.
 			await page.waitForFunction(() => document.body.innerText.includes("Arithmetic works."));
 			const editor = '[data-testid="composer"] [contenteditable="true"]';

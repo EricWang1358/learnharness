@@ -1,5 +1,5 @@
 import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
-import type { FromApplication, FromHost, StreamUpdate, TeachingResult } from "../../src/core/contracts/dsh-classroom.ts";
+import type { DshModel, FromApplication, FromHost, StreamUpdate, TeachingResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { startHost } from "./host.ts";
 
 if (!process.send) throw new Error("DSH classroom requires a private IPC channel");
@@ -40,7 +40,26 @@ async function receive(message: FromApplication) {
 		calls.get(id)?.reject(new Error(message.error));
 		return;
 	}
-	const { openLesson } = await host;
+	const { openLesson, ctx } = await host;
+	if (type === "catalog") {
+		const models: DshModel[] = [];
+		for (const { id: provider } of ctx.llm.listProviders()) {
+			// One unavailable adapter should not hide other configured providers.
+			const entries = await ctx.llm.listModels(provider).catch(() => []);
+			for (const entry of entries) {
+				const model = await ctx.llm.resolveModelInfo(provider, entry.id).catch(() => undefined);
+				if (!model) continue;
+				models.push({
+					provider, id: entry.id, name: entry.name,
+					input: [...(model.inputModalities ?? entry.inputModalities ?? ["text"])],
+					efforts: model.reasoning?.efforts.map(effort => effort.id) ?? [],
+					contextWindow: model.context?.contextWindow ?? null,
+				});
+			}
+		}
+		send({ type, id, models });
+		return;
+	}
 	if (type === "open") {
 		const { sessionId, instructions, model } = message.lesson;
 		const lesson = await openLesson({

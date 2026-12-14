@@ -2,8 +2,10 @@ import { mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { PATHS } from "../../config.ts";
 import type { ChatRecord } from "../core/contracts.ts";
+import type { DshModel } from "../core/contracts/dsh-classroom.ts";
 import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messages.ts";
-import { modelsNotConfigured } from "../core/settings.ts";
+import type { ModelCatalogEntry } from "../core/contracts/models.ts";
+import { modelsNotConfigured, THINKING_LEVELS } from "../core/settings.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { bindDshChat, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
 import { startClassroom } from "./dsh-classroom.ts";
@@ -15,6 +17,7 @@ interface Runtime {
 	sessions: Map<string, { key: string; release: () => Promise<void> }>;
 	opening: Set<string>;
 	closing?: Promise<void>;
+	catalog?: Promise<DshModel[]>;
 }
 
 const shared = globalThis as typeof globalThis & { __lhDshRuntime?: Runtime };
@@ -47,6 +50,27 @@ function createRuntime(directory: string): Runtime {
 export async function shutdownDshRuntime() {
 	const runtime = shared.__lhDshRuntime;
 	if (runtime) await (runtime.closing ??= runtime.classroom.close());
+}
+
+/** Concurrent picker requests share discovery. The next read sees provider changes. */
+async function dshCatalog(): Promise<DshModel[]> {
+	const dir = process.env.LH_DSH_RUNTIME_DIR;
+	if (!dir) return [];
+	const runtime = shared.__lhDshRuntime ??= createRuntime(dir);
+	if (runtime.closing) throw new Error("DSH is closing");
+	return runtime.catalog ??= runtime.classroom.catalog().finally(() => { delete runtime.catalog; });
+}
+
+export async function dshPickerModels(): Promise<ModelCatalogEntry[]> {
+	const directory = await dshCatalog();
+	return directory.map(({ provider, id, name, input, efforts, contextWindow }) => {
+		const supportedLevels = THINKING_LEVELS.filter(level => efforts.includes(level));
+		return {
+			id, name, provider, input, reasoning: efforts.length > 0,
+			supportedLevels: supportedLevels.length ? supportedLevels : ["off"],
+			contextWindow, maxTokens: null, cost: null,
+		};
+	});
 }
 
 /** Reading a course may repair a missing reply, but must never enqueue input or block offline history. */

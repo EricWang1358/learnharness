@@ -37,6 +37,7 @@ import {
 	clampChatLevel,
 	clampModelsLevels,
 	clearCustomSttKey,
+	dshPickerModels,
 	effectiveSettings,
 	fileAccessConfigurationError,
 	promptOverrides,
@@ -68,6 +69,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	if (!parsed.ok) {
 		return Response.json({ error: parsed.error }, { status: 400 });
 	}
+	const routes = section === "chat" || section === "models" ? await dshPickerModels().catch(() => []) : [];
 	// Compare against the same record that this whole-section write replaces.
 	const record = readSettingsRecord() ?? { version: 1 };
 	let agentHealed: AgentSettings | undefined;
@@ -75,7 +77,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// Section-specific cross-validation (against the catalog / the prompt
 	// store) — the parsers only see shapes.
 	if (section === "chat") {
-		const verdict = validateChatSettings(parsed.settings as ChatSettings);
+		const verdict = validateChatSettings(parsed.settings as ChatSettings, routes);
 		if (!verdict.ok) {
 			return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 		}
@@ -84,7 +86,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// references may survive disconnect, including thinking-preference edits,
 	// so each unavailable slot can be repaired independently of the others.
 	if (section === "models") {
-		const verdict = validateModelsSettings(parsed.settings as ModelsSettings, record.models);
+		const verdict = validateModelsSettings(parsed.settings as ModelsSettings, record.models, routes);
 		if (!verdict.ok) {
 			return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 		}
@@ -135,9 +137,9 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// file reality agree.
 	const sectionOut =
 		section === "chat"
-			? clampChatLevel(parsed.settings as ChatSettings, effectiveSettings().models.strong)
+			? clampChatLevel(parsed.settings as ChatSettings, effectiveSettings().models.strong, routes)
 			: section === "models"
-				? clampModelsLevels(parsed.settings as ModelsSettings)
+				? clampModelsLevels(parsed.settings as ModelsSettings, routes)
 				: section === "agent" && agentHealed
 					? agentHealed
 					: parsed.settings;

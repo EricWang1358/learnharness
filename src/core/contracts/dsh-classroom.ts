@@ -88,11 +88,23 @@ export type Command =
 	| { type: "answer"; sessionId: string; answers: readonly Answer[]; followup?: LessonPrompt }
 	| { type: "cancel" | "release"; sessionId: string };
 
+/** Provider-owned metadata only. Configuration and raw adapter records stay inside DSH. */
+export interface DshModel {
+	provider: string;
+	id: string;
+	name: string;
+	input: ("text" | "image")[];
+	efforts: string[];
+	contextWindow: number | null;
+}
+
 export type FromApplication = { id: number } & (Command
+	| { type: "catalog" }
 	| { type: "tool-result"; result: TeachingResult }
 	| { type: "tool-error"; error: string });
 
 export type FromHost = { id: number } & (
+	| { type: "catalog"; models: DshModel[] }
 	| { type: "result"; result: LessonResult }
 	| { type: "error"; error: string }
 	| { type: "stream"; event: StreamUpdate }

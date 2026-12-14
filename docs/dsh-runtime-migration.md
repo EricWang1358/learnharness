@@ -157,6 +157,8 @@ flowchart TD
 | H28 | 上次交卷后 DSH 一次返回两题，学员提交第一题后关闭再重开 | 保持第一题的本地评分，第二题仍可答。上一轮回执不得重复恢复。整批交齐后原顺序投递，模型仅继续一次 |
 | H29 | 首条普通消息已推理成功但应用缺少回复，用户重启后从原聊天 GET 打开 | 按本地输入 ID 核对最后已完成的 DSH 轮次，读取时补齐缺失回复。统计读取不启动宿主。正常打开仍能读取离线历史。严禁读取触发新的模型请求 |
 | H30 | 原 Esc 跳题接口写入跳过记录，重开课程后发新消息 | 跳过和重开均不生成。新消息携带已跳过的题目回执并只触发一次推理，保留原学员消息。重复跳过无效，已完成的题目不会再次出现 |
+| H31 | 启用 DSH，模型只在其 provider 中声明，等待原聊天页完成目录加载后再按 Enter | GET /api/models 包含 DSH 实际可用模型、能力和支持档位，保留旧连接条目。同一 provider 的重名模型由 DSH 决定。响应不含密钥、地址、私有配置，加载目录不发起推理。原输入框可直接发送 |
+| H32 | 通过原设置接口保存 DSH 专有模型到课程和默认槽位 | 逐路由校验，未知模型拒绝，已保存的离线默认项保留。思考档位按运行时能力调整，非推理模型保存 off，切换后下一轮由该路由处理 |
 
 服务端在课程开始前绑定课程和同 ID 的 DSH session。绑定不接受浏览器传入的可执行路径、环境变量或工具实现。该入口先供隔离课程使用，桌面自动绑定和旧历史迁入在后续阶段启用。
 
@@ -180,7 +182,7 @@ node --import tsx --test tests/dsh/standalone.smoke.ts
 
 `runtime/dsh/providers.example.yml` 给出可合并到 DSH_HOME 下 `cordis.patch.yml` 的 provider 配置示例。已有同名 provider 应在原配置上修改，保留其余配置和凭据。`runtime/dsh/routes.test.ts` 对应 H11–H13，使用专用环境和本地端点验证模型、认证引用、图片、取消与重试次数。
 
-**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。`tests/dsh/chat.test.ts` 覆盖 H14–H15、H26，经原聊天和订阅路由、真实临时聊天存储、重启后的 DSH 会话及原题卡提交完成验证。`tests/dsh/handoff.test.ts` 验证 H16–H18、H23 的自动交接、混合工具批次、节点校验和分步计量。`tests/dsh/boot.test.ts` 验证 H19–H20、H24–H25 的服务启动、切换与清除模型、图谱开课和会话恢复。`tests/dsh/standalone.smoke.ts` 经生产构建和本地 HTTP 验证 H21。运行 `node scripts/build-server.mjs` 补齐静态资源后，设置 `LH_DSH_BROWSER_TEST=1` 再执行同一测试，使用本机 Chrome 额外验证 H22。Linux 打包任务执行这两项验证。桌面打包、布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
+**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。`tests/dsh/chat.test.ts` 覆盖 H14–H15、H26–H28、H30，经原聊天和订阅路由、真实临时聊天存储、重启后的 DSH 会话及原题卡提交完成验证。`tests/dsh/handoff.test.ts` 验证 H16–H18、H23 的自动交接、混合工具批次、节点校验和分步计量。`tests/dsh/boot.test.ts` 验证 H19–H20、H24–H25、H29、H31–H32 的服务启动、模型目录与设置、图谱开课和会话恢复。`tests/dsh/standalone.smoke.ts` 经生产构建和本地 HTTP 验证 H21。运行 `node scripts/build-server.mjs` 补齐静态资源后，设置 `LH_DSH_BROWSER_TEST=1` 再执行同一测试，使用本机 Chrome 额外验证 H22 和 H31 的原界面发送。Linux 打包任务执行这两项验证。桌面打包、布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
 
 ### 开发环境试用
 

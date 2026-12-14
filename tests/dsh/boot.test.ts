@@ -18,7 +18,9 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 		.replace("provider: classroom", "provider: openrouter")
 		.replace("        api: openai-completions\n", "")
 		.replace("        models:\n          - id: tutor", "");
-	await writeFile(resolve(dshHome, "cordis.patch.yml"), patch);
+	const classroom = (await readFile(resolve(home, "cordis.patch.yml"), "utf8"))
+		.replace("TEST_MODEL_KEY", "OPENROUTER_API_KEY").replace("id: tutor-test", "id: classroom-test");
+	await writeFile(resolve(dshHome, "cordis.patch.yml"), patch + classroom.slice(classroom.indexOf("- insert:")));
 	process.env.OPENROUTER_API_KEY = "fixture-router";
 	const { shutdownDshRuntime, prepareDshChat } = await import("../../src/server/dsh-runtime.ts");
 	shutdown = shutdownDshRuntime;
@@ -45,6 +47,17 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 	}
 	await turn("Start algebra");
 	assert.equal(requests[0]?.model, "meta/muse-ember-1.1:free");
+	await t.test("H31: DSH supplies Ember and exact reasoning options through the picker API", async () => {
+		const { GET } = await import("../../app/api/models/route.ts");
+		const catalog = await (await GET()).json();
+		const ember = catalog.models.filter((m: { provider: string; id: string }) =>
+			m.provider === "openrouter" && m.id === "meta/muse-ember-1.1:free");
+		assert.equal(ember.length, 1);
+		assert.ok(ember[0].supportedLevels.includes("high") && ember[0].supportedLevels.includes("max"));
+		assert.equal(ember[0].cost, null);
+		assert.ok(!JSON.stringify(catalog).includes("fixture-router"));
+		assert.equal(requests.length, 1);
+	});
 	await shutdown();
 	delete process.env.LH_DSH_RUNTIME_DIR;
 	assert.equal((await send("unavailable")).status, 503);
@@ -81,6 +94,25 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 	await turn("Next example");
 	assert.equal(requests[2]?.model, "openai/gpt-4o-mini");
 	assert.equal(chatStore.getChat(id)!.messages.length, 6);
+	await t.test("H32: course and slot writes validate DSH-only models with their actual efforts", async () => {
+		const { PUT: putChat } = await import("../../app/api/chats/[id]/settings/route.ts");
+		const { PUT: putSection } = await import("../../app/api/settings/[section]/route.ts");
+		const { readSettings } = await import("../../src/store/settings.ts");
+		const request = (body: unknown) => new Request("http://localhost/settings", { method: "PUT", body: JSON.stringify(body) });
+		const model = { provider: "classroom", id: "tutor" };
+		const slot = { model, thinkingLevel: "max" };
+		const course = { params: Promise.resolve({ id }) };
+		const section = { params: Promise.resolve({ section: "models" }) };
+		assert.equal((await putChat(request({ model: { ...model, id: "missing" } }), course)).status, 400);
+		const selected = await putChat(request(slot), course);
+		assert.equal(selected.status, 200, await selected.text());
+		assert.deepEqual(chatStore.getChat(id)!.settings, { model, thinkingLevel: "off" });
+		const saved = await putSection(request({ strong: slot, cheap: slot }), section);
+		assert.equal(saved.status, 200, await saved.text());
+		assert.deepEqual(readSettings()?.models?.cheap, { model, thinkingLevel: "off" });
+		await turn("Try this route");
+		assert.equal(requests.at(-1)!.model, "tutor");
+	});
 	await t.test("H25: a map-seeded course keeps context separate across restart", async () => {
 		writeSettings({ models: { strong: { model: { provider: "openrouter", id: "openai/gpt-4o-mini" } } } });
 		const graphContext = { propositions: [{ id: "map-id-25", name: "Add", statement: "Addition combines counts." }] };
