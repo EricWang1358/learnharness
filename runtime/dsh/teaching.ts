@@ -1,21 +1,10 @@
+import type { Answer, Question } from "../../src/core/contracts/dsh-classroom.ts";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
 import { SessionLogOffset, type Session, type SessionEvent } from "@deepseek-ai/dsh-session";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
 
 export interface TeachingTool extends ToolSchema {
 	execute(callId: string, input: unknown, signal: AbortSignal): Promise<{ text: string; waitForAnswer?: boolean }>;
-}
-
-export interface Question {
-	seq: number;
-	callId: string;
-	name: string;
-	input: unknown;
-}
-
-export interface Answer {
-	seq: number;
-	text: string;
 }
 
 declare module "@deepseek-ai/dsh-llm" {

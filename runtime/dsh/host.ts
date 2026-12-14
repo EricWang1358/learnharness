@@ -10,8 +10,10 @@ import type { SessionId, TurnEndReason } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-store";
 import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
+import type { Answer, StreamUpdate } from "../../src/core/contracts/dsh-classroom.ts";
+import { QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
 
-import { QuestionLog, teachingTool, type TeachingTool, type Answer } from "./teaching.ts";
+type Stream = (event: StreamUpdate) => void;
 
 interface Lesson {
 	tools?: readonly TeachingTool[];
@@ -107,17 +109,21 @@ class ActiveLesson {
 		return this.log.questions;
 	}
 
-	prompt(text: string) {
-		return this.submit(text);
+	cancel() {
+		this.handle.agent.cancel({ kind: "user" });
 	}
 
-	answer(answers: readonly Answer[]) {
-		return this.submit(answers.map(answer => answer.text).join("\n"), structuredClone(answers));
+	prompt(text: string, stream?: Stream) {
+		return this.submit(text, stream);
 	}
 
-	private async submit(text: string, answers?: readonly Answer[]) {
+	answer(answers: readonly Answer[], stream?: Stream) {
+		return this.submit(answers.map(answer => answer.text).join("\n"), stream, structuredClone(answers));
+	}
+
+	private async submit(text: string, stream?: Stream, answers?: readonly Answer[]) {
 		if (this.closing || this.pending || this.handle.agent.status !== "idle") throw new Error("Lesson is unavailable");
-		this.pending = this.run(text, answers);
+		this.pending = this.run(text, stream, answers);
 		try {
 			return await this.pending;
 		} finally {
@@ -125,7 +131,7 @@ class ActiveLesson {
 		}
 	}
 
-	private async run(text: string, answers?: readonly Answer[]) {
+	private async run(text: string, stream?: Stream, answers?: readonly Answer[]) {
 		const { agent } = this.handle;
 		await this.log.sync(agent.session);
 		this.log.check(answers);
@@ -139,6 +145,21 @@ class ActiveLesson {
 		const replies: string[] = [];
 		const unclaim = agent.ctx.on("agent/inbox/claimed", input => {
 			if (input.message.id === message.id) turn = input.turn;
+		});
+		let attempt: string | undefined;
+		const unstream = agent.ctx.on("agent/assistant-stream", payload => {
+			if (!stream || payload.agent !== agent || turn === undefined) return;
+			const { frame } = payload;
+			if (frame.type === "start" && frame.turn === turn) {
+				attempt = frame.attemptId;
+				stream({ type: "start", attempt });
+			} else if (frame.attemptId === attempt && frame.type === "chunk" && frame.chunk.type === "text-delta") {
+				stream({ type: "text", attempt, text: frame.chunk.text });
+			} else if (frame.attemptId === attempt && frame.type === "end") {
+				const committed = frame.outcome.kind === "committed" && frame.outcome.eventType === "assistant/message";
+				stream({ type: "end", attempt, committed });
+				attempt = undefined;
+			}
 		});
 		const unsubscribe = agent.ctx.on("session/event", (session, event) => {
 			if (session !== agent.session || turn === undefined) return;
@@ -158,6 +179,7 @@ class ActiveLesson {
 			if (end?.kind !== "completed") throw new Error(`Lesson ended: ${end?.kind ?? "unknown"}`);
 			return replies.join("");
 		} finally {
+			unstream();
 			unsubscribe();
 			unclaim();
 		}

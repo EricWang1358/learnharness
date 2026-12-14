@@ -26,7 +26,7 @@ flowchart TD
   X[DSH 扩展操作入口] <--> D
 ```
 
-建议把 DSH 作为应用级长驻运行时，由桌面生命周期管理。开发环境与桌面端共用同一组业务操作。先验证 DSH 原生 Host API、会话事件与现有客户端服务覆盖面，再确定同进程嵌入或独立 Node 进程。独立进程能隔离 Electron 的 Node 版本和 Next.js 热重载，需要处理断线重连与进程退出。进程边界放在应用服务与 DSH 之间，每次点击或每轮消息都复用同一会话身份。
+首个增量在独立 Node 进程中启动长驻 DSH，应用服务使用私有 IPC 调用。桌面生命周期接入待完成。开发环境与桌面端共用同一组业务操作。独立进程能隔离 Electron 的 Node 版本和 Next.js 热重载，需要处理断线重连与进程退出。进程边界放在应用服务与 DSH 之间，每次点击或每轮消息都复用同一会话身份。
 
 | 数据或行为 | 最终负责方 | 兼容方式 |
 |---|---|---|
@@ -106,7 +106,7 @@ flowchart TD
 | 接入前隔离 | 原 `antigravity/acp-agent.ts` 未提交改动放宽了工具名称匹配，并在答案接收和 spawn 之间引入 await。恢复原 AGY 行为并独立回归。草稿 `dsh/installation.ts` 的常量导入会触发 TS2305 |
 | 持续验证 | 旧历史归属、答案只提交一次、配置并发、凭据来源、角色切换、工具权限、模型档位与实际计量。这些问题跨运行时仍然存在 |
 
-**当前证据。** 旧 Antigravity 五组测试在 Windows 上 82 项通过、2 项跳过。全量类型检查受上述导入错误及插件依赖缺失影响。此前 ACP 模拟选模通过，仅覆盖旧草稿。临时 DSH 包要求 Node `^24.22.3 || >=26.13.1`，本机系统 Node 为 `24.15.0`，桌面服务还需检查 Electron 内置版本。
+**当前证据。** 旧 Antigravity 五组测试在 Windows 上 82 项通过、2 项跳过。旧 ACP 草稿已移出工作树。准备插件后，应用与 DSH 子包分别通过类型检查。此前 ACP 模拟选模通过，仅覆盖旧草稿。临时 DSH 包要求 Node `^24.22.3 || >=26.13.1`，本机系统 Node 为 `24.15.0`，桌面服务还需检查 Electron 内置版本。
 
 ## 8. 分阶段替换与回滚
 
@@ -134,9 +134,25 @@ flowchart TD
 | H5 | 仅在代数课注册诊断题，模型调用教学工具 | DSH 原生工具同时可用。教学校验通过后以 `concludeTurn()` 停轮。只有成功提交的结果能产生待答题，失败时允许模型修正 |
 | H6 | 关闭进程并恢复待答课程 | 从 DSH 日志恢复题目原参数和出现位置，无额外推理。普通追问、错题号、重复提交均不能越过待答状态 |
 | H7 | 提交同批全部题目的评分结果，重开会话 | 按原顺序一次唤醒。用会话内工具调用事件序号区分重复的调用 ID。已写入的答复在重开后不会再次触发生成 |
+| H8 | 应用服务启动独立 Node 进程，通过私有 IPC 打开课程并使用原 `probeQuizTool` | 模型拿到原工具 schema。执行复用参数修复、校验和题目规则，服务端可将待答题交给原题卡解析器。关闭重开后，原评分函数的精简结果准确进入下一轮 |
+| H9 | 上游先失败再成功，用户随后停止正在等待的请求 | 每次尝试按 DSH 的开始、文本增量与结束事件区分，失败草稿不并入最终正文。取消只作用于目标课程，退出不遗留等待者 |
+
+Host 子进程显式接收工作目录、Node 路径和运行环境，不继承应用的调试参数与桌面凭据。私有 IPC 传递课程操作、工具声明和调用回执，应用侧保留工具闭包。原生 Web 与教学会话共享同一个 Host。模型地址与认证由 DSH 解析，课程操作不接受 API key。
 
 教学工具声明与执行沿用应用的校验和评分逻辑。DSH 只管理调度和日志。题目调用在 DSH 中已有结束本轮的工具回执，下一轮用带题目位置的用户消息传入已评分结果。原 UI 仍按原工具调用展示题目与答案，不展示占位回执。应用逐题保存答案，同批最后一题完成才向 Host 提交整批。H5–H7 验证 Host 的边界，应用落库与异常断电后的对账另测。
 
-原型之后继续核验现有 UI 怎样复用 DSH 独有的复杂交互、旧待答题如何无损迁入。第 8 节仍为完整切换门槛。
+**本地重现**　使用满足 DSH engines 的 Node 版本，在仓库根目录按顺序执行。两组测试均使用临时数据目录和本地 HTTP 模型替身，无需实际凭据。
+
+```sh
+npm ci
+npm run plugins:setup
+npm ci --prefix runtime/dsh
+npm run typecheck
+npm --prefix runtime/dsh run typecheck
+npm test --prefix runtime/dsh
+node --import tsx --test tests/dsh/classroom.test.ts
+```
+
+**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H9 的服务层往返。当前 IPC 只接收返回文本的教学问题工具，保留 LearnHarness 的参数校验与评分。实际聊天路由、React 题卡渲染、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
 
 **核对依据**　LearnHarness 的 `src/agent/app-agent.ts`、`src/server/chat-handler.ts`、`src/core/settings.ts`、`app/api/` 和 `components/`。DSH RC 包内 `dsh-agent`、`dsh-agent-loop`、`dsh-system-prompt`、`dsh-tools`、`dsh-user-questions`、`dsh-session-projection`、`dsh-llm-pi-ai`、`dsh-llm-retry`、`dsh-web-app`、`dsh-sdk-preset` 与 `dsh-acp` 的 README 及相应源码。
