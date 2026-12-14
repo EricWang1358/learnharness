@@ -136,6 +136,7 @@ flowchart TD
 | H7 | 提交同批全部题目的评分结果，重开会话 | 按原顺序一次唤醒。用会话内工具调用事件序号区分重复的调用 ID。已写入的答复在重开后不会再次触发生成 |
 | H8 | 应用服务启动独立 Node 进程，通过私有 IPC 打开课程并使用原 `probeQuizTool` | 模型拿到原工具 schema。执行复用参数修复、校验和题目规则，服务端可将待答题交给原题卡解析器。关闭重开后，原评分函数的精简结果准确进入下一轮 |
 | H9 | 上游先失败再成功，用户随后停止正在等待的请求 | 每次尝试按 DSH 的开始、文本增量与结束事件区分，失败草稿不并入最终正文。取消只作用于目标课程，退出不遗留等待者 |
+| H10 | 恢复诊断题后用原版 React `QuestionDock` 选择答案并提交 | 恢复前后题目身份和选项顺序一致，作答前不显示解析。沿用 `pendingQuestionOf` 与 `inputAppends`，旧题提交无法命中新题。只向 DSH 提交与该批题目相符的已评分结果 |
 
 Host 子进程显式接收工作目录、Node 路径和运行环境，不继承应用的调试参数与桌面凭据。私有 IPC 传递课程操作、工具声明和调用回执，应用侧保留工具闭包。原生 Web 与教学会话共享同一个 Host。模型地址与认证由 DSH 解析，课程操作不接受 API key。
 
@@ -153,6 +154,6 @@ npm test --prefix runtime/dsh
 node --import tsx --test tests/dsh/classroom.test.ts
 ```
 
-**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H9 的服务层往返。当前 IPC 只接收返回文本的教学问题工具，保留 LearnHarness 的参数校验与评分。实际聊天路由、React 题卡渲染、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
+**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。当前 IPC 只接收返回文本的教学问题工具，保留 LearnHarness 的参数校验与评分。实际聊天路由、桌面布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
 
 **核对依据**　LearnHarness 的 `src/agent/app-agent.ts`、`src/server/chat-handler.ts`、`src/core/settings.ts`、`app/api/` 和 `components/`。DSH RC 包内 `dsh-agent`、`dsh-agent-loop`、`dsh-system-prompt`、`dsh-tools`、`dsh-user-questions`、`dsh-session-projection`、`dsh-llm-pi-ai`、`dsh-llm-retry`、`dsh-web-app`、`dsh-sdk-preset` 与 `dsh-acp` 的 README 及相应源码。

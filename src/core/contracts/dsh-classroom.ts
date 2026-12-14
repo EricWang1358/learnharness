@@ -6,6 +6,7 @@ export interface LessonSpec {
 }
 
 export interface Question {
+	owner: { id: string; timestamp: number; provider: string; model: string };
 	seq: number;
 	callId: string;
 	name: string;

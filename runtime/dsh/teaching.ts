@@ -45,6 +45,7 @@ export function teachingTool(tool: TeachingTool): ToolDefinition {
 /** Only committed results open questions. Provider call IDs can repeat even inside one lesson. */
 export class QuestionLog {
 	private offset = SessionLogOffset(0);
+	private lastResponse?: { turn: number; step: number; owner: Question["owner"] };
 	private readonly calls = new Map<number, SessionEvent<"tool/call">["data"]>();
 	private readonly pending = new Map<number, Question>();
 
@@ -56,6 +57,11 @@ export class QuestionLog {
 	}
 
 	private apply(event: SessionEvent) {
+		if (event.type === "assistant/message") {
+			const { turn, step, message } = event.data;
+			const { provider, model } = message.source;
+			this.lastResponse = { turn, step, owner: { id: message.id, timestamp: event.time, provider, model } };
+		}
 		if (event.type === "tool/call") this.calls.set(event.seq, event.data);
 		if (event.type === "tool/result") {
 			const seq = event.sourceEventSeqs?.[0];
@@ -64,7 +70,9 @@ export class QuestionLog {
 			this.calls.delete(seq);
 			if (event.data.message.isError || event.data.meta !== pendingMarker) return;
 			if (!call || call.callId !== event.data.message.toolCallId) throw new Error("Missing question call");
-			this.pending.set(seq, { seq, callId: call.callId, name: call.name, input: JSON.parse(call.arguments) });
+			const response = this.lastResponse;
+			if (!response || response.turn !== call.turn || response.step !== call.step) throw new Error("Missing question owner");
+			this.pending.set(seq, { owner: response.owner, seq, callId: call.callId, name: call.name, input: JSON.parse(call.arguments) });
 		}
 		if (event.type === "user/message" && event.data.source.kind === "learnharness-answer") {
 			for (const seq of event.data.source.questions) this.pending.delete(seq);

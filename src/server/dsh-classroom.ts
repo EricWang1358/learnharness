@@ -1,8 +1,10 @@
 import { fork } from "node:child_process";
 import { validateToolArguments, type JsonObject } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { LhMessage } from "../core/native-messages.ts";
+import { dshAnswers, dshQuestionMessage } from "./dsh-questions.ts";
 import type {
-	Answer, Command, FromApplication, FromHost, LessonResult, LessonSpec, StreamUpdate,
+	Command, FromApplication, FromHost, LessonResult, LessonSpec, StreamUpdate,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
@@ -32,7 +34,7 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		stdio: ["ignore", "ignore", "ignore", "ipc"],
 	});
 	const requests = new Map<number, Request>();
-	const tools = new Map<string, Map<string, Tool>>();
+	const lessons = new Map<string, { tools: Map<string, Tool>; questions: LessonResult["questions"] }>();
 	const executions = new Map<number, AbortController>();
 	let nextId = 0;
 	// On Windows disconnect can be followed by exit without a close event.
@@ -41,14 +43,11 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		child.once("close", () => resolve());
 	});
 
-
-
-
 	function disconnect() {
 		for (const controller of executions.values()) controller.abort();
 		for (const pending of requests.values()) pending.reject(new Error("DSH classroom disconnected"));
 		requests.clear();
-		tools.clear();
+		lessons.clear();
 	}
 	child.once("disconnect", disconnect);
 	child.once("error", disconnect);
@@ -64,7 +63,7 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		const controller = new AbortController();
 		executions.set(call.id, controller);
 		try {
-			const tool = tools.get(call.sessionId)?.get(call.name);
+			const tool = lessons.get(call.sessionId)?.tools.get(call.name);
 			if (!tool) throw new Error("Unknown teaching tool");
 			const result = await executeQuestion(tool, call, controller.signal);
 			send({ type: "tool-result", id: call.id, ...result });
@@ -95,26 +94,38 @@ export function startClassroom(options: { node: string; entry: string; cwd: stri
 		});
 	}
 
+	async function run(command: Extract<Command, { type: "open" | "prompt" | "answer" }>, stream?: Stream) {
+		const sessionId = command.type === "open" ? command.lesson.sessionId : command.sessionId;
+		const lesson = lessons.get(sessionId);
+		if (!lesson) throw new Error("Lesson is not active");
+		const { text, questions } = await request(command, stream);
+		lesson.questions = questions;
+		return { text, question: questions.length ? dshQuestionMessage(questions) : undefined };
+	}
+
 	return {
 		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, resume = false) {
-			if (tools.has(lesson.sessionId)) throw new Error("Lesson is already active");
-			tools.set(lesson.sessionId, new Map(registry.map(tool => [tool.name, tool])));
+			if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
+			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), questions: [] });
 			try {
-				return await request({
+				return await run({
 					type: "open", lesson, resume,
 					tools: registry.map(({ name, description, parameters }) => ({ name, description, parameters })),
 				});
 			} catch (error) {
-				tools.delete(lesson.sessionId);
+				lessons.delete(lesson.sessionId);
 				throw error;
 			}
 		},
-		prompt: (sessionId: string, text: string, stream?: Stream) => request({ type: "prompt", sessionId, text }, stream),
-		answer: (sessionId: string, answers: readonly Answer[], stream?: Stream) => request({ type: "answer", sessionId, answers }, stream),
+		prompt: (sessionId: string, text: string, stream?: Stream) => run({ type: "prompt", sessionId, text }, stream),
+		async answer(sessionId: string, messages: readonly LhMessage[], stream?: Stream) {
+			const answers = dshAnswers(lessons.get(sessionId)?.questions ?? [], messages);
+			return run({ type: "answer", sessionId, answers }, stream);
+		},
 		cancel: (sessionId: string) => request({ type: "cancel", sessionId }),
 		async release(sessionId: string) {
 			await request({ type: "release", sessionId });
-			tools.delete(sessionId);
+			lessons.delete(sessionId);
 		},
 		close() {
 			if (child.connected) child.disconnect();
