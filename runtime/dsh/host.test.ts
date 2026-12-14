@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-test("H1–H4: the real DSH host isolates lessons, retries a step and resumes after process exit", {
+test("H1–H7: the real DSH host isolates lessons, retries a step and resumes after process exit", {
 	timeout: 120_000,
 }, async t => {
 	const home = await mkdtemp(join(tmpdir(), "lh-dsh-"));
@@ -24,9 +24,16 @@ test("H1–H4: the real DSH host isolates lessons, retries a step and resumes af
 			return;
 		}
 		const reply = requests.length === 2 ? "first reply" : "next reply";
+		const pose = requests.length === 4 || requests.length === 5;
+		const delta = pose ? {
+			role: "assistant", tool_calls: [{
+				index: 0, id: "probe-1", type: "function",
+				function: { name: "probe", arguments: JSON.stringify({ question: "2+2?" }) },
+			}],
+		} : { role: "assistant", content: reply };
 		const event = {
 			id: "test", object: "chat.completion.chunk", model: "tutor",
-			choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: "stop" }],
+			choices: [{ index: 0, delta, finish_reason: pose ? "tool_calls" : "stop" }],
 		};
 		res.writeHead(200, { "Content-Type": "text/event-stream" });
 		res.end(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`);
@@ -62,16 +69,19 @@ test("H1–H4: the real DSH host isolates lessons, retries a step and resumes af
 	};
 
 	await run("new");
-	assert.equal(requests.length, 3);
+	assert.equal(requests.length, 5);
 	assert.match(JSON.stringify(requests[1]!.messages), /algebra {{literal}}/);
 	assert.doesNotMatch(JSON.stringify(requests[1]!.messages), /biology/);
 	assert.match(JSON.stringify(requests[2]!.messages), /biology/);
 	assert.doesNotMatch(JSON.stringify(requests[2]!.messages), /algebra/);
 	assert.ok(requests[1]!.tools.some(tool => tool.function.name === "read"));
+	assert.ok(requests[1]!.tools.some(tool => tool.function.name === "probe"));
+	assert.ok(!requests[2]!.tools.some(tool => tool.function.name === "probe"));
+	assert.match(JSON.stringify(requests[4]!.messages), /Please correct the question/);
 	await run("resume");
-	assert.equal(requests.length, 4);
-	const history = JSON.stringify(requests[3]!.messages);
-	for (const phrase of ["first question", "first reply", "next question"]) {
+	assert.equal(requests.length, 6);
+	const history = JSON.stringify(requests[5]!.messages);
+	for (const phrase of ["first question", "first reply", "next question", "Learner chose four"]) {
 		assert.equal(history.split(phrase).length - 1, 1, phrase);
 	}
 });

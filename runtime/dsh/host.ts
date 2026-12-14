@@ -11,7 +11,10 @@ import type {} from "@deepseek-ai/dsh-session-store";
 import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
 
+import { QuestionLog, teachingTool, type TeachingTool, type Answer } from "./teaching.ts";
+
 interface Lesson {
+	tools?: readonly TeachingTool[];
 	sessionId: string;
 	instructions: string;
 	model: ModelSelection;
@@ -39,6 +42,10 @@ export async function startHost() {
 				text: lesson.instructions,
 				interpolate: false,
 			});
+			for (const tool of lesson.tools ?? []) {
+				if (scope.tools.get(tool.name)) throw new Error(`Tool already registered: ${tool.name}`);
+				scope.tools.register(teachingTool(tool));
+			}
 			agent.model.select(lesson.model);
 		};
 		const handle = resume
@@ -49,7 +56,9 @@ export async function startHost() {
 			});
 		try {
 			await ctx.sessions.flush(handle.agent.session);
-			return new ActiveLesson(handle, () => lessons.delete(sessionId));
+			const log = new QuestionLog();
+			await log.sync(handle.agent.session);
+			return new ActiveLesson(handle, log, () => lessons.delete(sessionId));
 		} catch (error) {
 			await handle.dispose();
 			throw error;
@@ -86,14 +95,29 @@ class ActiveLesson {
 	private closing?: Promise<void>;
 	private pending?: Promise<string>;
 
-	constructor(handle: AgentHandle, released: () => void) {
+	private readonly log: QuestionLog;
+
+	constructor(handle: AgentHandle, log: QuestionLog, released: () => void) {
 		this.handle = handle;
+		this.log = log;
 		this.released = released;
 	}
 
-	async prompt(text: string) {
+	get questions() {
+		return this.log.questions;
+	}
+
+	prompt(text: string) {
+		return this.submit(text);
+	}
+
+	answer(answers: readonly Answer[]) {
+		return this.submit(answers.map(answer => answer.text).join("\n"), structuredClone(answers));
+	}
+
+	private async submit(text: string, answers?: readonly Answer[]) {
 		if (this.closing || this.pending || this.handle.agent.status !== "idle") throw new Error("Lesson is unavailable");
-		this.pending = this.run(text);
+		this.pending = this.run(text, answers);
 		try {
 			return await this.pending;
 		} finally {
@@ -101,9 +125,15 @@ class ActiveLesson {
 		}
 	}
 
-	private async run(text: string) {
+	private async run(text: string, answers?: readonly Answer[]) {
 		const { agent } = this.handle;
-		const message = createUserMessage({ source: { kind: "user" }, content: [{ type: "text", text }] });
+		await this.log.sync(agent.session);
+		this.log.check(answers);
+		if (this.closing) throw new Error("Lesson is unavailable");
+		const message = createUserMessage({
+			source: answers ? { kind: "learnharness-answer", questions: answers.map(a => a.seq) } : { kind: "user" },
+			content: [{ type: "text", text }],
+		});
 		let turn: number | undefined;
 		let end: TurnEndReason | undefined;
 		const replies: string[] = [];
@@ -123,6 +153,7 @@ class ActiveLesson {
 			agent.followup(message);
 			await agent.whenIdle();
 			await agent.ctx.sessions.flush(agent.session);
+			await this.log.sync(agent.session);
 			if (end?.kind === "error") throw new Error(`DSH request failed: ${end.error.code}`);
 			if (end?.kind !== "completed") throw new Error(`Lesson ended: ${end?.kind ?? "unknown"}`);
 			return replies.join("");
