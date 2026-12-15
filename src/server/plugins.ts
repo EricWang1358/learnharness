@@ -12,6 +12,7 @@ import corePluginIds from "../../core-plugins.json";
 import { assertGraphFormat } from "../store/graph-format.ts";
 import { createPluginLearningData } from "./plugin-learning.ts";
 import { sideChats } from "./side-chat.ts";
+import { dshManagedRunner } from "./dsh-runtime.ts";
 import { createPluginInference } from "./plugin-inference.ts";
 import { createPluginBackgroundTool, recoverPluginBackgroundJob } from "./plugin-background-tools.ts";
 import { registerPluginWorkerActivity } from "./plugin-worker-activity.ts";
@@ -65,6 +66,7 @@ function runtime(): Runtime {
 			const inference = createPluginInference({ signal, dataDirectory });
 			const agents = createPluginAgentService({
 				store: createPluginAgentRecordStore(path.join(/* turbopackIgnore: true */ dataDirectory, "agents")),
+				managedRunner: process.env.LH_DSH_RUNTIME_DIR ? dshManagedRunner : undefined,
 				engineFor: inference.managedEngineFor, onUsage: inference.onUsage, signal,
 				onChange: () => { if (!signal.aborted) emit("plugin-message", { pluginId: manifest.id, topic: "agents-changed" }); },
 			});
@@ -74,6 +76,7 @@ function runtime(): Runtime {
 			});
 			const workers = createPluginWorkerService({
 				store: createPluginTaskRecordStore(path.join(/* turbopackIgnore: true */ dataDirectory, "tasks")),
+				managedRunner: process.env.LH_DSH_RUNTIME_DIR ? dshManagedRunner : undefined,
 				engineFor: inference.engineFor, onUsage: inference.onUsage, signal,
 				onChange: workerActivity,
 			});

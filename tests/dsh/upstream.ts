@@ -85,7 +85,7 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
           - id: tutor
 `);
 	const env: NodeJS.ProcessEnv = {
-		NODE_ENV: "test", DSH_HOME: home, DSH_TELEMETRY_DISABLED: "1", TEST_MODEL_KEY: "local-fixture",
+		LH_DSH_DEBUG: process.env.LH_DSH_DEBUG, NODE_ENV: "test", DSH_HOME: home, DSH_TELEMETRY_DISABLED: "1", TEST_MODEL_KEY: "local-fixture",
 		HOME: home, USERPROFILE: home, PATH: process.env.PATH,
 		SystemRoot: process.env.SystemRoot, TEMP: tmpdir(), TMP: tmpdir(),
 	};

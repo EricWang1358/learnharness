@@ -1,10 +1,13 @@
+import { ReadableStream, type ReadableStreamDefaultController } from "node:stream/web";
 import { fork } from "node:child_process";
-import { validateToolArguments, type JsonObject } from "@earendil-works/pi-ai";
+import { validateToolArguments, type AssistantMessageEvent, type JsonObject, type JsonValue, type Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { PluginManagedAgentRunner } from "../core/plugin-agents.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, questionStep } from "./dsh-questions.ts";
 import type {
-	Command, DshModel, FromApplication, FromHost, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, PluginStreamRequest, QuestionBatch, StreamUpdate, TextRequest, TextResult,
+	Command, DshModel, FromApplication, FromHost, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, ManagedAgentEvent, ManagedAgentRequest, ManagedAgentToolResult,
+	PluginStreamRequest, QuestionBatch, StreamUpdate, TextRequest, TextResult,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
@@ -19,15 +22,6 @@ interface Request {
 
 function abortError(): Error {
 	return Object.assign(new Error("Plugin inference cancelled or disabled"), { name: "AbortError" });
-}
-
-function bounded<T>(value: Promise<T>, signal: AbortSignal): Promise<T> {
-	if (signal.aborted) return Promise.reject(abortError());
-	return new Promise<T>((resolve, reject) => {
-		const abort = () => reject(abortError());
-		signal.addEventListener("abort", abort, { once: true });
-		void value.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-	});
 }
 
 /** Keep closures and LearnHarness data in the application. DSH owns the loop. */
@@ -47,6 +41,12 @@ async function executeTeachingTool(tool: Tool, call: Extract<FromHost, { type: "
 	};
 }
 
+interface ManagedExecution {
+	event(event: ManagedAgentEvent): void;
+	done(usage: Usage): void;
+	fail(error: Error): void;
+}
+
 export function startClassroom(options: {
 	node: string; entry: string; cwd: string; env: NodeJS.ProcessEnv;
 	onNativeTurn?: (sessionId: string, busy: boolean, result?: LessonResult) => void;
@@ -64,7 +64,8 @@ export function startClassroom(options: {
 	const lessons = new Map<string, { tools: Map<string, Tool>; batch: QuestionBatch }>();
 	const executions = new Map<number, AbortController>();
 	let nextId = 0;
-	const pluginStreams = new Map<number, (message: Extract<FromHost, { type: "plugin-stream" }>) => void>();
+	const pluginStreams = new Map<number, ReadableStreamDefaultController<AssistantMessageEvent>>();
+	const managedExecutions = new Map<number, ManagedExecution>();
 	// On Windows disconnect can be followed by exit without a close event.
 	const exited = new Promise<void>(resolve => {
 		child.once("exit", () => resolve());
@@ -76,9 +77,13 @@ export function startClassroom(options: {
 
 	function disconnect() {
 		for (const controller of executions.values()) controller.abort();
+		for (const execution of managedExecutions.values()) execution.fail(new Error("DSH classroom disconnected"));
 		for (const pending of requests.values()) pending.reject(new Error("DSH classroom disconnected"));
+		for (const stream of pluginStreams.values()) stream.error(new Error("DSH classroom disconnected"));
+		pluginStreams.clear();
 		requests.clear();
 		lessons.clear();
+		managedExecutions.clear();
 	}
 	child.once("disconnect", disconnect);
 	child.once("error", disconnect);
@@ -107,7 +112,20 @@ export function startClassroom(options: {
 
 	child.on("message", (message: FromHost) => {
 		if (message.type === "plugin-stream") {
-			pluginStreams.get(message.id)?.(message);
+			const stream = pluginStreams.get(message.id);
+			stream?.enqueue(message.event);
+			if (message.event.type === "done" || message.event.type === "error") {
+				pluginStreams.delete(message.id);
+				stream?.close();
+			}
+			return;
+		}
+		if (message.type === "managed-event") {
+			managedExecutions.get(message.id)?.event(message.event);
+			return;
+		}
+		if (message.type === "managed-done") {
+			managedExecutions.get(message.id)?.done(message.usage);
 			return;
 		}
 		if (message.type === "native-turn") {
@@ -118,6 +136,12 @@ export function startClassroom(options: {
 		if (message.type === "execute") return void execute(message);
 		if (message.type === "abort") return executions.get(message.id)?.abort();
 		const pending = requests.get(message.id);
+		if (!pending && message.type === "error") {
+			pluginStreams.get(message.id)?.error(new Error(message.error));
+			pluginStreams.delete(message.id);
+			managedExecutions.get(message.id)?.fail(new Error(message.error));
+			return;
+		}
 		if (!pending) return;
 		if (message.type === "stream") return pending.stream?.(message.event);
 		requests.delete(message.id);
@@ -153,33 +177,120 @@ export function startClassroom(options: {
 		return { ...result, question: batch.questions.length ? questionStep(batch).message : undefined };
 	}
 
-	function pluginStream(input: Extract<FromApplication, { type: "plugin-stream" }>["input"], signal: AbortSignal) {
+	// IPC can deliver an entire model response before the caller reads the next block.
+	async function* pluginStream(input: PluginStreamRequest, signal: AbortSignal) {
+		signal.throwIfAborted();
+		if (!child.connected) throw new Error("DSH classroom disconnected");
 		const id = ++nextId;
-		let pending = Promise.withResolvers<Extract<FromHost, { type: "plugin-stream" }>>();
-		const cancel = () => send({ id, type: "cancel-generation" });
-		const next = () => bounded(pending.promise, signal);
-		pluginStreams.set(id, message => {
-			const current = pending;
-			pending = Promise.withResolvers();
-			current.resolve(message);
+		const events = new ReadableStream<AssistantMessageEvent>({
+			start(controller) { pluginStreams.set(id, controller); },
 		});
-		signal.addEventListener("abort", cancel, { once: true });
-		send({ id, type: "plugin-stream", input });
-		return {
-			async *[Symbol.asyncIterator]() {
+		const cancel = () => {
+			if (!pluginStreams.delete(id)) return;
+			send({ id, type: "cancel-generation" });
+		};
+		const abort = () => {
+			pluginStreams.get(id)?.error(abortError());
+			cancel();
+		};
+		signal.addEventListener("abort", abort, { once: true });
+		try {
+			send({ id, type: "plugin-stream", input });
+			yield* events;
+		} finally {
+			signal.removeEventListener("abort", abort);
+			cancel();
+		}
+	}
+
+	const managedAgent: PluginManagedAgentRunner["start"] = (request, tools, observer) => {
+		if (!child.connected) throw new Error("DSH classroom disconnected");
+		const id = ++nextId;
+		const controller = new AbortController();
+		const completion = Promise.withResolvers<Usage>();
+		const registry = new Map(tools.map(tool => [tool.name, tool]));
+		// Plugin-specific details belong to the record only. The host needs model content.
+		const details = new Map<string, JsonValue>();
+		function answer(callId: string, result: Awaited<ReturnType<Tool["execute"]>>) {
+			if (controller.signal.aborted) return;
+			if (result.details !== undefined) details.set(callId, JSON.parse(JSON.stringify(result.details)));
+			const output: ManagedAgentToolResult = {
+				content: result.content, isError: result.isError, terminate: result.terminate,
+			};
+			send({ type: "managed-tool-result", id, callId, result: output });
+		}
+		async function execute(call: Extract<ManagedAgentEvent, { kind: "tool-start" }>) {
+			const tool = registry.get(call.name);
+			if (!tool) throw new Error("Undeclared plugin tool");
+			let args;
+			try {
+				const input = tool.prepareArguments ? tool.prepareArguments(call.input) : call.input;
+				if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Expected tool arguments");
+				args = validateToolArguments(tool, {
+					type: "toolCall", name: tool.name, id: call.callId, arguments: input as JsonObject,
+				});
+			} catch (error) {
+				return rejectTool(call.callId, error);
+			}
+			observer.onToolStart({ toolCallId: call.callId, toolName: call.name, input: args });
+			if (tool.kind === "input") return;
+			try {
+				answer(call.callId, await tool.execute(call.callId, args, controller.signal));
+			} catch (error) {
+				rejectTool(call.callId, error);
+			}
+		}
+		function rejectTool(callId: string, error: unknown) {
+			const text = error instanceof Error ? error.message : "Plugin tool failed";
+			answer(callId, { content: [{ type: "text", text }], details: null, isError: true });
+		}
+		function fail(error: unknown) {
+			if (!managedExecutions.delete(id)) return;
+			controller.abort();
+			completion.reject(error);
+			send({ id, type: "cancel-generation" });
+		}
+		managedExecutions.set(id, {
+			fail,
+			done(usage) {
+				managedExecutions.delete(id);
+				completion.resolve(usage);
+			},
+			event(event) {
 				try {
-					for (;;) {
-						const { event } = await next();
-						yield event;
-						if (event.type === "done" || event.type === "error") return;
+					if (event.kind === "assistant") observer.onAssistant(event.message);
+					else if (event.kind === "tool-start") void execute(event).catch(fail);
+					else {
+						const { toolCallId } = event.message;
+						observer.onToolResult({ ...event.message, details: details.get(toolCallId) });
+						details.delete(toolCallId);
 					}
-				} finally {
-					signal.removeEventListener("abort", cancel);
-					pluginStreams.delete(id);
+				} catch (error) {
+					fail(error);
 				}
 			},
+		});
+		const input: ManagedAgentRequest = {
+			provider: request.model.provider, model: request.model.id, reasoningEffort: request.model.thinkingLevel,
+			instructions: request.instructions, maxTurns: request.maxTurns, maxTokens: request.options?.maxTokens,
+			messages: request.messages
+				.filter(message => message.role === "user" || message.role === "toolResult" || message.role === "assistant")
+				.map(message => {
+					if (message.role !== "toolResult") return message;
+					const { role, toolName, toolCallId, content, isError, timestamp } = message;
+					return { role, toolName, toolCallId, content, isError, timestamp };
+				}),
+			tools: tools.map(({ name, description, parameters, endRun }) => ({
+				name, description, parameters: parameters as Record<string, unknown>, endRun,
+			})),
 		};
-	}
+		try {
+			send({ type: "managed-agent", id, input });
+		} catch (error) {
+			fail(error);
+		}
+		return { completion: completion.promise, answer, abort: () => fail(abortError()) };
+	};
 
 	return {
 		exited,
@@ -191,6 +302,7 @@ export function startClassroom(options: {
 			}, signal);
 		},
 		pluginStream,
+		managedAgent,
 		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, mode: LessonOpenMode = false) {
 			if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
 			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } });

@@ -1,4 +1,4 @@
-import type { AssistantMessageEvent, Message } from "@earendil-works/pi-ai";
+import type { AssistantMessageEvent, Message, Usage } from "@earendil-works/pi-ai";
 import type { PluginInferenceOptions } from "../plugins.ts";
 
 export interface PluginStreamRequest {
@@ -10,6 +10,38 @@ export interface PluginStreamRequest {
 	tools?: readonly { name: string; description: string; parameters: Record<string, unknown> }[];
 	options: PluginInferenceOptions;
 }
+
+/** Serializable managed-agent input. Tool functions and credentials stay in the application. */
+export interface ManagedAgentTool {
+	name: string;
+	description: string;
+	parameters: Record<string, unknown>;
+	endRun?: boolean;
+}
+
+export interface ManagedAgentRequest {
+	provider: string;
+	model: string;
+	reasoningEffort?: string;
+	instructions: string;
+	messages: readonly Message[];
+	tools: readonly ManagedAgentTool[];
+	maxTokens?: number;
+	/** Stop before the model request following this many completed assistant turns. */
+	maxTurns?: number;
+}
+export interface ManagedAgentToolResult {
+	content: readonly (
+		| { type: "text"; text: string }
+		| { type: "image"; data: string; mimeType: string }
+	)[];
+	isError?: boolean;
+	terminate?: boolean;
+}
+export type ManagedAgentEvent =
+	| { kind: "assistant"; message: Extract<Message, { role: "assistant" }> }
+	| { kind: "tool-start"; callId: string; name: string; input: unknown }
+	| { kind: "tool-result"; message: Extract<Message, { role: "toolResult" }> };
 
 /** Private Node IPC. Only serializable data crosses the application/runtime boundary. */
 export interface LessonSpec {
@@ -142,8 +174,10 @@ export type FromApplication = { id: number } & (Command
 	| { type: "desktop-entry" }
 	| { type: "generate"; input: TextRequest }
 	| { type: "plugin-stream"; input: PluginStreamRequest }
+	| { type: "managed-agent"; input: ManagedAgentRequest }
 	| { type: "cancel-generation" }
 	| { type: "catalog" }
+	| { type: "managed-tool-result"; callId: string; result: ManagedAgentToolResult }
 	| { type: "tool-result"; result: TeachingResult }
 	| { type: "tool-error"; error: string });
 
@@ -151,6 +185,8 @@ export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; 
 	| { type: "desktop-entry"; url: string }
 	| { type: "generated"; result: TextResult }
 	| { type: "plugin-stream"; event: AssistantMessageEvent }
+	| { type: "managed-event"; event: ManagedAgentEvent }
+	| { type: "managed-done"; usage: Usage }
 	| { type: "catalog"; models: DshModel[] }
 	| { type: "result"; result: LessonResult }
 	| { type: "error"; error: string }

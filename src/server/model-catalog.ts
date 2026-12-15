@@ -261,8 +261,7 @@ export function modelCatalogHttp(): ModelCatalogHttpResponse {
 }
 
 /** Let DSH describe its own routes while older chats still use the connection catalog. */
-export function pickerCatalog(entries: ModelDto[]): ModelCatalogHttpResponse {
-	const catalog = modelCatalogHttp();
+export function pickerCatalog(entries: ModelDto[], catalog: ModelCatalogHttpResponse = modelCatalogHttp()): ModelCatalogHttpResponse {
 	if (!entries.length) return catalog;
 	const providers = new Map(catalog.providers.map(row => [row.id, row]));
 	const models = new Map(catalog.models.map(row => [JSON.stringify([row.provider, row.id]), row]));

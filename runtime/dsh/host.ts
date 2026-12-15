@@ -15,6 +15,7 @@ import type {} from "@deepseek-ai/dsh-web-app";
 import type { Answer, LessonOpenMode, LessonPart, LessonPrompt, LessonResult, StreamUpdate, TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
 import { streamPluginInference } from "./plugin-inference.ts";
+import { runManagedAgent, type ManagedRun } from "./managed-agent.ts";
 
 type Stream = (event: StreamUpdate) => void;
 type NativeTurn = (sessionId: string, busy: boolean, result?: LessonResult) => void;
@@ -148,10 +149,14 @@ export async function startHost(onNativeTurn?: NativeTurn) {
 	}
 	return {
 		ctx, openLesson, generate,
-		pluginStream: (input: Parameters<typeof streamPluginInference>[2]) => {
+		async managedAgent(input: Parameters<typeof runManagedAgent>[1], model: ModelSelection, run: ManagedRun) {
+			return runManagedAgent(ctx, input, await resolveSelection(model), run);
+		},
+		async *pluginStream(input: Parameters<typeof streamPluginInference>[2], model: ModelSelection) {
 			const attachments = ctx.get("attachments");
 			if (!attachments) throw new Error("This DSH profile has no attachment store");
-			return streamPluginInference(options => ctx.llm.stream(options), attachments, input);
+			const selection = await resolveSelection(model);
+			yield* streamPluginInference(options => ctx.llm.stream(options), attachments, { ...input, reasoningEffort: selection.reasoningEffort });
 		},
 		close: () => closing ??= drain(),
 	};

@@ -64,6 +64,31 @@ export interface PluginAgentInputOptions {
 	 * send/answer and background for run; classify automatic work explicitly. */
 	purpose?: PluginCallPurpose;
 }
+/** Adapter boundary between plugin-owned records and a DSH managed Agent session. */
+export interface PluginManagedAgentRequest {
+	instructions: string;
+	model: PluginModelSpec;
+	messages: AgentMessage[];
+	maxTurns?: number;
+	options?: import("./plugins.ts").PluginInferenceOptions;
+}
+export interface PluginManagedAgentObserver {
+	onAssistant(message: AssistantMessage): void;
+	onToolStart(call: PluginPendingInput): void;
+	onToolResult(message: Extract<AgentMessage, { role: "toolResult" }>): void;
+}
+export interface PluginManagedAgentRun {
+	completion: Promise<AssistantMessage["usage"]>;
+	answer(toolCallId: string, result: AgentToolResult<unknown>): void;
+	abort(): void;
+}
+export interface PluginManagedAgentRunner {
+	start(
+		request: PluginManagedAgentRequest,
+		tools: PluginAgentTool[],
+		observer: PluginManagedAgentObserver,
+	): PluginManagedAgentRun;
+}
 /** Plugin-owned persistent conversations, independent of frontend views. Model
  * execution can incur cost. Re-register compatible definitions after activation;
  * restart interrupts running work rather than replaying tools automatically. */

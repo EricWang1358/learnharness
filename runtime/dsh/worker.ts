@@ -1,6 +1,7 @@
 import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
 import type { WebEntryUrl } from "@deepseek-ai/dsh-host-webserver";
 import type { DshModel, FromApplication, FromHost, LessonSpec, StreamUpdate, TeachingResult } from "../../src/core/contracts/dsh-classroom.ts";
+import type { ManagedRun } from "./managed-agent.ts";
 import { startHost } from "./host.ts";
 
 if (!process.send) throw new Error("DSH classroom requires a private IPC channel");
@@ -9,6 +10,7 @@ type ActiveLesson = Awaited<ReturnType<Awaited<typeof host>["openLesson"]>>;
 const lessons = new Map<string, ActiveLesson>();
 const calls = new Map<number, PromiseWithResolvers<TeachingResult>>();
 const generations = new Map<number, AbortController>();
+const managed = new Map<number, ManagedRun>();
 let nextCall = 0;
 
 function send(message: FromHost) {
@@ -67,12 +69,33 @@ async function receive(message: FromApplication) {
 		const controller = new AbortController();
 		generations.set(id, controller);
 		try {
-			for await (const event of (await host).pluginStream({ ...message.input, signal: controller.signal })) {
+			for await (const event of (await host).pluginStream({ ...message.input, signal: controller.signal }, modelSelection(message.input))) {
 				send({ type, id, event });
 			}
 		} finally {
 			generations.delete(id);
 		}
+		return;
+	}
+	if (type === "managed-agent") {
+		const controller = new AbortController();
+		generations.set(id, controller);
+		const run: ManagedRun = {
+			signal: controller.signal, waiting: new Map(),
+			emit: event => send({ type: "managed-event", id, event }),
+		};
+		managed.set(id, run);
+		try {
+			const usage = await (await host).managedAgent(message.input, modelSelection(message.input), run);
+			send({ type: "managed-done", id, usage });
+		} finally {
+			managed.delete(id);
+			generations.delete(id);
+		}
+		return;
+	}
+	if (type === "managed-tool-result") {
+		managed.get(id)?.waiting.get(message.callId)?.resolve(message.result);
 		return;
 	}
 	const { openLesson, ctx } = await host;

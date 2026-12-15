@@ -6,5 +6,7 @@ export const DSH_RUNTIME_FILES = [
 	"host.ts",
 	"teaching.ts",
 	"plugin-inference.ts",
+	"managed-agent.ts",
+	"managed-plugin-context.ts",
 	"host.patch.yml",
 ];

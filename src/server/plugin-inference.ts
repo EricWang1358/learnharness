@@ -53,7 +53,7 @@ function purposeOf(purpose: PluginCallPurpose): PluginCallPurpose {
 	if (purpose !== "user" && purpose !== "background") throw new Error("Explicit inference purpose must be user or background");
 	return purpose;
 }
-function failure(engine: PiEngine, partial: AssistantMessage | undefined, aborted: boolean, error?: unknown): AssistantMessage {
+function failure(engine: { model: Pick<PiEngine["model"], "api" | "id" | "provider"> }, partial: AssistantMessage | undefined, aborted: boolean, error?: unknown): AssistantMessage {
 	return { ...(partial ?? { role: "assistant", api: engine.model.api, provider: engine.model.provider, model: engine.model.id,
 		content: [], timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }),
 		stopReason: aborted ? "aborted" : "error", errorMessage: aborted ? "Plugin inference cancelled or disabled"
@@ -92,14 +92,14 @@ export function createPluginInference(
 		check(signal);
 		if (injected) return Promise.resolve(injected);
 		return defaults ??= Promise.all([import("../agent/models.ts"), import("./keys.ts"), import("./dsh-runtime.ts")]).then(([models, keys, dsh]) => ({
-			catalog: async () => pickerCatalog(await dsh.dshPickerModels()),
+			catalog: async () => pickerCatalog(await dsh.dshPickerModels(), modelCatalog()),
 			providerKeyPresent: async provider => {
 				if (keys.providerKeyPresent(provider)) return true;
 				try { return (await dsh.dshPickerModels()).some(model => model.provider === provider); }
 				catch { return false; }
 			},
 			engineForSpec: models.piEngineForSpec,
-			stream: (model, context, options, signal) => dsh.dshPluginEngine(model, context, options, signal),
+			stream: process.env.LH_DSH_RUNTIME_DIR ? (model, context, options, signal) => dsh.dshPluginEngine(model, context, options, signal) : undefined,
 			prepareModel: (provider) => provider === ANTIGRAVITY_PROVIDER
 				? import("./model-catalog.ts").then(catalog => catalog.refreshConnectionCatalog(provider))
 				: undefined,
@@ -219,71 +219,6 @@ export function createPluginInference(
 			});
 		} };
 	};
-	const managedEngineFor = engineFor;
-	const dshEngineFor = async (model: PluginModelSpec, purpose: PluginCallPurpose, options?: PluginInferenceOptions): Promise<PiEngine> => {
-		check(signal);
-		const boundOptions = optionsFor(options);
-		const spec = modelSpec(model), classified = purposeOf(purpose);
-		const deps = await available(spec, signal);
-		if (!deps.stream) return engineFor(spec, classified, options);
-		let metadata: PiEngine["model"];
-		try {
-			const legacy = deps.engineForSpec(spec, classified === "background");
-			metadata = (await legacy).model;
-		}
-		catch {
-			const route = (await deps.catalog()).models.find(entry => entry.provider === spec.provider && entry.id === spec.id);
-			if (!route) throw new Error("DSH model unavailable");
-			metadata = {
-				api: "dsh" as never, provider: route.provider, id: route.id, name: route.name, baseUrl: "",
-				reasoning: route.reasoning, input: route.input, contextWindow: route.contextWindow ?? 0,
-				maxTokens: route.maxTokens ?? 0, cost: route.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			};
-		}
-		return {
-			model: metadata,
-			level: spec.thinkingLevel ?? "off",
-			streamFn: (_model, context, runtime) => {
-				const combined = AbortSignal.any([signal, ...(runtime?.signal ? [runtime.signal] : [])]);
-				const providerStream = deps.stream!;
-				const stream = new AssistantMessageEventStream();
-				let terminal: AssistantMessage | undefined;
-				let eventCount = 0;
-				void (async () => {
-					try {
-						for await (const event of await providerStream(spec, context, { ...(runtime ?? {}), ...boundOptions }, combined)) {
-							if (process.env.LH_DSH_DEBUG_PLUGIN === "1") console.error("[lh-plugin-stream]", event.type);
-							eventCount++;
-							if (event.type === "done") terminal = event.message;
-							else if (event.type === "error") terminal = event.error;
-							stream.push(event);
-						}
-						if (!terminal && eventCount === 0) throw new Error("DSH plugin stream ended without model events");
-						if (!terminal) {
-							const message = failure(
-								{ model: metadata, level: spec.thinkingLevel ?? "off", streamFn: () => stream },
-								undefined,
-								combined.aborted,
-							);
-							stream.push({ type: "error", reason: message.stopReason as "error" | "aborted", error: message });
-						}
-					} finally {
-						stream.end(terminal);
-					}
-				})().catch(error => {
-					const message = failure(
-						{ model: metadata, level: spec.thinkingLevel ?? "off", streamFn: () => stream },
-						undefined,
-						combined.aborted,
-						error,
-					);
-					stream.push({ type: "error", reason: message.stopReason as "error" | "aborted", error: message });
-					stream.end(message);
-				});
-				return stream;
-			},
-		};
-	};
 	const stream = async function* (request: PluginInferenceRequest): AsyncGenerator<AssistantMessageEvent> {
 		const combined = request.signal ? AbortSignal.any([signal, request.signal]) : signal;
 		check(combined);
@@ -291,7 +226,41 @@ export function createPluginInference(
 		// ACP is a native agent connection, not a raw model backend. Refuse
 		// before catalog discovery or engine construction can touch the CLI.
 		if (model.provider === ANTIGRAVITY_PROVIDER) throw new Error("Antigravity (ACP) is not available for raw plugin inference (stream/complete).");
-		const engine = await bounded(dshEngineFor(model, purpose), combined);
+		const deps = await bounded(dependencies(), combined);
+		if (deps.stream) {
+			await available(model, combined);
+			if (options.reasoning !== undefined && options.reasoning !== model.thinkingLevel) {
+				throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
+			}
+			const identity = { model: { api: "dsh" as AssistantMessage["api"], provider: model.provider, id: model.id } };
+			const controller = new AbortController();
+			const signal = AbortSignal.any([combined, controller.signal]);
+			let partial: AssistantMessage | undefined;
+			let terminal = false;
+			try {
+				const events = await bounded(Promise.resolve(deps.stream(model, request.context, options, signal)), signal);
+				for await (const event of events) {
+					if ("partial" in event) partial = event.partial;
+					if (event.type === "done" || event.type === "error") {
+						terminal = true;
+						const message = event.type === "done" ? event.message : event.error;
+						if (message.stopReason !== "aborted" && usageWasAdmitted(message.usage)) onUsage(model, message.usage);
+						yield event;
+						return;
+					}
+					yield event;
+				}
+				throw new Error("DSH stream ended without a terminal event");
+			} catch (error) {
+				if (terminal) throw error;
+				const message = failure(identity, partial, signal.aborted, error);
+				yield { type: "error", reason: signal.aborted ? "aborted" : "error", error: message };
+			} finally {
+				controller.abort();
+			}
+			return;
+		}
+		const engine = await bounded(engineFor(model, purpose), combined);
 		if (options.reasoning !== undefined && options.reasoning !== engine.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
 		// One-shot calls have no saved conversation. Own one routing identity per
 		// invocation (also stable across transport retries), never a plugin option.
@@ -321,6 +290,6 @@ export function createPluginInference(
 			}
 			if (!final) throw new Error("Inference stream ended without a final assistant message");
 			return final;
-		} }, engineFor: managedEngineFor, managedEngineFor, onUsage,
+		} }, engineFor, managedEngineFor: engineFor, onUsage,
 	};
 }

@@ -10,7 +10,7 @@ import { resolveConversationSpec, type EffectiveModelSpec } from "../core/settin
 import { bindDshChat, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
 import { startClassroom } from "./dsh-classroom.ts";
 import type { PluginStreamRequest } from "../core/contracts/dsh-classroom.ts";
-import type { PluginModelSpec } from "../core/plugin-agents.ts";
+import type { PluginManagedAgentRunner, PluginModelSpec } from "../core/plugin-agents.ts";
 import type { Context, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { effectiveSettings, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -135,6 +135,17 @@ export async function dshTextRoute(spec: EffectiveModelSpec) {
 		dsh: { selection, generate: runtime.classroom.generate },
 	};
 }
+
+/** Start the shared host lazily so plugins can register before desktop startup. */
+export const dshManagedRunner: PluginManagedAgentRunner = {
+	start(request, tools, observer) {
+		const directory = process.env.LH_DSH_RUNTIME_DIR;
+		if (!directory) throw new Error("DSH runtime unavailable");
+		const runtime = shared.__lhDshRuntime ??= createRuntime(directory);
+		if (runtime.closing) throw new Error("DSH is closing");
+		return runtime.classroom.managedAgent(request, tools, observer);
+	},
+};
 
 /** Raw plugin calls use DSH routing while retaining their original event contract. */
 export function dshPluginRoute(input: Omit<PluginStreamRequest, "provider" | "model" | "reasoningEffort"> & {

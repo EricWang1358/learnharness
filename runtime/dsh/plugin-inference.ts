@@ -1,18 +1,10 @@
-import { BlockAssembler, createAssistantMessage, ReasoningEffortId, type ContentBlock, type GenerateOptions, type ToolCallId, type ToolSchema } from "@deepseek-ai/dsh-llm";
+import { BlockAssembler, createAssistantMessage, createSystemMessage, createToolResultMessage, ReasoningEffortId, type ContentBlock, type GenerateOptions, type ToolCallId, type ToolSchema } from "@deepseek-ai/dsh-llm";
 import type { AssistantMessage, AssistantMessageEvent, Message, ToolCall, Usage } from "@earendil-works/pi-ai";
 import type { ImageMediaType, PromptContentPart } from "@deepseek-ai/dsh-attachment";
 import type { LessonResponse } from "../../src/core/contracts/dsh-classroom.ts";
 import type { PluginInferenceOptions } from "../../src/core/plugins.ts";
 
 type DshStream = (options: GenerateOptions) => AsyncIterable<Parameters<BlockAssembler["push"]>[0]>;
-
-function textOf(content: string | readonly ContentBlock[] | undefined) {
-	return typeof content === "string" ? content : (content ?? []).flatMap(block => block.type === "text" ? [block.text] : []).join("");
-}
-
-function toolKey(id: string, name: string | undefined) {
-	return `${id}\u0000${name ?? ""}`;
-}
 
 async function dshMessage(message: Message, attachments: { admitPromptContent(parts: readonly PromptContentPart[]): Promise<ContentBlock[]> }): Promise<GenerateOptions["messages"][number]> {
 	if (message.role === "assistant") {
@@ -21,14 +13,21 @@ async function dshMessage(message: Message, attachments: { admitPromptContent(pa
 			content: message.content.flatMap((block): ContentBlock[] => {
 				if (block.type === "text") return [{ type: "text", text: block.text }];
 				if (block.type !== "toolCall") return [];
-				return [{ type: "tool-call", id: toolKey(block.id, block.name) as ToolCallId, name: block.name, arguments: JSON.stringify(block.arguments) }];
+				return [{ type: "tool-call", id: block.id as ToolCallId, name: block.name, arguments: JSON.stringify(block.arguments) }];
 			}),
 		});
 	}
-	if (message.role === "toolResult") throw new Error("Plugin inference does not accept tool-result history");
+	if (message.role === "system") {
+		const text = typeof message.content === "string" ? message.content : message.content.map(block => block.text).join("");
+		return createSystemMessage(text);
+	}
 	const content: PromptContentPart[] = typeof message.content === "string" ? [{ type: "text", text: message.content }]
 		: message.content.map(block => block.type === "text" ? { type: "text", text: block.text } : { type: "image", data: block.data, mediaType: block.mimeType as ImageMediaType });
-	return { role: "user", content: await attachments.admitPromptContent(content) };
+	const admitted = await attachments.admitPromptContent(content);
+	if (message.role === "toolResult") {
+		return createToolResultMessage({ callId: message.toolCallId as ToolCallId, content: admitted, isError: message.isError });
+	}
+	return { role: "user", content: admitted };
 }
 
 /** Keep the public plugin event protocol while DSH owns provider routing and retries. */
@@ -52,9 +51,9 @@ export async function* streamPluginInference(
 			if (block.type === "text") return [{ type: "text", text: block.text }];
 			if (block.type === "reasoning") return [{ type: "thinking", thinking: block.text }];
 			if (block.type !== "tool-call") return [];
-			let args: ToolCall["arguments"] = {};
-			try { args = JSON.parse(block.arguments); } catch { /* The event stream owns malformed argument diagnostics. */ }
-			return [{ type: "toolCall", id: block.id, name: block.name, arguments: args }];
+			const args = parseArguments(block.arguments);
+			return [{ type: "toolCall", id: block.id, name: block.name, arguments: args.arguments,
+				...(args.error ? { argumentsError: args.error } : {}) }];
 		});
 		const usage = dshUsage(assembler.usage ?? { inputTokens: 0, outputTokens: 0 });
 		const finish = assembler.finish;
@@ -155,7 +154,7 @@ function zeroUsage(): Usage {
 	return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 }
 
-function parseArguments(value: string): { arguments: ToolCall["arguments"]; error?: string } {
+export function parseArguments(value: string): { arguments: ToolCall["arguments"]; error?: string } {
 	try {
 		const parsed: unknown = JSON.parse(value);
 		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return { arguments: parsed as ToolCall["arguments"] };
