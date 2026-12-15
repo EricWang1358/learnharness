@@ -162,9 +162,9 @@ test("the CI classifier proves docs-only against an exact merge tree and default
 	const root = mkdtempSync(path.join(tmpdir(), "lh-ci-scope-"));
 	const checkout = path.join(root, "repo");
 	const output = path.join(root, "output");
-	const cleanEnv = {
+	const cleanEnv: NodeJS.ProcessEnv = {
 		PATH: process.env.PATH, HOME: root, USERPROFILE: root, SystemRoot: process.env.SystemRoot,
-		GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", NODE_ENV: "test",
 	};
 	try {
 		mkdirSync(checkout);
