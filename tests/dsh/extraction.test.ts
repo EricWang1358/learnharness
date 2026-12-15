@@ -48,7 +48,7 @@ test("DSH-owned classroom extraction uses the graph and activity routes without 
 	const { POST: abortRoute } = await import("../../app/api/activity/abort/route.ts");
 	const { extraction, sessionCoverage, stores: { chatStore, graphStore, settingsStore } } =
 		await import("../../src/server/index.ts");
-	const models = { cheap: { model: { provider: "classroom", id: "tutor" }, thinkingLevel: "off" } };
+	const models = { cheap: { model: { provider: "classroom", id: "tutor" }, thinkingLevel: "off" as const } };
 	settingsStore.writeSettings({ version: 1, models });
 	function course() {
 		const record = chatStore.createChat("Integer arithmetic");
