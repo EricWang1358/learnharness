@@ -36,7 +36,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
-import type { NativeInputFile } from "./contracts/dsh-classroom.ts";
 import { ImmutableReadCache } from "./immutable-data.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
@@ -109,7 +108,7 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 	/** Write-ahead ownership survives even if the first DSH reply never arrives. */
 	dshInput?: true;
 	/** Native DSH receipt display metadata, never user/model message content. */
-	dshNativeFiles?: readonly NativeInputFile[];
+	dshNativeFiles?: readonly { name: string; bytes: number }[];
 	/** CLI-reported effective context budget, not a catalog model maximum.
 	 * App-only metadata: never transmitted as provider/model message content. */
 	cliContextWindow?: number;

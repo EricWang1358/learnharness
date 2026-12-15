@@ -41,7 +41,6 @@ import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
-import type { NativeInputFile } from "./contracts/dsh-classroom.ts";
 
 /** One projected transcript part consumed by host renderers and phase/input
  * scanners. type selects the part vocabulary; common fields are optional
@@ -74,7 +73,7 @@ export interface LhViewMessage {
 	role: "user" | "assistant";
 	parts: LhViewPart[];
 	/** Non-interactive labels from a native DSH user message. */
-	dshNativeFiles?: readonly NativeInputFile[];
+	dshNativeFiles?: LhMessage["dshNativeFiles"];
 	/** The subagentResult meta the steer cards read (marker details). */
 	metadata?: unknown;
 }
