@@ -82,7 +82,7 @@ jobs:
             // that the change is prose-only.
           }
           appendFileSync(process.env.GITHUB_OUTPUT, "docs_only=" + docs + "\n");
-          console.log(docs ? "Docs-only PR: validate generated references and the authoring bundle." : "Full CI: code, deletion, or an unknown diff.");
+          console.log(docs ? "Docs-only PR: validate generated references, the authoring bundle and contributor setup." : "Full CI: code, deletion, or an unknown diff.");
           NODE
 
   # Keep the original eight check names, including every matrix cell. On a
@@ -200,9 +200,9 @@ jobs:
             plugins/*/package-lock.json
       - if: env.CI_SCOPE == 'docs'
         run: npm ci --ignore-scripts
-      - name: Check generated reference and authoring bundle
+      - name: Check generated reference, authoring bundle and contributor setup
         if: env.CI_SCOPE == 'docs'
-        run: node --import tsx --test --test-concurrency=1 tests/plugin-api-reference.test.ts tests/plugin-authoring-bundle.test.ts
+        run: node --import tsx --test --test-concurrency=1 tests/plugin-api-reference.test.ts tests/plugin-authoring-bundle.test.ts tests/plugin-setup.test.ts
         env:
           NODE_ENV: test
       - if: env.CI_SCOPE != 'docs'

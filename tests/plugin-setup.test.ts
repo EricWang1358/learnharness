@@ -136,7 +136,20 @@ test("contributor and CI entry points prepare plugins before typechecking or bui
 		const source = readFileSync(path.join(root, ".github", "workflows", workflow), "utf8");
 		assertRootGatePreparation(yaml.load(source), workflow);
 	}
-	assert.match(readFileSync(path.join(root, "docs", "development.md"), "utf8"), /npm run plugins:setup/);
+});
+
+test("the contributor guide documents the exact plugin-setup command", () => {
+	const root = path.resolve(import.meta.dirname, "..");
+	const guide = readFileSync(path.join(root, "docs", "development.md"), "utf8");
+	const validate = (source: string) => assert.match(
+		source,
+		/(?:^|[\s`])npm run plugins:setup(?=$|[\s`])/m,
+		"the development guide must document npm run plugins:setup",
+	);
+	validate(guide);
+	for (const wrong of ["", "npm run plugins:setup-other"]) {
+		assert.throws(() => validate(guide.replaceAll("npm run plugins:setup", wrong)), /development guide must document/);
+	}
 });
 
 test("the CI classifier proves docs-only against an exact merge tree and defaults otherwise", () => {
@@ -259,7 +272,7 @@ test("CI retains required names and full gates; only successful prose classifica
 	const docSteps = workflow.jobs.quality?.steps?.filter(step => step.if === "env.CI_SCOPE == 'docs'")?.map(step => step.run);
 	assert.deepEqual(docSteps, [
 		"npm ci --ignore-scripts",
-		"node --import tsx --test --test-concurrency=1 tests/plugin-api-reference.test.ts tests/plugin-authoring-bundle.test.ts",
+		"node --import tsx --test --test-concurrency=1 tests/plugin-api-reference.test.ts tests/plugin-authoring-bundle.test.ts tests/plugin-setup.test.ts",
 	]);
 	const standalone = workflow.jobs.standalone?.steps ?? [];
 	const trace = standalone.findIndex(step => step.run === "node scripts/smoke-provider-runtime.mjs");
