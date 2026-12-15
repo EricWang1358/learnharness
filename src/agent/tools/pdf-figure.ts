@@ -48,7 +48,7 @@ function checkPdfFile(stat: Stats): void {
 
 /** Read at most the checked size plus one byte, including if the file grows
  * during the read. Owned storage can be handed directly to pdfjs. */
-async function readPdfFigureFile(absolute: string, signal?: AbortSignal): Promise<Uint8Array> {
+export async function readPdfFigureFile(absolute: string, signal?: AbortSignal): Promise<Uint8Array> {
 	checkPdfFile(await fs.stat(absolute));
 	signal?.throwIfAborted();
 	const handle = await fs.open(absolute, "r");

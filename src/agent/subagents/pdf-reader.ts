@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentEvent, AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+import { isAbsolute } from "node:path";
 import { createAppAgent } from "../app-agent.ts";
 import type { AssistantMessage, Message, ToolResultMessage, Usage, Tool } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
@@ -13,8 +14,11 @@ import { providerEventObserver, type ProviderEventObserver } from "../provider-e
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
-import { getHeadless, type HeadlessApi } from "./headless.ts";
-import { pdfExtract, pdfInfo, pdfProbe, pdfSearch, type PdfSearchHit } from "./pdf-ops.ts";
+import { getHeadless, renderOpenPdfPage, type HeadlessApi } from "./headless.ts";
+import { documentToMarkdown } from "./pdf-markdown.ts";
+import { readPdfFigureFile } from "../tools/pdf-figure.ts";
+import { runSubagent, type ManagedSubagentExecution } from "./pi-run.ts";
+import { inspectPdf, openPdfBytes, parsePageSpec, pdfExtract, pdfInfo, pdfProbe, pdfSearch, searchPdfPages, type PdfInfo, type PdfSearchHit } from "./pdf-ops.ts";
 
 /**
  * The pdf-reader sub-agent (sources v0, 2026-09): reads a learner-provided
@@ -70,6 +74,7 @@ const EXTRACT_CAP = 24_000;
 
 export interface PdfReaderOptions {
 	engine?: PiEngine;
+	managed?: ManagedSubagentExecution;
 	abortSignal?: AbortSignal;
 	onUsage?: (usage: Usage) => void;
 	onActivity?: (line: string) => void;
@@ -132,9 +137,12 @@ export function createPdfTools(_pdfPath: string): Record<string, Tool> {
 
 /** pdf_info's body (the loop's dispatch target): the triage readout. */
 async function pdfInfoText(pdfPath: string): Promise<string> {
-	const info = await pdfInfo(pdfPath);
+	return formatPdfInfo(await pdfInfo(pdfPath), pdfPath);
+}
+
+function formatPdfInfo(info: Omit<PdfInfo, "path">, path?: string): string {
 	const lines = [
-		`File: ${info.path}`,
+		...(path !== undefined ? [`File: ${path}`] : []),
 		`Pages: ${info.page_count} (mean text length/page: ${info.mean_text_length})`,
 		...info.pages.map(
 			(p) =>
@@ -170,10 +178,184 @@ function toolText(toolCallId: string, toolName: string, value: string): ToolResu
 const UNREAD_FINISH_MESSAGE =
 	"You finished without consulting any page of the PDF — your brief would be invention, not reading. Extract or render the relevant pages first, then write the brief from what you actually saw.";
 
+interface PdfPageReceipt {
+	consulted: number[];
+	read: number[];
+}
+
+/** DSH owns the worker loop, not file access. Resolve and bound the source
+ *  once in the application. All four tools close over this one snapshot;
+ *  neither its path nor its bytes form part of the managed request. */
+async function runManagedPdfReader(
+	input: PdfReaderInput, opts: PdfReaderOptions, managed: ManagedSubagentExecution,
+): Promise<PdfResult> {
+	const read = new Set<number>();
+	const consulted = new Set<number>();
+	const searchPages = new Set<number>();
+	let pdfPath = input.path;
+	const result = (brief: string): PdfResult => ({
+		path: pdfPath, question: input.question, brief,
+		pagesRead: [...read].sort((a, b) => a - b), pagesConsulted: [...consulted].sort((a, b) => a - b),
+	});
+	if (!managed.input?.includes("image")) return result("PDF failed: choose an image-capable Vision model.");
+	const life = new AbortController();
+	const signal = opts.abortSignal ? AbortSignal.any([life.signal, opts.abortSignal]) : life.signal;
+	let opened: Awaited<ReturnType<typeof openPdfBytes>> | undefined;
+	try {
+		signal.throwIfAborted();
+		pdfPath = resolveSourcePath(input.path);
+		opened = await openPdfBytes(await readPdfFigureFile(pdfPath, signal), signal);
+		const { doc } = opened;
+		const redactPath = (text: string) => [pdfPath, input.path].filter(isAbsolute).reduce(
+			(value, path) => value.replaceAll(path, "the supplied PDF"), text,
+		);
+		const seed: AgentMessage[] = [{
+			role: "user", timestamp: Date.now(),
+			content: `Question (what the teacher needs from the supplied PDF): ${redactPath(input.question) || "(give a structural overview)"}\nRead the document using only the supplied PDF tools.`,
+		}];
+		const instructions = INSTRUCTIONS
+			.replace("given a PDF path and a question", "given a PDF and a question")
+			.replace("The task gives you the PDF path and the question", "The task gives you scoped PDF tools and the question");
+		let step = 0;
+		let triagedAt: number | undefined;
+		let searchedAt: number | undefined;
+		const say = (text: string, receipt: PdfPageReceipt | null = null, isError = false): AgentToolResult<unknown> => ({
+			content: [{ type: "text", text }], details: receipt, isError,
+		});
+		const fail = (text: string) => say(text, null, true);
+		const labels = { pdf_info: "PDF Info", pdf_extract: "PDF Extract", pdf_search: "PDF Search", pdf_render: "PDF Render" };
+		const declarations = createPdfTools("");
+		const tools: AgentTool<any, any>[] = Object.entries(labels).map(([name, label]) => ({
+			...declarations[name]!, label,
+			async execute(_id, args: Record<string, unknown>, toolSignal?: AbortSignal) {
+				const active = toolSignal ? AbortSignal.any([signal, toolSignal]) : signal;
+				active.throwIfAborted();
+				if (name !== "pdf_info" && (triagedAt === undefined || triagedAt >= step)) {
+					return fail("Call pdf_info and read its triage before reading, searching or rendering any pages.");
+				}
+				try {
+					if (resolveSourcePath(input.path) !== pdfPath) return fail("The authorized PDF location changed. Retry the job.");
+					if (name === "pdf_info") {
+						opts.onActivity?.("pdf_info: triaging");
+						const info = formatPdfInfo(await inspectPdf(doc, active));
+						return say(info.length > EXTRACT_CAP ? `${info.slice(0, EXTRACT_CAP)}\n[Page signals truncated.]` : info);
+					}
+					if (name === "pdf_search") {
+						const query = String(args.query);
+						opts.onActivity?.(`pdf_search: "${query}"`);
+						const { hits } = await searchPdfPages(doc, query, {
+							contextLines: numOr(args.context_lines, 3), literal: args.literal === true, signal: active,
+						});
+						let text = "";
+						let emitted = 0;
+						const pages: number[] = [];
+						for (const { page, line, context } of hits.slice(0, 40)) {
+							const head = `=== Page ${page}, line ${line} ===\n`;
+							const budget = EXTRACT_CAP - text.length - head.length - 1;
+							if (budget <= 0) break;
+							text += head + context.slice(0, budget) + "\n";
+							pages.push(page);
+							if (context.length > budget) break;
+							emitted++;
+						}
+						active.throwIfAborted();
+						return say((text || "No hits.") + (hits.length > emitted ? "\n[More hit text omitted; narrow the query.]" : ""),
+							{ consulted: pages, read: [] });
+					}
+					const spec = String(args.pages);
+					const pages = parsePageSpec(spec, doc.numPages);
+					if (!pages.length) return fail("The page specification did not select any pages.");
+					if (doc.numPages > 40 && (searchedAt === undefined || searchedAt >= step || pages.some(page => !searchPages.has(page)))) {
+						return fail("For a long document, first use pdf_search and then select only pages returned by that search.");
+					}
+					if (name === "pdf_extract") {
+						if (doc.numPages > 10 && pages.length === doc.numPages) return fail("Select specific pages instead of extracting the whole document.");
+						opts.onActivity?.(`pdf_extract: ${spec}`);
+						let text = "";
+						const sent: number[] = [];
+						for (const page of await documentToMarkdown(doc, pages, active)) {
+							const head = `--- Page ${page.number} ---\n`;
+							const body = page.kind === "text" ? page.markdown : "[No extractable text; use pdf_render.]";
+							const budget = EXTRACT_CAP - text.length - head.length - 1;
+							if (budget <= 0) { text += "\n[Output truncated. Narrow the page selection.]"; break; }
+							const shown = body.slice(0, budget);
+							if (page.kind === "text" && shown.trim()) sent.push(page.number);
+							text += head + shown + "\n";
+							if (body.length > budget) { text += "\n[Output truncated. Narrow the page selection.]"; break; }
+						}
+						active.throwIfAborted();
+						return say(text, { consulted: sent, read: sent });
+					}
+					if (pages.length > RENDER_BATCH_CAP) return fail(`Render at most ${RENDER_BATCH_CAP} pages at once.`);
+					const dpi = numOr(args.dpi, 150);
+					opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
+					const content: AgentToolResult<unknown>["content"] = [];
+					const sent: number[] = [];
+					for (const page of pages) {
+						active.throwIfAborted();
+						const png = await renderOpenPdfPage(await doc.getPage(page), { dpi, fitLongSide: 2000 }, active);
+						const image = await processImage(png, "image/png");
+						active.throwIfAborted();
+						if (image.ok) {
+							sent.push(page);
+							content.push({ type: "text", text: [`Page ${page}`, ...image.hints].join("\n") },
+								{ type: "image", data: image.data, mimeType: image.mimeType });
+						} else {
+							content.push({ type: "text", text: `Page ${page}: ${image.message}` });
+						}
+					}
+					return { content, details: { consulted: sent, read: sent } satisfies PdfPageReceipt };
+				} catch {
+					active.throwIfAborted();
+					return fail(name === "pdf_search" ? "Could not search. Try a different query or use literal search." : "Could not read the selected PDF pages.");
+				}
+			},
+		}));
+		const enoughTime = () => opts.maxIterations === undefined || step < opts.maxIterations;
+		const run = (messages: AgentMessage[], prompt?: string) => runSubagent(tools, {
+			role: "pdfReader", managed, messages, prompt, systemPrompt: instructions, abortSignal: signal, onUsage: opts.onUsage,
+			...(opts.maxIterations === undefined ? {} : { maxTurns: opts.maxIterations - step }),
+			onAssistantMessage: () => { step++; },
+			onManagedToolResult(message) {
+				signal.throwIfAborted();
+				if (message.isError) return;
+				if (message.toolName === "pdf_info") {
+					triagedAt ??= step;
+					return;
+				}
+				const receipt = message.details as PdfPageReceipt | null | undefined;
+				if (!receipt) return;
+				if (message.toolName === "pdf_render" && message.content.filter(block => block.type === "image").length !== receipt.read.length) return;
+				for (const page of receipt.consulted) consulted.add(page);
+				for (const page of receipt.read) read.add(page);
+				if (message.toolName === "pdf_search") {
+					searchedAt = step;
+					for (const page of receipt.consulted) searchPages.add(page);
+				}
+			},
+		});
+		if (!enoughTime()) return result("PDF failed: iteration limit reached without a brief.");
+		let outcome = await run(seed);
+		if (!consulted.size && enoughTime()) outcome = await run([...seed, ...outcome.newMessages], UNREAD_FINISH_MESSAGE);
+		signal.throwIfAborted();
+		const final = outcome.newMessages.findLast((message): message is AssistantMessage => message.role === "assistant");
+		const brief = final?.stopReason === "stop" ? redactPath(outcome.text.trim()) : "";
+		if (!consulted.size) return result("PDF failed: the reader did not consult any pages.");
+		return result(brief || "PDF failed: the reader did not finish a brief.");
+	} catch {
+		signal.throwIfAborted();
+		return result("PDF failed: could not read the supplied PDF using DSH.");
+	} finally {
+		life.abort();
+		await opened?.task.destroy().catch(() => {});
+	}
+}
+
 export async function runPdfReaderAgent(
 	input: PdfReaderInput,
 	opts: PdfReaderOptions = {},
 ): Promise<PdfResult> {
+	if (opts.managed) return runManagedPdfReader(input, opts, opts.managed);
 	const maxIterations = opts.maxIterations;
 	let pdfPath = input.path;
 	let openError: string | null;

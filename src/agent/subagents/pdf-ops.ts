@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { documentToMarkdown, type PdfPage } from "./pdf-markdown.ts";
 
 /**
@@ -153,16 +154,25 @@ export async function pdfProbe(filePath: string): Promise<void> {
 
 /** pdf_info: page count + per-page triage signals. ALWAYS run first. */
 export async function pdfInfo(filePath: string): Promise<PdfInfo> {
+	const { doc, task } = await openDocument(filePath);
+	try { return { path: filePath, ...await inspectPdf(doc) }; }
+	finally { await task.destroy(); }
+}
+
+/** Triage an already-open PDF without projecting source paths or text. */
+export async function inspectPdf(doc: PDFDocumentProxy, signal?: AbortSignal): Promise<Omit<PdfInfo, "path">> {
 	const pdfjs = await loadPdfjs(); // OPS constant for the operator-list scan
-	const { doc } = await openDocument(filePath);
+	signal?.throwIfAborted();
 	const pages: PdfPageInfo[] = [];
 	let totalText = 0;
 	for (let i = 1; i <= doc.numPages; i++) {
 		const page = await doc.getPage(i);
 		const content = await page.getTextContent();
+		signal?.throwIfAborted();
 		const text = itemsToText(content.items as unknown[]);
 		// count page images: paintImageXObject ops in the operator list
 		const ops = await page.getOperatorList();
+		signal?.throwIfAborted();
 		let imageCount = 0;
 		for (const fn of ops.fnArray) {
 			if (fn === pdfjs.OPS.paintImageXObject) imageCount++;
@@ -176,7 +186,6 @@ export async function pdfInfo(filePath: string): Promise<PdfInfo> {
 		});
 	}
 	return {
-		path: filePath,
 		page_count: doc.numPages,
 		mean_text_length: Math.round(totalText / Math.max(doc.numPages, 1)),
 		pages,
@@ -284,8 +293,17 @@ export async function pdfSearch(
 	query: string,
 	opts?: { contextLines?: number; literal?: boolean },
 ): Promise<{ hits: PdfSearchHit[]; pageTexts: Map<number, string> }> {
+	const { doc, task } = await openDocument(filePath);
+	try { return await searchPdfPages(doc, query, opts); }
+	finally { await task.destroy(); }
+}
+
+/** Search the same admitted document that the reader inspects and renders. */
+export async function searchPdfPages(
+	doc: PDFDocumentProxy, query: string,
+	opts?: { contextLines?: number; literal?: boolean; signal?: AbortSignal },
+): Promise<{ hits: PdfSearchHit[]; pageTexts: Map<number, string> }> {
 	const contextLines = opts?.contextLines ?? 3;
-	const { doc } = await openDocument(filePath);
 	let pattern: RegExp;
 	if (opts?.literal) {
 		pattern = new RegExp(escapeRegex(query), "i");
@@ -298,7 +316,8 @@ export async function pdfSearch(
 	}
 	const hits: PdfSearchHit[] = [];
 	const pageTexts = new Map<number, string>();
-	for (const page of await documentToMarkdown(doc)) {
+	for (const page of await documentToMarkdown(doc, undefined, opts?.signal)) {
+		opts?.signal?.throwIfAborted();
 		const i = page.number;
 		const text = pageMarkdown(page);
 		pageTexts.set(i, text);

@@ -235,9 +235,13 @@ export async function dshSubagentFor(chatId: string, role: ModelRole): Promise<M
 	const catalog = await dshCatalog();
 	const selected = catalog.find(model => model.provider === selection.provider && model.id === selection.model);
 	if (!selected) throw new Error(`DSH model unavailable: ${selection.provider}/${selection.model}`);
+	if (role === "pdfReader" && !selected.input.includes("image")) {
+		throw new Error("Choose an image-capable Vision model for the DSH PDF reader.");
+	}
 	const runtime = shared.__lhDshRuntime;
 	if (!runtime || runtime.closing) throw new Error("DSH runtime unavailable");
 	return {
+		input: selected.input,
 		model: {
 			provider: selected.provider, id: selected.id,
 			...(selection.reasoningEffort ? { thinkingLevel: selection.reasoningEffort as PluginModelSpec["thinkingLevel"] } : {}),

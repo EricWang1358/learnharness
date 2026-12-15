@@ -16,6 +16,8 @@ import type { PluginAgentTool, PluginManagedAgentRun, PluginManagedAgentRunner, 
  * the application; DSH owns the loop, model calls, retries and turn boundaries. */
 export interface ManagedSubagentExecution {
 	model: PluginModelSpec;
+	/** Input modalities advertised by the active runtime catalog. */
+	input?: readonly ("text" | "image")[];
 	runner: Pick<PluginManagedAgentRunner, "start">;
 }
 
@@ -54,6 +56,8 @@ export interface SubagentRunOptions {
 	onUsage?: (usage: Usage) => void;
 	/** Activity line per tool execution (job record progress). */
 	onToolStart?: (toolName: string, args: unknown) => void;
+	/** Local metadata paired with the host's committed managed tool result. */
+	onManagedToolResult?: (message: ToolResultMessage) => void;
 	/** Awaited native checkpoint barrier, before other observers or tool execution. */
 	onEvent?: (event: AgentEvent) => void | Promise<void>;
 	/** Guard immediately before each native provider request. */
@@ -138,6 +142,7 @@ async function runManagedSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 				opts.onToolStart?.(call.toolName, call.input);
 			},
 			onToolResult(message) {
+				opts.onManagedToolResult?.(message);
 				newMessages.push(message);
 			},
 		});
