@@ -34,6 +34,8 @@ interface Binding {
 	handoff?: SteerMessage;
 	active?: { view: string; before: ChatRecord };
 	nativeBefore?: ChatRecord;
+	legacyProvisioning?: boolean;
+	legacyNativeActivity?: boolean;
 }
 
 // Route bundles share one process. An opening or closing session still owns its chat.
@@ -50,6 +52,12 @@ export function releaseDshBindings(classroom: Classroom) {
 export function nativeTurnChanged(classroom: Classroom, chatId: string, busy: boolean, result?: LessonResult) {
 	const binding = bindings.get(chatId);
 	if (!binding || binding.classroom !== classroom) return;
+	if (binding.legacyProvisioning) {
+		// A native window is not authority to commit our provisional
+		// import or project its replies into the unbound old course.
+		binding.legacyNativeActivity = true;
+		return;
+	}
 	try {
 		if (result?.nativeInputs?.length || result?.skippedOwnerId) {
 			const record = stores.chatStore.getChat(chatId);
@@ -103,7 +111,7 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 	if (legacy ? boundedDshLegacyContext(record) !== legacy.context || forkFrom : !supportsDshCourse(record)) {
 		throw new Error("Chat requires migration");
 	}
-	const binding: Binding = { classroom, model, ready: false };
+	const binding: Binding = { classroom, model, ready: false, legacyProvisioning: !!legacy };
 	bindings.set(chatId, binding);
 	let opened = false;
 	try {
@@ -148,7 +156,12 @@ export function replayedDshText(record: ChatRecord, input: TurnInput): Response 
 		!isDeepStrictEqual(saved.content, nativeInlineImageContent(input.text, input.images))) {
 		return failure("This text request ID is already associated with another message.", 400);
 	}
+	if (!isTurnRunning(record.id) && awaitingFirstLegacyReply(record)) return unconfirmedLegacyReply();
 	return Response.json({ ok: true });
+}
+
+function unconfirmedLegacyReply(): Response {
+	return failure("DSH has not confirmed the first migrated reply. Reopen the course to check its saved result. The original history has been kept.", 503);
 }
 
 function awaitingFirstLegacyReply(record: ChatRecord): boolean {
@@ -170,12 +183,11 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 		return failure("A turn is already running for this session", 409);
 	}
 	if (input.type !== "text" && input.type !== "answer" && input.type !== "steers") return failure("Unsupported classroom input", 409);
+	if (legacy && binding.legacyNativeActivity) return failure("The native DSH session changed during preparation. The original course has been kept.", 503);
 	if (legacy && (input.type !== "text" || !dshTextInputId(input))) return failure("This lesson migration needs an identified new text request.", 400);
 	const replay = replayedDshText(record, input);
 	if (replay) return replay;
-	if (awaitingFirstLegacyReply(record)) {
-		return failure("DSH has not confirmed the first migrated reply. Reopen the course to check its saved result. The original history has been kept.", 503);
-	}
+	if (awaitingFirstLegacyReply(record)) return unconfirmedLegacyReply();
 	if (input.type === "steers") {
 		const [marker] = input.steers;
 		if (input.steers.length !== 1 || marker?.role !== "custom" || marker.customType !== "probe-handoff" ||
@@ -186,7 +198,9 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 	try {
 		const id = input.type === "text" ? dshTextInputId(input) : undefined;
 		const appends = input.type === "steers" ? input.steers : inputAppends(record, input)
-			.map(m => ({ ...m, ...(id ? { id } : {}), dshInput: true as const }));
+			.map((m, index, appends) => ({
+				...m, ...(id && m.role === "user" && index === appends.length - 1 ? { id } : {}), dshInput: true as const,
+			}));
 		merged = [...record.messages, ...appends];
 	} catch (error) {
 		if (error instanceof ChatInputError) return failure(error.message, 400);
@@ -195,8 +209,10 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 	const claim = legacy?.claim ?? claimPreparingTurn(chatId);
 	if (!claim) return failure("A turn is already running for this session", 409);
 	try {
-		if (legacy) stores.chatStore.saveMessages(chatId, merged, { requireAtomic: true });
-		else stores.chatStore.saveMessages(chatId, merged);
+		if (legacy) {
+			stores.chatStore.saveMessages(chatId, merged, { requireAtomic: true });
+			binding.legacyProvisioning = false;
+		} else stores.chatStore.saveMessages(chatId, merged);
 		if (input.type === "steers") noteSteersDurable(chatId, merged);
 		if (hasUnresolvedQuestion(merged)) {
 			emit("record-changed", { chatId });

@@ -125,8 +125,8 @@ test("legacy history stays read-only on GET and uses a bounded first DSH turn on
 	await writeFile(join(homeDirectory, "cordis.patch.yml"), patch);
 	process.env.OPENROUTER_API_KEY = "fixture-router";
 	writeSettings({ models: { strong: { model: { provider: "classroom", id: "tutor" }, thinkingLevel: "off" } } });
-	const send = (chatId: string, event = input) => POST(new Request("http://localhost/api/chat", {
-		method: "POST", body: JSON.stringify({ chatId, input: event }),
+	const send = (chatId: string, event = input, view = "classroom-main") => POST(new Request("http://localhost/api/chat", {
+		method: "POST", body: JSON.stringify({ chatId, input: event }), headers: { "x-lh-view": view },
 	}));
 	const drain = (chatId: string) => new Response(runningTurn(chatId)?.subscribe()).text();
 	const reopen = (chatId: string) => GET(new Request("http://localhost/api/chats/" + chatId), { params: Promise.resolve({ id: chatId }) });
@@ -154,6 +154,8 @@ test("legacy history stays read-only on GET and uses a bounded first DSH turn on
 		const persisted = chatStore.getChat(course.id)!;
 		assert.deepEqual(persisted.messages.slice(0, 2), old.messages);
 		assert.equal(persisted.messages[2]!.id, "msg_dsh_first-legacy-send");
+		assert.equal(persisted.messages[2]!.role, "user");
+		assert.equal(persisted.messages.filter(message => message.id === persisted.messages[2]!.id).length, 1);
 		assert.ok(dshOwned(persisted));
 		const settled = persisted.messages.at(-1)!;
 		assert.equal(settled.role, "assistant");
@@ -201,6 +203,12 @@ test("legacy history stays read-only on GET and uses a bounded first DSH turn on
 		assert.equal(await readFile(path, "utf-8"), beforeFailure);
 		assert.equal(runningTurn(course.id), undefined);
 		assert.equal(requests.length, 2);
+		// The RC may already have stored the unique Session before the
+		// app write failed. Never guess that it is safe to resume.
+		const retry = await send(course.id);
+		assert.equal(retry.status, 503);
+		assert.equal(await readFile(path, "utf-8"), beforeFailure);
+		assert.equal(requests.length, 2);
 	});
 
 	await t.test("an uncertain migrated send is retained and never sent again automatically", async () => {
@@ -209,6 +217,10 @@ test("legacy history stays read-only on GET and uses a bounded first DSH turn on
 		try {
 			assert.equal((await send(course.id)).status, 200);
 			await held.promise;
+			const parallelRetry = await send(course.id, input, "classroom-peer");
+			assert.equal(parallelRetry.status, 200);
+			assert.equal(parallelRetry.headers.get("x-lh-fork"), null);
+			assert.equal(requests.length, 3);
 			const run = runningTurn(course.id);
 			assert.ok(run);
 			run.abort();
@@ -219,7 +231,9 @@ test("legacy history stays read-only on GET and uses a bounded first DSH turn on
 		assert.deepEqual(fresh.messages.slice(0, 2), messages);
 		assert.equal(fresh.messages.length, 3);
 		assert.ok(dshOwned(fresh));
-		assert.equal((await send(course.id)).status, 200);
+		const duplicate = await send(course.id);
+		assert.equal(duplicate.status, 503);
+		assert.match(await duplicate.text(), /has not confirmed/);
 		const next = await send(course.id, { ...input, requestId: "blocked-after-uncertain" });
 		assert.equal(next.status, 503);
 		assert.match(await next.text(), /has not confirmed/);
