@@ -62,7 +62,9 @@ jobs:
             plugins/*/package-lock.json
       - run: npm ci
       - run: npm run plugins:setup
-      - run: node --import tsx --test --test-shard=${{ matrix.shard }}/3 tests/*.test.ts tests/*.test.tsx
+      # Run through npm so fixtures that exercise the documented npm workflow
+      # receive npm_execpath in CI as they do for contributors.
+      - run: npm test -- --test-shard=${{ matrix.shard }}/3
         env:
           NODE_ENV: test
 
