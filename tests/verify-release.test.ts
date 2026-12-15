@@ -363,6 +363,29 @@ describe("release gate — workflow wiring", () => {
 		for (const step of rehearsals) assert.match(step.run, /--publish never/);
 	});
 
+	it("gates the exact checked-out SHA on the locked DSH runtime and application tests", () => {
+		const { steps } = workflow.jobs.quality;
+		const checkout = steps.find((step: any) => step.uses?.startsWith("actions/checkout"));
+		assert.deepEqual(checkout?.with, { ref: "${{ github.sha }}", "persist-credentials": false });
+		const setupNode = steps.find((step: any) => step.uses?.startsWith("actions/setup-node"));
+		assert.ok(setupNode?.with?.["cache-dependency-path"].split("\n").includes("runtime/dsh/package-lock.json"));
+		const commands = [
+			"npm ci --prefix runtime/dsh",
+			"npm --prefix runtime/dsh run typecheck",
+			"npm test --prefix runtime/dsh",
+			"node --import tsx --test --test-concurrency=2 tests/dsh/*.test.ts",
+			"npm test",
+		];
+		let previous = -1;
+		for (const command of commands) {
+			const index = steps.findIndex((step: any) => step.run === command);
+			assert.ok(index > previous, command);
+			assert.equal(steps[index].if, undefined, command);
+			assert.notEqual(steps[index]["continue-on-error"], true, command);
+			previous = index;
+		}
+	});
+
 	it("exercises the native DSH window before Windows packaging", () => {
 		const steps = workflow.jobs.package.steps;
 		const smoke = steps.find((step: any) => step.run?.endsWith("tests/dsh/window.smoke.ts"));

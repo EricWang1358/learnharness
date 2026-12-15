@@ -25,10 +25,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            plugins/*/package-lock.json
+            runtime/dsh/package-lock.json
       - run: npm ci
       # Reject a fork tag before the write-scoped jobs can create a draft or upload.
       - name: Draft and upload must target this repository
@@ -46,6 +53,15 @@ jobs:
               process.exit(1);
             }
           '
+      # Root npm test discovers only tests/*.test.ts and tests/*.test.tsx.
+      # Exercise the locked DSH runtime and nested integration tests at this SHA too.
+      - run: npm ci --prefix runtime/dsh
+      - run: npm --prefix runtime/dsh run typecheck
+      - run: npm test --prefix runtime/dsh
+      - name: Classroom and plugin integration
+        run: node --import tsx --test --test-concurrency=2 tests/dsh/*.test.ts
+        env:
+          NODE_ENV: test
       - run: npm run typecheck
       - run: npm test
       - run: npm run lint
