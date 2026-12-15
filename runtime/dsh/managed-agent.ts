@@ -15,7 +15,7 @@ import { textUsage } from "./plugin-inference.ts";
 
 export interface ManagedRun {
 	signal: AbortSignal;
-	emit(event: ManagedAgentEvent): void;
+	emit(event: ManagedAgentEvent): Promise<void>;
 	waiting: Map<string, PromiseWithResolvers<ManagedAgentToolResult>>;
 }
 
@@ -28,6 +28,19 @@ export async function runManagedAgent(ctx: Context, input: ManagedAgentRequest, 
 	if (!attachments) throw new Error("This DSH profile has no attachment store");
 	const { seed, prompt } = await managedHistory(input.messages, attachments);
 	let projected = Promise.resolve();
+	let failure: Error | undefined;
+	// Session observers are fire-and-forget. Hold subsequent side effects until
+	// the application has acknowledged this event, including DSH-native tools.
+	function project(write: () => Promise<void>) {
+		projected = projected.then(async () => {
+			if (failure || signal.aborted) return;
+			try { await write(); }
+			catch (error) {
+				failure = error instanceof Error ? error : new Error("Plugin checkpoint failed");
+				abort();
+			}
+		});
+	}
 	let steps = 0;
 	const setup: AgentSetup = async (scope, agent) => {
 		await ctx.agentPresets.mount(scope, preset);
@@ -36,9 +49,14 @@ export async function runManagedAgent(ctx: Context, input: ManagedAgentRequest, 
 			order: scope.systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX"),
 			text: input.instructions, interpolate: false,
 		});
+		scope.on("tools/pre-execute", async (exec, next) => {
+			await projected;
+			if (failure || exec.signal.aborted) return { kind: "cancel" };
+			return next();
+		});
 		scope.on("agent/pre-step", async (_, next) => {
 			await projected;
-			if (input.maxTurns !== undefined && steps >= input.maxTurns) return { kind: "reject" };
+			if (failure || (input.maxTurns !== undefined && steps >= input.maxTurns)) return { kind: "reject" };
 			return next();
 		});
 		for (const tool of input.tools) {
@@ -51,13 +69,14 @@ export async function runManagedAgent(ctx: Context, input: ManagedAgentRequest, 
 				},
 				async execute(args, exec) {
 					await projected;
+					if (failure) throw failure;
 					exec.signal.throwIfAborted();
 					const reply = Promise.withResolvers<ManagedAgentToolResult>();
 					const cancel = () => reply.reject(new Error("Managed tool cancelled"));
 					waiting.set(exec.callId, reply);
 					exec.signal.addEventListener("abort", cancel, { once: true });
 					try {
-						emit({ kind: "tool-start", callId: exec.callId, name: tool.name, input: args });
+						await emit({ kind: "tool-start", callId: exec.callId, name: tool.name, input: args });
 						const result = await reply.promise;
 						if (result.isError) throw new Error(result.content.map(part => part.type === "text" ? part.text : "").join("\n"));
 						const content = await admitContent(attachments, result.content);
@@ -96,14 +115,15 @@ export async function runManagedAgent(ctx: Context, input: ManagedAgentRequest, 
 					usage[key] += message.usage[key];
 				}
 				if (message.usage.reasoning !== undefined) usage.reasoning = (usage.reasoning ?? 0) + message.usage.reasoning;
-				projected = projected.then(() => emit({ kind: "assistant", message }));
+				project(() => emit({ kind: "assistant", message }));
 			}
 			if (event.type === "tool/result") {
 				const seq = event.sourceEventSeqs?.[0];
 				const name = seq === undefined ? undefined : calls.get(seq);
-				projected = projected.then(async () => {
+				if (seq !== undefined) calls.delete(seq);
+				project(async () => {
 					if (!name) throw new Error("Missing managed tool call");
-					emit({ kind: "tool-result", message: await managedToolResult(event, name, attachments) });
+					await emit({ kind: "tool-result", message: await managedToolResult(event, name, attachments) });
 				});
 			}
 		});
@@ -111,6 +131,7 @@ export async function runManagedAgent(ctx: Context, input: ManagedAgentRequest, 
 		await agent.whenIdle();
 		await projected;
 		await ctx.sessions.flush(agent.session);
+		if (failure) throw failure;
 		signal.throwIfAborted();
 		if (!end) throw new Error("DSH agent stopped before settling its turn");
 		if (end.kind === "error") throw new Error(end.error.message);

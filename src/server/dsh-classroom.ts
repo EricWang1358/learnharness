@@ -42,7 +42,7 @@ async function executeTeachingTool(tool: Tool, call: Extract<FromHost, { type: "
 }
 
 interface ManagedExecution {
-	event(event: ManagedAgentEvent): void;
+	event(event: ManagedAgentEvent, checkpoint?: number): void;
 	done(usage: Usage): void;
 	fail(error: Error): void;
 }
@@ -121,7 +121,7 @@ export function startClassroom(options: {
 			return;
 		}
 		if (message.type === "managed-event") {
-			managedExecutions.get(message.id)?.event(message.event);
+			managedExecutions.get(message.id)?.event(message.event, message.checkpoint);
 			return;
 		}
 		if (message.type === "managed-done") {
@@ -256,15 +256,19 @@ export function startClassroom(options: {
 				managedExecutions.delete(id);
 				completion.resolve(usage);
 			},
-			event(event) {
+			event(event, checkpoint) {
 				try {
+					if (event.kind === "tool-start") return void execute(event).catch(fail);
+					if (typeof checkpoint !== "number" || !Number.isSafeInteger(checkpoint) || checkpoint < 1) {
+						throw new Error("Managed event checkpoint missing");
+					}
 					if (event.kind === "assistant") observer.onAssistant(event.message);
-					else if (event.kind === "tool-start") void execute(event).catch(fail);
 					else {
 						const { toolCallId } = event.message;
 						observer.onToolResult({ ...event.message, details: details.get(toolCallId) });
 						details.delete(toolCallId);
 					}
+					if (!controller.signal.aborted) send({ type: "managed-committed", id, checkpoint });
 				} catch (error) {
 					fail(error);
 				}

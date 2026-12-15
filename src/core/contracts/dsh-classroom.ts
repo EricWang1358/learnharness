@@ -177,6 +177,7 @@ export type FromApplication = { id: number } & (Command
 	| { type: "managed-agent"; input: ManagedAgentRequest }
 	| { type: "cancel-generation" }
 	| { type: "catalog" }
+	| { type: "managed-committed"; checkpoint: number }
 	| { type: "managed-tool-result"; callId: string; result: ManagedAgentToolResult }
 	| { type: "tool-result"; result: TeachingResult }
 	| { type: "tool-error"; error: string });
@@ -185,7 +186,7 @@ export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; 
 	| { type: "desktop-entry"; url: string }
 	| { type: "generated"; result: TextResult }
 	| { type: "plugin-stream"; event: AssistantMessageEvent }
-	| { type: "managed-event"; event: ManagedAgentEvent }
+	| { type: "managed-event"; event: ManagedAgentEvent; checkpoint?: number }
 	| { type: "managed-done"; usage: Usage }
 	| { type: "catalog"; models: DshModel[] }
 	| { type: "result"; result: LessonResult }

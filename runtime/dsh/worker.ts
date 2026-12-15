@@ -1,6 +1,7 @@
 import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
 import type { WebEntryUrl } from "@deepseek-ai/dsh-host-webserver";
 import type { DshModel, FromApplication, FromHost, LessonSpec, StreamUpdate, TeachingResult } from "../../src/core/contracts/dsh-classroom.ts";
+import { ManagedCheckpoints } from "./managed-checkpoints.ts";
 import type { ManagedRun } from "./managed-agent.ts";
 import { startHost } from "./host.ts";
 
@@ -11,6 +12,7 @@ const lessons = new Map<string, ActiveLesson>();
 const calls = new Map<number, PromiseWithResolvers<TeachingResult>>();
 const generations = new Map<number, AbortController>();
 const managed = new Map<number, ManagedRun>();
+const checkpoints = new ManagedCheckpoints();
 let nextCall = 0;
 
 function send(message: FromHost) {
@@ -82,7 +84,18 @@ async function receive(message: FromApplication) {
 		generations.set(id, controller);
 		const run: ManagedRun = {
 			signal: controller.signal, waiting: new Map(),
-			emit: event => send({ type: "managed-event", id, event }),
+			async emit(event) {
+				controller.signal.throwIfAborted();
+				if (!process.connected) throw new Error("Classroom disconnected");
+				if (event.kind === "tool-start") return send({ type: "managed-event", id, event });
+				const checkpoint = checkpoints.open(id, controller.signal);
+				try {
+					send({ type: "managed-event", id, event, checkpoint: checkpoint.token });
+					await checkpoint.confirmed;
+				} finally {
+					checkpoint.dispose();
+				}
+			},
 		};
 		managed.set(id, run);
 		try {
@@ -92,6 +105,10 @@ async function receive(message: FromApplication) {
 			managed.delete(id);
 			generations.delete(id);
 		}
+		return;
+	}
+	if (type === "managed-committed") {
+		checkpoints.acknowledge(id, message.checkpoint);
 		return;
 	}
 	if (type === "managed-tool-result") {

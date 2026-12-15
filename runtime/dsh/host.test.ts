@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { tutorFixture } from "../../tests/dsh/upstream.ts";
 import { join } from "node:path";
 import test from "node:test";
@@ -77,4 +78,30 @@ test("H1–H7: the real DSH host isolates lessons, retries a step and resumes af
 	for (const phrase of ["first question", "first reply", "next question", "Learner chose four", "Learner chose six"]) {
 		assert.equal(history.split(phrase).length - 1, 1, phrase);
 	}
+});
+
+test("H54g: native tools and subsequent steps wait for plugin durability", { timeout: 60_000 }, async t => {
+	let marker = "";
+	const { home, env, requests } = await tutorFixture(t, attempt => {
+		if (attempt === 4) writeFileSync(marker, "sent");
+		return attempt === 5 ? "Complete" : { name: "read", input: { file_path: "document.txt" } };
+	});
+	marker = join(home, "model-request-4");
+	await promisify(execFile)(process.execPath, [join(import.meta.dirname, "managed.fixture.ts")], {
+		cwd: home, env: { ...env, LH_MANAGED_MARKER: marker },
+		timeout: 50_000, windowsHide: true, signal: t.signal,
+	});
+	assert.equal(requests.length, 7);
+	for (const phrase of [
+		"Fail assistant", "Fail tool result",
+		"Cancel assistant acknowledgement", "Cancel tool result acknowledgement",
+	]) {
+		assert.equal(requests.filter(request => JSON.stringify(request.messages).includes(phrase)).length, 1, phrase);
+	}
+	assert.equal(requests.filter(request => JSON.stringify(request.messages).includes("Wait for acknowledgements")).length, 3);
+	const toolMessage = (requests[3]!.messages as { role?: string; tool_call_id?: string; content?: unknown }[])
+		.find(message => message.role === "tool" && message.tool_call_id === "read-1");
+	assert.ok(toolMessage, "the native tool result keeps its call position");
+	assert.match(JSON.stringify(toolMessage.content), /durable fixture/);
+	assert.match(JSON.stringify(requests[4]!.messages), /durable fixture/);
 });
