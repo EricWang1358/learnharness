@@ -6,6 +6,7 @@
 
 export * from "./chat-handler.ts";
 export { dshPickerModels, recoverDshReply } from "./dsh-runtime.ts";
+export { PREVIOUS_PRACTICE_READ_ONLY, previousPracticeReadOnly } from "./dsh-practice.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
 export { projectNativePoseMessages } from "./antigravity-pose.ts";

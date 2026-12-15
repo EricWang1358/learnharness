@@ -17,7 +17,7 @@ import { describe, it } from "node:test";
 
 import {
 	checkVersion, expectedAssets, feedExpectations, isPlainAssetName, normalizeReleasePages,
-	parseReleases, selectDraft, verifyAssets, verifyConfigAssumptions, verifyMetadataFiles,
+	parseReleases, selectDraft, verifyAssets, verifyConfigAssumptions, verifyMetadataFiles, verifyReleaseTarget,
 	type ReleaseAsset, type ReleaseRecord,
 } from "../scripts/verify-release.ts";
 
@@ -181,6 +181,44 @@ describe("release gate — packaging-config drift guard", () => {
 	}
 });
 
+describe("release gate — preflight publish target", () => {
+	const server = "https://github.com";
+	const repo = "amosblomqvist/learnharness";
+	const publisher = { provider: "github", releaseType: "draft", owner: "amosblomqvist", repo: "learnharness" };
+	const config = { publish: [publisher] };
+
+	it("accepts the intended repo, but not a fork with the inherited updater target", () => {
+		assert.deepEqual(verifyReleaseTarget(config, "AmosBlomqvist/LearnHarness", server), { ok: true, target: repo });
+		const result = verifyReleaseTarget(config, "EricWang1358/learnharness", server);
+		assert.ok(!result.ok);
+		assert.match(result.errors.join("\n"), /does not match.*workflow_dispatch/);
+	});
+
+	it("rejects missing or invalid Actions context and a different GitHub server", () => {
+		for (const [repository, origin] of [[undefined, server], ["learnharness", server], [repo, "https://ghe.example.test"]]) {
+			assert.ok(!verifyReleaseTarget(config, repository, origin).ok);
+		}
+	});
+
+	it("rejects inferred, altered, and overridden publish targets", () => {
+		const variants = [
+			{},
+			{ publish: [publisher, publisher] },
+			{ publish: [{ ...publisher, owner: undefined }] },
+			{ publish: [{ ...publisher, repo: ".." }] },
+			{ publish: [{ ...publisher, releaseType: "release" }] },
+			{ publish: [{ ...publisher, host: "github.example.test" }] },
+			{ publish: [{ ...publisher, protocol: "http" }] },
+			{ ...config, extends: "./base.yml" },
+			{ ...config, win: { publish: [publisher] } },
+			{ ...config, nsis: { publish: [publisher] } },
+		];
+		for (const variant of variants) {
+			assert.equal(verifyReleaseTarget(variant, repo, server).ok, false, JSON.stringify(variant));
+		}
+	});
+});
+
 describe("release gate — asset inventory", () => {
 	it("passes a complete draft and names every deviation", () => {
 		assert.ok(verifyAssets(healthyRelease(VERSION), expectedAssets(VERSION)).ok);
@@ -312,6 +350,52 @@ describe("release gate — workflow wiring", () => {
 	const workflow = yaml.load(fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8"));
 	const verify = workflow.jobs.verify;
 
+	it("runs the read-only target preflight before write-scoped jobs, without gating manual rehearsals", () => {
+		const { quality, draft, package: packaging } = workflow.jobs;
+		const preflight = quality.steps.find((step: any) => step.run?.endsWith("verify-release.ts preflight"));
+		assert.ok(preflight);
+		assert.equal(preflight.if, "github.event_name == 'push'");
+		assert.deepEqual(quality.permissions ?? workflow.permissions, { contents: "read" });
+		assert.equal(draft.needs, "quality");
+		assert.deepEqual(packaging.needs, ["quality", "draft"]);
+		const rehearsals = packaging.steps.filter((step: any) => step.if?.includes("'workflow_dispatch'"));
+		assert.equal(rehearsals.length, 2);
+		for (const step of rehearsals) assert.match(step.run, /--publish never/);
+	});
+
+	it("gates the exact checked-out SHA on the locked DSH runtime and application tests", () => {
+		const { steps } = workflow.jobs.quality;
+		const checkout = steps.find((step: any) => step.uses?.startsWith("actions/checkout"));
+		assert.deepEqual(checkout?.with, { ref: "${{ github.sha }}", "persist-credentials": false });
+		const setupNode = steps.find((step: any) => step.uses?.startsWith("actions/setup-node"));
+		assert.ok(setupNode?.with?.["cache-dependency-path"].split("\n").includes("runtime/dsh/package-lock.json"));
+		const commands = [
+			"npm ci --prefix runtime/dsh",
+			"npm --prefix runtime/dsh run typecheck",
+			"npm test --prefix runtime/dsh",
+			"node --import tsx --test --test-concurrency=2 tests/dsh/*.test.ts",
+			"npm test",
+		];
+		let previous = -1;
+		for (const command of commands) {
+			const index = steps.findIndex((step: any) => step.run === command);
+			assert.ok(index > previous, command);
+			assert.equal(steps[index].if, undefined, command);
+			assert.notEqual(steps[index]["continue-on-error"], true, command);
+			previous = index;
+		}
+	});
+
+	it("exercises the native DSH window before Windows packaging", () => {
+		const steps = workflow.jobs.package.steps;
+		const smoke = steps.find((step: any) => step.run?.endsWith("tests/dsh/window.smoke.ts"));
+		assert.ok(smoke);
+		assert.equal(smoke.if, "matrix.platform == 'windows-x64'");
+		const publish = steps.find((step: any) => step.run?.includes("--publish always"));
+		assert.ok(publish);
+		assert.ok(steps.indexOf(smoke) < steps.indexOf(publish));
+	});
+
 	it("can see drafts after ALL packaging jobs, only on real tag pushes", () => {
 		assert.ok(verify);
 		assert.equal(verify.needs, "package");
@@ -368,11 +452,21 @@ describe("release gate — CLI (offline, repo config)", () => {
 	const VERSION = (JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { version: string }).version;
 	const TAG = `v${VERSION}`;
 	const tsxImport = fileURLToPath(import.meta.resolve("tsx"));
-	function run(args: string[], cwd = repoRoot) {
+	function run(args: string[], cwd = repoRoot, env = process.env) {
 		return spawnSync(process.execPath, ["--import", tsxImport, script, ...args], {
-			cwd, encoding: "utf8", timeout: 60_000,
+			cwd, env, encoding: "utf8", timeout: 60_000,
 		});
 	}
+
+	it("preflight succeeds only when the Actions context matches the real config", () => {
+		const env = { ...process.env, GITHUB_SERVER_URL: "https://github.com" };
+		const intended = run(["preflight"], repoRoot, { ...env, GITHUB_REPOSITORY: "amosblomqvist/learnharness" });
+		assert.equal(intended.status, 0, intended.stderr);
+		assert.match(intended.stdout, /configured draft target matches/);
+		const fork = run(["preflight"], repoRoot, { ...env, GITHUB_REPOSITORY: "EricWang1358/learnharness" });
+		assert.equal(fork.status, 1, fork.stdout);
+		assert.match(fork.stderr, /does not match/);
+	});
 
 	function workspace(tagForm: "v" | "bare" = "v", version = VERSION) {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-release-gate-"));

@@ -1,8 +1,7 @@
 import * as crypto from "node:crypto";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { Type, type Static, type TSchema } from "typebox";
-import { toToolResult } from "../tool-execute.ts";
+import { Type, type Static } from "typebox";
 import type { ModelRole } from "../../../config.ts";
 import {
 	FACTORY_SETTINGS,
@@ -16,7 +15,7 @@ import type { PiEngine } from "../models.ts";
 import { isSubscriptionProvider } from "../subscription-connections.ts";
 import { chatGPTStreamError } from "../chatgpt-stream.ts";
 import { nativeSubscriptionError } from "../subscription-stream.ts";
-import { runSubagent } from "./pi-run.ts";
+import type { ManagedSubagentExecution } from "./pi-run.ts";
 import type {
 	AuditVerdicts,
 	CallUsage,
@@ -81,7 +80,7 @@ import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
  * extracted reasoning chains (nodes + edges).
  *
  * The extractor is a single-tool-call worker (one TypeBox-validated submit
- * call — a pi agent purely so the model can retry a schema-invalid call).
+ * call, with a loop so the model can retry an invalid call).
  * The auditor is a small AGENTIC loop: exploration tools plus one submit.
  *
  * Created via createExtractionPipeline(deps) — the composition root
@@ -493,7 +492,7 @@ export function sourceDigest(graph: DerivedGraph, sourceId: string): string {
  *  anchor boundary: every submitted proposition's messageId must name
  *  one of them (validateSessionAnchors at the submit seam). */
 function runExtractor(
-	engine: PiEngine | undefined,
+	execution: StageExecution,
 	sourceId: string,
 	prompt: string,
 	existingIds: ReadonlySet<string>,
@@ -517,7 +516,7 @@ function runExtractor(
 		validate: (value) => validateSessionAnchors(value, batchIds) ?? validateFindingsChains(value, existingIds),
 		systemPrompt: EXTRACTOR_INSTRUCTIONS,
 		prompt,
-		engine,
+		...execution,
 		signal,
 		onStep,
 		neverSubmitted: "the extractor never submitted findings",
@@ -588,7 +587,7 @@ existing record's name and statement and adds the incoming wording as an alias w
  *  identical once attribution died). An agentic loop: graph-exploration
  *  tools plus the one submit call. */
 function runAuditor(
-	engine: PiEngine | undefined,
+	execution: StageExecution,
 	sourceId: string,
 	prompt: string,
 	signal: AbortSignal | undefined,
@@ -605,7 +604,7 @@ function runAuditor(
 		fill: fillAudit,
 		systemPrompt: AUDITOR_INSTRUCTIONS,
 		prompt,
-		engine,
+		...execution,
 		signal,
 		onStep,
 		neverSubmitted: "the auditor never submitted a review",
@@ -811,6 +810,12 @@ export function abortExtraction(chatId: string): boolean {
 }
 // ─── the pipeline ───────────────────────────────────────────────────────────
 
+const extractionStages = ["extractor", "auditor"] as const;
+type ExtractionStage = (typeof extractionStages)[number];
+type StageExecution = { engine: PiEngine | undefined; managed?: never }
+	| { engine: undefined; managed: ManagedSubagentExecution };
+type StageResolver = (role: ExtractionStage, signal?: AbortSignal) => StageExecution | Promise<StageExecution>;
+
 export interface ExtractionModels {
 	/** Test seam: a scripted engine per stage — checked FIRST, ahead of the
 	 *  engineFor chain (production wires no direct values). */
@@ -833,6 +838,10 @@ export interface ExtractionModels {
 }
 
 export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
+	/** A DSH-owned chat requires an isolated runner for each stage. Notes
+	 *  and legacy chats never invoke this hook. A missing runner is not a
+	 *  signal to retry a DSH-owned chat through Pi. */
+	managedFor?: (chatId: string, role: ExtractionStage) => Promise<ManagedSubagentExecution | undefined>;
 	/** The chunk budget — the transcript-token share of the extractor's
 	 *  context; batches fill to it (the trigger fires on the same number,
 	 *  read fresh per turn by the composition root). OPTIONAL with the
@@ -920,6 +929,33 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	// an honest refusal.
 	const stageEngine = (role: ModelRole, override?: PiEngine): PiEngine | undefined =>
 		override ?? deps.engineFor?.(role);
+	const legacyStage = (role: ExtractionStage): StageExecution => ({ engine: stageEngine(role, deps[role]) });
+	// Same durable ownership marker as the classroom. An unavailable DSH
+	// runtime must not ask Pi to interpret a DSH-owned session's record.
+	const usesDsh = (record: ChatRecord) => record.messages.some((message) => message.dshInput);
+	function stagesForChat(chatId: string, useDsh: boolean): StageResolver {
+		return (role, signal) => {
+			signal?.throwIfAborted();
+			const record = chatStore.getChat(chatId);
+			if (!record) throw new DOMException("Chat deleted during extraction", "AbortError");
+			if (usesDsh(record) !== useDsh) throw new ExtractionStageUnavailableError(role, undefined);
+			return useDsh ? managedStage(chatId, role, signal) : legacyStage(role);
+		};
+	}
+	async function managedStage(chatId: string, role: ExtractionStage, signal?: AbortSignal): Promise<StageExecution> {
+		const provider = deps.stageProvider?.(role);
+		if (deps.stageProvider && !provider) throw new ModelsNotConfiguredError([ROLE_SLOT[role]]);
+		try {
+			const managed = await deps.managedFor?.(chatId, role);
+			signal?.throwIfAborted();
+			if (managed) return { engine: undefined, managed };
+		} catch (err) {
+			signal?.throwIfAborted();
+			if (err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
+			throw new ExtractionStageUnavailableError(role, provider, { cause: err });
+		}
+		throw new ExtractionStageUnavailableError(role, provider);
+	}
 	/** The per-need refusal guard: which slot tiers the pipeline's stages
 	 *  found unset (test values count as configured — they ARE engines),
 	 *  and whether a configured stage's provider key is gone (provider-key
@@ -1095,6 +1131,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		sourceId: string,
 		view: string,
 		batchIds: ReadonlySet<string>,
+		resolveStage: StageResolver,
 	): Promise<SessionFindings> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during a sync gap ends the job here
@@ -1114,7 +1151,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const t0 = performance.now();
 
 		const findings = await runExtractor(
-			stageEngine("extractor", deps.extractor),
+			await resolveStage("extractor", signal),
 			sourceId,
 			prompt,
 			new Set(graph.nodes.map((n) => n.id)),
@@ -1129,7 +1166,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return findings;
 	}
 
-	async function audit(jobKey: string, sourceId: string, findings: SessionFindings): Promise<AuditVerdicts> {
+	async function audit(
+		jobKey: string, sourceId: string, findings: SessionFindings, resolveStage: StageResolver = legacyStage,
+	): Promise<AuditVerdicts> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
 		const graph = getGraph(graphStore);
@@ -1147,7 +1186,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// to it — they add cognitive load, not signal.
 		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions);
 		const auditResult = await runAuditor(
-			stageEngine("auditor", deps.auditor),
+			await resolveStage("auditor", signal),
 			sourceId,
 			`Review these proposed findings against the supplied existing records. matches points from finding ids to candidateIds; candidates contains those records:\n\n` +
 				`${JSON.stringify(
@@ -1273,9 +1312,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		failedOutputCalls: ReadonlySet<string>;
 		chunkTokens: number;
 		batches: ReturnType<typeof batchRuns>;
+		useDsh: boolean;
 		t0: number;
 	}): Promise<EmissionStats> {
-		const { chatId, title, covered, failedOutputCalls, chunkTokens, batches, t0 } = params;
+		const { chatId, title, covered, failedOutputCalls, chunkTokens, batches, useDsh, t0 } = params;
+		const resolveStage = stagesForChat(chatId, useDsh);
 		try {
 			console.info(
 				`[extraction ${chatId}] pipeline start — ${covered.uncoveredTokens} uncovered tok, ` +
@@ -1299,17 +1340,23 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								messages.filter((m) => messageViewLines(m, m.id, failedOutputCalls).length > 0).map((m) => m.id),
 							);
 							setPhase(jobKey, "extracting", "chat", undefined, part);
-							const findings = await extract(jobKey, chatId, view, batchIds);
+							const findings = await extract(jobKey, chatId, view, batchIds, resolveStage);
 							// Audit through merge is one process-wide critical section.
 							return withAuditLock(jobKey, "chat", undefined, async () => {
 								setPhase(jobKey, "auditing", "chat", undefined, part);
-								const auditResult = await audit(jobKey, chatId, findings);
+								const auditResult = await audit(jobKey, chatId, findings, resolveStage);
+								runningExtractions.get(jobKey)?.controller.signal.throwIfAborted();
 								setPhase(jobKey, "merging", "chat", undefined, part);
-								// Never merge for a session deleted during a run.
-								if (!chatStore.getChat(chatId)) {
+								// Do not merge across deletion or a runtime ownership
+								// change while the auditor was awaiting its provider.
+								const current = chatStore.getChat(chatId);
+								if (!current) {
 									const gone = new Error(`chat deleted mid-run: ${chatId}`);
 									gone.name = "AbortError";
 									throw gone;
+								}
+								if (usesDsh(current) !== useDsh) {
+									throw new ExtractionStageUnavailableError("auditor", undefined);
 								}
 								// Checkpoint the snapshotted messages. A later mutation changes
 								// the fingerprint and honestly makes the prose uncovered again.
@@ -1381,19 +1428,26 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// Catalog hydration can await the provider connection. Hold source
 			// exclusion and expose a cancellable queued row throughout that wait,
 			// so existing abort and deletion guards see the same activity.
-			const preparation = deps.prepareStages?.();
-			if (preparation) {
+			const useDsh = usesDsh(record);
+			const resolveStage = stagesForChat(chatId, useDsh);
+			const legacyPreparation = useDsh ? undefined : deps.prepareStages?.();
+			if (useDsh || legacyPreparation) {
 				setPhase(chatId, "queued", "chat");
 				preparing = runningExtractions.get(chatId)!;
-				await preparation;
+				if (useDsh) {
+					for (const role of extractionStages) await resolveStage(role, preparing.controller.signal);
+				} else {
+					await legacyPreparation;
+				}
 				// The transcript/coverage may have changed during the await.
 				record = chatStore.getChat(chatId);
 				if (!record) return { status: "not_found" };
 				if (preparing.controller.signal.aborted) return { status: "cancelled" };
+				if (usesDsh(record) !== useDsh) throw new ExtractionStageUnavailableError("extractor", undefined);
 				covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
 				if (covered.uncovered.length === 0) return { status: "nothing_uncovered" };
 			}
-			refuseIfStagesUnready();
+			if (!useDsh) refuseIfStagesUnready();
 			const failedOutputCalls = failedOutputCallIds(record.messages);
 			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
 			const batches = batchRuns(covered.slots, covered.uncovered, chunkTokens);
@@ -1416,6 +1470,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				failedOutputCalls,
 				chunkTokens,
 				batches,
+				useDsh,
 				t0,
 			});
 			return { status: "started", done };

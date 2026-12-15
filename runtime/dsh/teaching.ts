@@ -1,5 +1,5 @@
-import type { Answer, NativeInputImage, Question, TeachingResult, LessonResponse, LessonResult, LessonStep } from "../../src/core/contracts/dsh-classroom.ts";
-import type { AttachmentStore } from "@deepseek-ai/dsh-attachment";
+import type { Answer, NativeInputFile, NativeInputImage, Question, TeachingResult, LessonResponse, LessonResult, LessonStep } from "../../src/core/contracts/dsh-classroom.ts";
+import type { AttachmentStore, FileAttachmentRef } from "@deepseek-ai/dsh-attachment";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
 import { SessionLogOffset, type Session, type SessionEvent } from "@deepseek-ai/dsh-session";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
@@ -15,6 +15,19 @@ declare module "@deepseek-ai/dsh-llm" {
 }
 
 const pendingMarker = "learnharness:pending-question";
+
+/** The native RPC resolves same-session upload receipts before recording this
+ * block. Keep its admitted display metadata without opening the stored file
+ * or crossing IPC with its storage identifier or path. */
+function nativeFile(ref: FileAttachmentRef | null | undefined): NativeInputFile | undefined {
+	if (ref === null || typeof ref !== "object") return;
+	const { attachmentId, name, bytes } = ref;
+	if (typeof attachmentId !== "string" || !/^sha256:[a-f0-9]{64}$/.test(attachmentId)
+		|| typeof name !== "string" || !name
+		|| name === "." || name === ".." || /[\\/<>:"|?*]/u.test(name) || Buffer.byteLength(name) > 255
+		|| !Number.isSafeInteger(bytes) || bytes < 0) return;
+	return { name: name.replace(/[\p{Bidi_Control}\p{Cc}\p{Zl}\p{Zp}]/gu, "�"), bytes };
+}
 
 export function teachingTool(tool: TeachingTool): ToolDefinition {
 	return {
@@ -63,7 +76,7 @@ export class QuestionLog {
 		this.attachments = attachments;
 	}
 
-	async sync(session: Session, through?: SessionLogOffset) {
+	async sync(session: Pick<Session, "readEvents">, through?: SessionLogOffset) {
 		for (const event of await session.readEvents(this.offset, through)) {
 			if (event.seq < this.offset) continue;
 			this.apply(event, await this.nativeImages(event));
@@ -146,8 +159,15 @@ export class QuestionLog {
 					this.pending.clear();
 				}
 				const text = event.data.content.map(block => block.type === "text" ? block.text : "").join("");
-				if (text || images?.length) this.nativeInputs.push({
-					id: event.data.id, text, ...(images?.length ? { images } : {}), timestamp: event.time, beforeStep: this.steps.length,
+				const files = event.data.content.flatMap(block => {
+					const file = block.type === "file" ? nativeFile(block.attachment) : undefined;
+					return file ? [file] : [];
+				});
+				if (text || images?.length || files.length) this.nativeInputs.push({
+					id: event.data.id, text,
+					...(images?.length ? { images } : {}),
+					...(files.length ? { files } : {}),
+					timestamp: event.time, beforeStep: this.steps.length,
 				});
 			}
 			if ("learnharnessInputId" in source && typeof source.learnharnessInputId === "string") {

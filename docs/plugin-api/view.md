@@ -18,17 +18,19 @@ export interface LhViewMessage {
     id: string;
     role: "user" | "assistant";
     parts: LhViewPart[];
+    dshNativeFiles?: LhMessage["dshNativeFiles"];
     metadata?: unknown;
 }
 ```
 
-**Related types:** [LhViewPart](view.md#lhviewpart).
+**Related types:** [LhMessage](native-messages.md#lhmessage), [LhViewPart](view.md#lhviewpart).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [id](#lhviewmessage-id)
 - [role](#lhviewmessage-role)
 - [parts](#lhviewmessage-parts)
+- [dshNativeFiles](#lhviewmessage-dshnativefiles)
 - [metadata](#lhviewmessage-metadata)
 
 ### LhViewMessage id
@@ -47,6 +49,14 @@ role: "user" | "assistant";
 
 ```ts
 parts: LhViewPart[];
+```
+
+### LhViewMessage dshNativeFiles
+
+Non-interactive labels from a native DSH user message.
+
+```ts
+dshNativeFiles?: LhMessage["dshNativeFiles"];
 ```
 
 ### LhViewMessage metadata

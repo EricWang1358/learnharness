@@ -6,13 +6,13 @@ import type { PluginManagedAgentRunner } from "../core/plugin-agents.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, questionStep } from "./dsh-questions.ts";
 import type {
-	Command, DshModel, FromApplication, FromHost, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, ManagedAgentEvent, ManagedAgentRequest, ManagedAgentToolResult,
+	Command, DshModel, FromApplication, FromHost, LegacyControl, LegacyLessonReservation, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, ManagedAgentEvent, ManagedAgentRequest, ManagedAgentToolResult,
 	PluginStreamRequest, QuestionBatch, StreamUpdate, TextRequest, TextResult,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
 type Tool = AgentTool<any>;
-type ResponseValue = LessonResult | DshModel[] | TextResult | string;
+type ResponseValue = LessonResult | DshModel[] | TextResult | string | undefined;
 type Operation = Command | { type: "catalog" | "desktop-entry" } | { type: "generate"; input: TextRequest };
 interface Request {
 	resolve: (value: ResponseValue) => void;
@@ -34,9 +34,10 @@ async function executeTeachingTool(tool: Tool, call: Extract<FromHost, { type: "
 	const result = await tool.execute(call.callId, args, signal);
 	const text = result.content.map(block => block.type === "text" ? block.text : "").join("\n");
 	if (result.isError) throw new Error(text);
+	const cleanPracticePose = tool.name === "problem" && result.terminate === true;
 	return {
-		text, waitForAnswer: result.terminate === true,
-		conclude: tool.name === "probe_done" && result.details?.ok === true,
+		text, waitForAnswer: result.terminate === true && !cleanPracticePose,
+		conclude: cleanPracticePose || (tool.name === "probe_done" && result.details?.ok === true),
 		detailsJson: JSON.stringify(result.details ?? null),
 	};
 }
@@ -148,10 +149,12 @@ export function startClassroom(options: {
 		if (message.type === "result" || message.type === "generated") pending.resolve(message.result);
 		else if (message.type === "catalog") pending.resolve(message.models);
 		else if (message.type === "desktop-entry") pending.resolve(message.url);
+		else if (message.type === "legacy-ack") pending.resolve(undefined);
 		else pending.reject(new Error(message.error));
 	});
 
-	function request(command: Command, stream?: Stream): Promise<LessonResult>;
+	function request(command: LegacyControl): Promise<undefined>;
+	function request(command: Exclude<Command, LegacyControl>, stream?: Stream): Promise<LessonResult>;
 	function request(command: { type: "catalog" }): Promise<DshModel[]>;
 	function request(command: { type: "desktop-entry" }): Promise<string>;
 	function request(command: { type: "generate"; input: TextRequest }, stream: Stream, signal: AbortSignal): Promise<TextResult>;
@@ -167,8 +170,8 @@ export function startClassroom(options: {
 		}).finally(() => signal?.removeEventListener("abort", cancel));
 	}
 
-	async function run(command: Extract<Command, { type: "open" | "prompt" | "answer" }>, stream?: Stream) {
-		const sessionId = command.type === "open" ? command.lesson.sessionId : command.sessionId;
+	async function run(command: Extract<Command, { type: "open" | "commit-legacy" | "prompt" | "answer" }>, stream?: Stream) {
+		const sessionId = "lesson" in command ? command.lesson.sessionId : command.sessionId;
 		const lesson = lessons.get(sessionId);
 		if (!lesson) throw new Error("Lesson is not active");
 		const result = await request(command, stream);
@@ -298,6 +301,21 @@ export function startClassroom(options: {
 		return { completion: completion.promise, answer, abort: () => fail(abortError()) };
 	};
 
+	async function registerLesson(
+		{ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] },
+		command: (spec: LessonSpec, tools: Extract<Command, { type: "open" }>["tools"]) => Extract<Command, { type: "open" | "commit-legacy" }>,
+	) {
+		if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
+		const entry = { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } };
+		lessons.set(lesson.sessionId, entry);
+		try {
+			return await run(command(lesson, registry.map(({ name, description, parameters }) => ({ name, description, parameters }))));
+		} catch (error) {
+			if (lessons.get(lesson.sessionId) === entry) lessons.delete(lesson.sessionId);
+			throw error;
+		}
+	}
+
 	return {
 		exited,
 		catalog: () => request({ type: "catalog" }),
@@ -309,19 +327,17 @@ export function startClassroom(options: {
 		},
 		pluginStream,
 		managedAgent,
-		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, mode: LessonOpenMode = false) {
-			if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
-			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } });
-			try {
-				return await run({
-					type: "open", lesson, mode,
-					tools: registry.map(({ name, description, parameters }) => ({ name, description, parameters })),
-				});
-			} catch (error) {
-				lessons.delete(lesson.sessionId);
-				throw error;
-			}
+		open(lesson: LessonSpec & { tools: Tool[] }, mode: LessonOpenMode = false) {
+			return registerLesson(lesson, (spec, tools) => ({ type: "open", lesson: spec, mode, tools }));
 		},
+		reserveLegacy: (reservation: LegacyLessonReservation, model: LessonSpec["model"]) =>
+			request({ type: "reserve-legacy", reservation, model }),
+		discardLegacy: (reservation: LegacyLessonReservation) => request({ type: "discard-legacy", reservation }),
+		commitLegacy(reservation: LegacyLessonReservation, lesson: LessonSpec & { tools: Tool[] }) {
+			return registerLesson(lesson, (spec, tools) => ({ type: "commit-legacy", reservation, lesson: spec, tools }));
+		},
+		finishLegacy: (reservation: LegacyLessonReservation) => request({ type: "finish-legacy", reservation }),
+		recoverLegacy: (sessionId: string, inputId: string, sourceHash: string) => request({ type: "recover-legacy", sessionId, inputId, sourceHash }),
 		async prompt(sessionId: string, input: string | LessonPrompt, stream?: Stream, history?: readonly LhMessage[]) {
 			const prompt = typeof input === "string" ? { text: input } : input;
 			const batch = lessons.get(sessionId)?.batch;

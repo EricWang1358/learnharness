@@ -71,4 +71,19 @@ export default defineConfig([
 			],
 		},
 	},
+	{
+		// Loading the normal server barrel here initializes live stores. The
+		// read-only archive endpoint can see only its small HTTP boundary.
+		files: ["app/api/legacy-archive/route.ts"],
+		rules: {
+			"import/no-restricted-paths": ["error", {
+				zones: [{
+					target: "./app",
+					from: "./src",
+					except: ["./server/legacy-archive-http.ts"],
+					message: "The archive route must not initialize live application stores.",
+				}],
+			}],
+		},
+	},
 ]);

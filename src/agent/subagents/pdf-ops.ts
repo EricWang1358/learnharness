@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { documentToMarkdown, type PdfPage } from "./pdf-markdown.ts";
 
 /**
@@ -153,16 +154,25 @@ export async function pdfProbe(filePath: string): Promise<void> {
 
 /** pdf_info: page count + per-page triage signals. ALWAYS run first. */
 export async function pdfInfo(filePath: string): Promise<PdfInfo> {
+	const { doc, task } = await openDocument(filePath);
+	try { return { path: filePath, ...await inspectPdf(doc) }; }
+	finally { await task.destroy(); }
+}
+
+/** Triage an already-open PDF without projecting source paths or text. */
+export async function inspectPdf(doc: PDFDocumentProxy, signal?: AbortSignal): Promise<Omit<PdfInfo, "path">> {
 	const pdfjs = await loadPdfjs(); // OPS constant for the operator-list scan
-	const { doc } = await openDocument(filePath);
+	signal?.throwIfAborted();
 	const pages: PdfPageInfo[] = [];
 	let totalText = 0;
 	for (let i = 1; i <= doc.numPages; i++) {
 		const page = await doc.getPage(i);
 		const content = await page.getTextContent();
+		signal?.throwIfAborted();
 		const text = itemsToText(content.items as unknown[]);
 		// count page images: paintImageXObject ops in the operator list
 		const ops = await page.getOperatorList();
+		signal?.throwIfAborted();
 		let imageCount = 0;
 		for (const fn of ops.fnArray) {
 			if (fn === pdfjs.OPS.paintImageXObject) imageCount++;
@@ -176,7 +186,6 @@ export async function pdfInfo(filePath: string): Promise<PdfInfo> {
 		});
 	}
 	return {
-		path: filePath,
 		page_count: doc.numPages,
 		mean_text_length: Math.round(totalText / Math.max(doc.numPages, 1)),
 		pages,
@@ -284,8 +293,17 @@ export async function pdfSearch(
 	query: string,
 	opts?: { contextLines?: number; literal?: boolean },
 ): Promise<{ hits: PdfSearchHit[]; pageTexts: Map<number, string> }> {
+	const { doc, task } = await openDocument(filePath);
+	try { return await searchPdfPages(doc, query, opts); }
+	finally { await task.destroy(); }
+}
+
+/** Search the same admitted document that the reader inspects and renders. */
+export async function searchPdfPages(
+	doc: PDFDocumentProxy, query: string,
+	opts?: { contextLines?: number; literal?: boolean; signal?: AbortSignal },
+): Promise<{ hits: PdfSearchHit[]; pageTexts: Map<number, string> }> {
 	const contextLines = opts?.contextLines ?? 3;
-	const { doc } = await openDocument(filePath);
 	let pattern: RegExp;
 	if (opts?.literal) {
 		pattern = new RegExp(escapeRegex(query), "i");
@@ -298,7 +316,8 @@ export async function pdfSearch(
 	}
 	const hits: PdfSearchHit[] = [];
 	const pageTexts = new Map<number, string>();
-	for (const page of await documentToMarkdown(doc)) {
+	for (const page of await documentToMarkdown(doc, undefined, opts?.signal)) {
+		opts?.signal?.throwIfAborted();
 		const i = page.number;
 		const text = pageMarkdown(page);
 		pageTexts.set(i, text);
@@ -315,6 +334,61 @@ export async function pdfSearch(
 		}
 	}
 	return { hits, pageTexts };
+}
+
+/** The DSH worker can ask for one page window per call. Do not run a
+ *  model-supplied regular expression on the application event loop. */
+export const MANAGED_PDF_SEARCH_LIMIT = {
+	queryChars: 256, contextLines: 8, windowPages: 48, scanChars: 512 * 1024, hits: 40,
+} as const;
+
+type PdfLiteralSearchLimit = "page-window" | "text-budget" | "match-budget";
+
+export async function searchPdfPagesLiteral(
+	doc: PDFDocumentProxy, query: string,
+	{ startPage = 1, contextLines = 3, signal }: { startPage?: number; contextLines?: number; signal?: AbortSignal } = {},
+): Promise<{ hits: PdfSearchHit[]; throughPage: number; nextPage?: number; limit?: PdfLiteralSearchLimit }> {
+	const bound = MANAGED_PDF_SEARCH_LIMIT;
+	if (query.length > bound.queryChars || !query.trim()) throw new Error("Invalid PDF search query length");
+	if (!Number.isInteger(contextLines) || contextLines < 0 || contextLines > bound.contextLines) throw new Error("Invalid PDF search context");
+	if (!Number.isInteger(startPage) || startPage < 1 || startPage > doc.numPages) throw new Error("Invalid PDF search start page");
+	const literal = query.toLowerCase();
+	const hits: PdfSearchHit[] = [];
+	const endPage = Math.min(doc.numPages, startPage + bound.windowPages - 1);
+	let throughPage = startPage - 1;
+	let remaining = bound.scanChars;
+	let limit: PdfLiteralSearchLimit | undefined;
+	pages: for (let number = startPage; number <= endPage; number++) {
+		signal?.throwIfAborted();
+		const [page] = await documentToMarkdown(doc, [number], signal);
+		signal?.throwIfAborted();
+		if (!page) throw new Error("Could not read PDF search page");
+		throughPage = number;
+		const markdown = pageMarkdown(page);
+		const text = markdown.slice(0, remaining);
+		remaining -= text.length;
+		const lines = text.split("\n");
+		for (let index = 0; index < lines.length; index++) {
+			const found = lines[index]!.toLowerCase().indexOf(literal);
+			if (found === -1) continue;
+			const first = Math.max(0, index - contextLines);
+			const last = Math.min(lines.length, index + contextLines + 1);
+			const context = lines.slice(first, last).map((line, offset) => {
+				if (first + offset !== index) return "    " + line.slice(0, 64);
+				const from = Math.max(0, found - 64);
+				const to = found + query.length + 64;
+				return ">>> " + (from ? "…" : "") + line.slice(from, to) + (to < line.length ? "…" : "");
+			}).join("\n");
+			hits.push({ page: number, line: index + 1, context });
+			if (hits.length === bound.hits) { limit = "match-budget"; break pages; }
+		}
+		if (text.length < markdown.length || (remaining === 0 && number < doc.numPages)) {
+			limit = "text-budget";
+			break;
+		}
+	}
+	if (limit === undefined && throughPage < doc.numPages) limit = "page-window";
+	return { hits, throughPage, limit, ...(throughPage < doc.numPages ? { nextPage: throughPage + 1 } : {}) };
 }
 
 function escapeRegex(s: string): string {

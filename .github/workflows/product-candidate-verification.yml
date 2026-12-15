@@ -1,0 +1,284 @@
+name: DSH candidate build and closed native entry
+
+on:
+  push:
+    branches:
+      - verify/dsh-product-6aa012c-20261215
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+  NEXT_TELEMETRY_DISABLED: "1"
+  DSH_TELEMETRY_DISABLED: "1"
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+  # Job-process Git configuration, including the checkout subprocess. Do not
+  # change system/global Git configuration or normalize the expected index.
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: "false"
+
+jobs:
+  candidate:
+    if: >-
+      github.repository == 'EricWang1358/learnharness' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/verify/dsh-product-6aa012c-20261215' &&
+      github.event.created && !github.event.deleted &&
+      !github.event.forced && github.run_attempt == '1'
+    name: "${{ matrix.lane }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { lane: "Quality / Linux x64", os: ubuntu-24.04, kind: quality }
+          - { lane: "Candidate payload / Linux x64", os: ubuntu-24.04, kind: native }
+          - { lane: "Candidate payload / Windows x64", os: windows-2025, kind: native }
+          - { lane: "Candidate payload / macOS arm64", os: macos-26, kind: native }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the single event commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          set-safe-directory: false
+
+      - name: Verify the sealed product tree without touching checkout files
+        run: |
+          set -euo pipefail
+          workflow=.github/workflows/product-candidate-verification.yml
+          product_tree=7ab844abd6eaf1dd237c953d036539c831946b2b
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git config --get core.autocrlf)" = false
+          test "$(git ls-tree "$GITHUB_SHA" -- "$workflow" | cut -d ' ' -f 1)" = 100644
+          git diff --quiet "$GITHUB_SHA" --
+          for input in package-lock.json runtime/dsh/package-lock.json src-tauri/desktop-shell/Cargo.lock scripts/stage-tauri-resources.mjs; do
+            test "$(git hash-object --no-filters -- "$input")" = "$(git rev-parse "$GITHUB_SHA:$input")"
+          done
+          temporary="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == Windows ]]; then temporary="$(cygpath -u "$temporary")"; fi
+          scratch="$(mktemp -d "$temporary/lh-product-index.XXXXXX")"
+          trap 'rm -f -- "$scratch/index" "$scratch/index.lock"; rmdir -- "$scratch"' EXIT
+          index="$scratch/index"
+          if [[ "$RUNNER_OS" == Windows ]]; then index="$(cygpath -m "$index")"; fi
+          actual="$(
+            export GIT_INDEX_FILE="$index"
+            git read-tree "$GITHUB_SHA" &&
+              git update-index --force-remove -- "$workflow" &&
+              git write-tree
+          )"
+          if [[ "$actual" != "$product_tree" ]]; then
+            echo "Candidate checkout does not match the sealed product tree"
+            exit 1
+          fi
+          echo "Sealed product tree verified"
+
+      - name: Select the complete pinned official Node distribution
+        # Digests from https://nodejs.org/en/blog/release/v26.15.0/.
+        run: |
+          set -euo pipefail
+          version=v26.15.0
+          case "$RUNNER_OS/$RUNNER_ARCH" in
+            Linux/X64)
+              platform=linux-x64; expected_platform=linux-x64; suffix=tar.xz
+              expected=8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6
+              ;;
+            Windows/X64)
+              platform=win-x64; expected_platform=win32-x64; suffix=zip
+              expected=879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53
+              ;;
+            macOS/ARM64)
+              platform=darwin-arm64; expected_platform=darwin-arm64; suffix=tar.gz
+              expected=6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406
+              ;;
+            *) echo "Unsupported runner architecture"; exit 1 ;;
+          esac
+          temporary="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == Windows ]]; then temporary="$(cygpath -u "$temporary")"; fi
+          scratch="$(mktemp -d "$temporary/lh-product-node.XXXXXX")"
+          name="node-$version-$platform"
+          archive="$scratch/$name.$suffix"
+          status="$(curl --fail --silent --show-error --proto '=https' \
+            --connect-timeout 15 --max-time 180 --write-out '%{http_code}' \
+            "https://nodejs.org/dist/$version/$name.$suffix" --output "$archive")"
+          test "$status" = 200
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            archive_win="$(cygpath -w "$archive")"
+            actual="$(LH_NODE_ARCHIVE="$archive_win" pwsh -NoLogo -NoProfile -NonInteractive -Command \
+              '$ErrorActionPreference = "Stop"; (Get-FileHash -Algorithm SHA256 -LiteralPath $env:LH_NODE_ARCHIVE).Hash.ToLowerInvariant()' | tr -d '\r')"
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            actual="$(shasum -a 256 "$archive" | cut -d ' ' -f 1)"
+          else
+            actual="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          fi
+          test "$actual" = "$expected"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            LH_NODE_ARCHIVE="$archive_win" LH_NODE_DESTINATION="$(cygpath -w "$scratch")" \
+              pwsh -NoLogo -NoProfile -NonInteractive -Command \
+              '$ErrorActionPreference = "Stop"; Expand-Archive -LiteralPath $env:LH_NODE_ARCHIVE -DestinationPath $env:LH_NODE_DESTINATION'
+            node_bin="$scratch/$name"
+            executable="$node_bin/node.exe"
+            path_entry="$(cygpath -w "$node_bin")"
+          else
+            tar -xf "$archive" -C "$scratch"
+            node_bin="$scratch/$name/bin"
+            executable="$node_bin/node"
+            path_entry="$node_bin"
+          fi
+          grep -Fq 'Copyright Node.js contributors' "$scratch/$name/LICENSE"
+          test "$("$executable" --version)" = "$version"
+          test "$("$executable" -p 'process.platform + "-" + process.arch')" = "$expected_platform"
+          printf '%s\n' "$path_entry" >> "$GITHUB_PATH"
+          rm -- "$archive"
+
+      - name: Install stock Ubuntu Tauri build prerequisites
+        if: matrix.kind == 'native' && runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -r "$sources"
+          apt_source=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_source[@]}" update -q
+          sudo apt-get "${apt_source[@]}" install -y --no-install-recommends \
+            build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libxdo-dev libayatana-appindicator3-dev libssl-dev librsvg2-dev
+
+      - name: Install root and plugin dependencies from their locks
+        run: |
+          set -euo pipefail
+          unset LH_DSH_DEBUG
+          test "$(node --version)" = v26.15.0
+          npm ci
+          npm run plugins:setup
+
+      - name: Run the full root quality and skills gates
+        if: matrix.kind == 'quality'
+        run: |
+          set -euo pipefail
+          unset LH_DSH_DEBUG
+          npm run typecheck
+          npm test -- --test-concurrency=2
+          npm run lint
+          python3 -B -m unittest discover -s tests/skills -v
+
+      - name: Test the locked DSH runtime and nested application integration
+        if: matrix.kind == 'quality'
+        run: |
+          set -euo pipefail
+          unset LH_DSH_DEBUG
+          npm ci --prefix runtime/dsh
+          npm --prefix runtime/dsh run typecheck
+          npm test --prefix runtime/dsh
+          NODE_ENV=test node --import tsx --test --test-concurrency=2 tests/dsh/*.test.ts
+
+      - name: Build real Next and stage the platform Tauri resources
+        if: matrix.kind == 'native'
+        run: |
+          set -euo pipefail
+          unset LH_DSH_DEBUG
+          npm run build
+          node scripts/smoke-provider-runtime.mjs
+          node scripts/build-server.mjs
+          npm run desktop:dsh
+          node scripts/stage-tauri-resources.mjs
+
+      - name: Use staged Node for the real Next HTTP fixture, not a desktop window
+        if: matrix.kind == 'native'
+        run: |
+          set -euo pipefail
+          unset LH_DSH_DEBUG
+          staged="$PWD/.next/tauri-resources/server"
+          runtime="$staged/dsh/node"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            staged="$(cygpath -m "$staged")"
+            runtime="$staged/dsh/node.exe"
+          fi
+          test "$("$runtime" --version)" = v26.15.0
+          node scripts/smoke-provider-runtime.mjs --standalone "$staged/standalone" --runtime "$runtime"
+          # Historical override name, but the executable is the staged Node
+          # above, never Electron. Exercise only the local fake-model/HTTP path.
+          LH_DSH_SMOKE_SERVER="$staged" LH_DSH_SMOKE_ELECTRON="$runtime" \
+            LH_DSH_BROWSER_TEST=0 node --import tsx --test tests/dsh/standalone.smoke.ts
+
+      - name: Link the native executable and prove it still refuses startup
+        if: matrix.kind == 'native'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/lh-product-tauri-target
+        run: |
+          set -euo pipefail
+          unset LH_DSH_DEBUG
+          manifest=src-tauri/desktop-shell/Cargo.toml
+          rustup toolchain install 1.100.1 --profile minimal
+          test "$(rustup run 1.100.1 rustc --version | cut -d ' ' -f 2)" = 1.100.1
+          cargo +1.100.1 fetch --locked --manifest-path "$manifest"
+          cargo +1.100.1 build --locked --offline --manifest-path "$manifest" \
+            --features native --bin learnharness-dsh-desktop-shell
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { spawnSync } = require('node:child_process');
+
+          let root;
+          let directories = [];
+          let confirmed = false;
+          try {
+            const config = JSON.parse(fs.readFileSync('src-tauri/desktop-shell/tauri.conf.json', 'utf8'));
+            if (config.bundle.active !== false || config.app.windows.length !== 0 ||
+                config.app.withGlobalTauri !== false || config.app.security.capabilities.length !== 0) {
+              throw new Error('unexpected desktop configuration');
+            }
+
+            const temporary = fs.realpathSync(process.env.RUNNER_TEMP);
+            root = fs.mkdtempSync(path.join(temporary, 'lh-closed-native-'));
+            const keys = {
+              HOME: 'home', USERPROFILE: 'home', APPDATA: 'roaming', LOCALAPPDATA: 'local',
+              XDG_DATA_HOME: 'data', XDG_CONFIG_HOME: 'config', XDG_CACHE_HOME: 'cache',
+              XDG_STATE_HOME: 'state', TMPDIR: 'temp', TMP: 'temp', TEMP: 'temp',
+            };
+            directories = [...new Set([...Object.values(keys), 'cwd'])];
+            for (const name of directories) fs.mkdirSync(path.join(root, name));
+            const env = Object.fromEntries(Object.entries(keys).map(([key, name]) => [key, path.join(root, name)]));
+            if (process.platform === 'win32') {
+              for (const key of ['SystemRoot', 'WINDIR', 'SystemDrive']) {
+                if (process.env[key]) env[key] = process.env[key];
+              }
+            }
+            const executable = 'learnharness-dsh-desktop-shell' + (process.platform === 'win32' ? '.exe' : '');
+            const child = spawnSync(path.join(process.env.CARGO_TARGET_DIR, 'debug', executable), [], {
+              cwd: path.join(root, 'cwd'), env, timeout: 10_000, maxBuffer: 4096,
+              encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+            });
+            const expected = 'R2 presenter not verified; desktop service was not started\n';
+            if (child.error || child.signal || child.status !== 2 || child.stdout !== '' ||
+                child.stderr?.replace(/\r\n/g, '\n') !== expected ||
+                fs.readdirSync(root).length !== directories.length ||
+                directories.some(name => fs.readdirSync(path.join(root, name)).length !== 0)) {
+              throw new Error('startup was not refused as expected');
+            }
+            confirmed = true;
+          } catch {
+            console.error('Native default refusal verification failed');
+            process.exitCode = 1;
+          } finally {
+            if (root) {
+              try {
+                for (const name of directories) fs.rmdirSync(path.join(root, name));
+                fs.rmdirSync(root);
+              } catch {
+                console.error('Synthetic directories were not empty or could not be removed');
+                process.exitCode = 1;
+              }
+            }
+          }
+          if (confirmed && !process.exitCode) {
+            console.log('Native default refusal verified; no entries created in the synthetic locations. No product window was tested.');
+          }
+          NODE

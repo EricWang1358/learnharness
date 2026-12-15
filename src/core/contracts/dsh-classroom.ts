@@ -47,6 +47,8 @@ export type ManagedAgentEvent =
 
 /** Private Node IPC. Only serializable data crosses the application/runtime boundary. */
 export interface LessonSpec {
+	/** Accepted only by the isolated LearnHarness practice worker. */
+	practice?: true;
 	sessionId: string;
 	instructions: string;
 	model: { provider: string; model: string; reasoningEffort?: string };
@@ -146,12 +148,29 @@ export interface NativeInputImage {
 	mimeType: string;
 }
 
+/** Display only: DSH retains the file, its reference and all access to it. */
+export interface NativeInputFile {
+	name: string;
+	bytes: number;
+}
+
+export type PracticeImageInput = "supported" | "unsupported" | "unknown";
+
 export interface LessonResult {
 	text: string;
+	/** Private practice open reply only. Never exposed as a record or UI field. */
+	practiceImageInput?: PracticeImageInput;
 	/** Only the question batch that was pending when DSH claimed native input. */
 	skippedOwnerId?: string;
-	/** Native text sent before a model step, including steering messages. */
-	nativeInputs?: { id: string; text: string; images?: NativeInputImage[]; timestamp: number; beforeStep: number }[];
+	/** Native input sent before a model step, including steering messages. */
+	nativeInputs?: {
+		id: string;
+		text: string;
+		images?: NativeInputImage[];
+		files?: NativeInputFile[];
+		timestamp: number;
+		beforeStep: number;
+	}[];
 	sideUpdates?: SideUpdate[];
 	batch: QuestionBatch;
 	steps: LessonStep[];
@@ -160,10 +179,27 @@ export interface LessonResult {
 
 export type LessonOpenMode = boolean | { forkFrom: string };
 
-export type Command =
-	| { type: "open"; lesson: LessonSpec; mode: LessonOpenMode; tools: {
-		name: string; description: string; parameters: Record<string, unknown>;
-	}[] }
+type LessonTool = { name: string; description: string; parameters: Record<string, unknown> };
+
+/** Private, single-host lease identity. Neither the token nor the historical
+ * context is exposed to the browser or treated as an on-disk receipt. */
+export interface LegacyLessonReservation {
+	sessionId: string;
+	inputId: string;
+	/** SHA-256 of the course identity, unchanged old history and first request. */
+	sourceHash: string;
+	token: string;
+}
+
+export type LegacyControl =
+	| { type: "reserve-legacy"; reservation: LegacyLessonReservation; model: LessonSpec["model"] }
+	| { type: "discard-legacy"; reservation: LegacyLessonReservation }
+	| { type: "finish-legacy"; reservation: LegacyLessonReservation };
+
+export type Command = LegacyControl
+	| { type: "open"; lesson: LessonSpec; mode: LessonOpenMode; tools: LessonTool[] }
+	| { type: "commit-legacy"; reservation: LegacyLessonReservation; lesson: LessonSpec; tools: LessonTool[] }
+	| { type: "recover-legacy"; sessionId: string; inputId: string; sourceHash: string }
 	| { type: "prompt"; sessionId: string; input: LessonPrompt }
 	| { type: "answer"; sessionId: string; answers: readonly Answer[]; followup?: LessonPrompt }
 	| { type: "cancel" | "release"; sessionId: string };
@@ -198,6 +234,7 @@ export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; 
 	| { type: "managed-done"; usage: Usage }
 	| { type: "catalog"; models: DshModel[] }
 	| { type: "result"; result: LessonResult }
+	| { type: "legacy-ack" }
 	| { type: "error"; error: string }
 	| { type: "stream"; event: StreamUpdate }
 	| { type: "execute"; sessionId: string; name: string; callId: string; input: unknown }

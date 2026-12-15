@@ -28,8 +28,9 @@ import {
 	unregisterLiveAgent,
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
-import { handleDshChat } from "./dsh-chat.ts";
-import { dshSubagentFor, forkDshCourse, prepareDshChat } from "./dsh-runtime.ts";
+import { dshOwned, handleDshChat, replayedDshText } from "./dsh-chat.ts";
+import { dshSubagentFor, forkDshCourse, prepareDshChat, startLegacyDshTurn, tauriDshCourseRefusal, tauriRequiresDsh } from "./dsh-runtime.ts";
+import { isPracticeInput, privatePracticeRequired, validatePracticeInput } from "./dsh-practice.ts";
 import { NativeConfirmedInputs } from "./pi/native-confirmed-inputs.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
@@ -190,6 +191,7 @@ const jobRunner = createJobRunner({
  *  (/api/graph/import) hit the same single-flight registry. */
 export const extraction = createExtractionPipeline({
 	...stores,
+	managedFor: dshSubagentFor,
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	stageProvider: (role) => resolveStageProvider(role),
 	prepareStages: () => {
@@ -283,6 +285,11 @@ export async function handleChatRequest(
 		throw err;
 	}
 	const view = req.headers.get("x-lh-view") || undefined;
+	const existing = input.type === "text" && input.requestId ? stores.chatStore.getChat(chatId) : undefined;
+	const blocked = existing && tauriDshCourseRefusal(existing);
+	if (blocked) return blocked;
+	const duplicate = existing ? replayedDshText(existing, input) : undefined;
+	if (duplicate) return duplicate;
 	const fork = input.type === "text" && view ? await tryForkInput(chatId, input, view) : undefined;
 	return fork ?? handleChatInput(chatId, input, buildAgent, sideContext, view);
 }
@@ -308,6 +315,27 @@ export async function handleChatInput(
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 	view?: string,
 ): Promise<Response> {
+	const requiresDsh = tauriRequiresDsh();
+	const before = stores.chatStore.getChat(chatId);
+	if (before && privatePracticeRequired(before)) {
+		const practice = before;
+		if (!isPracticeInput(input)) return Response.json({ error: "Unsupported DSH practice input" }, { status: 409 });
+		try { validatePracticeInput(practice, input); }
+		catch (error) {
+			if (error instanceof ChatInputError) return Response.json({ error: error.message }, { status: 400 });
+			throw error;
+		}
+		const blocked = await prepareDshChat(practice);
+		if (blocked) return blocked;
+		const current = stores.chatStore.getChat(chatId);
+		if (!current || current.createdAt !== practice.createdAt || current.kind !== "practice") {
+			return Response.json({ error: "Unknown chat" }, { status: 404 });
+		}
+		return handleDshChat(current, input, sideContext, view)
+			?? Response.json({ error: "DSH practice is unavailable" }, { status: 503 });
+	}
+	const blocked = before && tauriDshCourseRefusal(before);
+	if (blocked) return blocked;
 	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
 	const initialRecord = stores.chatStore.getChat(chatId);
 	if (!initialRecord) {
@@ -385,6 +413,11 @@ export async function handleChatInput(
 
 	const dsh = handleDshChat(record, input, sideContext, view);
 	if (dsh) return dsh;
+	if (requiresDsh || tauriRequiresDsh()) return Response.json({ error: "DSH classroom is unavailable" }, { status: 503 });
+	if (!buildAgent && input.type === "text" && input.requestId) {
+		const migrated = await startLegacyDshTurn(record, input, sideContext, view);
+		if (migrated) return migrated;
+	}
 
 	// THE UNIVERSAL TURN GATE (BYOK, owner, 2026-09-22): a turn needs the
 	// CONVERSATION chain — the chat's own model override over the strong
@@ -515,7 +548,10 @@ export async function handleChatInput(
 		{
 			chatStore: stores.chatStore,
 			engine: compactionEngine,
-			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider),
+			canStart: () => {
+				const current = stores.chatStore.getChat(chatId);
+				return !!current && !dshOwned(current) && !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider);
+			},
 			modelId: modelIdForCompaction,
 			kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
 			includeReasoning: effective.compaction.includeReasoning,
@@ -566,6 +602,11 @@ export async function handleChatInput(
 	const compactedRecord = stores.chatStore.getChat(chatId);
 	if (!compactedRecord) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	record = compactedRecord;
+	// Never let a delayed legacy preparation cross into Pi after a peer's
+	// first DSH write-ahead commit. Re-enter through normal DSH admission.
+	if (dshOwned(record)) {
+		return replayedDshText(record, input) ?? Response.json({ error: "The lesson is now using DSH. Retry your request." }, { status: 409 });
+	}
 	// Final admission seam: every image/preflight await is over. Resolve via
 	// the SAME conversation chain, never a parallel role catalog. No await
 	// may intervene before the save-only write or beginTurn/write below.

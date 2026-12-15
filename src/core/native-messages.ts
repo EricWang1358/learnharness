@@ -107,6 +107,8 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 	id: string;
 	/** Write-ahead ownership survives even if the first DSH reply never arrives. */
 	dshInput?: true;
+	/** Native DSH receipt display metadata, never user/model message content. */
+	dshNativeFiles?: readonly { name: string; bytes: number }[];
 	/** CLI-reported effective context budget, not a catalog model maximum.
 	 * App-only metadata: never transmitted as provider/model message content. */
 	cliContextWindow?: number;
@@ -732,8 +734,8 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 			});
 			continue;
 		}
-		// Strip app-only id/CLI context metadata: the wire carries the native shape only.
-		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, ...native } = m as LhMessage;
+		// Strip app-only metadata: display-only DSH filenames are not learner text.
+		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, dshNativeFiles: _dshNativeFiles, ...native } = m as LhMessage;
 		// Learner citations are links in the record; the wire carries them
 		// expanded (core/citations.ts) — the one model-facing rewrite.
 		out.push(role === "user" ? expandUserCitations(native as UserMessage) : (native as Message));

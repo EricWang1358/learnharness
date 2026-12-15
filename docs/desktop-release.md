@@ -2,6 +2,8 @@
 
 This is a maintainer reference. For installation and normal use, start with [Getting started](getting-started.md).
 
+This pipeline builds the Electron baseline. For the DSH migration's v0.1.0, use the [Tauri R1–R3 release criteria](dsh-runtime-migration.md#v010-桌面交付). Electron builds and unsigned rehearsal artifacts do not satisfy the Tauri release gate.
+
 ## Platforms and prerequisites
 
 | Platform | Release runner | Packages | In-app update |
@@ -57,7 +59,7 @@ npx electron-builder --linux --x64 --publish never # Linux
 [Desktop release](../.github/workflows/release.yml) has two modes:
 
 - **Manual dispatch:** unsigned rehearsal installers retained as workflow artifacts for seven days. No signing secrets, release creation, or publication. macOS notarization is skipped; these are not production installers.
-- **Matching `v<package.json version>` tag:** gates, one shared draft-preparation job, three OS packaging/upload jobs, then read-only draft verification. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS must sign/notarize. **The workflow never publishes the draft.**
+- **Matching `v<package.json version>` tag:** preflight requires the workflow repository to match the single GitHub draft target configured in `electron-builder.yml` before any draft or upload job. A fork with the upstream publish config may use manual dispatch, not tagged releases. A passing run prepares one draft, packages and uploads across three OS jobs (including native DSH window checks on Windows), then verifies the draft. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS must sign/notarize. **The workflow never publishes the draft.**
 
 ### Draft verification
 
@@ -101,6 +103,15 @@ The workflow maps the certificate to `CSC_LINK`/`CSC_KEY_PASSWORD`; signing cred
 5. The owner checks the packaged build as needed and explicitly publishes the complete draft. Confirm public installers/feeds and website links; use a prior installed version for real update-path checks.
 
 Shell, native-module, packaging/updater, or Electron changes warrant focused platform checks: install/open, window controls/dragging/zoom, setup/resume, PDF/SVG, and demo helper. Fixture gates do not prove account functionality or lesson quality. Do not repeat accepted feature testing without a concrete risk.
+
+## Independent DSH fork release (design, not enabled)
+
+The DSH v0.1.0 target is [EricWang1358/learnharness](https://github.com/EricWang1358/learnharness), not the upstream Electron release or website. The Electron pipeline above remains an upstream baseline; do not repoint its publish target, reuse its updater feed or use it to tag the fork. Ubuntu release quality now checks the exact candidate revision with the pinned DSH runtime tests and nested application integration tests in addition to the root suite. That gate is not a Tauri installer test.
+
+- **Identity:** proposed Tauri identifier `io.github.ericwang1358.learnharness.dsh`, subject to installed-package checks. Preserve the in-app LearnHarness name, but make bundle paths, Windows installer/uninstall IDs and shortcuts, and Linux package/desktop IDs non-colliding with upstream. A distinct identifier alone does not prove that installers can coexist. Use a separate app data and webview profile; import old learning data only from a snapshot/copy and never rewrite the upstream profile or its credentials.
+- **Signing and updates:** ship with automatic updates unconfigured until the fork maintainer approves the independent endpoint and trust key. If enabled later, only the fork feed and fork [Tauri updater public key](https://v2.tauri.app/plugin/updater/#signing-updates) go into the client. Keep the private update-signing key and its passphrase with the authorized release environment. Platform code signing/notarization is separate. Never reuse upstream signing or update credentials.
+- **Qualification:** build macOS arm64, Windows x64 and Linux x64 from the audit-approved SHA. Verify the release version, licences (including Node/DSH), checksums and platform signing resulting from that build. Install alongside upstream under test profiles, run the real-window [R1–R3 checks](dsh-runtime-migration.md#v010-桌面交付), and verify restart, upgrade and rollback with snapshots. An unsigned rehearsal or a green offline test is not a platform or signing pass.
+- **Authorization:** hand off the frozen SHA, file list and evidence first. No default-branch push, merge, tag or release before independent audit and explicit approval of those operations. Review missing gates as blockers, not as passed. Publish only the approved fork artifacts and verify the resulting download/update destinations; never alter upstream.
 
 ## Updates and website notification
 

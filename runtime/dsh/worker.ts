@@ -6,7 +6,10 @@ import type { ManagedRun } from "./managed-agent.ts";
 import { startHost } from "./host.ts";
 
 if (!process.send) throw new Error("DSH classroom requires a private IPC channel");
-const host = startHost((sessionId, busy, result) => send({ type: "native-turn", sessionId, busy, result }));
+const privatePractice = process.env.LH_DSH_PRIVATE_PRACTICE === "1";
+if (privatePractice) process.umask(0o077);
+const host = startHost(privatePractice ? undefined
+	: (sessionId, busy, result) => send({ type: "native-turn", sessionId, busy, result }), privatePractice);
 type ActiveLesson = Awaited<ReturnType<Awaited<typeof host>["openLesson"]>>;
 const lessons = new Map<string, ActiveLesson>();
 const calls = new Map<number, PromiseWithResolvers<TeachingResult>>();
@@ -42,6 +45,8 @@ async function execute(sessionId: string, name: string, callId: string, input: u
 
 async function receive(message: FromApplication) {
 	const { id, type } = message;
+	if (privatePractice && type !== "open" && type !== "prompt" && type !== "cancel" && type !== "release" &&
+		type !== "tool-result" && type !== "tool-error") throw new Error("Unavailable in private DSH practice");
 	if (type === "tool-result") {
 		calls.get(id)?.resolve(message.result);
 		return;
@@ -115,7 +120,27 @@ async function receive(message: FromApplication) {
 		managed.get(id)?.waiting.get(message.callId)?.resolve(message.result);
 		return;
 	}
-	const { openLesson, ctx } = await host;
+	const { openLesson, ctx, reserveLegacy, discardLegacy, commitLegacy, recoverLegacy } = await host;
+	if (type === "reserve-legacy") {
+		await reserveLegacy(message.reservation, modelSelection(message.model));
+		send({ type: "legacy-ack", id });
+		return;
+	}
+	if (type === "discard-legacy" || type === "finish-legacy") {
+		const owner = message.reservation;
+		if (type === "discard-legacy") await discardLegacy(owner);
+		else {
+			const active = lessons.get(owner.sessionId);
+			if (!active) throw new Error("Lesson is not active");
+			active.finishLegacy(owner);
+		}
+		send({ type: "legacy-ack", id });
+		return;
+	}
+	if (type === "recover-legacy") {
+		send({ type: "result", id, result: await recoverLegacy(message.sessionId, message.inputId, message.sourceHash) });
+		return;
+	}
 	if (type === "desktop-entry") {
 		const origin = ctx.webServer.getOrigin();
 		const entries: WebEntryUrl[] = [];
@@ -144,16 +169,18 @@ async function receive(message: FromApplication) {
 		send({ type, id, models });
 		return;
 	}
-	if (type === "open") {
-		const { sessionId, instructions, model } = message.lesson;
-		const lesson = await openLesson({
-			sessionId, instructions,
+	if (type === "open" || type === "commit-legacy") {
+		const { sessionId, instructions, model, practice } = message.lesson;
+		if (!!practice !== privatePractice) throw new Error("Wrong DSH classroom profile");
+		const spec = {
+			sessionId, instructions, practice,
 			model: modelSelection(model),
 			tools: message.tools.map(tool => ({
 				...tool,
-				execute: (callId, input, signal) => execute(sessionId, tool.name, callId, input, signal),
+				execute: (callId: string, input: unknown, signal: AbortSignal) => execute(sessionId, tool.name, callId, input, signal),
 			})),
-		}, message.mode);
+		};
+		const lesson = type === "open" ? await openLesson(spec, message.mode) : await commitLegacy(message.reservation, spec);
 		lessons.set(sessionId, lesson);
 		send({ type: "result", id, result: lesson.result("", true) });
 		return;
