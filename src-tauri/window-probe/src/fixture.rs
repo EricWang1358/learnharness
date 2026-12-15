@@ -93,7 +93,13 @@ fn serve(listener: TcpListener, witness: &Witness, stop: &AtomicBool) {
                     witness.failed.store(true, SeqCst);
                     return;
                 }
-                let route = request_line(&mut stream);
+                let route = match request_line(&mut stream) {
+                    Ok(route) => route,
+                    Err(_) => {
+                        witness.failed.store(true, SeqCst);
+                        return;
+                    }
+                };
                 #[cfg(any(target_os = "windows", test))]
                 if route == Route::First {
                     // Observation only: the exact existing request line matched,
@@ -125,9 +131,13 @@ fn serve(listener: TcpListener, witness: &Witness, stop: &AtomicBool) {
     }
 }
 
-fn request_line(stream: &mut TcpStream) -> Route {
+fn request_line(stream: &mut TcpStream) -> io::Result<Route> {
+    // Accepted streams can inherit nonblocking mode from the listener on
+    // some platforms. Only the listener is polled: the connection's existing
+    // read and write timeouts must govern its blocking I/O.
+    stream.set_nonblocking(false)?;
     let limit = Instant::now() + IO_BUDGET;
-    classify(|| {
+    Ok(classify(|| {
         let left = limit.checked_duration_since(Instant::now())?;
         if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
             return None;
@@ -135,7 +145,7 @@ fn request_line(stream: &mut TcpStream) -> Route {
         let mut byte = [0_u8; 1];
         stream.read_exact(&mut byte).ok()?;
         Some(byte[0])
-    })
+    }))
 }
 
 fn classify(mut next: impl FnMut() -> Option<u8>) -> Route {
@@ -211,6 +221,64 @@ mod tests {
             let mut bytes = wrong.bytes();
             assert_eq!(classify(|| bytes.next()), Route::Other);
         }
+    }
+
+    fn accepted_nonblocking_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, peer) = listener.accept().unwrap();
+        assert!(peer.ip().is_loopback());
+        // Inject a platform that inherits the listener's mode on accept.
+        server.set_nonblocking(true).unwrap();
+        (server, client)
+    }
+
+    #[test]
+    fn accepted_nonblocking_stream_waits_for_an_ordinary_delayed_get() {
+        for protocol in ["HTTP/1.0", "HTTP/1.1"] {
+            let (mut server, mut client) = accepted_nonblocking_pair();
+            let (ready, about_to_read) = std::sync::mpsc::sync_channel(0);
+            let reader = thread::spawn(move || {
+                ready.send(()).unwrap();
+                let route = request_line(&mut server).unwrap();
+                reply(&mut server, route).unwrap();
+                server.shutdown(Shutdown::Write).unwrap();
+                // Retain the half-closed socket, as the fixture does.
+                (route, server)
+            });
+            about_to_read.recv_timeout(Duration::from_secs(2)).unwrap();
+            // Give the reader a chance to reach the ordinary wait for bytes.
+            thread::sleep(Duration::from_millis(80));
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            write!(client, "GET {FIRST_PATH} {protocol}\r\n").unwrap();
+            let mut output = String::new();
+            client.read_to_string(&mut output).unwrap();
+            let (route, _held_server) = reader.join().unwrap();
+            assert_eq!(route, Route::First);
+            assert!(output.starts_with("HTTP/1.1 200 OK\r\n"));
+            assert!(output.contains(FIRST_TITLE));
+        }
+    }
+
+    #[test]
+    fn accepted_nonblocking_idle_stream_is_still_bounded() {
+        let (mut server, client) = accepted_nonblocking_pair();
+        let (send, result) = std::sync::mpsc::sync_channel(1);
+        let reader = thread::spawn(move || {
+            let start = Instant::now();
+            let route = request_line(&mut server);
+            let _ = send.send((route, start.elapsed()));
+        });
+        let outcome = result.recv_timeout(Duration::from_secs(3));
+        // Even if the production timeout regresses, release the reader
+        // before asserting so the test cannot leave a blocked connection.
+        drop(client);
+        reader.join().unwrap();
+        let (route, elapsed) = outcome.expect("idle connection exceeded the bounded wait");
+        assert_eq!(route.unwrap(), Route::Other);
+        assert!(elapsed >= IO_BUDGET.saturating_sub(Duration::from_millis(150)));
     }
 
     #[test]
