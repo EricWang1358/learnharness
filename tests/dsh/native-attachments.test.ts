@@ -85,6 +85,8 @@ test("H51b: a host receipt persists display metadata once without changing learn
 		assert.deepEqual(projectView(messages)[0], {
 			id: "native-file", role: "user", parts: [], dshNativeFiles: [{ name: "notes.md", bytes: 13 }],
 		});
+		assert.deepEqual(projectView([{ ...messages[0]!, dshNativeFiles: [fixtureFile] }])[0]?.dshNativeFiles,
+			[{ name: "notes.md", bytes: 13 }]);
 		const { dshInput: _ownership, ...unbound } = messages[0]!;
 		assert.equal(projectView([unbound])[0]?.dshNativeFiles, undefined);
 		assert.doesNotMatch(JSON.stringify(toLlmMessages(asAgentMessages(messages))), /notes\.md|dshNativeFiles/);

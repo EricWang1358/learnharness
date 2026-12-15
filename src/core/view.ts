@@ -206,7 +206,10 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 
 		if (role === "user") {
 			const dshNativeFiles = m.dshInput === true && Array.isArray(m.dshNativeFiles)
-				? m.dshNativeFiles.filter(file => file && typeof file.name === "string" && Number.isSafeInteger(file.bytes) && file.bytes >= 0)
+				? m.dshNativeFiles.flatMap(file =>
+					file && typeof file.name === "string" && Number.isSafeInteger(file.bytes) && file.bytes >= 0
+						? [{ name: file.name, bytes: file.bytes }] : [],
+				)
 				: undefined;
 			const content = m.content as string | Array<{ type: string; text?: string }>;
 			const parts = typeof content === "string" ? (content || !dshNativeFiles?.length ? [textPart(content)] : []) : content.flatMap((block): LhViewPart[] => {
