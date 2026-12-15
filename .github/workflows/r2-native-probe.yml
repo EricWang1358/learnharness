@@ -1,0 +1,57 @@
+name: R2 native window safety diagnostic
+
+on:
+  push:
+    branches:
+      - verify/r2-native-window-probe-20261215
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-native-window:
+    if: github.repository == 'EricWang1358/learnharness' && github.event_name == 'push' && github.ref == 'refs/heads/verify/r2-native-window-probe-20261215' && github.event.created && !github.event.deleted
+    name: Native window / ${{ matrix.engine }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            engine: Linux WebKitGTK
+          - os: windows-2025
+            engine: Windows WebView2
+          - os: macos-15
+            engine: macOS WKWebView
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the exact diagnostic commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: src-tauri/window-probe
+      - name: Install Linux WebView and display prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          source_file=/etc/apt/sources.list.d/ubuntu.sources
+          test -r "$source_file"
+          sudo apt-get -o "Dir::Etc::sourcelist=$source_file" -o Dir::Etc::sourceparts=- update -q
+          sudo apt-get -o "Dir::Etc::sourcelist=$source_file" -o Dir::Etc::sourceparts=- install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev xvfb xauth dbus-daemon
+      - name: Set up stable Rust
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Verify locked local policy controls
+        run: cargo +1.100.1 test --locked --manifest-path src-tauri/window-probe/Cargo.toml
+      - name: Build the native diagnostic only
+        run: cargo +1.100.1 build --locked --manifest-path src-tauri/window-probe/Cargo.toml --features native --bin learnharness-window-probe
+      - name: Run the native Linux window in a local display
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        run: dbus-run-session -- xvfb-run -a --server-args="-screen 0 1024x768x24 -nolisten tcp" cargo +1.100.1 run --locked --offline --manifest-path src-tauri/window-probe/Cargo.toml --features native --bin learnharness-window-probe
+      - name: Run the native Windows or macOS window
+        if: runner.os != 'Linux'
+        timeout-minutes: 2
+        run: cargo +1.100.1 run --locked --offline --manifest-path src-tauri/window-probe/Cargo.toml --features native --bin learnharness-window-probe
