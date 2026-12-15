@@ -2,6 +2,8 @@
 
 This is a maintainer reference. For installation and normal use, start with [Getting started](getting-started.md).
 
+This pipeline builds the Electron baseline. For the DSH migration's v0.1.0, use the [Tauri R1–R3 release criteria](dsh-runtime-migration.md#v010-桌面交付). Electron builds and unsigned rehearsal artifacts do not satisfy the Tauri release gate.
+
 ## Platforms and prerequisites
 
 | Platform | Release runner | Packages | In-app update |
@@ -57,7 +59,7 @@ npx electron-builder --linux --x64 --publish never # Linux
 [Desktop release](../.github/workflows/release.yml) has two modes:
 
 - **Manual dispatch:** unsigned rehearsal installers retained as workflow artifacts for seven days. No signing secrets, release creation, or publication. macOS notarization is skipped; these are not production installers.
-- **Matching `v<package.json version>` tag:** gates, one shared draft-preparation job, three OS packaging/upload jobs, then read-only draft verification. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS must sign/notarize. **The workflow never publishes the draft.**
+- **Matching `v<package.json version>` tag:** preflight requires the workflow repository to match the single GitHub draft target configured in `electron-builder.yml` before any draft or upload job. A fork with the upstream publish config may use manual dispatch, not tagged releases. A passing run prepares one draft, packages and uploads across three OS jobs (including native DSH window checks on Windows), then verifies the draft. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS must sign/notarize. **The workflow never publishes the draft.**
 
 ### Draft verification
 

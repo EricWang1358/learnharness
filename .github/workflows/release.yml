@@ -30,6 +30,10 @@ jobs:
           node-version: "26"
           cache: npm
       - run: npm ci
+      # Reject a fork tag before the write-scoped jobs can create a draft or upload.
+      - name: Draft and upload must target this repository
+        if: github.event_name == 'push'
+        run: node --import tsx scripts/verify-release.ts preflight
       - run: npm run plugins:setup
       - name: Tag must match package.json
         if: github.event_name == 'push'
@@ -137,6 +141,9 @@ jobs:
       - run: npm run desktop:dsh
       - run: node scripts/smoke-server.mjs --electron
       - run: node --import tsx --test tests/dsh/standalone.smoke.ts
+      - name: Verify native DSH window and Shell approvals
+        if: matrix.platform == 'windows-x64'
+        run: node --import tsx --test tests/dsh/window.smoke.ts
       - name: Validate macOS release secrets
         if: github.event_name == 'push' && runner.os == 'macOS'
         env:
