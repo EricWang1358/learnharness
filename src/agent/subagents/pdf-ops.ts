@@ -336,6 +336,61 @@ export async function searchPdfPages(
 	return { hits, pageTexts };
 }
 
+/** The DSH worker can ask for one page window per call. Do not run a
+ *  model-supplied regular expression on the application event loop. */
+export const MANAGED_PDF_SEARCH_LIMIT = {
+	queryChars: 256, contextLines: 8, windowPages: 48, scanChars: 512 * 1024, hits: 40,
+} as const;
+
+type PdfLiteralSearchLimit = "page-window" | "text-budget" | "match-budget";
+
+export async function searchPdfPagesLiteral(
+	doc: PDFDocumentProxy, query: string,
+	{ startPage = 1, contextLines = 3, signal }: { startPage?: number; contextLines?: number; signal?: AbortSignal } = {},
+): Promise<{ hits: PdfSearchHit[]; throughPage: number; nextPage?: number; limit?: PdfLiteralSearchLimit }> {
+	const bound = MANAGED_PDF_SEARCH_LIMIT;
+	if (query.length > bound.queryChars || !query.trim()) throw new Error("Invalid PDF search query length");
+	if (!Number.isInteger(contextLines) || contextLines < 0 || contextLines > bound.contextLines) throw new Error("Invalid PDF search context");
+	if (!Number.isInteger(startPage) || startPage < 1 || startPage > doc.numPages) throw new Error("Invalid PDF search start page");
+	const literal = query.toLowerCase();
+	const hits: PdfSearchHit[] = [];
+	const endPage = Math.min(doc.numPages, startPage + bound.windowPages - 1);
+	let throughPage = startPage - 1;
+	let remaining = bound.scanChars;
+	let limit: PdfLiteralSearchLimit | undefined;
+	pages: for (let number = startPage; number <= endPage; number++) {
+		signal?.throwIfAborted();
+		const [page] = await documentToMarkdown(doc, [number], signal);
+		signal?.throwIfAborted();
+		if (!page) throw new Error("Could not read PDF search page");
+		throughPage = number;
+		const markdown = pageMarkdown(page);
+		const text = markdown.slice(0, remaining);
+		remaining -= text.length;
+		const lines = text.split("\n");
+		for (let index = 0; index < lines.length; index++) {
+			const found = lines[index]!.toLowerCase().indexOf(literal);
+			if (found === -1) continue;
+			const first = Math.max(0, index - contextLines);
+			const last = Math.min(lines.length, index + contextLines + 1);
+			const context = lines.slice(first, last).map((line, offset) => {
+				if (first + offset !== index) return "    " + line.slice(0, 64);
+				const from = Math.max(0, found - 64);
+				const to = found + query.length + 64;
+				return ">>> " + (from ? "…" : "") + line.slice(from, to) + (to < line.length ? "…" : "");
+			}).join("\n");
+			hits.push({ page: number, line: index + 1, context });
+			if (hits.length === bound.hits) { limit = "match-budget"; break pages; }
+		}
+		if (text.length < markdown.length || (remaining === 0 && number < doc.numPages)) {
+			limit = "text-budget";
+			break;
+		}
+	}
+	if (limit === undefined && throughPage < doc.numPages) limit = "page-window";
+	return { hits, throughPage, limit, ...(throughPage < doc.numPages ? { nextPage: throughPage + 1 } : {}) };
+}
+
 function escapeRegex(s: string): string {
 	return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

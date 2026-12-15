@@ -18,7 +18,7 @@ import { getHeadless, renderOpenPdfPage, type HeadlessApi } from "./headless.ts"
 import { documentToMarkdown } from "./pdf-markdown.ts";
 import { readPdfFigureFile } from "../tools/pdf-figure.ts";
 import { runSubagent, type ManagedSubagentExecution } from "./pi-run.ts";
-import { inspectPdf, openPdfBytes, parsePageSpec, pdfExtract, pdfInfo, pdfProbe, pdfSearch, searchPdfPages, type PdfInfo, type PdfSearchHit } from "./pdf-ops.ts";
+import { inspectPdf, MANAGED_PDF_SEARCH_LIMIT, openPdfBytes, parsePageSpec, pdfExtract, pdfInfo, pdfProbe, pdfSearch, searchPdfPagesLiteral, type PdfInfo, type PdfSearchHit } from "./pdf-ops.ts";
 
 /**
  * The pdf-reader sub-agent (sources v0, 2026-09): reads a learner-provided
@@ -206,6 +206,11 @@ async function runManagedPdfReader(
 		pdfPath = resolveSourcePath(input.path);
 		opened = await openPdfBytes(await readPdfFigureFile(pdfPath, signal), signal);
 		const { doc } = opened;
+		const revoked = "Access to the supplied PDF has changed. Check File access and retry the job.";
+		function sourceAllowed() {
+			try { return resolveSourcePath(input.path) === pdfPath; }
+			catch { return false; }
+		}
 		const redactPath = (text: string) => [pdfPath, input.path].filter(isAbsolute).reduce(
 			(value, path) => value.replaceAll(path, "the supplied PDF"), text,
 		);
@@ -225,6 +230,17 @@ async function runManagedPdfReader(
 		const fail = (text: string) => say(text, null, true);
 		const labels = { pdf_info: "PDF Info", pdf_extract: "PDF Extract", pdf_search: "PDF Search", pdf_render: "PDF Render" };
 		const declarations = createPdfTools("");
+		const searchLimit = MANAGED_PDF_SEARCH_LIMIT;
+		declarations.pdf_search = {
+			name: "pdf_search",
+			description: "Find literal text, ignoring case, in one bounded window of the PDF. If more pages remain, continue at next start_page. Regular expressions are not supported in this worker.",
+			parameters: Type.Object({
+				query: Type.String({ minLength: 1, maxLength: searchLimit.queryChars, description: "Literal keyword or phrase" }),
+				literal: Type.Optional(Type.Boolean({ description: "Omit or set to true. This worker only supports literal search." })),
+				context_lines: Type.Optional(Type.Integer({ minimum: 0, maximum: searchLimit.contextLines, description: "Context lines around each hit (default 3)" })),
+				start_page: Type.Optional(Type.Integer({ minimum: 1, description: "First page of the search window (default 1)" })),
+			}),
+		};
 		const tools: AgentTool<any, any>[] = Object.entries(labels).map(([name, label]) => ({
 			...declarations[name]!, label,
 			async execute(_id, args: Record<string, unknown>, toolSignal?: AbortSignal) {
@@ -233,23 +249,31 @@ async function runManagedPdfReader(
 				if (name !== "pdf_info" && (triagedAt === undefined || triagedAt >= step)) {
 					return fail("Call pdf_info and read its triage before reading, searching or rendering any pages.");
 				}
+				const project = (output: AgentToolResult<unknown>) => {
+					active.throwIfAborted();
+					return sourceAllowed() ? output : fail(revoked);
+				};
 				try {
-					if (resolveSourcePath(input.path) !== pdfPath) return fail("The authorized PDF location changed. Retry the job.");
+					if (!sourceAllowed()) return fail(revoked);
 					if (name === "pdf_info") {
 						opts.onActivity?.("pdf_info: triaging");
 						const info = formatPdfInfo(await inspectPdf(doc, active));
-						return say(info.length > EXTRACT_CAP ? `${info.slice(0, EXTRACT_CAP)}\n[Page signals truncated.]` : info);
+						return project(say(info.length > EXTRACT_CAP ? `${info.slice(0, EXTRACT_CAP)}\n[Page signals truncated.]` : info));
 					}
 					if (name === "pdf_search") {
-						const query = String(args.query);
+						if (args.literal === false) return fail("The DSH PDF reader only supports literal search. Omit literal or set it to true.");
+						const query = typeof args.query === "string" ? args.query : "";
+						if (query.length > searchLimit.queryChars || !query.trim()) return fail(`Use a nonempty literal query up to ${searchLimit.queryChars} characters.`);
+						const startPage = numOr(args.start_page, 1);
+						if (!Number.isInteger(startPage) || startPage < 1 || startPage > doc.numPages) return fail("The search start page must be inside the PDF.");
 						opts.onActivity?.(`pdf_search: "${query}"`);
-						const { hits } = await searchPdfPages(doc, query, {
-							contextLines: numOr(args.context_lines, 3), literal: args.literal === true, signal: active,
+						const { hits, throughPage, nextPage, limit } = await searchPdfPagesLiteral(doc, query, {
+							contextLines: numOr(args.context_lines, 3), startPage, signal: active,
 						});
 						let text = "";
 						let emitted = 0;
 						const pages: number[] = [];
-						for (const { page, line, context } of hits.slice(0, 40)) {
+						for (const { page, line, context } of hits) {
 							const head = `=== Page ${page}, line ${line} ===\n`;
 							const budget = EXTRACT_CAP - text.length - head.length - 1;
 							if (budget <= 0) break;
@@ -258,9 +282,10 @@ async function runManagedPdfReader(
 							if (context.length > budget) break;
 							emitted++;
 						}
-						active.throwIfAborted();
-						return say((text || "No hits.") + (hits.length > emitted ? "\n[More hit text omitted; narrow the query.]" : ""),
-							{ consulted: pages, read: [] });
+						const window = `\n[Searched pages ${startPage} through ${throughPage}.` +
+							(limit === "match-budget" || limit === "text-budget" || hits.length > emitted ? " Results or page text were capped; narrow the query if needed." : "") +
+							(nextPage !== undefined ? ` Continue with start_page ${nextPage} for later pages.` : "") + "]";
+						return project(say((text || "No hits in this window.") + window, { consulted: pages, read: [] }));
 					}
 					const spec = String(args.pages);
 					const pages = parsePageSpec(spec, doc.numPages);
@@ -283,8 +308,7 @@ async function runManagedPdfReader(
 							text += head + shown + "\n";
 							if (body.length > budget) { text += "\n[Output truncated. Narrow the page selection.]"; break; }
 						}
-						active.throwIfAborted();
-						return say(text, { consulted: sent, read: sent });
+						return project(say(text, { consulted: sent, read: sent }));
 					}
 					if (pages.length > RENDER_BATCH_CAP) return fail(`Render at most ${RENDER_BATCH_CAP} pages at once.`);
 					const dpi = numOr(args.dpi, 150);
@@ -304,10 +328,10 @@ async function runManagedPdfReader(
 							content.push({ type: "text", text: `Page ${page}: ${image.message}` });
 						}
 					}
-					return { content, details: { consulted: sent, read: sent } satisfies PdfPageReceipt };
+					return project({ content, details: { consulted: sent, read: sent } satisfies PdfPageReceipt });
 				} catch {
 					active.throwIfAborted();
-					return fail(name === "pdf_search" ? "Could not search. Try a different query or use literal search." : "Could not read the selected PDF pages.");
+					return fail(name === "pdf_search" ? "Could not search this PDF window." : "Could not read the selected PDF pages.");
 				}
 			},
 		}));
@@ -319,6 +343,7 @@ async function runManagedPdfReader(
 			onManagedToolResult(message) {
 				signal.throwIfAborted();
 				if (message.isError) return;
+				if (!sourceAllowed()) throw new Error(revoked);
 				if (message.toolName === "pdf_info") {
 					triagedAt ??= step;
 					return;
@@ -335,9 +360,12 @@ async function runManagedPdfReader(
 			},
 		});
 		if (!enoughTime()) return result("PDF failed: iteration limit reached without a brief.");
+		if (!sourceAllowed()) return result(`PDF failed: ${revoked}`);
 		let outcome = await run(seed);
+		if (!sourceAllowed()) return result(`PDF failed: ${revoked}`);
 		if (!consulted.size && enoughTime()) outcome = await run([...seed, ...outcome.newMessages], UNREAD_FINISH_MESSAGE);
 		signal.throwIfAborted();
+		if (!sourceAllowed()) return result(`PDF failed: ${revoked}`);
 		const final = outcome.newMessages.findLast((message): message is AssistantMessage => message.role === "assistant");
 		const brief = final?.stopReason === "stop" ? redactPath(outcome.text.trim()) : "";
 		if (!consulted.size) return result("PDF failed: the reader did not consult any pages.");

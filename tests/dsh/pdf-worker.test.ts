@@ -4,6 +4,7 @@ import { copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises
 import { resolve } from "node:path";
 import test from "node:test";
 import { fireJobAbort } from "../../src/agent/subagents/aborts.ts";
+import { runPdfReaderAgent } from "../../src/agent/subagents/pdf-reader.ts";
 import type { ManagedSubagentExecution } from "../../src/agent/subagents/pi-run.ts";
 import { createJobRunner } from "../../src/agent/subagents/runner.ts";
 import { setFileAccessPolicy } from "../../src/agent/tools/file-access.ts";
@@ -152,4 +153,73 @@ test("DSH PDF runner keeps authorized bytes local and delivers only a scoped bri
 		assert.equal(delivered.length, before);
 		assert.equal(jobs.get(id)?.usage?.steps, 1);
 	});
+});
+
+test("DSH PDF search uses bounded literal windows and rechecks source permission at projection", { timeout: 120_000 }, async t => {
+	let classroom: ReturnType<typeof startClassroom> | undefined;
+	const { home, env, requests } = await tutorFixture(t, attempt => {
+		switch (attempt) {
+			case 1: return { name: "pdf_info", input: {} };
+			case 2: return { name: "pdf_search", input: { query: "printed heading", literal: false } };
+			case 3: return { name: "pdf_search", input: { query: "x".repeat(257) } };
+			case 4: return { name: "pdf_search", input: { query: "printed heading", context_lines: 9 } };
+			case 5: return { name: "pdf_search", input: { query: "later-only citation", context_lines: 0 } };
+			case 6: return { name: "pdf_search", input: { query: "later-only citation", start_page: 49, context_lines: 0 } };
+			case 7: return { name: "pdf_search", input: { query: "Printed Heading", context_lines: 0 } };
+			case 8: return "The later-only citation appears on page 51 (p. 51).";
+			case 9: return { name: "pdf_info", input: {} };
+			case 10: return { name: "pdf_search", input: { query: "revocation check", start_page: 54, context_lines: 0 } };
+			default: return "This unsupported answer should not be delivered.";
+		}
+	}, () => classroom?.close());
+	const allowed = resolve(home, "references");
+	await mkdir(allowed);
+	const source = resolve(allowed, "notes.pdf");
+	const sentinel = "Withheld body text from the final page";
+	await writeFile(source, tinyPdf(Array.from({ length: 54 }, (_, index) => ({ runs: [{
+		text: index === 50 ? "later-only citation" : index === 53 ? "revocation check: " + sentinel : "printed heading",
+		x: 72, y: 700,
+	}] }))));
+	const patch = resolve(home, "cordis.patch.yml");
+	await writeFile(patch, (await readFile(patch, "utf8")) + "            input: [text, image]\n");
+	classroom = startClassroom({
+		node: process.execPath, entry: resolve(import.meta.dirname, "../../runtime/dsh/worker.ts"), cwd: home, env,
+	});
+	const managed: ManagedSubagentExecution = {
+		input: ["text", "image"], model: { provider: "classroom", id: "tutor" },
+		runner: { start: (request, tools, observer) => classroom!.managedAgent(request, tools, observer) },
+	};
+	let allowedNow = true;
+	setFileAccessPolicy(() => ({ restricted: true, folders: allowedNow ? [allowed] : [] }));
+	t.after(() => setFileAccessPolicy(() => ({ restricted: false, folders: [] })));
+	const input = { path: source, question: "Find the citation pages." };
+	const wire = (index: number) => JSON.stringify(requests[index]?.messages);
+	const activities: string[] = [];
+	const answer = await runPdfReaderAgent(input, {
+		managed, onActivity: line => { activities.push(line); },
+	});
+	assert.match(answer.brief, /page 51/);
+	assert.deepEqual(answer.pagesRead, []);
+	assert.deepEqual(answer.pagesConsulted, [...Array.from({ length: 40 }, (_, index) => index + 1), 51]);
+	assert.equal(requests.length, 8);
+	assert.match(wire(2), /only supports literal search/);
+	assert.deepEqual(activities, [
+		"pdf_info: triaging", 'pdf_search: "later-only citation"', 'pdf_search: "later-only citation"', 'pdf_search: "Printed Heading"',
+	], "regex, overlong query and excessive context never reach PDF matching");
+	assert.match(wire(5), /Searched pages 1 through 48.*Continue with start_page 49/);
+	assert.match(wire(6), /=== Page 51, line/);
+	assert.match(wire(7), /Searched pages 1 through 40.*Results or page text were capped/);
+	assert.doesNotMatch(wire(7), /=== Page 41, line/);
+
+	const stopped = await runPdfReaderAgent(input, {
+		managed, onActivity(line) {
+			if (line.startsWith("pdf_search:")) queueMicrotask(() => { allowedNow = false; });
+		},
+	});
+	assert.equal(allowedNow, false);
+	assert.match(stopped.brief, /^PDF failed: Access to the supplied PDF has changed/);
+	assert.deepEqual(stopped.pagesConsulted, []);
+	assert.deepEqual(stopped.pagesRead, []);
+	assert.match(wire(10), /Access to the supplied PDF has changed/);
+	assert.ok(!JSON.stringify(requests).includes(sentinel));
 });
