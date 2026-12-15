@@ -1,4 +1,5 @@
-import type { Answer, Question, TeachingResult, LessonResponse, LessonResult, LessonStep } from "../../src/core/contracts/dsh-classroom.ts";
+import type { Answer, NativeInputImage, Question, TeachingResult, LessonResponse, LessonResult, LessonStep } from "../../src/core/contracts/dsh-classroom.ts";
+import type { AttachmentStore } from "@deepseek-ai/dsh-attachment";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
 import { SessionLogOffset, type Session, type SessionEvent } from "@deepseek-ai/dsh-session";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
@@ -56,16 +57,34 @@ export class QuestionLog {
 	private sideUpdates?: LessonResult["sideUpdates"];
 	private nativeInputs: NonNullable<LessonResult["nativeInputs"]> = [];
 	private committed = false;
+	private readonly attachments?: Pick<AttachmentStore, "readImage">;
+
+	constructor(attachments?: Pick<AttachmentStore, "readImage">) {
+		this.attachments = attachments;
+	}
 
 	async sync(session: Session, through?: SessionLogOffset) {
 		for (const event of await session.readEvents(this.offset, through)) {
 			if (event.seq < this.offset) continue;
-			this.apply(event);
+			this.apply(event, await this.nativeImages(event));
 			this.offset = SessionLogOffset(event.seq + 1);
 		}
 	}
 
-	private apply(event: SessionEvent) {
+	private async nativeImages(event: SessionEvent) {
+		if (event.type !== "user/message" || event.data.source.kind !== "user" || !("rpcId" in event.data.source)) return;
+		const blocks = event.data.content.filter(block => block.type === "image");
+		if (!blocks.length) return;
+		if (!this.attachments) throw new Error("This DSH profile has no attachment store");
+		const images: NativeInputImage[] = [];
+		for (const block of blocks) {
+			const stored = await this.attachments.readImage(block.attachment);
+			images.push({ type: "image", data: Buffer.from(stored.data).toString("base64"), mimeType: stored.ref.mediaType });
+		}
+		return images;
+	}
+
+	private apply(event: SessionEvent, images?: NativeInputImage[]) {
 		if (event.type === "turn/start") {
 			this.turn = event.data.turn;
 			this.steps = [];
@@ -127,7 +146,9 @@ export class QuestionLog {
 					this.pending.clear();
 				}
 				const text = event.data.content.map(block => block.type === "text" ? block.text : "").join("");
-				if (text) this.nativeInputs.push({ id: event.data.id, text, timestamp: event.time, beforeStep: this.steps.length });
+				if (text || images?.length) this.nativeInputs.push({
+					id: event.data.id, text, ...(images?.length ? { images } : {}), timestamp: event.time, beforeStep: this.steps.length,
+				});
 			}
 			if ("learnharnessInputId" in source && typeof source.learnharnessInputId === "string") {
 				this.receipt = { inputId: source.learnharnessInputId };

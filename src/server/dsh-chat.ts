@@ -12,7 +12,7 @@ import { emit } from "../core/events.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import type { SideChatService } from "./side-chat.ts";
 import { ChatInputError, dismissAppends, inputAppends, type TurnInput } from "../core/input-events.ts";
-import { asAgentMessages, isNeutralTailMarker, hasProbeDone, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, pendingQuestionOf, type LhMessage } from "../core/native-messages.ts";
+import { asAgentMessages, isNeutralTailMarker, hasProbeDone, nativeInlineImageContent, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, pendingQuestionOf, type LhMessage } from "../core/native-messages.ts";
 import { toolQuestionKind } from "../core/pending.ts";
 import { dismissedAnswer } from "../core/question-core.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
@@ -313,8 +313,8 @@ function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult
 	}));
 	const snapshots: ReturnType<typeof stepMessages>[] = [];
 	for (const [index, { response: step, tools }] of result.steps.entries()) {
-		for (const { id, text, timestamp, beforeStep } of result.nativeInputs ?? []) {
-			if (beforeStep === index) replies.push({ id, timestamp, role: "user", content: text, dshInput: true });
+		for (const { id, text, images, timestamp, beforeStep } of result.nativeInputs ?? []) {
+			if (beforeStep === index) replies.push({ id, timestamp, role: "user", content: nativeInlineImageContent(text, images), dshInput: true });
 		}
 		const history = [...merged, ...replies];
 		const snapshot = result.batch.questions[0]?.owner.id === step.id ? questionStep(result.batch, history)

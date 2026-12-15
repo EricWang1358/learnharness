@@ -138,12 +138,18 @@ export interface LessonStep {
 	tools: CompletedTool[];
 }
 
+export interface NativeInputImage {
+	type: "image";
+	data: string;
+	mimeType: string;
+}
+
 export interface LessonResult {
 	text: string;
 	/** Only the question batch that was pending when DSH claimed native input. */
 	skippedOwnerId?: string;
 	/** Native text sent before a model step, including steering messages. */
-	nativeInputs?: { id: string; text: string; timestamp: number; beforeStep: number }[];
+	nativeInputs?: { id: string; text: string; images?: NativeInputImage[]; timestamp: number; beforeStep: number }[];
 	sideUpdates?: SideUpdate[];
 	batch: QuestionBatch;
 	steps: LessonStep[];

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { tutorFixture } from "../../tests/dsh/upstream.ts";
 import { join } from "node:path";
 import test from "node:test";
@@ -20,6 +20,19 @@ test("H50–H52: native queue, steering and dismissal preserve classroom receipt
 	assert.doesNotMatch(JSON.stringify(requests[1]!.messages), /Queue a separate example/);
 	assert.match(JSON.stringify(requests[2]!.messages), /Step two.*Queue a separate example/);
 	assert.match(JSON.stringify(requests[3]!.messages), /Separate example.*Continue classroom/);
+});
+
+test("H51a: native images project into classroom input once and survive reopen", { timeout: 60_000 }, async t => {
+	const { home, env, requests } = await tutorFixture(t, () => "Native image reply");
+	appendFileSync(join(home, "cordis.patch.yml"), "            input: [text, image]\n");
+	await promisify(execFile)(process.execPath, [join(import.meta.dirname, "native-image.fixture.ts")], {
+		cwd: home, env, timeout: 50_000, windowsHide: true, signal: t.signal,
+	});
+	assert.equal(requests.length, 2);
+	const first = JSON.stringify(requests[0]!.messages);
+	assert.match(first, /Native image note/);
+	assert.match(first, /data:image\/webp/);
+	assert.match(JSON.stringify(requests[1]!.messages), /data:image\/webp/);
 });
 
 test("H45: fork only the settled classroom prefix and resume the branch independently", { timeout: 75_000 }, async t => {

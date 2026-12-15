@@ -171,9 +171,13 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 		chatStore.saveTree(chat.id, { nodes: [{ id: "pending", title: "Pending" }], edges: [], version: 1 });
 		assert.deepEqual(peerCheckpoint(chat.id, "peer")?.tree, before.tree);
 		const timestamp = Date.now();
+		const image = {
+			type: "image" as const, mimeType: "image/png",
+			data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+		};
 		const result = {
 			text: "", batch: { questions: [], companions: [] },
-			nativeInputs: [{ id: "native", text: "New example", timestamp, beforeStep: 0 }],
+			nativeInputs: [{ id: "native", text: "New example", images: [image], timestamp, beforeStep: 0 }],
 			steps: [{ tools: [], response: {
 				...model, id: "reply", timestamp, parts: [{ type: "text" as const, text: "Here you go" }],
 				usage: { inputTokens: 2, outputTokens: 3 },
@@ -182,6 +186,8 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 		for (let i = 0; i < 2; i++) nativeTurnChanged(classroom, chat.id, false, result);
 		assert.equal(peerCheckpoint(chat.id, "peer"), undefined);
 		assert.deepEqual(record().slice(before.messages.length).map(m => m.id), ["native", "reply"]);
+		const native = record().find(message => message.id === "native");
+		assert.deepEqual(native?.content, [{ type: "text", text: "New example" }, image]);
 		assert.equal(chatStore.getChat(chat.id)!.turns?.length, (before.turns?.length ?? 0) + 1);
 	});
 	await release();

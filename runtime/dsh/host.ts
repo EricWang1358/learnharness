@@ -117,7 +117,7 @@ export async function startHost(onNativeTurn?: NativeTurn) {
 		const handle = await acquire();
 		try {
 			await ctx.sessions.flush(handle.agent.session);
-			const log = new QuestionLog();
+			const log = new QuestionLog(handle.agent.ctx.get("attachments"));
 			await log.sync(handle.agent.session);
 			return new ActiveLesson(handle, log, () => lessons.delete(sessionId), onNativeTurn);
 		} catch (error) {
