@@ -146,12 +146,25 @@ export interface NativeInputImage {
 	mimeType: string;
 }
 
+/** Display only: DSH retains the file, its reference and all access to it. */
+export interface NativeInputFile {
+	name: string;
+	bytes: number;
+}
+
 export interface LessonResult {
 	text: string;
 	/** Only the question batch that was pending when DSH claimed native input. */
 	skippedOwnerId?: string;
-	/** Native text sent before a model step, including steering messages. */
-	nativeInputs?: { id: string; text: string; images?: NativeInputImage[]; timestamp: number; beforeStep: number }[];
+	/** Native input sent before a model step, including steering messages. */
+	nativeInputs?: {
+		id: string;
+		text: string;
+		images?: NativeInputImage[];
+		files?: NativeInputFile[];
+		timestamp: number;
+		beforeStep: number;
+	}[];
 	sideUpdates?: SideUpdate[];
 	batch: QuestionBatch;
 	steps: LessonStep[];

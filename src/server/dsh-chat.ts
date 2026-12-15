@@ -351,8 +351,13 @@ function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult
 	}));
 	const snapshots: ReturnType<typeof stepMessages>[] = [];
 	for (const [index, { response: step, tools }] of result.steps.entries()) {
-		for (const { id, text, images, timestamp, beforeStep } of result.nativeInputs ?? []) {
-			if (beforeStep === index) replies.push({ id, timestamp, role: "user", content: nativeInlineImageContent(text, images), dshInput: true });
+		for (const { id, text, images, files, timestamp, beforeStep } of result.nativeInputs ?? []) {
+			if (beforeStep !== index) continue;
+			replies.push({
+				id, timestamp, role: "user", content: nativeInlineImageContent(text, images), dshInput: true,
+				// A native host receipt, never a field accepted by the classroom composer.
+				...(files?.length ? { dshNativeFiles: files.map(({ name, bytes }) => ({ name, bytes })) } : {}),
+			});
 		}
 		const history = [...merged, ...replies];
 		const snapshot = result.batch.questions[0]?.owner.id === step.id ? questionStep(result.batch, history)

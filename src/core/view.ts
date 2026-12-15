@@ -41,6 +41,7 @@ import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
+import type { NativeInputFile } from "./contracts/dsh-classroom.ts";
 
 /** One projected transcript part consumed by host renderers and phase/input
  * scanners. type selects the part vocabulary; common fields are optional
@@ -72,6 +73,8 @@ export interface LhViewMessage {
 	id: string;
 	role: "user" | "assistant";
 	parts: LhViewPart[];
+	/** Non-interactive labels from a native DSH user message. */
+	dshNativeFiles?: readonly NativeInputFile[];
 	/** The subagentResult meta the steer cards read (marker details). */
 	metadata?: unknown;
 }
@@ -202,13 +205,19 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "user") {
+			const dshNativeFiles = m.dshInput === true && Array.isArray(m.dshNativeFiles)
+				? m.dshNativeFiles.filter(file => file && typeof file.name === "string" && Number.isSafeInteger(file.bytes) && file.bytes >= 0)
+				: undefined;
 			const content = m.content as string | Array<{ type: string; text?: string }>;
-			const parts = typeof content === "string" ? [textPart(content)] : content.flatMap((block): LhViewPart[] => {
+			const parts = typeof content === "string" ? (content || !dshNativeFiles?.length ? [textPart(content)] : []) : content.flatMap((block): LhViewPart[] => {
 				if (block.type === "text") return [textPart(block.text as string)];
 				if (block.type === "image") return [{ ...block as ImageContent }];
 				return [];
 			});
-			out.push({ id: m.id, role: "user", parts });
+			out.push({
+				id: m.id, role: "user", parts,
+				...(dshNativeFiles?.length ? { dshNativeFiles } : {}),
+			});
 			continue;
 		}
 
