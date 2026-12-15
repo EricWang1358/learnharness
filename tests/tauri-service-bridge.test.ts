@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -21,13 +21,14 @@ const idle = "setInterval(() => {}, 1000);";
 const options = { timeout: 10_000 };
 
 async function bundle(t: TestContext, childSource: string) {
-	const base = await mkdtemp(join(tmpdir(), "learnharness-bridge-"));
+	const base = await mkdtemp(join(await realpath(tmpdir()), "learnharness-bridge-"));
 	t.after(() => rm(base, { recursive: true, force: true }));
 	const root = join(base, "server");
 	const profileDir = join(base, "profile");
 	const bridge = join(root, "tauri-service-bridge.cjs");
 	const standalone = join(root, "standalone");
 	await mkdir(standalone, { recursive: true });
+	await mkdir(profileDir);
 	await mkdir(join(root, "dsh"));
 	await writeFile(join(root, "dsh", "worker.ts"), "// Shape-only fixture; the bridge does not execute this.");
 	await copyFile(new URL("../scripts/tauri-service-bridge.cjs", import.meta.url), bridge);
@@ -127,6 +128,8 @@ test("the exact child IPC receipt starts the fixed, authenticated desktop servic
 		"process.send(" + JSON.stringify(ready) + ");",
 		idle,
 	].join("\n"));
+	await mkdir(join(fixture.profileDir, "data"));
+	await writeFile(join(fixture.profileDir, "auth.json"), "fixture-only");
 	const control = launch(t, fixture);
 	const frame = JSON.stringify(control.start).padEnd(8192, " ");
 	control.pipe.write(frame.slice(0, 11));
@@ -137,6 +140,7 @@ test("the exact child IPC receipt starts the fixed, authenticated desktop servic
 	assert.deepEqual(await control.next(), { version: 1, op: "stopped" });
 	await control.exit(0);
 	expectReaped(pid);
+	assert.equal(await readFile(join(fixture.profileDir, "auth.json"), "utf8"), "fixture-only");
 });
 
 test("invalid target fields, credentials, or excessive UTF-8 bytes never spawn a child", options, async t => {
@@ -165,6 +169,32 @@ test("the bridge refuses redirected install resources", options, async t => {
 	assert.deepEqual(await control.next(), { version: 1, op: "error", code: "invalid_layout" });
 	await control.exit(1);
 	await assert.rejects(readFile(fixture.pidFile), { code: "ENOENT" });
+});
+
+test("profile aliases, data redirects and non-private auth slots are refused without writes", options, async t => {
+	for (const kind of ["missing", "profile-alias", "data-alias", "auth-directory", "auth-hardlink"]) {
+		const fixture = await bundle(t, idle);
+		const outside = join(fixture.base, "unrelated-profile");
+		await mkdir(outside);
+		const otherAuth = join(outside, "auth.json");
+		await writeFile(otherAuth, "unrelated fixture");
+		const junction = process.platform === "win32" ? "junction" : "dir";
+		let profileDir = fixture.profileDir;
+		if (kind === "missing") profileDir = join(fixture.base, "uncreated-profile");
+		else if (kind === "profile-alias") {
+			profileDir = join(fixture.base, "profile-alias");
+			await symlink(outside, profileDir, junction);
+		} else if (kind === "data-alias") await symlink(outside, join(profileDir, "data"), junction);
+		else if (kind === "auth-directory") await mkdir(join(profileDir, "auth.json"));
+		else await link(otherAuth, join(profileDir, "auth.json"));
+
+		const control = launch(t, fixture);
+		control.put({ ...control.start, profileDir });
+		assert.deepEqual(await control.next(), { version: 1, op: "error", code: "invalid_layout" });
+		await control.exit(1);
+		await assert.rejects(readFile(join(outside, "pid")), { code: "ENOENT" });
+		assert.equal(await readFile(otherAuth, "utf8"), "unrelated fixture");
+	}
 });
 
 test("wrong readiness identity is not forwarded and the child is reaped", options, async t => {

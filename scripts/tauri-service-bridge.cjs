@@ -7,7 +7,7 @@
  * This layer owns one direct child; the desktop host owns the process tree.
  */
 const { fork } = require("node:child_process");
-const { realpathSync, statSync } = require("node:fs");
+const { lstatSync, realpathSync, statSync } = require("node:fs");
 const path = require("node:path");
 const { TextDecoder } = require("node:util");
 
@@ -34,8 +34,14 @@ function validPort(value) {
 	return Number.isInteger(value) && value >= 1 && value <= 65_535;
 }
 
+function relativePath(root, entry) {
+	// Rust canonical paths on Windows may use the namespaced spelling.
+	// Compare equivalent namespace forms without relaxing realpath checks.
+	return path.relative(path.toNamespacedPath(root), path.toNamespacedPath(entry));
+}
+
 function isWithin(root, entry) {
-	const relative = path.relative(root, entry);
+	const relative = relativePath(root, entry);
 	return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
 }
 
@@ -44,10 +50,23 @@ function checkedResource(root, relative, directory = false) {
 	const actual = realpathSync(expected);
 	// No redirection, even within the installation: the binder uses one
 	// fixed, validated runtime layout, not a caller-supplied executable.
-	if (path.relative(expected, actual) !== "") throw new Error("Redirected resource");
+	if (relativePath(expected, actual) !== "") throw new Error("Redirected resource");
 	const metadata = statSync(actual);
 	if (directory ? !metadata.isDirectory() : !metadata.isFile()) throw new Error("Unexpected resource type");
 	return actual;
+}
+
+function profileEntry(profile, name, directory) {
+	const entry = path.join(profile, name);
+	// First lstat observes even a dangling symlink: that is not an empty
+	// profile slot. A linked auth file can alias the upstream profile too.
+	const metadata = lstatSync(entry, { throwIfNoEntry: false });
+	if (metadata && (
+		metadata.isSymbolicLink() ||
+		(directory ? !metadata.isDirectory() : !metadata.isFile() || metadata.nlink > 1) ||
+		relativePath(entry, realpathSync(entry)) !== ""
+	)) throw new Error("Unsafe profile entry");
+	return entry;
 }
 
 function resolveLaunch(profile) {
@@ -56,11 +75,15 @@ function resolveLaunch(profile) {
 	const entry = checkedResource(root, "standalone/server.js");
 	const dsh = checkedResource(root, "dsh", true);
 	checkedResource(root, "dsh/worker.ts");
-	const profileDir = path.resolve(profile);
-	if (profileDir === path.parse(profileDir).root || isWithin(root, profileDir) || isWithin(profileDir, root)) {
-		throw new Error("Profile must be separate from installation resources");
+	const expectedProfile = path.resolve(profile);
+	const profileDir = realpathSync(expectedProfile);
+	if (relativePath(expectedProfile, profileDir) !== "" || !statSync(profileDir).isDirectory() ||
+		profileDir === path.parse(profileDir).root || isWithin(root, profileDir) || isWithin(profileDir, root)) {
+		throw new Error("Profile must be a separate canonical directory");
 	}
-	return { entry, dsh, profileDir };
+	const data = profileEntry(profileDir, "data", true);
+	const auth = profileEntry(profileDir, "auth.json", false);
+	return { entry, dsh, data, auth };
 }
 
 function childEnvironment(launch, command) {
@@ -76,8 +99,8 @@ function childEnvironment(launch, command) {
 		PORT: String(command.port),
 		LH_DESKTOP_SERVER: "1",
 		LH_DESKTOP_API_SECRET: command.desktopApiSecret,
-		LH_DATA_DIR: path.join(launch.profileDir, "data"),
-		LH_AUTH_FILE: path.join(launch.profileDir, "auth.json"),
+		LH_DATA_DIR: launch.data,
+		LH_AUTH_FILE: launch.auth,
 		LH_DSH_RUNTIME_DIR: launch.dsh,
 		LH_DSH_NODE: process.execPath,
 		LH_TAURI_SERVICE_BRIDGE: "1",
