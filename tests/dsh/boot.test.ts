@@ -118,6 +118,20 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 		await turn("Try this route");
 		assert.equal(requests.at(-1)!.model, "tutor");
 	});
+	await t.test("H54h: DSH background roles resolve through the shared runtime; legacy chats keep Pi", async () => {
+		const { dshSubagentFor } = await import("../../src/server/dsh-runtime.ts");
+		const execution = await dshSubagentFor(id, "researcher");
+		assert.deepEqual(execution?.model, { provider: "classroom", id: "tutor", thinkingLevel: "off" });
+		assert.equal(typeof execution?.runner.start, "function");
+		const legacy = chatStore.createChat("Legacy");
+		assert.equal(await dshSubagentFor(legacy.id, "researcher"), undefined);
+		delete process.env.LH_DSH_RUNTIME_DIR;
+		try {
+			await assert.rejects(dshSubagentFor(id, "researcher"), /DSH runtime unavailable/);
+		} finally {
+			process.env.LH_DSH_RUNTIME_DIR = runtime;
+		}
+	});
 	await t.test("H35–H36: side questions use the DSH route, stream, deduplicate and cancel independently", async () => {
 		const { POST: ask } = await import("../../app/api/chats/[id]/side-chats/route.ts");
 		const { sideChats } = await import("../../src/server/side-chat.ts");

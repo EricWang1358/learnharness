@@ -5,12 +5,14 @@ import type { ChatRecord } from "../core/contracts.ts";
 import type { DshModel } from "../core/contracts/dsh-classroom.ts";
 import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messages.ts";
 import type { ModelCatalogEntry } from "../core/contracts/models.ts";
-import { modelsNotConfigured, THINKING_LEVELS } from "../core/settings.ts";
-import { resolveConversationSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
-import { bindDshChat, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
+import { modelsNotConfigured, ROLE_SLOT, THINKING_LEVELS } from "../core/settings.ts";
+import { resolveConversationSpec, resolveRoleSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
+import { bindDshChat, dshOwned, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
 import { startClassroom } from "./dsh-classroom.ts";
 import type { PluginStreamRequest } from "../core/contracts/dsh-classroom.ts";
 import type { PluginManagedAgentRunner, PluginModelSpec } from "../core/plugin-agents.ts";
+import type { ManagedSubagentExecution } from "../agent/subagents/pi-run.ts";
+import type { ModelRole } from "../../config.ts";
 import type { Context, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { effectiveSettings, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -146,6 +148,38 @@ export const dshManagedRunner: PluginManagedAgentRunner = {
 		return runtime.classroom.managedAgent(request, tools, observer);
 	},
 };
+
+/** Resolve the DSH-managed executor for a background role of a DSH-owned course.
+ * Legacy courses keep their configured Pi engines; DSH courses never fall back. */
+export async function dshSubagentFor(chatId: string, role: ModelRole): Promise<ManagedSubagentExecution | undefined> {
+	const record = stores.chatStore.getChat(chatId);
+	if (!record || !dshOwned(record)) return undefined;
+	const directory = process.env.LH_DSH_RUNTIME_DIR;
+	if (!directory) throw new Error("DSH runtime unavailable");
+	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
+	if (!spec) {
+		const tier = ROLE_SLOT[role];
+		const envelope = modelsNotConfigured([tier]);
+		throw new Error(`${envelope.error} (missing: ${tier})`);
+	}
+	const selection = dshSelection(spec);
+	const catalog = await dshCatalog();
+	const selected = catalog.find(model => model.provider === selection.provider && model.id === selection.model);
+	if (!selected) throw new Error(`DSH model unavailable: ${selection.provider}/${selection.model}`);
+	const runtime = shared.__lhDshRuntime;
+	if (!runtime || runtime.closing) throw new Error("DSH runtime unavailable");
+	return {
+		model: {
+			provider: selected.provider, id: selected.id,
+			...(selection.reasoningEffort ? { thinkingLevel: selection.reasoningEffort as PluginModelSpec["thinkingLevel"] } : {}),
+		},
+		runner: {
+			start(request, tools, observer) {
+				return runtime.classroom.managedAgent({ ...request, isolated: true }, tools, observer);
+			},
+		},
+	};
+}
 
 /** Raw plugin calls use DSH routing while retaining their original event contract. */
 export function dshPluginRoute(input: Omit<PluginStreamRequest, "provider" | "model" | "reasoningEffort"> & {

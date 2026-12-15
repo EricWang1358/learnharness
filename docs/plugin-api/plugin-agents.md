@@ -617,6 +617,7 @@ export interface PluginManagedAgentRequest {
     messages: AgentMessage[];
     maxTurns?: number;
     options?: import("./plugins.ts").PluginInferenceOptions;
+    isolated?: boolean;
 }
 ```
 
@@ -629,6 +630,7 @@ export interface PluginManagedAgentRequest {
 - [messages](#pluginmanagedagentrequest-messages)
 - [maxTurns](#pluginmanagedagentrequest-maxturns)
 - [options](#pluginmanagedagentrequest-options)
+- [isolated](#pluginmanagedagentrequest-isolated)
 
 ### PluginManagedAgentRequest instructions
 
@@ -658,6 +660,14 @@ maxTurns?: number;
 
 ```ts
 options?: import("./plugins.ts").PluginInferenceOptions;
+```
+
+### PluginManagedAgentRequest isolated
+
+Keep only the supplied instructions and tools; used by isolated core sub-agents.
+
+```ts
+isolated?: boolean;
 ```
 
 ## PluginManagedAgentRun

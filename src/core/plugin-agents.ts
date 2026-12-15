@@ -71,6 +71,8 @@ export interface PluginManagedAgentRequest {
 	messages: AgentMessage[];
 	maxTurns?: number;
 	options?: import("./plugins.ts").PluginInferenceOptions;
+	/** Keep only the supplied instructions and tools; used by isolated core sub-agents. */
+	isolated?: boolean;
 }
 export interface PluginManagedAgentObserver {
 	onAssistant(message: AssistantMessage): void;

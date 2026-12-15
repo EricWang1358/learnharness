@@ -118,3 +118,17 @@ test("H54g: native tools and subsequent steps wait for plugin durability", { tim
 	assert.match(JSON.stringify(toolMessage.content), /durable fixture/);
 	assert.match(JSON.stringify(requests[4]!.messages), /durable fixture/);
 });
+
+test("H54h: isolated managed sessions keep only the supplied tools", { timeout: 60_000 }, async t => {
+	const { home, env, requests } = await tutorFixture(t, attempt =>
+		attempt === 1 ? { name: "read", input: { query: "needle" } } : "Isolated final");
+	await promisify(execFile)(process.execPath, [join(import.meta.dirname, "managed-isolated.fixture.ts")], {
+		cwd: home, env, timeout: 50_000, windowsHide: true, signal: t.signal,
+	});
+	assert.equal(requests.length, 2);
+	assert.deepEqual(requests[0]!.tools.map(tool => tool.function.name), ["read"]);
+	assert.match(JSON.stringify(requests[0]!.messages), /Isolated subagent instructions/);
+	const second = JSON.stringify(requests[1]!.messages);
+	assert.match(second, /isolated read result/);
+	assert.doesNotMatch(second, /native preset fixture/);
+});

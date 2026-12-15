@@ -1,5 +1,5 @@
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
@@ -10,6 +10,14 @@ import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-
 import { providerEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture } from "../background-capture.ts";
 import type { ModelRole } from "../../../config.ts";
+import type { PluginAgentTool, PluginManagedAgentRun, PluginManagedAgentRunner, PluginModelSpec } from "../../core/plugin-agents.ts";
+
+/** DSH-managed execution for core sub-agents. The runner keeps tool closures in
+ * the application; DSH owns the loop, model calls, retries and turn boundaries. */
+export interface ManagedSubagentExecution {
+	model: PluginModelSpec;
+	runner: Pick<PluginManagedAgentRunner, "start">;
+}
 
 /**
  * The shared sub-agent runner (docs/archive/pi-engine-swap.md §6): one helper every
@@ -29,6 +37,8 @@ export interface SubagentRunOptions {
 	role?: ModelRole;
 	/** Explicit engine (also the off-network test seam); required without a role. */
 	engine?: PiEngine;
+	/** DSH-managed execution; takes precedence over the legacy Pi engine. */
+	managed?: ManagedSubagentExecution;
 	/** Offline native ACP fixture; analogous to an injected Pi stream. */
 	runAcp?: RunAcpBinary;
 	systemPrompt: string;
@@ -77,8 +87,81 @@ export function subagentEngine(role: ModelRole | undefined, override?: PiEngine)
 	return piEngineFor(role);
 }
 
+function abortedError(): Error {
+	return Object.assign(new Error("aborted"), { name: "AbortError" });
+}
+
+/** The same sub-agent contract over a DSH managed Agent session. */
+async function runManagedSubagent(tools: AgentTool<any, any>[], opts: SubagentRunOptions, managed: ManagedSubagentExecution): Promise<SubagentRunResult> {
+	if (opts.abortSignal?.aborted) throw abortedError();
+	const messages: Message[] = [];
+	for (const message of opts.messages ?? []) {
+		if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") messages.push(message as Message);
+	}
+	if (opts.prompt !== undefined) messages.push({ role: "user", content: opts.prompt, timestamp: Date.now() });
+	const mappedTools: PluginAgentTool[] = tools.map(tool => ({
+		name: tool.name,
+		description: tool.description,
+		parameters: tool.parameters,
+		prepareArguments: tool.prepareArguments,
+		execute: (callId, args, signal) => tool.execute(callId, args, signal),
+	}));
+	const newMessages: AgentMessage[] = [];
+	let step = 0;
+	let lastAssistant: AssistantMessage | undefined;
+	let errorMessage: string | undefined;
+	let run: PluginManagedAgentRun | undefined;
+	const abort = () => run?.abort();
+	opts.abortSignal?.addEventListener("abort", abort, { once: true });
+	try {
+		run = managed.runner.start({
+			instructions: opts.systemPrompt,
+			model: managed.model,
+			messages,
+			isolated: true,
+			...(opts.maxTurns === undefined ? {} : { maxTurns: opts.maxTurns }),
+		}, mappedTools, {
+			onAssistant(message) {
+				if (message.stopReason === "aborted") return;
+				if (!usageWasAdmitted(message.usage)) {
+					if (message.stopReason === "error") errorMessage = message.errorMessage ?? "Subagent provider error";
+					return;
+				}
+				step++;
+				lastAssistant = message;
+				newMessages.push(message);
+				opts.onUsage?.(message.usage);
+				opts.onAssistantMessage?.(message, step);
+				if (message.stopReason === "error") errorMessage = message.errorMessage ?? "Subagent provider error";
+			},
+			onToolStart(call) {
+				opts.onToolStart?.(call.toolName, call.input);
+			},
+			onToolResult(message) {
+				newMessages.push(message);
+			},
+		});
+		if (opts.abortSignal?.aborted) run.abort();
+		await run.completion;
+	} catch (error) {
+		if (opts.abortSignal?.aborted || (error instanceof Error && (error.name === "AbortError" || error.message === "Managed agent cancelled"))) {
+			throw abortedError();
+		}
+		throw error;
+	} finally {
+		opts.abortSignal?.removeEventListener("abort", abort);
+	}
+	if (opts.abortSignal?.aborted) throw abortedError();
+	if (errorMessage !== undefined) throw new Error(errorMessage);
+	const text = lastAssistant
+		? lastAssistant.content.filter((c): c is { type: "text"; text: string } => c.type === "text").map(c => c.text).join("")
+		: "";
+	return { newMessages, text };
+}
+
 export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRunOptions): Promise<SubagentRunResult> {
-	if (opts.abortSignal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+	if (opts.abortSignal?.aborted) throw abortedError();
+	if (opts.managed) return runManagedSubagent(tools, opts, opts.managed);
 	const engine = subagentEngine(opts.role, opts.engine);
 	let turns = 0;
 	// Debug recorder (owner, 2026-10-04): raw provider events per job run.

@@ -202,6 +202,7 @@ flowchart TD
 | H54e | 模型连续提出同一批输入，应用保存失败或宿主断开 | 写入失败后禁止后续插件副作用；未提交的调用保留，无法证明完成时必须显式恢复。历史只传模型可见内容，排除插件内部 details |
 | H54f | 模型目录出现发现错误，插件继续读取目录或提交含工具结果的历史 | 保持原插件目录字段，保留原始工具调用 ID 及配对结果。无推理档位的路线省略 off |
 | H54g | 插件记录正在落盘，同时 DSH 已准备调度原生工具或继续推理 | 每个助手消息和工具结果按序等待应用确认。等待期间保留 DSH 权限检查。写盘失败、取消和断线释放等待，阻止后续工具和模型请求。原生工具的成功结果按调用位置回写插件会话 |
+| H54h | DSH 课程触发 research 或 demo 后台任务 | 任务经隔离的 DSH 托管会话执行，沿用原角色提示、工具、取消、计量和单次投递，不解析旧 Pi 引擎；不挂载 DSH 预设工具。尚未迁移的 visual/pdf 后台任务在 DSH 课程中显式拒绝，不回退旧引擎 |
 
 **持续集成。** 根测试按 Node 的文件分片并行运行，保留独立的类型、静态检查和三平台构建。DSH 运行时和应用测试分别报告，模拟服务以请求到达、关闭及任务状态为同步点。失败时保留其他分片结果。
 
@@ -233,7 +234,7 @@ node --import tsx --test tests/dsh/standalone.smoke.ts
 
 `runtime/dsh/providers.example.yml` 给出可合并到 DSH_HOME 下 `cordis.patch.yml` 的 provider 配置示例。已有同名 provider 应在原配置上修改，保留其余配置和凭据。`runtime/dsh/routes.test.ts` 对应 H11–H13，使用专用环境和本地端点验证模型、认证引用、图片、取消与重试次数。
 
-**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。`tests/dsh/chat.test.ts` 覆盖 H14–H15、H26–H28、H30，经原聊天和订阅路由、真实临时聊天存储、重启后的 DSH 会话及原题卡提交完成验证。`tests/dsh/handoff.test.ts` 验证 H16–H18、H23 的自动交接、混合工具批次、节点校验和分步计量。`tests/dsh/boot.test.ts` 验证 H19–H20、H24–H25、H29、H31–H32 的服务启动、模型目录与设置、图谱开课和会话恢复。`tests/dsh/standalone.smoke.ts` 经生产构建和本地 HTTP 验证 H21。运行 `node scripts/build-server.mjs` 补齐静态资源后，设置 `LH_DSH_BROWSER_TEST=1` 再执行同一测试，使用本机 Chrome 额外验证 H22 和 H31 的原界面发送。Linux 打包任务执行这两项验证。桌面打包、布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
+**覆盖边界**　`runtime/dsh/host.test.ts` 覆盖 H1–H7 与重试时的流事件，以及 H54g 的持久化确认和 H54h 的隔离托管会话。`tests/dsh/classroom.test.ts` 覆盖 H8–H10 的服务层往返和模拟 DOM 内原版 React 题卡的交互。`tests/dsh/chat.test.ts` 覆盖 H14–H15、H26–H28、H30，经原聊天和订阅路由、真实临时聊天存储、重启后的 DSH 会话及原题卡提交完成验证。`tests/dsh/handoff.test.ts` 验证 H16–H18、H23 的自动交接、混合工具批次、节点校验和分步计量。`tests/dsh/boot.test.ts` 验证 H19–H20、H24–H25、H29、H31–H32 的服务启动、模型目录与设置、图谱开课和会话恢复，并核对 DSH 后台角色解析。`tests/dsh/subagent.test.ts` 验证 H54h 的 research/demo 托管执行、取消、单次投递和未迁移任务拒绝。`tests/dsh/standalone.smoke.ts` 经生产构建和本地 HTTP 验证 H21。运行 `node scripts/build-server.mjs` 补齐静态资源后，设置 `LH_DSH_BROWSER_TEST=1` 再执行同一测试，使用本机 Chrome 额外验证 H22 和 H31 的原界面发送。Linux 打包任务执行这两项验证。桌面打包、布局与键盘焦点、插件题型、跨库提交对账、原生客户端并发写入和真实模型尚未验收。第 8 节仍为完整切换门槛。
 
 ### 桌面运行时验证
 

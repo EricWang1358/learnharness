@@ -278,6 +278,7 @@ export function startClassroom(options: {
 		const input: ManagedAgentRequest = {
 			provider: request.model.provider, model: request.model.id, reasoningEffort: request.model.thinkingLevel,
 			instructions: request.instructions, maxTurns: request.maxTurns, maxTokens: request.options?.maxTokens,
+			...(request.isolated ? { isolated: true } : {}),
 			messages: request.messages
 				.filter(message => message.role === "user" || message.role === "toolResult" || message.role === "assistant")
 				.map(message => {

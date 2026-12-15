@@ -29,7 +29,7 @@ import {
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
 import { handleDshChat } from "./dsh-chat.ts";
-import { forkDshCourse, prepareDshChat } from "./dsh-runtime.ts";
+import { dshSubagentFor, forkDshCourse, prepareDshChat } from "./dsh-runtime.ts";
 import { NativeConfirmedInputs } from "./pi/native-confirmed-inputs.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
@@ -164,6 +164,7 @@ const jobRunner = createJobRunner({
 	chatStore: stores.chatStore,
 	jobStore: stores.jobStore,
 	deliver: deliverJobResult,
+	managedFor: dshSubagentFor,
 	// BYOK (owner, 2026-09-22): job engines resolve the chain — role
 	// override → slot → NOTHING — read FRESH per job (a settings PUT
 	// between dispatch and spawn lands); an empty chain flows through as

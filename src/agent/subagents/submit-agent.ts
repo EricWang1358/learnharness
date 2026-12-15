@@ -13,7 +13,7 @@ import type { TSchema } from "typebox";
 import { invalidInputResult, toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
-import { runSubagent } from "./pi-run.ts";
+import { runSubagent, type ManagedSubagentExecution } from "./pi-run.ts";
 import { healToolRecord } from "../tools/heal.ts";
 import { healEncodedArguments } from "../../core/argument-heal.ts";
 
@@ -56,6 +56,8 @@ export async function runSubmitAgent<T>(opts: {
 	systemPrompt: string;
 	prompt: string;
 	engine: PiEngine | undefined;
+	/** DSH-managed execution; takes precedence over the legacy Pi engine. */
+	managed?: ManagedSubagentExecution;
 	signal: AbortSignal | undefined;
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void;
 	neverSubmitted: string;
@@ -101,13 +103,14 @@ export async function runSubmitAgent<T>(opts: {
 					const problem = opts.validate?.(value) ?? null;
 					if (problem) return invalidInputResult(opts.toolName, [problem]);
 					submitted = value;
-					return toToolResult(submitted);
+					return { ...toToolResult(submitted), ...(opts.managed ? { terminate: true } : {}) };
 				},
 			} satisfies AgentTool<any>,
 		],
 		{
 			role: opts.role,
 			engine: opts.engine,
+			managed: opts.managed,
 			systemPrompt: opts.systemPrompt,
 			prompt: opts.prompt,
 			maxTurns: opts.maxTurns,

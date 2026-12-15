@@ -29,6 +29,8 @@ export interface ManagedAgentRequest {
 	maxTokens?: number;
 	/** Stop before the model request following this many completed assistant turns. */
 	maxTurns?: number;
+	/** Keep only the supplied instructions and tools; do not mount the profile preset. */
+	isolated?: boolean;
 }
 export interface ManagedAgentToolResult {
 	content: readonly (

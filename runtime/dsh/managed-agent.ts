@@ -23,7 +23,7 @@ export interface ManagedRun {
 export async function runManagedAgent(ctx: Context, input: ManagedAgentRequest, selection: ModelSelection, run: ManagedRun) {
 	const { signal, waiting, emit } = run;
 	const agentOptions = await ctx.llm.resolveCallConfig({ ...selection, maxTokens: input.maxTokens }, signal);
-	const preset = (await ctx.agentPresets.resolve()).id;
+	const preset = input.isolated ? undefined : (await ctx.agentPresets.resolve()).id;
 	const attachments = ctx.get("attachments");
 	if (!attachments) throw new Error("This DSH profile has no attachment store");
 	const { seed, prompt } = await managedHistory(input.messages, attachments);
@@ -43,7 +43,7 @@ export async function runManagedAgent(ctx: Context, input: ManagedAgentRequest, 
 	}
 	let steps = 0;
 	const setup: AgentSetup = async (scope, agent) => {
-		await ctx.agentPresets.mount(scope, preset);
+		if (preset) await ctx.agentPresets.mount(scope, preset);
 		scope.systemPrompt.section({
 			name: PERSONA_PREFIX_SECTION,
 			order: scope.systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX"),
@@ -94,7 +94,7 @@ export async function runManagedAgent(ctx: Context, input: ManagedAgentRequest, 
 	};
 	const handle = await ctx.agents.create({
 		sessionId: brandString<SessionId>(randomUUID()), agentOptions, seed, setup, signal,
-		meta: { cwd: await realpath(process.cwd()), agentPreset: preset },
+		meta: { cwd: await realpath(process.cwd()), ...(preset ? { agentPreset: preset } : {}) },
 	});
 	const { agent } = handle;
 	const usage = textUsage(undefined);
