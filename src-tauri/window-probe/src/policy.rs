@@ -36,6 +36,15 @@ impl Scope {
         }
     }
 
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn request_route(&self, method: &str, url: &str) -> Route {
+        if method == "GET" {
+            self.route(url)
+        } else {
+            Route::Other
+        }
+    }
+
     // Input is the native engine's canonical URL, not a string from page JS.
     pub(crate) fn route(&self, url: &str) -> Route {
         if url == self.first {
@@ -53,6 +62,16 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_request_allowlist_uses_only_the_existing_fixture_gets() {
+        let scope = Scope::new(30307);
+        assert_eq!(scope.request_route("GET", &scope.first), Route::First);
+        assert_eq!(scope.request_route("GET", &scope.next), Route::Next);
+        assert!(!scope.request_route("GET", &scope.denied).allowed());
+        assert!(!scope.request_route("HEAD", &scope.first).allowed());
+        assert!(!scope.request_route("POST", &scope.next).allowed());
+    }
 
     #[test]
     fn only_two_exact_synthetic_pages_are_allowed() {

@@ -1,7 +1,10 @@
-#![forbid(unsafe_code)]
+#![cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
+#![cfg_attr(target_os = "windows", deny(unsafe_code))]
 
 mod fixture;
 mod policy;
+#[cfg(target_os = "windows")]
+mod windows_gate;
 
 use fixture::{Fixture, Witness, FIRST_TITLE, NEXT_TITLE};
 use policy::{Route, Scope, POPUP_URL};
@@ -34,6 +37,8 @@ type Outcome = Result<(), &'static str>;
 
 #[derive(Default)]
 struct NativeWitness {
+    #[cfg(target_os = "windows")]
+    requests: Arc<windows_gate::RequestWitness>,
     first_finished: AtomicBool,
     next_finished: AtomicBool,
     first_title: AtomicBool,
@@ -43,6 +48,20 @@ struct NativeWitness {
     popup_armed: AtomicBool,
     popup_denied: AtomicBool,
     closed: AtomicBool,
+}
+
+impl NativeWitness {
+    fn request_seen(&self, route: Route) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            self.requests.seen(route)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = route;
+            true
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -97,6 +116,9 @@ fn run() -> Outcome {
     let (result, receive) = mpsc::sync_channel(1);
     let app = tauri::Builder::default()
         .setup(move |app| {
+            #[cfg(target_os = "windows")]
+            let initial = Url::parse(POPUP_URL)?; // Inert until WebView2 confirms the native hook.
+            #[cfg(not(target_os = "windows"))]
             let initial = Url::parse(&scope.first)?;
             let navigation_scope = scope.clone();
             let finished_scope = scope.clone();
@@ -111,6 +133,11 @@ fn run() -> Outcome {
                 .incognito(true)
                 .data_directory(profile_path.clone())
                 .on_navigation(move |url| {
+                    #[cfg(target_os = "windows")]
+                    if !navigation.requests.ready() {
+                        return navigation.requests.failure().is_none()
+                            && url.as_str() == POPUP_URL;
+                    }
                     if url.as_str() == navigation_scope.denied.as_str()
                         && navigation.navigation_armed.load(SeqCst)
                     {
@@ -143,6 +170,9 @@ fn run() -> Outcome {
             #[cfg(target_os = "windows")]
             let builder = builder.additional_browser_args("");
             let window = builder.build()?;
+            #[cfg(target_os = "windows")]
+            let install =
+                windows_gate::attach(&window, scope.clone(), Arc::clone(&setup_native.requests));
             let app = app.handle().clone();
             let scope = scope.clone();
             let native = Arc::clone(&setup_native);
@@ -151,7 +181,21 @@ fn run() -> Outcome {
             thread::Builder::new()
                 .name(String::from("synthetic-window-checks"))
                 .spawn(move || {
-                    let outcome = check(&app, &window, &scope, &native, &network);
+                    let outcome = (|| {
+                        #[cfg(target_os = "windows")]
+                        {
+                            // with_webview returning only means dispatch was accepted.
+                            // This receipt comes from the actual COM registration callback.
+                            install?
+                                .recv_timeout(INITIAL_LOAD)
+                                .map_err(|_| "pre_request_receipt_unobserved")??;
+                            if !native.requests.ready() {
+                                return Err("pre_request_unavailable");
+                            }
+                            navigate(&window, &scope.first)?;
+                        }
+                        check(&app, &window, &scope, &native, &network)
+                    })();
                     let exit = i32::from(outcome.is_err());
                     let _ = result.send(outcome);
                     app.exit(exit);
@@ -162,11 +206,23 @@ fn run() -> Outcome {
         .map_err(|_| "native_setup")?;
     app.run_return(|_, _event| {});
     native.closed.store(true, SeqCst);
-    match receive.try_recv() {
+    #[cfg(target_os = "windows")]
+    if let Some(reason) = native.requests.failure() {
+        return Err(reason);
+    }
+    let outcome = match receive.try_recv() {
         Ok(Ok(())) if network.denied_seen.load(SeqCst) => Err("denied_route_requested"),
         Ok(outcome) => outcome,
         Err(_) => Err("window_closed_before_witness"),
+    };
+    #[cfg(target_os = "windows")]
+    if outcome.is_ok() {
+        println!(
+            "window_probe_windows_pre_request=pass filter_installed=true first=true next=true denied_403_callback_seen={}",
+            native.requests.denied_403_seen()
+        );
     }
+    outcome
 }
 
 fn check(
@@ -185,6 +241,7 @@ fn check(
             native.first_finished.load(SeqCst)
                 && native.first_title.load(SeqCst)
                 && network.first_served.load(SeqCst)
+                && native.request_seen(Route::First)
         },
     )?;
     navigate(window, &scope.next)?;
@@ -192,6 +249,7 @@ fn check(
         native.next_finished.load(SeqCst)
             && native.next_title.load(SeqCst)
             && network.next_served.load(SeqCst)
+            && native.request_seen(Route::Next)
     })?;
 
     native.navigation_armed.store(true, SeqCst);
@@ -247,6 +305,10 @@ fn observe(
     loop {
         if native.closed.load(SeqCst) {
             return Err("window_closed_before_witness");
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(reason) = native.requests.failure() {
+            return Err(reason);
         }
         if network.failed.load(SeqCst) {
             return Err("listener_failed");

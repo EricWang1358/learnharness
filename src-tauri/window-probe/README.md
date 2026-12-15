@@ -18,6 +18,18 @@ new-window callback must return denial; no second Tauri WebView window may
 be registered. Neither a renderer script nor the HTTP fixture can declare
 that a callback happened.
 
+On Windows the window starts at `about:blank`. The first HTTP navigation
+waits for native confirmation that [WebView2's all-source pre-request filter](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_22#addwebresourcerequestedfilterwithrequestsourcekinds)
+and handler are installed, with no fallback to the old filter. Only
+document GETs for the two exact loopback URLs can proceed. Other intercepted
+requests receive a fixed empty 403; missing registration or a callback
+failure cannot produce a pass. Both approved pages must be seen by the
+actual WebResourceRequested callback as well as by the server and load/title
+callbacks. The denied navigation still needs its native cancellation
+and no GET at the fixture. A separate Windows witness reports a local 403
+if that navigation reached the request callback before cancellation. This
+is not a test of operating-system or WebView2-runtime background traffic.
+
 The server examines only the exact method, fixed route and version on the
 first request line, one byte at a time. It does not read request headers or
 bodies, record individual request content, or accept a caller-supplied
