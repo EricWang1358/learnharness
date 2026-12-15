@@ -234,6 +234,7 @@ export function startClassroom(options: {
 			}
 			observer.onToolStart({ toolCallId: call.callId, toolName: call.name, input: args });
 			if (tool.kind === "input") return;
+			if (controller.signal.aborted) return;
 			try {
 				answer(call.callId, await tool.execute(call.callId, args, controller.signal));
 			} catch (error) {
