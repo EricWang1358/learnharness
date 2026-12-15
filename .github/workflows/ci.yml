@@ -15,6 +15,8 @@ concurrency:
 
 env:
   NEXT_TELEMETRY_DISABLED: "1"
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
 
 jobs:
   dsh:
@@ -29,18 +31,43 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
+            plugins/*/package-lock.json
             runtime/dsh/package-lock.json
       - run: npm ci
       - run: npm run plugins:setup
       - run: npm ci --prefix runtime/dsh
       - run: npm --prefix runtime/dsh run typecheck
       - run: npm test --prefix runtime/dsh
-      - run: node --import tsx --test tests/dsh/*.test.ts
+      - name: Classroom and plugin integration
+        run: node --import tsx --test --test-concurrency=2 tests/dsh/*.test.ts
+        env:
+          NODE_ENV: test
+
+  tests:
+    name: Application tests (${{ matrix.shard }}/3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            plugins/*/package-lock.json
+      - run: npm ci
+      - run: npm run plugins:setup
+      - run: node --import tsx --test --test-shard=${{ matrix.shard }}/3 tests/*.test.ts tests/*.test.tsx
         env:
           NODE_ENV: test
 
   quality:
-    name: Typecheck, tests, lint
+    name: Typecheck, skills and lint
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -49,10 +76,12 @@ jobs:
         with:
           node-version: "26"
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            plugins/*/package-lock.json
       - run: npm ci
       - run: npm run plugins:setup
       - run: npm run typecheck
-      - run: npm test
       - run: python3 -B -m unittest discover -s tests/skills -v
       - run: npm run lint
 
@@ -80,6 +109,9 @@ jobs:
         with:
           node-version: "26"
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            plugins/*/package-lock.json
       - run: npm ci
       - run: npm run plugins:setup
       - name: Native renderer tests on this OS

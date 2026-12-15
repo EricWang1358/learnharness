@@ -9,7 +9,11 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 }, async t => {
 	let shutdown: (() => Promise<void>) | undefined;
 	let hold = false;
-	const { home, requests } = await tutorFixture(t, n => hold ? undefined : "Reply " + n, () => shutdown?.());
+	const held = Promise.withResolvers<void>();
+	const { home, requests } = await tutorFixture(t, n => {
+		if (hold) { held.resolve(); return; }
+		return "Reply " + n;
+	}, () => shutdown?.());
 	const data = process.env.LH_DATA_DIR = resolve(home, "app");
 	const runtime = process.env.LH_DSH_RUNTIME_DIR = resolve(import.meta.dirname, "../../runtime/dsh");
 	const dshHome = resolve(data, "dsh/home");
@@ -145,7 +149,7 @@ test("H19–H20: lazy server boot uses settings and reopens the same DSH session
 		assert.equal(requests.length, count + 1);
 		hold = true;
 		const pending = await post({ threadId, text: "Stop this one" });
-		for (let i = 0; i < 200 && requests.length === count + 1; i++) await new Promise(resolve => setTimeout(resolve, 20));
+		await held.promise;
 		assert.equal(requests.length, count + 2);
 		assert.ok(sideChats.stop(id, threadId));
 		await pending.text();

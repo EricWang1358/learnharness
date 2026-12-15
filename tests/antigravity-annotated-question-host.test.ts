@@ -1,3 +1,4 @@
+import { installFixtureCli } from "./fixtures/antigravity-cli.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,6 @@ import type { PluginBackendContext } from "../src/core/plugins.ts";
 // An actual Community registration, using the shipped Coding Questions
 // schema. The grader returns a fixed observation, never executes code.
 const root = mkdtempSync(join(tmpdir(), "lh-agy-annotated-host-"));
-const oldPath = process.env.PATH;
 const bin = join(root, "bin"), log = join(root, "calls.jsonl"), script = join(root, "fixture.cjs");
 const pluginId = "annotated-question-fixture";
 process.env.LH_DATA_DIR = join(root, "data");
@@ -64,8 +64,7 @@ rl.on('line', async line => {
   reply({stopReason:result?.isError?'refusal':'cancelled',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
  } else if(method==='session/close') reply({});
 });`);
-writeFileSync(join(bin, "agy"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`, { mode: 0o700 });
-process.env.PATH = `${bin}:${oldPath}`;
+installFixtureCli(bin, script);
 const { settingsStore } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { getPluginHost } = await import("../src/server/plugins.ts");
@@ -98,7 +97,7 @@ const communityDefinition = {
 };
 let offCommunity = ctx.registerQuestionType(communityDefinition);
 settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
-after(async () => { offCoding(); offCommunity(); await host.dispose(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); });
+after(async () => { offCoding(); offCommunity(); await host.dispose(); rmSync(root, { recursive: true, force: true }); });
 function entries() {
 	return readFileSync(log, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { pid: number; method: string; prompt?: { type: string; text?: string }[]; result?: unknown });
 }

@@ -1,3 +1,4 @@
+import { installFixtureCli } from "./fixtures/antigravity-cli.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,6 @@ import type { AntigravityResumeReference } from "../src/core/antigravity-resume.
 import type { PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-host-settlement-"));
-const oldPath = process.env.PATH;
 const path = join(scratch, "bin");
 mkdirSync(path);
 const log = join(scratch, "calls");
@@ -63,12 +63,11 @@ rl.on('line', async line => {
  } else if (method === 'session/close') reply({});
 });
 `);
-writeFileSync(join(path, "agy"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`, { mode: 0o700 });
-process.env.PATH = `${path}:${oldPath}`;
+installFixtureCli(path, script);
 process.env.LH_DATA_DIR = scratch;
 process.env.LH_AUTH_FILE = join(scratch, "auth.json");
 writeFileSync(process.env.LH_AUTH_FILE, "{}");
-after(() => { process.env.PATH = oldPath; rmSync(scratch, { recursive: true, force: true }); });
+after(() => { rmSync(scratch, { recursive: true, force: true }); });
 
 const { settingsStore } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");

@@ -135,7 +135,7 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 	const chatId = record.id;
 	const binding = bindings.get(chatId);
 	if (!binding && !dshOwned(record)) {
-		if (supportsDshCourse(record)) return failure("The DSH classroom is still opening. Try again.", 409);
+		if (process.env.LH_DSH_RUNTIME_DIR && supportsDshCourse(record)) return failure("The DSH classroom is still opening. Try again.", 409);
 		return;
 	}
 	if (!binding?.ready) return failure("DSH classroom is unavailable", 503);
