@@ -1,11 +1,15 @@
 #![cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
 #![cfg_attr(target_os = "windows", deny(unsafe_code))]
 
+#[cfg(target_os = "windows")]
+mod evidence;
 mod fixture;
 mod policy;
 #[cfg(target_os = "windows")]
 mod windows_gate;
 
+#[cfg(target_os = "windows")]
+use evidence::{FirstLoadEvidence, FirstLoadPoll};
 use fixture::{Fixture, Witness, FIRST_TITLE, NEXT_TITLE};
 use policy::{Route, Scope, POPUP_URL};
 use std::{
@@ -25,6 +29,7 @@ use tauri::{
 const LABEL: &str = "synthetic-window";
 const ID: &str = "io.github.ericwang1358.learnharness.window-probe";
 const INITIAL_LOAD: Duration = Duration::from_secs(10);
+const FIRST_LOAD_TIMEOUT: &str = "first_load_unobserved";
 const NEXT_LOAD: Duration = Duration::from_secs(6);
 const REJECTION: Duration = Duration::from_secs(6);
 const SETTLE: Duration = Duration::from_millis(450);
@@ -39,6 +44,8 @@ type Outcome = Result<(), &'static str>;
 struct NativeWitness {
     #[cfg(target_os = "windows")]
     requests: Arc<windows_gate::RequestWitness>,
+    #[cfg(target_os = "windows")]
+    first_policy_allowed: AtomicBool,
     first_finished: AtomicBool,
     next_finished: AtomicBool,
     first_title: AtomicBool,
@@ -143,7 +150,13 @@ fn run() -> Outcome {
                     {
                         navigation.navigation_denied.store(true, SeqCst);
                     }
-                    navigation_scope.route(url.as_str()).allowed()
+                    let route = navigation_scope.route(url.as_str());
+                    #[cfg(target_os = "windows")]
+                    if route == Route::First {
+                        // Our policy decision, not COM navigation success.
+                        navigation.first_policy_allowed.store(true, SeqCst);
+                    }
+                    route.allowed()
                 })
                 .on_new_window(move |url, _features| {
                     if url.as_str() == POPUP_URL && popup.popup_armed.load(SeqCst) {
@@ -232,18 +245,7 @@ fn check(
     native: &NativeWitness,
     network: &Witness,
 ) -> Outcome {
-    observe(
-        native,
-        network,
-        INITIAL_LOAD,
-        "first_load_unobserved",
-        || {
-            native.first_finished.load(SeqCst)
-                && native.first_title.load(SeqCst)
-                && network.first_served.load(SeqCst)
-                && native.request_seen(Route::First)
-        },
-    )?;
+    observe_first_load(native, network)?;
     navigate(window, &scope.next)?;
     observe(native, network, NEXT_LOAD, "next_load_unobserved", || {
         native.next_finished.load(SeqCst)
@@ -287,6 +289,41 @@ fn check(
         return Err("unexpected_tracked_window");
     }
     Ok(())
+}
+
+fn observe_first_load(native: &NativeWitness, network: &Witness) -> Outcome {
+    #[cfg(target_os = "windows")]
+    let poll = FirstLoadPoll::default();
+    let outcome = observe(native, network, INITIAL_LOAD, FIRST_LOAD_TIMEOUT, || {
+        #[cfg(target_os = "windows")]
+        {
+            poll.sample(FirstLoadEvidence {
+                finished: native.first_finished.load(SeqCst),
+                title: native.first_title.load(SeqCst),
+                served: network.first_served.load(SeqCst),
+                pre_request: native.request_seen(Route::First),
+                policy_allowed: native.first_policy_allowed.load(SeqCst),
+                get_seen: network.first_get_seen.load(SeqCst),
+            })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            native.first_finished.load(SeqCst)
+                && native.first_title.load(SeqCst)
+                && network.first_served.load(SeqCst)
+                && native.request_seen(Route::First)
+        }
+    });
+    #[cfg(target_os = "windows")]
+    if outcome == Err(FIRST_LOAD_TIMEOUT) {
+        if let Some(evidence) = poll.last_unmet() {
+            // Emit only the sample used by the failed decision, not fresh
+            // state that could have changed in the meantime.
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr().lock(), "{evidence}");
+        }
+    }
+    outcome
 }
 
 fn navigate(window: &WebviewWindow, url: &str) -> Outcome {

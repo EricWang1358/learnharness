@@ -29,6 +29,8 @@ const MAX_CONNECTIONS: usize = 24;
 
 #[derive(Default)]
 pub(crate) struct Witness {
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) first_get_seen: AtomicBool,
     pub(crate) first_served: AtomicBool,
     pub(crate) next_served: AtomicBool,
     pub(crate) denied_seen: AtomicBool,
@@ -92,6 +94,12 @@ fn serve(listener: TcpListener, witness: &Witness, stop: &AtomicBool) {
                     return;
                 }
                 let route = request_line(&mut stream);
+                #[cfg(any(target_os = "windows", test))]
+                if route == Route::First {
+                    // Observation only: the exact existing request line matched,
+                    // independent of whether the response can be written.
+                    witness.first_get_seen.store(true, SeqCst);
+                }
                 if route == Route::Denied {
                     witness.denied_seen.store(true, SeqCst);
                 }
@@ -210,6 +218,7 @@ mod tests {
         let fixture = Fixture::start().unwrap();
         let scope = Scope::new(fixture.port());
         assert_eq!(scope.route(&scope.first), Route::First);
+        assert!(!fixture.witness().first_get_seen.load(SeqCst));
         for (path, title) in [(FIRST_PATH, FIRST_TITLE), (NEXT_PATH, NEXT_TITLE)] {
             let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, fixture.port())).unwrap();
             client
@@ -223,6 +232,7 @@ mod tests {
             assert!(output.contains("Content-Security-Policy: default-src 'none'"));
         }
         let seen = fixture.witness();
+        assert!(seen.first_get_seen.load(SeqCst));
         assert!(seen.first_served.load(SeqCst) && seen.next_served.load(SeqCst));
         assert!(!seen.denied_seen.load(SeqCst) && !seen.failed.load(SeqCst));
     }

@@ -1,16 +1,16 @@
-name: R2 Windows pre-request retest
+name: R2 Windows first-page evidence
 
 on:
   push:
     branches:
-      - verify/r2-win-prerequest-20261215
+      - verify/r2-win-first-witness-20261215
 
 permissions:
   contents: read
 
 jobs:
   windows-native-window:
-    if: github.repository == 'EricWang1358/learnharness' && github.event_name == 'push' && github.ref == 'refs/heads/verify/r2-win-prerequest-20261215' && github.event.created && !github.event.deleted && github.run_attempt == '1'
+    if: github.repository == 'EricWang1358/learnharness' && github.event_name == 'push' && github.ref == 'refs/heads/verify/r2-win-first-witness-20261215' && github.event.created && !github.event.deleted && github.run_attempt == '1'
     name: Native window / Windows WebView2
     runs-on: windows-2025
     timeout-minutes: 18
