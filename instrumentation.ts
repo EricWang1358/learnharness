@@ -13,5 +13,17 @@ export async function register() {
 		const { initializePlugins } = await import("./src/server/plugins.ts");
 		try { await initializePlugins(); }
 		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
+
+		// The locked standalone server starts listening before it initializes
+		// request handlers. Announce app initialization over inherited IPC, not
+		// Next's early stdout banner. With no opt-in, existing shells are unchanged.
+		const host = "127.0.0.1";
+		const port = Number(process.env.PORT);
+		if (process.env.LH_TAURI_SERVICE_BRIDGE === "1" && process.env.LH_DESKTOP_SERVER === "1" &&
+			process.env.HOSTNAME === host && Number.isInteger(port) && port >= 1 && port <= 65_535 &&
+			process.env.__NEXT_PRIVATE_ORIGIN === "http://" + host + ":" + port &&
+			/^[a-f0-9]{64}$/.test(process.env.LH_DESKTOP_API_SECRET ?? "") && process.connected && process.send) {
+			process.send({ channel: "lh:tauri-service", version: 1, op: "ready", host, port }, () => {});
+		}
 	}
 }
