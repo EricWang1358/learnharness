@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { PATHS } from "../../config.ts";
@@ -7,7 +8,17 @@ import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messa
 import type { ModelCatalogEntry } from "../core/contracts/models.ts";
 import { modelsNotConfigured, ROLE_SLOT, THINKING_LEVELS } from "../core/settings.ts";
 import { resolveConversationSpec, resolveRoleSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
-import { bindDshChat, dshOwned, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, releaseDshBindings, supportsDshCourse } from "./dsh-chat.ts";
+import { bindDshChat, dshOwned, handleDshChat, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, releaseDshBindings, supportsDshCourse, type LegacyDshHandoff } from "./dsh-chat.ts";
+import { boundedDshLegacyContext, dshTextInputId } from "./dsh-legacy-history.ts";
+import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
+import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
+import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
+import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
+import { isChatExtractionRunning } from "../agent/subagents/extraction.ts";
+import type { TurnInput } from "../core/input-events.ts";
+import type { SideChatService } from "./side-chat.ts";
+import { compactionInFlight } from "./compaction.ts";
+import { claimPreparingTurn } from "./turn-preparation.ts";
 import { startClassroom } from "./dsh-classroom.ts";
 import type { PluginStreamRequest } from "../core/contracts/dsh-classroom.ts";
 import type { PluginManagedAgentRunner, PluginModelSpec } from "../core/plugin-agents.ts";
@@ -121,6 +132,64 @@ export function prepareDshChat(record: ChatRecord): Promise<Response | undefined
 	return activate(record, dir);
 }
 
+/** A historical course may only cross on an identified learner send.
+ * A GET, recovery, wake, or command from an older client cannot enter here.
+ * Recheck persisted state after every asynchronous preparation, then use the
+ * same liveness owner for the original write-ahead turn. */
+export async function startLegacyDshTurn(record: ChatRecord, input: TurnInput, side: Pick<SideChatService, "snapshot">, view?: string): Promise<Response | undefined> {
+	const directory = process.env.LH_DSH_RUNTIME_DIR;
+	if (!directory || input.type !== "text" || !dshTextInputId(input) || input.images?.length) return;
+	const context = boundedDshLegacyContext(record);
+	if (!context) return;
+	const { id } = record;
+	const outstanding = () => side.snapshot(id).length > 0 || stores.jobStore.listJobs(id).length > 0 ||
+		compactionInFlight(id) || isChatExtractionRunning(id);
+	if (outstanding()) return;
+	const selected = () => resolveConversationSpec(stores.chatStore.getChat(id)?.settings, effectiveSettings().models.strong);
+	const spec = selected();
+	if (!spec || isSubscriptionProvider(spec.provider) || spec.provider === ANTIGRAVITY_PROVIDER || spec.provider === CLAUDE_CODE_PROVIDER) return;
+	const claim = claimPreparingTurn(id);
+	if (!claim) return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+	const legacy = { claim, context };
+	const model = dshSelection(spec);
+	let opening: { runtime: Runtime; release: () => Promise<void> } | undefined;
+	let accepted = false;
+	const stillCurrent = () => claim.isCurrent() && !claim.signal.aborted && !outstanding() &&
+		isDeepStrictEqual(stores.chatStore.getChat(id), record) && isDeepStrictEqual(selected(), spec) &&
+		process.env.LH_DSH_RUNTIME_DIR === directory;
+	try {
+		const catalog = await dshCatalog();
+		const entry = catalog.find(modelInfo => modelInfo.provider === model.provider && modelInfo.id === model.model);
+		if (!entry) return Response.json({ error: "The selected model is not available in the DSH runtime. The original lesson has been kept." }, { status: 503 });
+		// Unknown/small window: leave the course on its original engine
+		// rather than assume a safe prompt budget for the extra context.
+		if (!entry.contextWindow || Buffer.byteLength(context) + Buffer.byteLength(input.text) + COMPACTION_RESERVE_TOKENS > entry.contextWindow) return;
+		if (!stillCurrent()) return Response.json({ error: "The lesson changed during DSH preparation. Try again." }, { status: 409 });
+		const failure = await activate(record, directory, undefined, legacy);
+		if (failure) return failure;
+		const runtime = shared.__lhDshRuntime;
+		const binding = runtime?.sessions.get(id);
+		if (!runtime || !binding) throw new Error("DSH runtime closed during preparation");
+		opening = { runtime, release: binding.release };
+		if (!stillCurrent()) return Response.json({ error: "The lesson changed during DSH preparation. Try again." }, { status: 409 });
+		const response = handleDshChat(record, input, side, view, legacy);
+		if (!response) throw new Error("DSH binding was unavailable after opening");
+		accepted = response.ok;
+		return response;
+	} catch (error) {
+		if (process.env.LH_DSH_DEBUG === "1") console.error("[lh-dsh] legacy lesson preparation failed:", error);
+		return Response.json({ error: "Could not prepare the DSH lesson. The original history has been kept." }, { status: 503 });
+	} finally {
+		if (!accepted) {
+			claim.finish();
+			if (opening && opening.runtime.sessions.get(id)?.release === opening.release) {
+				opening.runtime.sessions.delete(id);
+				await opening.release().catch(() => undefined);
+			}
+		}
+	}
+}
+
 function dshSelection(spec: EffectiveModelSpec) {
 	const provider = spec.provider === "custom" && effectiveSettings().customProvider.baseUrl.replace(/\/+$/, "") === "https://openrouter.ai/api/v1"
 		? "openrouter" : spec.provider;
@@ -224,7 +293,7 @@ export async function forkDshCourse(chatId: string, view: string) {
 	return child.id;
 }
 
-async function activate(record: ChatRecord, directory: string, forkFrom?: string): Promise<Response | undefined> {
+async function activate(record: ChatRecord, directory: string, forkFrom?: string, legacy?: LegacyDshHandoff): Promise<Response | undefined> {
 	const { id } = record;
 	const settings = effectiveSettings();
 	const spec = resolveConversationSpec(record.settings, settings.models.strong);
@@ -234,10 +303,11 @@ async function activate(record: ChatRecord, directory: string, forkFrom?: string
 	try {
 		const runtime = shared.__lhDshRuntime ??= createRuntime(directory);
 		if (runtime.closing) return Response.json({ error: "DSH is closing" }, { status: 503 });
-		if (runtime.opening.has(id) || isTurnRunning(id) || nativeTurnRunning(id)) {
+		if (runtime.opening.has(id) || (legacy ? !legacy.claim.isCurrent() || legacy.claim.signal.aborted : isTurnRunning(id)) || nativeTurnRunning(id)) {
 			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 		}
 		const prior = runtime.sessions.get(id);
+		if (legacy && prior) return Response.json({ error: "The DSH session has already been opened." }, { status: 409 });
 		if (prior?.key === key) return;
 		runtime.opening.add(id);
 		try {
@@ -245,7 +315,7 @@ async function activate(record: ChatRecord, directory: string, forkFrom?: string
 				await prior.release();
 				runtime.sessions.delete(id);
 			}
-			const release = await bindDshChat(runtime.classroom, id, model, forkFrom);
+			const release = await bindDshChat(runtime.classroom, id, model, forkFrom, legacy);
 			runtime.sessions.set(id, { key, release });
 		} finally {
 			runtime.opening.delete(id);

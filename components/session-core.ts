@@ -14,6 +14,7 @@
  */
 
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
+import { randomHex } from "../src/core/random-id.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
 	needsContinuation,
@@ -611,7 +612,8 @@ export class SessionModel {
 	 *  question answers are excluded: a busy refusal needs explicit retry,
 	 *  never an automatic second grading attempt. */
 	async postInputEvent(input: ChatInput, signal?: AbortSignal, onPostPending?: (pending: boolean) => void): Promise<Response> {
-		const body = JSON.stringify({ chatId: this.chatId, input });
+		const event = input.type === "text" && !input.requestId ? { ...input, requestId: randomHex(16) } : input;
+		const body = JSON.stringify({ chatId: this.chatId, input: event });
 		const init: RequestInit = {
 			method: "POST",
 			headers: this.inputHeaders(),

@@ -16,12 +16,13 @@ import { asAgentMessages, isNeutralTailMarker, hasProbeDone, nativeInlineImageCo
 import { toolQuestionKind } from "../core/pending.ts";
 import { dismissedAnswer } from "../core/question-core.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
+import { boundedDshLegacyContext, dshCourseHistoryKind, dshOwned, dshTextInputId, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import { dshResponse, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
 import { createTurnStream } from "./pi/ui-stream.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
-import { claimPreparingTurn } from "./turn-preparation.ts";
+import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { rememberTurnFailure, settledTurnResponse } from "./turn-runs.ts";
 import { persistTurn } from "./turn-service.ts";
 
@@ -38,16 +39,7 @@ interface Binding {
 // Route bundles share one process. An opening or closing session still owns its chat.
 const registry = globalThis as typeof globalThis & { __lhDshChats?: Map<string, Binding> };
 const bindings = registry.__lhDshChats ??= new Map<string, Binding>();
-export const dshOwned = (record: ChatRecord) => record.messages.some(message => message.dshInput);
-
-function initialGraphContext({ messages }: ChatRecord) {
-	const [first] = messages;
-	if (messages.length === 1 && first?.role === "custom" && first.customType === "graph-context") return first.content;
-}
-
-export function supportsDshCourse(record: ChatRecord) {
-	return record.kind !== "practice" && (!record.messages.length || initialGraphContext(record) !== undefined || dshOwned(record));
-}
+export { dshOwned, supportsDshCourse };
 
 export function releaseDshBindings(classroom: Classroom) {
 	for (const [id, binding] of bindings) {
@@ -98,10 +90,19 @@ function openPhase(binding: Binding, chatId: string, teacher: boolean, mode: Les
 	}, mode);
 }
 
-export async function bindDshChat(classroom: Classroom, chatId: string, model: LessonSpec["model"], forkFrom?: string) {
+export interface LegacyDshHandoff {
+	claim: TurnPreparation;
+	context: string;
+}
+
+export async function bindDshChat(classroom: Classroom, chatId: string, model: LessonSpec["model"], forkFrom?: string, legacy?: LegacyDshHandoff) {
 	const record = stores.chatStore.getChat(chatId);
-	if (!record || bindings.has(chatId) || isTurnRunning(chatId)) throw new Error("Chat unavailable");
-	if (!supportsDshCourse(record)) throw new Error("Chat requires migration");
+	if (!record || bindings.has(chatId) || (legacy ? !legacy.claim.isCurrent() || legacy.claim.signal.aborted : isTurnRunning(chatId))) {
+		throw new Error("Chat unavailable");
+	}
+	if (legacy ? boundedDshLegacyContext(record) !== legacy.context || forkFrom : !supportsDshCourse(record)) {
+		throw new Error("Chat requires migration");
+	}
 	const binding: Binding = { classroom, model, ready: false };
 	bindings.set(chatId, binding);
 	let opened = false;
@@ -109,8 +110,13 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 		const result = await openPhase(binding, chatId, hasProbeDone(record.messages), forkFrom ? { forkFrom } : dshOwned(record));
 		opened = true;
 		const current = stores.chatStore.getChat(chatId);
-		if (!current || !isDeepStrictEqual(current.messages, record.messages)) throw new Error("Chat changed during recovery");
-		reconcileLesson(chatId, current.messages, result);
+		if (!current || current.createdAt !== record.createdAt || !isDeepStrictEqual(current.messages, record.messages)) {
+			throw new Error("Chat changed during recovery");
+		}
+		if (!legacy) reconcileLesson(chatId, current.messages, result);
+		else if (result.receipt || result.steps.length || result.batch.questions.length || result.nativeInputs?.length) {
+			throw new Error("The legacy lesson cannot use an existing DSH conversation");
+		}
 		binding.ready = true;
 	} catch (error) {
 		bindings.delete(chatId);
@@ -130,8 +136,29 @@ function failure(error: string, status: number) {
 	return Response.json({ error }, { status });
 }
 
+/** Recognize an accepted user command before a second window can fork it.
+ * The same text under a different ID is a legitimate separate request. */
+export function replayedDshText(record: ChatRecord, input: TurnInput): Response | undefined {
+	if (input.type !== "text") return;
+	const id = dshTextInputId(input);
+	if (!id) return;
+	const saved = record.messages.find(message => message.id === id);
+	if (!saved) return;
+	if (saved.role !== "user" || !saved.dshInput ||
+		!isDeepStrictEqual(saved.content, nativeInlineImageContent(input.text, input.images))) {
+		return failure("This text request ID is already associated with another message.", 400);
+	}
+	return Response.json({ ok: true });
+}
+
+function awaitingFirstLegacyReply(record: ChatRecord): boolean {
+	const first = record.messages.findIndex(message => message.dshInput);
+	if (first <= 0 || dshCourseHistoryKind({ ...record, messages: record.messages.slice(0, first) }) !== "legacy") return false;
+	return !record.messages.slice(first + 1).some(message => message.role === "assistant");
+}
+
 /** Only a server-owned binding selects the DSH path. Never replay migrated input through another engine. */
-export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext: Pick<SideChatService, "snapshot">, view?: string): Response | undefined {
+export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext: Pick<SideChatService, "snapshot">, view?: string, legacy?: LegacyDshHandoff): Response | undefined {
 	const chatId = record.id;
 	const binding = bindings.get(chatId);
 	if (!binding && !dshOwned(record)) {
@@ -139,8 +166,16 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 		return;
 	}
 	if (!binding?.ready) return failure("DSH classroom is unavailable", 503);
-	if (isTurnRunning(chatId)) return failure("A turn is already running for this session", 409);
+	if (legacy ? !legacy.claim.isCurrent() || legacy.claim.signal.aborted : isTurnRunning(chatId)) {
+		return failure("A turn is already running for this session", 409);
+	}
 	if (input.type !== "text" && input.type !== "answer" && input.type !== "steers") return failure("Unsupported classroom input", 409);
+	if (legacy && (input.type !== "text" || !dshTextInputId(input))) return failure("This lesson migration needs an identified new text request.", 400);
+	const replay = replayedDshText(record, input);
+	if (replay) return replay;
+	if (awaitingFirstLegacyReply(record)) {
+		return failure("DSH has not confirmed the first migrated reply. Reopen the course to check its saved result. The original history has been kept.", 503);
+	}
 	if (input.type === "steers") {
 		const [marker] = input.steers;
 		if (input.steers.length !== 1 || marker?.role !== "custom" || marker.customType !== "probe-handoff" ||
@@ -149,16 +184,19 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 	if (input.type === "text" && hasUnresolvedQuestion(record.messages)) return failure("A question is pending", 409);
 	let merged: LhMessage[];
 	try {
-		const appends = input.type === "steers" ? input.steers : inputAppends(record, input).map(m => ({ ...m, dshInput: true as const }));
+		const id = input.type === "text" ? dshTextInputId(input) : undefined;
+		const appends = input.type === "steers" ? input.steers : inputAppends(record, input)
+			.map(m => ({ ...m, ...(id ? { id } : {}), dshInput: true as const }));
 		merged = [...record.messages, ...appends];
 	} catch (error) {
 		if (error instanceof ChatInputError) return failure(error.message, 400);
 		throw error;
 	}
-	const claim = claimPreparingTurn(chatId);
+	const claim = legacy?.claim ?? claimPreparingTurn(chatId);
 	if (!claim) return failure("A turn is already running for this session", 409);
 	try {
-		stores.chatStore.saveMessages(chatId, merged);
+		if (legacy) stores.chatStore.saveMessages(chatId, merged, { requireAtomic: true });
+		else stores.chatStore.saveMessages(chatId, merged);
 		if (input.type === "steers") noteSteersDurable(chatId, merged);
 		if (hasUnresolvedQuestion(merged)) {
 			emit("record-changed", { chatId });
@@ -203,7 +241,7 @@ export function handleDshChat(record: ChatRecord, input: TurnInput, sideContext:
 		const sideUpdates = sideConversationEntries({ messages: merged, sideChats: sideContext.snapshot(chatId) })
 			.map(({ id, timestamp, content, details }) => ({ id, timestamp, content, details }));
 		const prompt = input.type === "text" ? {
-			text: input.text, images: input.images, graphContext: initialGraphContext(record), inputId: merged.at(-1)?.id, sideUpdates,
+			text: input.text, images: input.images, graphContext: legacy?.context ?? initialGraphContext(record), inputId: merged.at(-1)?.id, sideUpdates,
 		} : { text: input.type === "steers" ? HANDOFF_TEXT : "", sideUpdates };
 		const result = input.type === "answer"
 			? await classroom.answer(chatId, merged, stream, prompt)
