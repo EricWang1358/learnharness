@@ -14,7 +14,6 @@
  */
 
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
-import { randomHex } from "../src/core/random-id.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
 	needsContinuation,
@@ -29,6 +28,7 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
+	randomHex,
 	sendToUserText,
 	type ChatInput,
 	type LhMarkerMessage,
