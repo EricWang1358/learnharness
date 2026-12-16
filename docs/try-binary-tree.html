@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>D 也算吗？ · LearnHarness × DSH 离线样课</title>
+<style>
+:root{--ink:#191b1d;--paper:#f7f6ef;--amber:#ffcd38;--line:#d5d5c9;--mono:Consolas,ui-monospace,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 "Noto Sans SC","Microsoft YaHei",sans-serif}
+a{color:inherit;text-underline-offset:4px}
+button,textarea,input{font:inherit;color:inherit}
+button,.download{display:inline-flex;align-items:center;justify-content:center;gap:14px;border:none;cursor:pointer;background:var(--amber);font-weight:750;color:var(--ink);padding:12px 22px;border-radius:8px;text-decoration:none;transition:background .2s,transform .2s}
+button:enabled:hover,.download:hover{background:#ffdc72;transform:translateY(-1px)}
+button:disabled{background:#e6e5dd;color:#76766f;cursor:default}
+:focus-visible{outline:3px solid #2563d3;outline-offset:5px}
+[hidden]{display:none!important}
+header,main,footer{width:min(1192px,92%);margin:auto}
+header,footer,.row,.brand{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{padding:25px 0 21px;border-bottom:1px solid var(--ink);flex-wrap:wrap}
+.brand{font:700 23px/1.2 "Segoe UI",sans-serif;letter-spacing:-.75px;gap:8px}
+.brand b{font-weight:400;color:#74756a}
+.brand svg{width:28px;height:28px;margin-right:3px}
+.meta,small,.index{font:13px/1.6 var(--mono);letter-spacing:.035em}
+main{padding:40px 0 32px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:clamp(26px,4vw,72px)}
+figure{margin:0;background:#17191b;color:#f7f6ef;display:flex;flex-direction:column;border-radius:16px;padding:30px 32px 28px;isolation:isolate;position:relative;overflow:hidden}
+figure:before{content:"";position:absolute;inset:0;z-index:-1;background-image:radial-gradient(#ffffff25 .85px,transparent .9px);background-size:22px 22px;mask-image:linear-gradient(0deg,transparent,#000 27%,#000 74%,transparent)}
+figure .index{color:var(--amber);letter-spacing:.12em}
+figure h1{font:700 clamp(34px,3.4vw,53px)/1.15 "Noto Serif SC","SimSun",serif;margin:9px 0 0;letter-spacing:-.02em}
+figure svg{width:100%;height:auto;margin:auto;max-height:395px;overflow:visible}
+path.edge{fill:none;stroke:#8a8f91;stroke-width:3}
+circle.node{stroke:#efefe9;stroke-width:2.5;fill:#17191b}
+g text{fill:#efefe9;font:normal 34px var(--mono);text-anchor:middle}
+g text.count{font-size:19px;fill:var(--amber);opacity:0}
+circle.node,path.edge,g text{transition:stroke .4s,fill .4s,opacity .4s}
+.first .ab,.first .ac,.second .ab,.second .bd{stroke:var(--amber);stroke-width:6}
+.first .b circle,.first .c circle,.second .a circle,.second .b circle,.second .d circle{fill:var(--amber);stroke:var(--amber)}
+.first .b text,.first .c text,.second .a text,.second .b text,.second .d text{fill:#17191b}
+.second .count{opacity:1}
+figcaption{min-height:58px;color:#d9dad5;font-size:17px}
+section{align-self:center;min-width:0}
+section>.row{align-items:center}
+.steps{height:5px;flex:1;display:flex;gap:6px}
+.steps i{flex:1;background:#dfded5}
+.steps .on{background:var(--ink)}
+h2{font-size:clamp(26px,2.2vw,34px);line-height:1.36;margin:21px 0 4px;letter-spacing:-.03em}
+p{margin:6px 0 15px}
+.muted{color:#61635b;font-size:15px}
+fieldset{margin:18px 0 20px;padding:0;border:none;display:grid;gap:9px}
+.choice{display:flex;gap:14px;align-items:center;padding:12px 15px;border:1px solid var(--line);background:#fffefa;border-radius:8px;cursor:pointer}
+.choice span{font:16px var(--mono);color:#6c7066}
+.choice input{accent-color:#17191b;width:17px;height:17px;margin:0 1px 0 auto}
+.choice:has(input:checked){border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);background:#fff5d2}
+.choice:has(input:disabled){cursor:default}
+.choice.answer{background:#e0f3e5;border-color:#47845f}
+.choice.answer:after{content:"正确";font-size:13px;color:#175d35}
+#reason{display:block;width:100%;resize:vertical;min-height:66px;background:transparent;border:1px solid #b6b7ac;border-radius:8px;padding:8px 12px;margin:6px 0 17px}
+input[type=range]{accent-color:var(--ink);width:100%;min-height:24px;margin:6px 0 10px}
+#feedback{border-left:4px solid #bb8500;padding-left:16px;margin:22px 0;font-size:17px}
+#feedback strong{font-size:20px}
+#feedback p{margin:5px 0}
+#feedback.good{border-color:#1b7946}
+#submit{min-width:144px}
+.action{margin-top:18px;flex-wrap:wrap}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:20px 22px;border:1px solid var(--line);border-radius:10px;font:15px/1.8 var(--mono);max-height:400px;overflow:auto}
+#restart{background:transparent;border:1px solid var(--ink)}
+footer{border-top:1px solid var(--line);padding:19px 0 24px;font-size:14px;color:#54574f;flex-wrap:wrap}
+footer a{font-weight:700}
+@media(max-width:800px){
+ header,main,footer{width:min(92%,610px)}header{padding:18px 0 12px;gap:6px}.brand{font-size:19px}.meta{font-size:12px}
+ main{grid-template-columns:1fr;padding:18px 0;gap:19px}
+ figure{min-height:218px;padding:17px;display:grid;grid-template-columns:1fr 1.15fr;grid-template-rows:auto 1fr 1fr;column-gap:4px}
+ figure .index{grid-area:1/1;font-size:11px;letter-spacing:0}
+ figure h1{grid-area:2/1;font-size:clamp(20px,5.3vw,32px)}
+ figure svg{grid-area:1/2/4/3;width:100%;margin:auto;max-height:218px}
+ figcaption{grid-area:3/1;font-size:13px;min-height:0}
+ h2{margin-top:12px;font-size:24px}.choice{padding:10px 13px}fieldset{margin:14px 0}
+ .action{gap:10px}.action button,.download{flex:auto}footer{gap:8px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+ <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.5" d="M6 25 16 7l10 18"/><g fill="currentColor"><circle cx="6" cy="25" r="5"/><circle cx="26" cy="25" r="5"/></g><circle cx="16" cy="7" r="6" fill="#ffcd38" stroke="currentColor" stroke-width="2"/></svg>LearnHarness <b>×</b> DSH</div>
+ <div class="meta">离线互动样课 · 2 题 · 无需密钥</div>
+</header>
+<main>
+ <figure>
+  <span class="index">01 / 二叉树入门</span>
+  <h1 id="topic">D 也算吗？</h1>
+  <svg id="tree" viewBox="0 0 420 350" role="img" aria-label="A 的左孩子是 B，右孩子是 C。B 的右孩子是 D。">
+   <path class="edge ab" d="M210 53 95 174"/><path class="edge ac" d="M210 53 325 174"/><path class="edge bd" d="M95 174 210 295"/>
+   <g><text class="count" x="126" y="100">1</text><text class="count" x="126" y="259">2</text></g>
+   <g class="a"><circle class="node" cx="210" cy="53" r="39"/><text x="210" y="65">A</text></g>
+   <g class="b"><circle class="node" cx="95" cy="174" r="39"/><text x="95" y="186">B</text></g>
+   <g class="c"><circle class="node" cx="325" cy="174" r="39"/><text x="325" y="186">C</text></g>
+   <g class="d"><circle class="node" cx="210" cy="295" r="39"/><text x="210" y="307">D</text></g>
+  </svg>
+  <figcaption id="caption">A 的左孩子是 B，右孩子是 C。B 的右孩子是 D。</figcaption>
+ </figure>
+ <section aria-labelledby="question">
+  <div class="row"><span id="progress" class="index">第 1 题 / 共 2 题</span><div class="steps" aria-hidden="true"><i class="on"></i><i id="step2"></i></div></div>
+  <h2 id="question" tabindex="-1">A 有几个直接孩子？</h2>
+  <noscript>请启用浏览器的 JavaScript 来操作这两道题。本页不联网。</noscript>
+  <form id="lesson" hidden>
+   <p class="muted" id="hint"></p>
+   <fieldset id="choices" aria-labelledby="question"></fieldset>
+   <div id="thinking">
+    <div class="row"><label for="confidence">有多大把握？</label><output for="confidence" id="percent">50%</output></div>
+    <input id="confidence" type="range" min="0" max="100" value="50" step="5">
+    <label for="reason">说说你的思路 <span class="muted">（可选）</span></label>
+    <textarea id="reason" rows="2" maxlength="320" placeholder="刚才是怎么数的？"></textarea>
+   </div>
+   <div id="feedback" hidden tabindex="-1" role="status"><strong id="verdict"></strong><p id="explanation"></p></div>
+   <div class="row action"><span id="local" class="muted">回答只在本页处理</span><button id="submit" type="submit" disabled>提交答案</button></div>
+  </form>
+  <div id="summary" hidden>
+   <p class="muted">这份笔记包含你的选择、把握度和思路。确认内容后再下载，关闭页面会清空本次作答。</p>
+   <pre id="note" tabindex="0"></pre>
+   <div class="row action"><button id="restart" type="button">再练一次</button><a id="download" class="download" download="binary-tree-course.md">下载 Markdown ↓</a></div>
+  </div>
+ </section>
+</main>
+<footer>
+ <span>本页用固定题目和解析演示课堂节奏，不调用模型，不上传作答。</span>
+ <a href="https://github.com/EricWang1358/learnharness/tree/migration/dsh-runtime" target="_blank" rel="noopener noreferrer">到 GitHub 看 DSH 版、提 PR 或点 Star ↗</a>
+</footer>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const questions = [
+ {
+  title:"A 有几个直接孩子？", topic:"D 也算吗？", hint:"看图，选出你的判断。", diagram:"A 的左孩子是 B，右孩子是 C。B 的右孩子是 D。",
+  options:["三个（B、C、D）","两个（B 和 C）","还不确定"], correct:1,
+  why:"A 直接连着 B 和 C。D 的父节点是 B，所以 D 是 A 的孙节点。",
+  miss:"把 D 也算进去了？从 A 出发，只走一条边试试。",
+  caption:"沿着两条亮线从 A 各走一步，能到 B 或 C。"
+ },
+ {
+  title:"按边数算，这棵树有多高？", topic:"数点，还是数边？", hint:"沿最长路径 A → B → D 数一数。", diagram:"从根出发，找一条到叶节点的最长路径。",
+  options:["三条边","两条边","还不确定"], correct:1,
+  why:"A → B → D 经过三个节点，只走了两条边。按边数定义，树高是 2。",
+  miss:"刚才数到的是三个节点。再看它们之间的连线。",
+  caption:"第一条边从 A 到 B，第二条边从 B 到 D。"
+ }
+];
+const form=byId("lesson"), choices=byId("choices"), submit=byId("submit"), confidence=byId("confidence");
+const answers=[];
+let answered=false;
+let url;
+function draw(index){
+ const q=questions[index];
+ answered=false;
+ form.hidden=false;
+ byId("summary").hidden=true;
+ byId("step2").classList.toggle("on",index>0);
+ byId("progress").textContent="第 "+(index+1)+" 题 / 共 2 题";
+ byId("topic").textContent=q.topic;
+ byId("question").textContent=q.title;
+ byId("hint").textContent=q.hint;
+ byId("caption").textContent=q.diagram;
+ byId("tree").removeAttribute("class");
+ choices.replaceChildren();
+ choices.disabled=false;
+ for(const [i,label] of q.options.entries()){
+  const row=document.createElement("label");
+  row.className="choice";
+  const letter=document.createElement("span");
+  letter.textContent=String.fromCharCode(65+i);
+  const input=document.createElement("input");
+  input.type="radio";input.name="answer";input.value=String(i);input.required=true;
+  row.append(letter,label,input);choices.append(row);
+ }
+ byId("thinking").hidden=false;
+ byId("reason").value="";
+ confidence.value="50";
+ byId("percent").value="50%";
+ byId("local").textContent="回答只在本页处理";
+ byId("feedback").hidden=true;
+ submit.textContent="提交答案";submit.disabled=true;
+}
+choices.addEventListener("change",()=>{submit.disabled=false;});
+confidence.addEventListener("input",()=>{byId("percent").value=confidence.value+"%";});
+form.addEventListener("submit",event=>{
+ event.preventDefault();
+ const index=answers.length;
+ if(answered){
+  if(index===questions.length) finish();
+  else draw(index);
+  byId("question").focus();
+  return;
+ }
+ const selected=choices.querySelector("input:checked");
+ if(!selected||index>=questions.length)return;
+ const q=questions[index],pick=Number(selected.value),correct=pick===q.correct;
+ answers.push({pick,correct,reason:byId("reason").value.trim(),confidence:confidence.value});
+ answered=true;choices.disabled=true;
+ choices.children[q.correct].classList.add("answer");
+ byId("tree").setAttribute("class",index?"second":"first");
+ byId("thinking").hidden=true;
+ byId("caption").textContent=q.caption;
+ byId("local").textContent="刚才的把握度 "+confidence.value+"%";
+ byId("verdict").textContent=correct?"答对了！":pick===2?"看图，一起数。":q.miss;
+ byId("explanation").textContent=q.why;
+ const feedback=byId("feedback");
+ feedback.classList.toggle("good",correct);feedback.hidden=false;
+ submit.textContent=index?"整理本课笔记":"试试下一题 →";
+ feedback.focus();
+});
+function finish(){
+ form.hidden=true;
+ byId("progress").textContent="已完成 2 题";
+ byId("topic").textContent="带走这两点。";
+ byId("caption").textContent="找直接孩子只走一步。按边计树高，就数最长路径上的连线。";
+ byId("question").textContent="我的二叉树笔记";
+ const lines=["# 二叉树入门",""];
+ answers.forEach((a,i)=>{
+  const q=questions[i];
+  lines.push("## "+(i+1)+". "+q.title,"","- 我的选择："+q.options[a.pick]+"（"+(a.correct?"正确":"再练一次")+"）","- 把握度："+a.confidence+"%");
+  if(a.reason) lines.push("- 当时的思路", "",...a.reason.split(/\r?\n/).map(s=>"    "+s));
+  lines.push("",q.why,"");
+ });
+ const note=lines.join("\n");
+ byId("note").textContent=note;
+ url=URL.createObjectURL(new Blob([note],{type:"text/markdown;charset=utf-8"}));
+ byId("download").href=url;
+ byId("summary").hidden=false;
+}
+byId("restart").addEventListener("click",()=>{
+ URL.revokeObjectURL(url);byId("download").removeAttribute("href");
+ answers.length=0;byId("note").textContent="";draw(0);byId("question").focus();
+});
+draw(0);
+</script>
+</body>
+</html>

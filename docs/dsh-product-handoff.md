@@ -30,7 +30,7 @@ npm.cmd run build
 node scripts/build-server.mjs
 npm.cmd run desktop:dsh
 npm.cmd run typecheck
-node runtime/dsh/node_modules/typescript/bin/tsc --noEmit -p runtime/dsh
+npm.cmd --prefix runtime/dsh run typecheck
 ```
 
 `npm run build` 会先生成插件和 SDK。Next 可能只把 `next-env.d.ts` 中的 `.next/dev/types/` 改为 `.next/types/`。仅在专用构建副本中核对这一处生成差异并还原，检查 `git status --porcelain` 为空。不要更改锁文件、放宽哈希或忽略其他改动。

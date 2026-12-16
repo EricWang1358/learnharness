@@ -1,88 +1,69 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lh_banner_dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/lh_banner_light.png">
-    <img src="docs/assets/lh_banner_light.png" alt="LearnHarness" width="640">
-  </picture>
-</p>
+# LearnHarness × DSH
 
-<p align="center"><strong>An agent harness for learning.</strong></p>
+**先做一道题，再决定从哪儿学起。** 选答案，报把握度，写下思路，再用第二题检验自己。下课时，带走一页复习笔记。
 
-<p align="center">
-  <a href="https://learnharness.ai">Download</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="docs/README.md">Documentation</a> ·
-  <a href="https://github.com/amosblomqvist/learnharness/issues">Issues</a> ·
-  <a href="https://discord.gg/5tCHHQEB2e">Discord</a>
-</p>
+[**下载离线样课**](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/try-binary-tree.html)　·　[**看演示**](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/assets/learnharness-dsh-demo.mp4)　·　[源码 ZIP](https://github.com/EricWang1358/learnharness/archive/refs/heads/migration/dsh-runtime.zip)　·　[PR #1](https://github.com/EricWang1358/learnharness/pull/1)
 
-LearnHarness uses AI agents to plan and teach lessons from your current understanding to your goal. It builds a detailed picture of what you understand and how you reason. That picture is updated as you learn.
+[![播放 LearnHarness × DSH 课堂演示。图中 A 连着 B 和 C，B 又连着 D。D 也算 A 的直接孩子吗？](docs/assets/learnharness-dsh-cover.jpg)](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/assets/learnharness-dsh-demo.mp4)
 
-Instead of just giving you an explanation, it uses your answers and thinking to decide what you need next. Teaching builds understanding one reasoning step at a time. Practice makes it usable. A persistent knowledge graph carries it across sessions.
+普通话合成旁白 · 1080p · 7.7 MiB · [中文字幕](docs/assets/learnharness-dsh.zh-Hans.srt)
 
-![LearnHarness teaching session](docs/assets/teaching-session.png)
+## 现在就能试的两道题
 
-## How it works
+1. 下载 [`try-binary-tree.html`](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/try-binary-tree.html)，双击用浏览器打开。若看到源码，到 [GitHub 文件页](docs/try-binary-tree.html) 点 **Download raw file**，保留 `.html` 后缀。
+2. 看图选答案，调一下把握度。哪怕只写一句「我把图里的字母都数了一遍」，也能帮你回想当时是怎么想的。
+3. 做完第二题，检查笔记，点 **下载 Markdown**。关闭页面会清空这次作答，想再挑战可以点 **再练一次**。
 
-1. **Measure.** Before teaching, the agent finds where your understanding ends on each part the lesson depends on. Your answers, confidence, and thinking show it where to start.
-2. **Plan.** It works out a dependency map from that starting point to your goal. You can see the plan, and the lesson adapts when your understanding turns out different.
-3. **Teach.** Each step builds on something you already understand. You predict, get an explanation, and check your understanding. Confusions are repaired before anything is built on them. The aim is for the goal to feel obviously true, not merely familiar.
-4. **Practice.** Separate sessions pose varied problems that require the right knowledge to come to mind without being named first. Problems and hints adapt to your reasoning.
+样课只有一个文件，两题和讲解都写在里面。断网能用，无需安装、账号或密钥，答题内容留在浏览器里。
 
-**Think out loud.** The thinking fields let you explain your reasoning, uncertainties, and reactions in your own words. This is how the agent gets a detailed picture rather than just a record of right and wrong answers. You can type or use dictation.
+## Windows 版怎样上一节自己的课
 
-**Bring your files.** In the desktop app, attach PDFs, photos, or any other file with the paperclip, or drag them in. The file stays where it is: the message carries its path, and the agent reads it from there.
+这是 [EricWang1358 维护的独立分支](https://github.com/EricWang1358/learnharness/tree/migration/dsh-runtime)，沿用 LearnHarness 0.8.0 的课堂，接入 DSH `0.3.0-rc.1`。**目前提供候选版源码，尚未发布 Windows 安装包。** 视频中使用真实课堂界面和本地模拟模型，便于反复演示同一道题和一次限流。
 
-The agent can also research questions in the background, create visual explanations, show your own images in the lesson and mark them up with arrows and labels (including figures it crops straight out of your PDFs, such as lecture slides), and build interactive demonstrations.
+| 视频位置 | 你可以这样做 |
+| --- | --- |
+| 00:07　新建课 | 先写「教我二叉树，先问我一道容易错的题」。点 **Choose model**，选一个配置好的模型和它支持的 **Thinking** 档位。点 **Save model**，草稿还在，确认后发送。 |
+| 00:18　找错因 | 在熟悉的题卡上作答，填把握度和思路。答错时先看解释，找出自己多算了哪一步。 |
+| 00:29　马上再试 | 在同一节课继续答下一题。诊断和讲解连在一起，学习目标不用重写。 |
+| 00:39　整理笔记 | 等这轮回答结束，点 **Save lesson note**。想好再点 **Confirm save**，模型会整理本课要点，另存一份 Markdown。取消就不写入，已有笔记保留。 |
+| 00:47　遇到限流 | 可恢复的临时故障会显示 **DSH IS RETRYING…**。稍等即可，已完成的工具步骤不会重复执行。 |
+| 00:51　带走原文 | 点 **View Markdown** 读回刚写入的原文件，点 **Copy Markdown** 复制。请在继续或退出前复制，当前版本尚不支持重开旧课恢复预览。 |
 
-## Knowledge that carries forward
+完整课堂需要在独立的 Windows 产品环境里先配好模型连接。选模型时不会发起试推理，正式上课的联网方式和费用取决于提供方。[模型与思考档位说明](docs/dsh-product-model-settings.md)
 
-What you are taught accumulates as propositions and reasoning chains: individual claims and the premises that lead to them. The graph shows this structure, with links back to the source sessions. You can also import notes.
+## 和上游有什么不同
 
-Future teaching sessions can read the graph instead of starting from scratch. Practice sessions can draw their material from it. It stores the ideas and their connections, not ratings of your ability.
+原版的题卡、把握度、思路输入和逐步教学都值得保留。这个分支把 DSH 的模型设置、诊断交接、分步重试和笔记保存接到了这套课堂里。
 
-![LearnHarness knowledge graph](docs/assets/knowledge-graph.png)
+| 复习时的需求 | 可以选择 |
+| --- | --- |
+| 想自己划重点，随时增删几行 | 上游 [LearnHarness v0.9.1](https://github.com/amosblomqvist/learnharness/releases/tag/v0.9.1) 的 [Session Notes](https://github.com/amosblomqvist/learnharness/blob/v0.9.1/plugins/session-notes/README.md) 可按需启用。在右栏编辑或将选中的讲解摘进笔记，摘录操作不发给模型。 |
+| 做完题后想让模型梳理这一课，再把文件带走 | 这个分支的 **Save lesson note** 在你确认后生成一份新文件，可读回原文。遇到可恢复的限流，DSH 从中断的步骤继续。 |
+| 明天就考试，先花一分钟试一试 | 下载上面的离线样课，两道固定题直接在浏览器里练。 |
 
-## Download and get started
+上游仍在更新。本分支保留自己的提交历史。[查看 0.9.1 兼容性比较与 DSH 升级说明](docs/dsh-upstream-0.9.1.md)
 
-**[Download from learnharness.ai](https://learnharness.ai)** · [GitHub Releases](https://github.com/amosblomqvist/learnharness/releases)
+## 参与开发
 
-- **macOS (Apple Silicon):** signed and notarized DMG. Drag the app to Applications.
-- **Windows (x64):** run the installer. It is currently unsigned; Windows may show an “unknown publisher” or SmartScreen warning.
-- **Linux (x64):** make the AppImage executable and open it, or install the Debian/Ubuntu `.deb`.
+在 Windows x64 上准备 Git 与 Node.js 26.15.0。新建独立目录检出，保留锁文件的原始换行。以下命令用于安装与检查，任一步失败就先停下排查。
 
-Choose your models, then start a session with what you want to understand. You can use provider API keys, supported subscription connections in the desktop app, an installed [Claude Code CLI](docs/claude-code.md), or a [custom OpenAI-compatible endpoint](docs/custom-providers.md), including a local model server. Dictation supports cloud services, a custom transcription server, and on-device Parakeet with an explicitly downloaded speech model. Web search uses separate service keys. Web research can use a Tavily, Brave, Exa, Firecrawl, or Ollama key in Settings → Providers → Search. Ollama search uses its hosted service, not a local model server.
-
-See [Getting started](docs/getting-started.md) for model setup, dictation, files, and notes imports, and [context, caching, and costs](docs/compaction-accounting.md) for advanced cache preferences.
-
-All three platforms support in-app updates.
-
-## Your keys, your data
-
-- **Your keys and models.** No LearnHarness subscription or markup. Billing depends on your provider, CLI configuration, subscription, or local setup. The live cost meter estimates known API costs, not subscription, CLI, or custom-endpoint charges.
-- **Local storage.** Your chats, graph, settings, and API keys live on your machine. Learning records are plain files you can inspect.
-- **External services.** Models run through your configured providers. Model requests send the context needed for the task; web research and dictation also contact external services. Local storage does not mean offline processing.
-- **Inspectable behavior.** System prompts are visible and editable. The app is open source under the AGPL-3.0 license.
-
-## Development and support
-
-```bash
-npm ci
-npm run plugins:setup
-npm run dev        # http://localhost:3000
-npm test           # fixtures and fake providers
+```powershell
+git clone -c core.autocrlf=false --branch migration/dsh-runtime --single-branch https://github.com/EricWang1358/learnharness.git learnharness-dsh
+Set-Location -LiteralPath .\learnharness-dsh
+npm.cmd ci
+npm.cmd run plugins:setup
+npm.cmd ci --prefix runtime/dsh
+npm.cmd run typecheck
+npm.cmd --prefix runtime/dsh run typecheck
+npm.cmd test --prefix runtime/dsh
+$env:NODE_ENV = "test"
+node --import tsx --test --test-concurrency=2 tests/dsh/*.test.ts
 ```
 
-See the [documentation index](docs/README.md) for all guides, [development](docs/development.md) for setup and checks, [architecture](docs/architecture.md) for the runtime, [keyboard shortcuts](docs/keyboard.md), [themes](docs/themes.md) for the theme file format, and [desktop builds and releases](docs/desktop-release.md).
+普通 Web 开发模式没有 Windows 产品专属的选模和原件写入权限。完整的桌面构建、隔离验证和仍待完成的实机检查见 [Windows 产品说明](docs/dsh-product-handoff.md)。
 
-For trusted local plugins, start with the [authoring guide and capability map](docs/plugin-authoring.md). It links the question, practice-problem, submission, view-context and UI contracts. Use [`examples/plugins/`](examples/plugins/) for small runnable templates, [`plugins/`](plugins/) for feature source projects, and the [host architecture](docs/plugin-architecture.md) for internals.
+[迁移设计](docs/dsh-runtime-migration.md)　·　[文档索引](docs/README.md)　·　[开发指南](docs/development.md)　·　[上游基线说明](https://github.com/amosblomqvist/learnharness/blob/91ebc9ff1aadf5cef6881384fb18c98a513d0a2f/README.md)
 
-Questions, bug reports, and feature requests: [GitHub Issues](https://github.com/amosblomqvist/learnharness/issues).
+项目基于 [amosblomqvist/learnharness](https://github.com/amosblomqvist/learnharness)，沿用 [AGPL-3.0](LICENSE)。感谢 LearnHarness 和 DSH 的开发者。
 
-Security vulnerabilities: report privately as described in [SECURITY.md](SECURITY.md), not in public issues.
-
-## License
-
-[AGPL-3.0](LICENSE)
-
-The app is free and open forever. If we ever charge for anything, it will be for convenience — managed keys, hosting — never for features you can run locally.
+**欢迎提 PR，也欢迎点个 Star。** 想补一题、改一句难懂的讲解，或改善小屏体验？[提交 PR](https://github.com/EricWang1358/learnharness/compare) 时把目标仓库选为 `EricWang1358/learnharness`，目标分支选为 `migration/dsh-runtime`。请用虚构例题复现，别带上个人笔记、账号或密钥。如果这节小课帮到了你，欢迎给 [这个项目](https://github.com/EricWang1358/learnharness) 点一颗 **Star**。
