@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
+import { join, sep } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { it, mock } from "node:test";
 import puppeteer, { type Browser } from "puppeteer-core";
@@ -16,6 +17,10 @@ function deferred() {
 /** Production entry point, with only process/CDP transport mocked. No process,
  * browser, DNS lookup or socket is actually opened by this fixture. */
 function lifecycleFixture() {
+	// Electron resolves its binary on first require and may download it
+	// synchronously on a clean install. This fixture only needs a path.
+	const previousDist = process.env.ELECTRON_OVERRIDE_DIST_PATH;
+	const fixtureDist = join(import.meta.dirname, "fixtures", "headless-helper-dist");
 	const killed: number[] = [];
 	const spawned = deferred(), heldLoad = deferred(), releaseLoad = deferred();
 	let pauseHandshake = false, connections = 0;
@@ -50,7 +55,8 @@ function lifecycleFixture() {
 		const handshake = () => proc.stdout.emit("data", Buffer.from(`BROWSER_SERVICE_CDP ${46000 + id}\n`));
 		return { id, owner, proc, page, browser, handshake, guarded: () => guarded };
 	}
-	mock.method(childProcess, "spawn", (() => {
+	mock.method(childProcess, "spawn", ((binary: string) => {
+		assert.ok(binary.startsWith(fixtureDist + sep), "only the fixture helper may be spawned");
 		const helper = makeHelper(helpers.length + 1);
 		helpers.push(helper);
 		spawned.resolve();
@@ -62,11 +68,13 @@ function lifecycleFixture() {
 		const id = Number(new URL(String(input)).port) - 46000;
 		return new Response(JSON.stringify({ webSocketDebuggerUrl: `ws://owned.invalid/${id}` }));
 	});
+	mock.method(puppeteer, "launch", async () => { throw new Error("Unexpected Chrome fallback in the helper fixture"); });
 	mock.method(puppeteer, "connect", async (options: Parameters<typeof puppeteer.connect>[0]) => {
 		connections++;
 		const id = Number(new URL(options.browserWSEndpoint!).pathname.slice(1));
 		return helpers[id - 1]!.browser;
 	});
+	process.env.ELECTRON_OVERRIDE_DIST_PATH = fixtureDist;
 	return {
 		helpers, killed, spawned, heldLoad, releaseLoad, connections: () => connections,
 		pauseHandshake() { pauseHandshake = true; },
@@ -75,6 +83,8 @@ function lifecycleFixture() {
 			// Mark mocks dead before restoring spawn: the next test must not reuse
 			// this fixture's module-global helper, or start a real process.
 			for (const helper of helpers) { helper.owner.alive = false; helper.proc.exitCode = 0; }
+			if (previousDist === undefined) delete process.env.ELECTRON_OVERRIDE_DIST_PATH;
+			else process.env.ELECTRON_OVERRIDE_DIST_PATH = previousDist;
 			mock.restoreAll(); syncBuiltinESMExports();
 		},
 	};
