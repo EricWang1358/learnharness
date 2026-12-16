@@ -9,6 +9,9 @@ import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipbo
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { useLearnerImageClipboard } from "./learner-image-clipboard";
 import { SubmittedImages } from "./submitted-images";
+import { DshNativeAttachments } from "./dsh-native-attachments";
+import { ClassroomNoteAction } from "./dsh-lesson-save";
+import { ClassroomMarkdownOutput } from "./dsh-markdown-output";
 import { usePageSurfaceBoundary, SurfaceRegion } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
@@ -280,6 +283,8 @@ export function Chat({
 	initiallyInFlight,
 	initiallyCompacting = false,
 	initialConfigured = false,
+	managedDshBeta = false,
+	lessonSaveMode,
 	kind = "teach",
 }: {
 	chatId: string;
@@ -304,6 +309,9 @@ export function Chat({
 	 *  it (BYOK, owner 2026-09-22). The server gate stays the truth; this
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
+	/** Set only by the owning private beta page; suppresses classroom bytes. */
+	managedDshBeta?: boolean;
+	lessonSaveMode?: "unavailable" | "confirm";
 }) {
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
@@ -317,8 +325,8 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
-		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight,
+	const { canonicalMessages, managedMarkdown, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, dshRetrying, error, stop, clearError, resumeStream, setReattachSettled } =
+		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, managedDshBeta,
 			onFork: id => router.push("/chat/" + encodeURIComponent(id)),
 		});
 
@@ -354,7 +362,7 @@ export function Chat({
 		if (!attempt) return false;
 		setPreparationError(undefined);
 		try {
-			try { await attempt.finalize(finishDictation); }
+			try { await attempt.finalize(managedDshBeta ? () => Promise.resolve() : finishDictation); }
 			catch {
 				// Dictation owns its error UI. Release the reservation without
 				// capturing, preparing or clearing any draft on failed speech.
@@ -611,6 +619,9 @@ export function Chat({
 
 	const localStream = status === "submitted" || status === "streaming";
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
+	const markdownReply = kind !== "practice" && !busy && pathname === "/chat/" + encodeURIComponent(chatId)
+		? canonicalMessages.findLast(message => message.role === "assistant")
+		: undefined;
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
 	// The attach handoff (stream-reattach wave): the moment a resumed
@@ -724,7 +735,7 @@ export function Chat({
 	}, []);
 	// Saved slot completeness is live, but the session's selected route
 	// comes from its own ordinary model control, never today's Strong pin.
-	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
+	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured, !managedDshBeta);
 	const catalogRef = useRef(catalog);
 	catalogRef.current = catalog;
 	const [selectedModel, setSelectedModel] = useState<string | undefined>();
@@ -739,7 +750,7 @@ export function Chat({
 	const openingDraftRef = useRef<string | null>(null);
 	// Keep native composer attachments with its in-memory draft, even when
 	// a question temporarily replaces the composer. Opening handoff is text-only.
-	const composerClipboard = useLearnerImageClipboard(openingDraftRef.current === null);
+	const composerClipboard = useLearnerImageClipboard(!managedDshBeta && openingDraftRef.current === null);
 	const [openingError, setOpeningError] = useState(false);
 	const openingMountedRef = useRef(false);
 	useEffect(() => {
@@ -851,8 +862,9 @@ export function Chat({
 	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string) => boolean, captureImages?: CaptureClipboardSubmission) => {
 		const target = textTarget();
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
-		if (!busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
-		if (!busyRef.current && selectedModelUnavailable(catalog, selectedModel)) { openModelPicker(); return Promise.resolve(false); }
+		if (managedDshBeta && busyRef.current) return Promise.resolve(false);
+		if (!managedDshBeta && !busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
+		if (!managedDshBeta && !busyRef.current && selectedModelUnavailable(catalog, selectedModel)) { openModelPicker(); return Promise.resolve(false); }
 		let captured = "", capturedRevision = 0;
 		let clipboard: ReturnType<CaptureClipboardSubmission> | undefined;
 		return runSubmission(target, async signal => {
@@ -863,7 +875,7 @@ export function Chat({
 		}, () => submissionLive.current.ready && !pendingQuestionOf(submissionLive.current.nativeMessages) && !pendingPluginQuestionOf(submissionLive.current.nativeMessages) && !activeProblemOf(submissionLive.current.nativeMessages), async (prepared, attempt) => {
 			if (prepared.type !== "text") return false;
 			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Message text or images are required. Your input has been kept.");
-			if (beforePost && !beforePost(captured)) { attempt.cancel(); return false; }
+			if ((managedDshBeta && busyRef.current) || (beforePost && !beforePost(captured))) { attempt.cancel(); return false; }
 			const input = { type: "text" as const, text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) };
 			if (clipboard?.files.length && input.images) assertClipboardSubmissionFits(chatId, input);
 			draftRef.current = captured;
@@ -947,7 +959,9 @@ export function Chat({
 	// "needed" marks). The draft stays in the composer until the learner
 	// re-sends it (owner ruling 2026-10-09).
 	useEffect(() => {
-		if (!error) return;
+		// A native Beta refusal remains visible. It cannot send the learner to
+		// the old provider/catalog dialog or clear the refused draft.
+		if (managedDshBeta || !error) return;
 		const missing = parseModelsRefusal(error.message);
 		// The key-refusal twin (zero-keys wave): a pinned model whose
 		// provider key is gone also restores the draft. With another provider
@@ -977,7 +991,7 @@ export function Chat({
 		};
 		// (readRecord/clearError are stable per useChat instance — the
 		//  dep pair [error, chatId] is what the flow actually keys on.)
-	}, [error, chatId, readRecord]);
+	}, [error, chatId, managedDshBeta, readRecord]);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of
 	// the current text (the page owns the separator, dictate-flush style);
 	// interims ghost in the stats bar's middle slot next to the meter.
@@ -1001,6 +1015,7 @@ export function Chat({
 		// Ref-first (see textRef): the join is computed from the mirror so a
 		// send resuming after `await finish()` reads the dictated tail.
 		append: (t) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t)); },
+		enabled: !managedDshBeta,
 		disabled: pluginOwnsDock && !pluginMicAvailable,
 	});
 	const dictation: Dictation = { ...recording,
@@ -1048,7 +1063,7 @@ export function Chat({
 		if (pendingPlugin) return pendingPlugin.showThinking ? pluginQuestionDraft(pendingPlugin).thinking : "";
 		if (activeProblem?.pluginProblem) return pluginProblemDraft(activeProblem.pluginProblem).thinking;
 		return workingRef.current;
-	}, { canonicalMessages, historyReady: !busy && (status === "ready" || status === "error") });
+	}, { canonicalMessages, historyReady: !busy && (status === "ready" || status === "error") }, !managedDshBeta);
 	const sideNavigation = useRef(0);
 	const { restorePanel: restoreSidePanel, leavePanel: leaveSidePanel } = sideThread;
 	useLayoutEffect(() => {
@@ -1124,7 +1139,7 @@ export function Chat({
 			finish: () => recording.finishFor(destinationId) };
 	};
 	const renderSideEntry = (sourceMessageId?: string) => {
-		if (!sourceMessageId) return null;
+		if (managedDshBeta || !sourceMessageId) return null;
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
 		return <div className="mt-1 flex justify-end">
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
@@ -1141,17 +1156,17 @@ export function Chat({
 	const closeSideThreadRef = useRef(closeSideThread);
 	closeSideThreadRef.current = closeSideThread;
 	const toggleQuestionThread = useCallback(() => {
-		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
+		if (managedDshBeta || !isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
 		if (revealDockedSideThread()) return;
 		if (sideThreadOpenRef.current) closeSideThreadRef.current();
 		else openSideThread({ anchor: { kind: "composer" }, questionCallId: pendingRef.current?.toolCallId });
-	}, [controller, openSideThread, revealDockedSideThread]);
+	}, [controller, managedDshBeta, openSideThread, revealDockedSideThread]);
 	useEffect(() => {
 		window.addEventListener(kbdEventForChat("toggle-question-thread"), toggleQuestionThread);
 		return () => window.removeEventListener(kbdEventForChat("toggle-question-thread"), toggleQuestionThread);
 	}, [toggleQuestionThread]);
 	// Advancing the lesson does not close or disable an old conversation.
-	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
+	const sideActions = useMemo(() => managedDshBeta ? [] : createSideQuestionActions({ open: openSideThread }), [managedDshBeta, openSideThread]);
 	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
 		sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
 	}), [citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
@@ -1204,9 +1219,9 @@ export function Chat({
 	// and completed work, without another learner message. Offered from
 	// "error" too: a dropped stream leaves the model there, and send()
 	// recovers from it. Later compaction requires new input instead.
-	const retryable = !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
+	const retryable = !managedDshBeta && !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
-	const sendAllowed = !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
+	const sendAllowed = (!managedDshBeta || !busy) && !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
 	const pendingThinkingTarget = thinkingTarget();
@@ -1364,7 +1379,7 @@ export function Chat({
 	const planOpenRef = useRef(planOpen);
 	planOpenRef.current = planOpen;
 	const setupOpenRef = useRef(setupOpen);
-	setupOpenRef.current = setupOpen;
+	setupOpenRef.current = !managedDshBeta && setupOpen;
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
@@ -1513,6 +1528,7 @@ export function Chat({
 	const fetchDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const fetchJobsRef = useRef<() => void>(() => {});
 	const fetchJobs = useCallback(async () => {
+		if (managedDshBeta) return;
 		try {
 			const res = await fetch(`/api/jobs?chatId=${encodeURIComponent(chatId)}`);
 			if (!res.ok) return;
@@ -1555,7 +1571,7 @@ export function Chat({
 		} catch {
 			/* transient fetch failure — the next jobs-changed announcement re-fetches */
 		}
-	}, [chatId, syncFromServer, adoptAppendOnly]);
+	}, [chatId, managedDshBeta, syncFromServer, adoptAppendOnly]);
 	fetchJobsRef.current = () => void fetchJobs();
 	// Mount + chat switch: the IMMEDIATE (non-debounced) initial read. The
 	// firstFetch guard resets with the old rule — true only when this
@@ -1707,7 +1723,7 @@ export function Chat({
 				chatId,
 				syncFromServer,
 				sendText: (t: string) => { void prepareText(t); },
-				openSetup: () => setSetupOpen(true),
+				openSetup: () => { if (!managedDshBeta) setSetupOpen(true); },
 			}}
 		>
 		<SessionMermaidContext.Provider
@@ -1739,7 +1755,7 @@ export function Chat({
 				    LH wordmark band, so the header's border-b continues that
 				    band's bottom edge as one line across the app (owner, round 6). */}
 				<TopBar
-					companionReveal={<RightPanelRevealButton target={surfaceTarget} />}
+					companionReveal={!managedDshBeta && <RightPanelRevealButton target={surfaceTarget} />}
 					// While renaming the bar is NOT a drag surface: app-region:drag
 					// would eat the mousedown, so click-to-escape (below) could
 					// never fire. Rename mode is interactive mode (owner ask) —
@@ -1753,7 +1769,9 @@ export function Chat({
 						if (renaming && e.target !== titleInputRef.current) titleInputRef.current?.blur();
 					}}
 				>
-					{renaming ? (
+					{managedDshBeta ? (
+						<h1 className="min-w-0 flex-1 truncate font-title text-3xl tracking-tight" title={titleText}>{titleText}</h1>
+					) : renaming ? (
 						<>
 							<input
 								ref={titleInputRef}
@@ -1839,7 +1857,7 @@ export function Chat({
 					{/* Practice (owner, 2026-10-04): the coverage ring hides —
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
-					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+					{!managedDshBeta && kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
 					{/* Practice sessions: no phase arc — a quiet Practice tag
 					    instead of the phase chip. */}
 					{kind === "practice" ? (
@@ -1987,6 +2005,7 @@ export function Chat({
 												<div className="lh-prose whitespace-pre-wrap text-foreground">
 													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
 												</div>
+												<DshNativeAttachments files={m.dshNativeFiles} />
 												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
 											</div>
 									) : (
@@ -2063,7 +2082,7 @@ export function Chat({
 														const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
 														if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
 															reason={pending ? "Answer or discard the remaining question first." : undefined}
-															onRetry={() => {
+															onRetry={managedDshBeta ? undefined : () => {
 																draftRef.current = null;
 																void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 															}} />;
@@ -2090,6 +2109,13 @@ export function Chat({
 									)}
 								</Fragment>
 							))}
+
+							{!compacting && managedDshBeta && lessonSaveMode && status === "ready" && markdownReply?.api === "dsh" &&
+								<ClassroomNoteAction courseId={chatId} replyId={markdownReply.id} messages={canonicalMessages}
+									receipt={managedMarkdown} mode={lessonSaveMode} onConfirm={send} />}
+							{!compacting && markdownReply?.api === "dsh" && <ClassroomMarkdownOutput
+								chatId={chatId} replyId={markdownReply.id} managedDshBeta={managedDshBeta} managedMarkdown={managedMarkdown}
+							/>}
 
 							{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the
@@ -2120,7 +2146,12 @@ export function Chat({
 									<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
 								</span>
 							)}
-							{(status === "submitted" || turnInFlight) && (
+							{dshRetrying ? (
+								<span role="status" data-testid="dsh-retry" className="flex items-center gap-2 font-ui text-xs font-medium text-muted-foreground">
+									<BrailleSpinner label="Retrying" />
+									<Shimmer duration={1}>DSH IS RETRYING…</Shimmer>
+								</span>
+							) : (status === "submitted" || turnInFlight) && (
 								<PendingTurnIndicator evaluating={evaluating} />
 							)}
 							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
@@ -2201,11 +2232,12 @@ export function Chat({
 					contextTokens={contextTokens}
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
+					managedDshBeta={managedDshBeta}
 					onReserve={setDockReserve}
-					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
+					dictationSlot={!managedDshBeta && <DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
-					setupCta={
+					setupCta={!managedDshBeta && (
 						zeroKeys ? (
 							<ZeroKeysPill onOpen={() => setSetupOpen(true)} />
 						) : (
@@ -2222,9 +2254,10 @@ export function Chat({
 								</div>
 							)
 						)
-					}
+					)}
 					composer={
 						<ChatSessionComposer
+							textOnly={managedDshBeta}
 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
 							// square renders while a reattached/wake turn runs too — the
 							// abort channel kills it server-side; stop() alone would
@@ -2232,7 +2265,7 @@ export function Chat({
 							busy={busy}
 							value={textRef.current}
 							pendingInput={pendingTextInput}
-							clipboard={openingDraftRef.current === null ? composerClipboard : undefined}
+							clipboard={!managedDshBeta && openingDraftRef.current === null ? composerClipboard : undefined}
 							revision={composerDraftRevision}
 							onChange={recordComposerText}
 							inputRef={composerInputRef}
@@ -2246,7 +2279,8 @@ export function Chat({
 							// applies.
 							nextProblem={nextReady}
 							onNext={sendNext}
-							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+							placeholder={nextReady ? "Ask anything, or press Enter for the next one." :
+								managedDshBeta ? "Ask a question about this lesson…" : undefined}
 						/>
 					}
 					onSubmitAnswer={(output) => {
@@ -2353,7 +2387,7 @@ export function Chat({
 		    deep-link. Save keeps the draft in the composer — it never sends
 		    (owner ruling 2026-10-09); Esc also keeps it (the dialog is
 		    closable by design — the gate is the server, not this modal). */}
-		<SetupDialog
+		{!managedDshBeta && <SetupDialog
 			open={setupOpen}
 			onClose={() => setSetupOpen(false)}
 			onDone={() => {
@@ -2362,7 +2396,7 @@ export function Chat({
 				// home into the composer at refusal time and STAYS there —
 				// the learner sends it themselves.
 			}}
-		/>
+		/>}
 		</ChatActionsContext.Provider>
 	);
 }
@@ -2518,6 +2552,7 @@ export function DockOverlay({
 	contextTokens,
 	cliContextWindow,
 	pricing,
+	managedDshBeta = false,
 	composer,
 	onSubmitAnswer,
 	chatId,
@@ -2583,6 +2618,7 @@ export function DockOverlay({
 	contextTokens: number | null;
 	cliContextWindow: ReturnType<typeof cliContextWindowOf>;
 	pricing?: SessionPricing;
+	managedDshBeta?: boolean;
 	composer: React.ReactNode;
 	onSubmitAnswer: (output: QuestionAnswerData) => void;
 	/** The model control's pass-through (the stats bar hosts it). */
@@ -3100,7 +3136,7 @@ export function DockOverlay({
 									phase={phase}
 									onExpand={expandAndReveal}
 									onSubmit={onSubmitAnswer}
-									onPrepareSubmission={onPrepareBuiltin}
+									onPrepareSubmission={managedDshBeta ? undefined : onPrepareBuiltin}
 									imageDraft={answerImageDraft}
 									hasPendingInput={onBuiltinPendingInput}
 									preparing={preparing}
@@ -3142,7 +3178,7 @@ export function DockOverlay({
 					{/* The stats row: beneath the composer/question shell, not
 					    flush to the screen bottom — static height, outside the
 					    morphing shell so it never joins a height animation. */}
-					<StatsBar
+					{!managedDshBeta && <StatsBar
 						portalHostRef={statsPortalHostRef}
 						turns={turns}
 						contextTokens={contextTokens}
@@ -3151,7 +3187,7 @@ export function DockOverlay({
 						dictationSlot={dictationSlot}
 						chatId={chatId}
 						onModelChange={onModelChange}
-					/>
+					/>}
 					{/* The scroll-down disc (moved here from the Conversation,
 					    owner refinement round 2026-09-24): anchored to the BLOCK's
 					    top edge — above the composer shell AND the stats row, in

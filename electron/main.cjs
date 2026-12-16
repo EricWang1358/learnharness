@@ -24,7 +24,36 @@
  *     would shadow every settings-page key change until restart.
  */
 
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell, dialog, screen } = require("electron");
+const electron = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell, dialog, screen } = electron;
+const { BETA_REFUSAL, allowStableStart, classifyBuild, runPrivateBetaMain } = require("./windows-private-beta.cjs");
+const packagedMetadata = require("../package.json");
+// No private path falls into the stable shell, its profile or network
+// services. The product and the historical QA executables have separate,
+// noninterchangeable identities and startup paths.
+const privateBuild = classifyBuild(packagedMetadata, {
+	platform: process.platform, arch: process.arch, execPath: process.execPath, packaged: app.isPackaged,
+});
+if (privateBuild === "private-beta-product") {
+	const { runPrivateBetaProductMain } = require("./windows-private-beta-product-main.cjs");
+	void runPrivateBetaProductMain(electron).then(() => app.exit(0), () => {
+		try { console.error(BETA_REFUSAL); } finally { app.exit(2); }
+	});
+	return;
+}
+if (privateBuild === "private-beta") {
+	void runPrivateBetaMain(electron).then(() => {
+		try { console.info("LH_BETA_WINDOW_QA/1 CLOSED"); } finally { app.exit(0); }
+	}, () => {
+		try {
+			console.error(BETA_REFUSAL);
+			console.error("LH_BETA_WINDOW_QA/1 REFUSED");
+		} finally { app.exit(2); }
+	});
+	return;
+}
+if (!allowStableStart(app, packagedMetadata, process, message => console.error(message))) return;
+
 const { expandAppWindow } = require("./window-expansion.cjs");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
 const { attachContextMenu } = require("./context-menu.cjs");

@@ -15,10 +15,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
-import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
+import type { ChatInput, LessonSave, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
 
 export interface UseChatSessionOptions {
+	managedDshBeta?: boolean;
 	onFork?: (chatId: string) => void;
 	chatId: string;
 	/** The native record seed (server-rendered page or a full sync). */
@@ -29,12 +30,12 @@ export interface UseChatSessionOptions {
 	initiallyInFlight?: boolean;
 }
 
-export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, onFork }: UseChatSessionOptions) {
+export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, onFork, managedDshBeta }: UseChatSessionOptions) {
 	// The model is per-mount (chatId-keyed component); onChange forces the
 	// re-render. The ref pattern keeps it stable across renders.
 	const modelRef = useRef<SessionModel | null>(null);
 	if (modelRef.current === null) {
-		modelRef.current = new SessionModel({ chatId, initialMessages, initialError, onFork });
+		modelRef.current = new SessionModel({ chatId, initialMessages, initialError, onFork, managedDshBeta });
 	}
 	const model = modelRef.current;
 	// The render VERSION — bumped by every model change, so the state memo
@@ -103,7 +104,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		[model],
 	);
 
-	const send = useCallback((input: ChatInput, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void) => model.send(input, onAccepted, questionKey, onDeliverySettled), [model]);
+	const send = useCallback((input: ChatInput | LessonSave, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void) => model.send(input, onAccepted, questionKey, onDeliverySettled), [model]);
 	const continueIfOwed = useCallback((record: readonly LhMessage[]) => void model.continueIfOwed(record), [model]);
 	const steer = useCallback((text: string, images?: import("@/src/core").PluginSubmissionContent["images"], onAccepted?: () => void, onDeliverySettled?: () => void) => model.steer(text, images, onAccepted, onDeliverySettled), [model]);
 	const submitAnswer = useCallback(
@@ -139,6 +140,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		activeMarkdownPartId: state.activeMarkdownPartId,
 		nativeMessages: state.nativeMessages,
 		canonicalMessages: state.canonicalMessages,
+		managedMarkdown: state.managedMarkdown,
 		reconciliation: state.reconciliation,
 		reconcile,
 		readRecord,
@@ -152,6 +154,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		contextTokens: state.contextTokens,
 		status: state.status,
 		evaluating: state.evaluating,
+		dshRetrying: state.dshRetrying,
 		error: state.error,
 		steerQueue: state.steerQueue,
 		send,

@@ -156,6 +156,7 @@ export function ThinkingMenuList({
 						key={level}
 						type="button"
 						data-testid={`thinking-option-${level}`}
+						aria-pressed={level === effectiveLevel}
 						onClick={() => onPick(level)}
 						className={`flex items-center justify-between rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${
 							level === effectiveLevel ? "bg-muted/60 text-card-foreground" : "text-card-foreground"

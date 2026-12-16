@@ -5,7 +5,11 @@
  */
 
 export * from "./chat-handler.ts";
-export { dshPickerModels, recoverDshReply } from "./dsh-runtime.ts";
+export {
+	dshMarkdownGet, dshPickerModels, editPrivateBetaDshDefault, privateDshBetaMarkdownOutput, privateDshBetaMarkdownSnapshot,
+	privateDshBetaSaveMode, readPrivateBetaDshDefault, recoverDshReply,
+} from "./dsh-runtime.ts";
+export { PREVIOUS_PRACTICE_READ_ONLY, previousPracticeReadOnly } from "./dsh-practice.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
 export { projectNativePoseMessages } from "./antigravity-pose.ts";
@@ -73,3 +77,12 @@ export { antigravityInstallationResponse } from "./antigravity.ts";
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
+
+export {
+	privateDshBetaPageTransportAuthorized, privateDshBetaRequested, privateDshBetaRequestAuthorized,
+} from "./desktop-access.ts";
+export {
+	markNewPrivateDshBetaCourse, privateDshBetaApiMatches, privateDshBetaCourseIds, privateDshBetaDenied,
+	privateDshBetaHasCourseId, privateDshBetaOwnsCourse, privateDshBetaRuntimePresent, privateDshBetaUnavailable,
+	privateDshBetaUnknownCourse,
+} from "./private-dsh-beta.ts";

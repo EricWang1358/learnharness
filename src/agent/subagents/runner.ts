@@ -275,7 +275,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			await refuse(error instanceof Error ? error.message : "Model preparation failed");
 			return;
 		}
-		if (managed && (job.kind === "visual" || job.kind === "pdf")) {
+		if (managed && job.kind === "visual") {
 			await refuse(`DSH-managed ${job.kind} jobs are not available yet`);
 			return;
 		}
@@ -571,13 +571,14 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			jobStore.updateJob(jobId, { activity: "reading pdf" });
 			const result = await runPdfReaderAgent(
 				{ path, question },
-			{
-				engine: execution.engine!,
-				abortSignal: loop.abortSignal,
-				chatId: loop.chatId,
-				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-				onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
-			},
+				{
+					engine: execution.engine,
+					managed: execution.managed,
+					abortSignal: loop.abortSignal,
+					chatId: loop.chatId,
+					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+				},
 			);
 			if (isPdfFailure(result) && stillRunning(jobId))
 				jobStore.updateJob(jobId, { error: result.brief.replace(/^PDF failed:\s*/i, "") });

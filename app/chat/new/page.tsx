@@ -1,5 +1,7 @@
+import { headers } from "next/headers";
+import { notFound } from "next/navigation";
 import { NewSession } from "@/components/new-session";
-import { readSettingsRecord } from "@/src/server";
+import { privateDshBetaPageTransportAuthorized, privateDshBetaRequested, readSettingsRecord } from "@/src/server";
 import { slotsConfigured } from "@/src/core";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +22,13 @@ export default async function NewSessionPage({
 }: {
 	searchParams: Promise<{ mode?: string }>;
 }) {
+	if (privateDshBetaRequested()) {
+		if (!privateDshBetaPageTransportAuthorized(await headers())) notFound();
+		// The authenticated create handler owns native model admission.
+		// A draft is not configured just because it has a managed host.
+		return <NewSession initialConfigured={false} managedDshBeta
+			ownedProductDshProfile={process.env.LH_WINDOWS_PRIVATE_DSH_PROFILE === "product-v1"} />;
+	}
 	const { mode } = await searchParams;
 	return (
 		<NewSession

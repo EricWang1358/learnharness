@@ -144,7 +144,11 @@ function subscribe(listener: () => void) {
 	return () => { off(); if (--readers === 0) { stopSignals?.(); stopSignals = undefined; } };
 }
 
-export function useDictationLanguage() {
-	const snapshot = useSyncExternalStore(subscribe, store.getSnapshot, store.getServerSnapshot);
+const ignoreSubscription = () => () => {};
+
+/** Disabled surfaces do not join the settings subscription or see cached routes. */
+export function useDictationLanguage(enabled = true) {
+	const snapshot = useSyncExternalStore(enabled ? subscribe : ignoreSubscription,
+		enabled ? store.getSnapshot : store.getServerSnapshot, store.getServerSnapshot);
 	return { ...snapshot, load: store.load, save: store.save, getLanguage: store.getLanguage, getConfig: store.getConfig, confirmRecordingConfig: store.confirmRecordingConfig, savePatch: store.savePatch };
 }

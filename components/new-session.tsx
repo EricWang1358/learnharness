@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { ProductDshModelNotice } from "./dsh-product-model";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Composer } from "@/components/composer";
-import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
+import { DictationBar, joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -37,6 +38,22 @@ export type DraftPick = { id: string; name: string; statement: string };
  */
 
 const DOCK = "mx-auto w-full max-w-[46rem] px-4";
+const DSH_NATIVE_SETTINGS_REQUIRED = "In this app’s DSH window, configure a compatible model in Settings, then select it in a DSH session. Your draft is still here. Send it again afterward.";
+
+class NativeDshSettingsRequired extends Error {}
+class ExistingDshLesson extends Error {}
+
+const managedDshBetaFetch: typeof fetch = async (input, init) => {
+	const response = await fetch(input, { ...init, redirect: "error" });
+	if (response.status === 503 || response.status === 409) {
+		const body: unknown = await response.clone().json().catch(() => null);
+		if (body && typeof body === "object" && "code" in body) {
+			if (response.status === 503 && body.code === "dsh_native_settings_required") throw new NativeDshSettingsRequired();
+			if (response.status === 409 && body.code === "dsh_lesson_exists") throw new ExistingDshLesson();
+		}
+	}
+	return response;
+};
 
 /**
  * Create, safely hand over the full opening text, then return a short
@@ -67,29 +84,19 @@ export async function startDraftSession(
 	);
 }
 
-/** The pure shell (no router) — the render-test seam: the draft view's
- *  visible surface, assembled from the same pieces a fresh chat shows. */
-/* FINISH-FIRST SEND + RUN-END FOCUS live in the shell (it owns the
- * dictation instance); the truth of the text stays in the parent, whose
- * send reads a REF mirror — see NewSession below. */
-export function DraftShell({
-	busy,
-	text,
-	onChange,
-	onSend,
-	startError = false,
-	setupCta,
-	mode = "teach",
-	picks = [],
-	onOpenPicker,
-	onClearPicks,
-	overlay,
-}: {
+/** The same draft surface with or without the stable dictation and model
+ * controls. The managed text-only draft never mounts their legacy readers. */
+type DraftShellProps = {
 	busy: boolean;
 	text: string;
 	onChange: (v: string) => void;
 	onSend: () => void;
 	startError?: boolean;
+	nativeSettingsRequired?: boolean;
+	onModelSaved?: () => void;
+	existingLesson?: boolean;
+	ownedProductDshProfile?: boolean;
+	managedDshBeta?: boolean;
 	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
 	 *  created session carries kind:"practice" and the copy changes
 	 *  (the practice agent opens; no probing). */
@@ -111,7 +118,37 @@ export function DraftShell({
 	 *  the graph view (the overlay fills its column, never the sidebar).
 	 *  Passed as a node so the pick state stays in NewSession. */
 	overlay?: ReactNode;
-}) {
+};
+
+export function DraftShell(props: DraftShellProps) {
+	return props.managedDshBeta ? <DraftSurface {...props} mode="teach" /> : <DictatingDraftSurface {...props} />;
+}
+
+/* Stable dictation still finishes before the existing composer sends. */
+function DictatingDraftSurface(props: DraftShellProps) {
+	const dictation = useDictation({ append: (t) => props.onChange(joinDictation(props.text, t)) });
+	return <DraftSurface {...props} dictation={dictation} />;
+}
+
+function DraftSurface({
+	busy,
+	text,
+	onChange,
+	onSend,
+	startError = false,
+	nativeSettingsRequired = false,
+	onModelSaved,
+	existingLesson,
+	ownedProductDshProfile = false,
+	managedDshBeta = false,
+	setupCta,
+	mode = "teach",
+	picks = [],
+	onOpenPicker,
+	onClearPicks,
+	overlay,
+	dictation,
+}: DraftShellProps & { dictation?: Dictation }) {
 	const controller = useOptionalInteractionLayers();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -125,23 +162,21 @@ export function DraftShell({
 	// Tab navigates INTO the composer (owner, keyboard round 2026-10-06):
 	// the only text field on this surface — the cycle's whole chain.
 	const cycleComposer = useCallback((): readonly HTMLElement[] =>
-		Array.from(document.querySelectorAll<HTMLElement>('[data-testid="composer"] [data-file-path-input]')),
-		[]);
+		Array.from(document.querySelectorAll<HTMLElement>(managedDshBeta
+			? '[data-dsh-model] button:not(:disabled), [data-testid="composer"] [role="textbox"]' : '[data-testid="composer"] [data-file-path-input]')),
+		[managedDshBeta]);
 	useFieldCycle(cycleComposer);
-	const dictation = useDictation({
-		append: (t) => onChange(joinDictation(text, t)),
-	});
 	// A LIVE dictation keeps the composer sendable ("nothing gets lost"
 	// round, owner 2026-10-01): the spoken text is deferred in the run's
 	// buffer — Enter must reach the finish-first send, not be gated out by
 	// an empty textarea. Nothing said → the send no-ops.
-	const canSend = text.trim().length > 0 || dictation.active;
+	const canSend = text.trim().length > 0 || !!dictation?.active;
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): stop the run, let the
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
 	 * re-render cannot eat the dictated tail. */
 	const handleSend = () => {
-		if (dictation.active) {
+		if (dictation?.active) {
 			// Failed transcription stays visible in the dictation bar, with the draft intact.
 			void dictation.finish().then(onSend, () => {});
 			return;
@@ -153,13 +188,13 @@ export function DraftShell({
 	const composerInputRef = useRef<HTMLDivElement>(null);
 	const dictationWasActiveRef = useRef(false);
 	useEffect(() => {
-		if (dictation.active) {
+		if (dictation?.active) {
 			dictationWasActiveRef.current = true;
 		} else if (dictationWasActiveRef.current) {
 			dictationWasActiveRef.current = false;
 			if (isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
-	}, [dictation.active, controller]);
+	}, [dictation?.active, controller]);
 	return (
 		/* CHROME-LESS CREATION SURFACE (owner round 11, 2026-10-05): the
 		 * drafts join home's register — no TopBar, no title (the serif title
@@ -201,6 +236,12 @@ export function DraftShell({
 									)}
 									setup={setupCta}
 								/>
+								{managedDshBeta && ownedProductDshProfile && <ProductDshModelNotice
+									disabled={busy} required={nativeSettingsRequired} onSaved={onModelSaved} />}
+								{existingLesson && <p role="alert" className="pointer-events-auto mb-2 text-sm text-muted-foreground">
+									This private beta supports one lesson. Open it from the sidebar. Your draft is still here.
+								</p>}
+								{managedDshBeta && !ownedProductDshProfile && nativeSettingsRequired && <p role="alert" data-testid="dsh-native-settings-required" className="pointer-events-auto mb-2 text-sm text-destructive">{DSH_NATIVE_SETTINGS_REQUIRED}</p>}
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
@@ -212,7 +253,10 @@ export function DraftShell({
 										canSend={canSend}
 										inputRef={composerInputRef}
 										autoFocus
-										onEscape={dictation.active ? dictation.cancel : undefined}
+										onEscape={dictation?.active ? dictation.cancel : undefined}
+										defaultDropTarget={!managedDshBeta}
+										fileInsertion={!managedDshBeta}
+										allowAttachments={!managedDshBeta}
 										// The opening question, same as the graph view's new-session
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
@@ -220,10 +264,7 @@ export function DraftShell({
 										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
 									/>
 								</div>
-								<StatsBar
-									dictationSlot={<DictationBar dictation={dictation} />}
-									turns={[]}
-								/>
+								{dictation && <StatsBar dictationSlot={<DictationBar dictation={dictation} />} turns={[]} />}
 							</div>
 						</div>
 					</div>
@@ -245,8 +286,14 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" }) {
+export function NewSession({ initialConfigured, mode = "teach", managedDshBeta = false, ownedProductDshProfile = false }: {
+	initialConfigured: boolean;
+	mode?: "teach" | "practice";
+	managedDshBeta?: boolean;
+	ownedProductDshProfile?: boolean;
+}) {
 	const router = useRouter();
+	const practice = !managedDshBeta && mode === "practice";
 	const [text, setText] = useState("");
 	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
 	 * finish-first send calls THIS send after the dictation flush — which
@@ -260,7 +307,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
-	const [startError, setStartError] = useState(false);
+	const [startError, setStartError] = useState<"start" | "dsh-settings" | "existing" | null>(null);
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
 	// snapshot the standalone chain-table picker reads. Lazy — the graph
 	// is fetched on FIRST open only, then reused.
@@ -273,6 +320,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	const [pickerOpen, setPickerOpen] = useState(false);
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const openPicker = () => {
+		if (managedDshBeta) return;
 		if (snapshot) {
 			setPickerOpen(true);
 			return;
@@ -293,60 +341,62 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	// 33 providers, chats cannot start. The draft stays in the textarea;
 	// Save stores the slots and never sends (owner ruling 2026-10-09) —
 	// the learner sends the draft themselves.
-	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
+	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured, !managedDshBeta);
 	const [setupOpen, setSetupOpen] = useState(false);
 
 	const send = useCallback(() => {
 		const draft = textRef.current.trim();
 		if (!draft || startingRef.current) return;
-		if (!configured) {
-			setSetupOpen(true);
-			return;
-		}
-		// The pre-send KEY guards (owner interlude, no-orphan-chats): guard
-		// BEFORE startDraftSession creates the record — a refused first
-		// send would otherwise leave an orphan error-shell chat in the
-		// sidebar. Zero providers opens connection setup; an unavailable
-		// selection with another provider opens the ordinary Strong picker.
-		// The server's admission gate remains the belt.
-		if (zeroKeys) {
-			setSetupOpen(true);
-			return;
-		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
-			openModelPicker();
-			return; // The learner replaces it explicitly, then sends again.
+		if (!managedDshBeta) {
+			// Stable keeps the existing setup, key and model picker checks.
+			if (!configured || zeroKeys) {
+				setSetupOpen(true);
+				return;
+			}
+			const strong = catalog?.slots.strong?.model;
+			if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+				openModelPicker();
+				return;
+			}
 		}
 		startingRef.current = true;
 		setBusy(true);
-		setStartError(false);
-		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong))
+		setStartError(null);
+		void startDraftSession(
+			draft, managedDshBeta ? managedDshBetaFetch : fetch,
+			practice ? "practice" : undefined, practice ? picksRef.current : undefined,
+			starterRef.current, managedDshBeta ? undefined : JSON.stringify(catalog?.slots.strong),
+		)
 			.then((target) => {
 				if (target) router.push(target);
 				else { startingRef.current = false; setBusy(false); }
 			})
-			.catch(() => {
+			.catch((error: unknown) => {
 				startingRef.current = false;
 				setBusy(false);
-				setStartError(true);
+				setStartError(error instanceof NativeDshSettingsRequired ? "dsh-settings" : error instanceof ExistingDshLesson ? "existing" : "start");
 			});
-	}, [router, configured, zeroKeys, catalog, mode]);
+	}, [router, configured, zeroKeys, catalog, managedDshBeta, practice]);
 
 	return (
 		<>
 			<DraftShell
 				busy={busy}
-				startError={startError}
+				startError={startError === "start"}
+				nativeSettingsRequired={startError === "dsh-settings"}
+				existingLesson={startError === "existing"}
+				onModelSaved={() => setStartError(previous => previous === "dsh-settings" ? null : previous)}
+				ownedProductDshProfile={ownedProductDshProfile}
+				managedDshBeta={managedDshBeta}
 				text={text}
 				onChange={applyText}
 				onSend={send}
-				mode={mode}
-				picks={picks}
+				mode={practice ? "practice" : "teach"}
+				picks={managedDshBeta ? [] : picks}
 				onOpenPicker={openPicker}
 				onClearPicks={() => applyPicks([])}
 				overlay={
+					!managedDshBeta &&
 					// THE PICKER (owner round 10b): hosted INSIDE the content
 					// column — absolute inset-0 resolves to the column's relative
 					// container, the same confinement the graph view gives it;
@@ -372,7 +422,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 					/>
 				}
 				setupCta={
-					zeroKeys ? (
+					!managedDshBeta && (zeroKeys ? (
 						<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
 					) : (
 						!configured && (
@@ -385,12 +435,12 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 								Set up your models
 							</button>
 						)
-					)
+					))
 				}
 			/>
 			{/* First-run setup: the send interception's landing surface — stage
 			    1 is the self-contained first-key screen (zero-keys wave). */}
-			<SetupDialog
+			{!managedDshBeta && <SetupDialog
 				open={setupOpen}
 				onClose={() => setSetupOpen(false)}
 				onDone={() => {
@@ -398,7 +448,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 					// Save only saves (owner ruling 2026-10-09): the draft
 					// waits in the composer; the learner sends it.
 				}}
-				/>
+				/>}
 		</>
 	);
 }

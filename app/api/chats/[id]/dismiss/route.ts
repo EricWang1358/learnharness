@@ -21,10 +21,12 @@
  * the current saved occurrence, then park and abort the owner here.
  */
 import { assertPluginQuestionInputAllowed, ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
-import { abortTurn, getChat, isTurnRunning, parkDismissal, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility } from "@/src/server";
+import { abortTurn, getChat, isTurnRunning, parkDismissal, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility, PREVIOUS_PRACTICE_READ_ONLY, previousPracticeReadOnly } from "@/src/server";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
+	const previous = getChat(id);
+	if (previous && previousPracticeReadOnly(previous)) return Response.json({ error: PREVIOUS_PRACTICE_READ_ONLY }, { status: 409 });
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
 	let chat = getChat(id);
 	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
@@ -45,6 +47,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 	// targets additionally require exact saved-occurrence authority below.
 	chat = getChat(id);
 	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (previousPracticeReadOnly(chat)) return Response.json({ error: PREVIOUS_PRACTICE_READ_ONLY }, { status: 409 });
 
 	let appends;
 	try {

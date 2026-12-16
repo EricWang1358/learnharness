@@ -58,6 +58,9 @@ const nextConfig: NextConfig = {
 			"xai-credentials.json*",
 			".env*",
 		],
+		// Next 16.4.6 also traces the original source of this route. The
+		// compiled App Route, not the TypeScript file, is the runtime entry.
+		"/api/legacy-archive": ["./app/api/legacy-archive/route.ts"],
 	},
 	// Empirically verified gaps (2026-09-17 standalone smoke): the tracer
 	// misses JSON loaded via `import ... with { type: "json" }` attributes —

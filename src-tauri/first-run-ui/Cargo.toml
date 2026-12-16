@@ -1,0 +1,25 @@
+[package]
+name = "learnharness-dsh-first-run-ui"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.92"
+license = "AGPL-3.0-only"
+publish = false
+
+[features]
+default = []
+native = ["dep:gtk", "dep:rfd"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "=0.19.0", default-features = false, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "=0.17.2", default-features = false, optional = true }
+
+[[example]]
+name = "native_preview"
+required-features = ["native"]
+
+[profile.dev]
+debug = 0
+incremental = false

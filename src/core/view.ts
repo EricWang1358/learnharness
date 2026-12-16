@@ -72,6 +72,8 @@ export interface LhViewMessage {
 	id: string;
 	role: "user" | "assistant";
 	parts: LhViewPart[];
+	/** Non-interactive labels from a native DSH user message. */
+	dshNativeFiles?: LhMessage["dshNativeFiles"];
 	/** The subagentResult meta the steer cards read (marker details). */
 	metadata?: unknown;
 }
@@ -202,13 +204,22 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "user") {
+			const dshNativeFiles = m.dshInput === true && Array.isArray(m.dshNativeFiles)
+				? m.dshNativeFiles.flatMap(file =>
+					file && typeof file.name === "string" && Number.isSafeInteger(file.bytes) && file.bytes >= 0
+						? [{ name: file.name, bytes: file.bytes }] : [],
+				)
+				: undefined;
 			const content = m.content as string | Array<{ type: string; text?: string }>;
-			const parts = typeof content === "string" ? [textPart(content)] : content.flatMap((block): LhViewPart[] => {
+			const parts = typeof content === "string" ? (content || !dshNativeFiles?.length ? [textPart(content)] : []) : content.flatMap((block): LhViewPart[] => {
 				if (block.type === "text") return [textPart(block.text as string)];
 				if (block.type === "image") return [{ ...block as ImageContent }];
 				return [];
 			});
-			out.push({ id: m.id, role: "user", parts });
+			out.push({
+				id: m.id, role: "user", parts,
+				...(dshNativeFiles?.length ? { dshNativeFiles } : {}),
+			});
 			continue;
 		}
 

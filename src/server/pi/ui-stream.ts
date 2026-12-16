@@ -67,10 +67,11 @@ import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
  */
 
 /** The wire event: a pi AgentEvent (with our slim message_update — see the
- * WIRE DIET note above), or one of the two app events. */
+ * WIRE DIET note above), or one of the app events. */
 export type TurnWireEvent =
 	| AgentEvent
 	| { type: "message_update"; message: AgentMessage }
+	| { type: "dsh_retry"; waiting: boolean }
 	| { type: "error"; errorText: string };
 
 export interface PiTurnSpec {

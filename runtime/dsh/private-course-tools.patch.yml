@@ -1,0 +1,19 @@
+# Applied only to the authenticated private product's managed classroom host.
+# The app titles its courses locally. Do not run a second title model or
+# include a session-log extension in provider requests. Local DSH persistence
+# and the explicitly chosen classroom inference route remain mounted.
+- id: session-title-llm
+  disabled: true
+- id: session-log-deepseek
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+# No implicit workspace instruction scanning or disk/upstream skill context.
+- id: agent-instructions
+  disabled: true
+- id: skill-filesystem
+  disabled: true
+- id: upstream-skills
+  disabled: true
+- id: tool-skill
+  disabled: true

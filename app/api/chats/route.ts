@@ -1,7 +1,87 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
-import type { ChatListItem } from "@/src/core";
+import { danglingQuestionOf, phaseAt3Lh, productDshModelStatus, THINKING_LEVELS, type ChatListItem, type ChatSettings } from "@/src/core";
+import { privateDshBetaRequested, privateDshBetaRequestAuthorized, readPrivateBetaDshDefault } from "@/src/server";
+import { markNewPrivateDshBetaCourse, privateDshBetaApiMatches, privateDshBetaCourseIds, privateDshBetaDenied, privateDshBetaOwnsCourse, privateDshBetaRuntimePresent, privateDshBetaUnavailable } from "@/src/server";
+
+type BetaPinnedSettings = ChatSettings & Required<Pick<ChatSettings, "model">>;
+type PrivateBetaBirthPin = { kind: "pin"; settings: BetaPinnedSettings } | { kind: "missing" } | { kind: "invalid" };
+
+async function privateDshBetaBirthPin(): Promise<PrivateBetaBirthPin> {
+	// A distinctly stamped product never substitutes an App Strong slot
+	// for the already-configured native profile. Keep the diagnostic path
+	// compatible with its old isolated test fixtures.
+	const nativeProduct = process.env.LH_WINDOWS_PRIVATE_DSH_PROFILE === "product-v1";
+	const strong = nativeProduct ? undefined : readSettingsRecord()?.models?.strong;
+	if (strong?.model) return {
+		kind: "pin", settings: {
+			model: { provider: strong.model.provider, id: strong.model.id },
+			...(strong.thinkingLevel === undefined ? {} : { thinkingLevel: strong.thinkingLevel }),
+		},
+	};
+	// Read one explicitly persisted choice over the existing worker IPC.
+	// A native choice is not a new App-wide model or credential setting.
+	const selected = await readPrivateBetaDshDefault();
+	if (nativeProduct) {
+		const state = productDshModelStatus(selected);
+		if (state.status === "not-configured") return { kind: "missing" };
+		const { provider, model: id, effort } = state.selection;
+		return { kind: "pin", settings: { model: { provider, id }, ...(effort === undefined ? {} : { thinkingLevel: effort }) } };
+	}
+	if (selected === undefined) return { kind: "missing" };
+	if (typeof selected.provider !== "string" || !selected.provider || selected.provider !== selected.provider.trim() ||
+		typeof selected.model !== "string" || !selected.model || selected.model !== selected.model.trim()) return { kind: "invalid" };
+	const model = { provider: selected.provider, id: selected.model };
+	if (selected.effort === undefined) return { kind: "pin", settings: { model } };
+	const thinkingLevel = THINKING_LEVELS.find(level => level === selected.effort);
+	return thinkingLevel === undefined ? { kind: "invalid" } : { kind: "pin", settings: { model, thinkingLevel } };
+}
+
+async function createPrivateDshBetaCourse(req: Request): Promise<Response> {
+	if (!privateDshBetaRequestAuthorized(req) || !privateDshBetaApiMatches(req, "create")) return privateDshBetaDenied();
+	const body = await req.json().catch(() => null) as { title?: unknown } | null;
+	if (!body || typeof body.title !== "string" || !body.title.trim() || Buffer.byteLength(body.title) > 24 * 1024 ||
+		Object.keys(body).some(key => key !== "title")) return Response.json({ error: "Only a new ordinary lesson is available in the private DSH beta." }, { status: 400 });
+	if (!privateDshBetaRuntimePresent()) return privateDshBetaUnavailable();
+	const product = process.env.LH_WINDOWS_PRIVATE_DSH_PROFILE === "product-v1";
+	const occupied = () => product && privateDshBetaCourseIds().length > 0;
+	const existing = () => Response.json({ error: "Open the existing lesson in this private beta.", code: "dsh_lesson_exists" },
+		{ status: 409, headers: { "Cache-Control": "no-store" } });
+	if (occupied()) return existing();
+	let pin: PrivateBetaBirthPin;
+	try { pin = await privateDshBetaBirthPin(); }
+	catch { return privateDshBetaUnavailable(); }
+	// The child/profile may have retired while the native read was pending.
+	if (!privateDshBetaRuntimePresent() || !privateDshBetaRequestAuthorized(req) || req.signal.aborted) return privateDshBetaUnavailable();
+	// The native writer admits a single fresh course. Recheck after the
+	// asynchronous read before the synchronous create-and-mark section.
+	if (occupied()) return existing();
+	if (pin.kind !== "pin") return Response.json({
+		error: process.env.LH_WINDOWS_PRIVATE_DSH_PROFILE === "product-v1"
+			? "No compatible default is configured in this beta’s DSH profile."
+			: "Choose a compatible default model in the native DSH Settings before opening a private beta lesson.",
+		...(pin.kind === "missing" ? { code: "dsh_native_settings_required" } : {}),
+	}, { status: 503, headers: { "Cache-Control": "no-store" } });
+	let chat: ReturnType<typeof createChat> | undefined;
+	try {
+		chat = createChat(titleFromPrompt(body.title));
+		stores.chatStore.saveSettings(chat.id, pin.settings);
+		const saved = stores.chatStore.getChat(chat.id);
+		const model = saved?.settings?.model;
+		if (!saved || saved.id !== chat.id || saved.createdAt !== chat.createdAt || !model ||
+			model.provider !== pin.settings.model.provider || model.id !== pin.settings.model.id ||
+			saved.settings?.thinkingLevel !== pin.settings.thinkingLevel || !markNewPrivateDshBetaCourse(saved)) {
+			throw new Error("Unable to record private beta ownership");
+		}
+	} catch {
+		// Only this freshly generated empty record can be rolled back. No
+		// unmarked record is readable, even if removal itself were to fail.
+		if (chat) stores.chatStore.deleteChat(chat.id);
+		return privateDshBetaUnavailable();
+	}
+	return Response.json({ id: chat.id, title: chat.title }, { headers: { "Cache-Control": "no-store" } });
+}
 
 /** The session picker's list: record-derived summaries (phase, pending
  *  question) + live liveness — a running turn marks the session busy
@@ -10,7 +90,23 @@ import type { ChatListItem } from "@/src/core";
  *  count — the sidebar's Background agents section is their channel now
  *  (a running spinner per row would double-signal them), so busy means
  *  exactly "a teach turn is in flight". */
-export async function GET() {
+export function GET(): Promise<Response>;
+export function GET(req: Request): Promise<Response>;
+export async function GET(req?: Request): Promise<Response> {
+	if (privateDshBetaRequested()) {
+		if (!req || !privateDshBetaRequestAuthorized(req) || !privateDshBetaApiMatches(req, "list")) return privateDshBetaDenied();
+		const chats = privateDshBetaCourseIds().flatMap<ChatListItem>(id => {
+			const chat = stores.chatStore.getChat(id);
+			if (!chat || !privateDshBetaOwnsCourse(chat)) return [];
+			const { title, createdAt, updatedAt, messages, settings } = chat;
+			return [{
+				id, title, createdAt, updatedAt, settings, kind: "teach", messageCount: messages.length,
+				phase: phaseAt3Lh(messages), pendingQuestion: danglingQuestionOf(messages) !== null,
+				pendingProblem: false, busy: isTurnRunning(id), compacting: false,
+			}];
+		}).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+		return Response.json({ chats }, { headers: { "Cache-Control": "no-store" } });
+	}
 	const chats: ChatListItem[] = listChats().map((c) => ({
 		...c,
 		busy: isTurnRunning(c.id),
@@ -20,6 +116,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+	if (privateDshBetaRequested()) return createPrivateDshBetaCourse(req);
 	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown } | null;
 	if (body === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	const title = typeof body.title === "string" ? body.title : "";

@@ -6,18 +6,46 @@ import type { PluginManagedAgentRunner } from "../core/plugin-agents.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, questionStep } from "./dsh-questions.ts";
 import type {
-	Command, DshModel, FromApplication, FromHost, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, ManagedAgentEvent, ManagedAgentRequest, ManagedAgentToolResult,
-	PluginStreamRequest, QuestionBatch, StreamUpdate, TextRequest, TextResult,
+	Command, DshMarkdownLookup, DshMarkdownOutput, DshModel, FromApplication, FromHost, LegacyControl, LegacyLessonReservation, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, ManagedAgentEvent, ManagedAgentRequest, ManagedAgentToolResult,
+	PluginStreamRequest, PrivateBetaDshDefault, PrivateBetaDshDesktopEntry, QuestionBatch, StreamUpdate, TextRequest, TextResult,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
 type Tool = AgentTool<any>;
-type ResponseValue = LessonResult | DshModel[] | TextResult | string;
-type Operation = Command | { type: "catalog" | "desktop-entry" } | { type: "generate"; input: TextRequest };
+type ResponseValue = LessonResult | DshMarkdownOutput | DshModel[] | TextResult | PrivateBetaDshDefault | PrivateBetaDshDefault[] | string | undefined | null;
+type Operation = Command | { type: "catalog" | "desktop-entry" | "private-beta-default" } | { type: "generate"; input: TextRequest }
+	| { type: "product-choices" } | { type: "product-select"; choice: PrivateBetaDshDefault }
+	| { type: "markdown-output"; lookup: DshMarkdownLookup };
 interface Request {
 	resolve: (value: ResponseValue) => void;
 	reject: (error: Error) => void;
 	stream?: Stream;
+	privateBetaDefault?: true;
+	productModel?: "product-choices" | "product-select";
+}
+
+function privateBetaSelection(value: unknown): PrivateBetaDshDefault | null | undefined {
+	if (value === null) return null;
+	if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype ||
+		Object.keys(value).some(key => key !== "provider" && key !== "model" && key !== "effort")) return;
+	const { provider, model, effort } = value as Record<string, unknown>;
+	if (typeof provider !== "string" || !provider || provider.length > 96 ||
+		typeof model !== "string" || !model || model.length > 256 ||
+		(effort !== undefined && (typeof effort !== "string" || !effort || effort.length > 96))) return;
+	return { provider, model, ...(effort === undefined ? {} : { effort }) };
+}
+
+function privateBetaDesktopEntryValue(value: unknown): PrivateBetaDshDesktopEntry | undefined {
+	if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype ||
+		Object.keys(value).length !== 2 || !Object.hasOwn(value, "origin") || !Object.hasOwn(value, "entryUrl")) return;
+	const { origin, entryUrl } = value as Record<string, unknown>;
+	if (typeof origin !== "string" || typeof entryUrl !== "string") return;
+	const port = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{3,4})$/u.exec(origin)?.[1];
+	if (!port || Number(port) < 1024 || Number(port) > 65_535) return;
+	const root = origin + "/?token=";
+	const token = entryUrl.startsWith(root) ? entryUrl.slice(root.length) : "";
+	if (!/^[A-Za-z0-9_-]{43}$/u.test(token) || Buffer.from(token, "base64url").toString("base64url") !== token) return;
+	return { origin, entryUrl };
 }
 
 function abortError(): Error {
@@ -34,9 +62,10 @@ async function executeTeachingTool(tool: Tool, call: Extract<FromHost, { type: "
 	const result = await tool.execute(call.callId, args, signal);
 	const text = result.content.map(block => block.type === "text" ? block.text : "").join("\n");
 	if (result.isError) throw new Error(text);
+	const cleanPracticePose = tool.name === "problem" && result.terminate === true;
 	return {
-		text, waitForAnswer: result.terminate === true,
-		conclude: tool.name === "probe_done" && result.details?.ok === true,
+		text, waitForAnswer: result.terminate === true && !cleanPracticePose,
+		conclude: cleanPracticePose || (tool.name === "probe_done" && result.details?.ok === true),
 		detailsJson: JSON.stringify(result.details ?? null),
 	};
 }
@@ -60,10 +89,12 @@ export function startClassroom(options: {
 	} catch (error) {
 		throw new Error("DSH classroom could not start", { cause: error });
 	}
+	const peerLost = new AbortController();
 	const requests = new Map<number, Request>();
 	const lessons = new Map<string, { tools: Map<string, Tool>; batch: QuestionBatch }>();
 	const executions = new Map<number, AbortController>();
 	let nextId = 0;
+	let privateBetaEntry: { id: number; settle: (entry?: PrivateBetaDshDesktopEntry) => void } | undefined;
 	const pluginStreams = new Map<number, ReadableStreamDefaultController<AssistantMessageEvent>>();
 	const managedExecutions = new Map<number, ManagedExecution>();
 	// On Windows disconnect can be followed by exit without a close event.
@@ -76,6 +107,8 @@ export function startClassroom(options: {
 	});
 
 	function disconnect() {
+		peerLost.abort();
+		privateBetaEntry?.settle();
 		for (const controller of executions.values()) controller.abort();
 		for (const execution of managedExecutions.values()) execution.fail(new Error("DSH classroom disconnected"));
 		for (const pending of requests.values()) pending.reject(new Error("DSH classroom disconnected"));
@@ -88,6 +121,7 @@ export function startClassroom(options: {
 	child.once("disconnect", disconnect);
 	child.once("error", disconnect);
 	child.once("exit", disconnect);
+	child.once("close", () => peerLost.abort());
 
 	function send(message: FromApplication) {
 		if (child.connected) child.send(message, error => {
@@ -111,6 +145,10 @@ export function startClassroom(options: {
 	}
 
 	child.on("message", (message: FromHost) => {
+		if (message.type === "private-beta-desktop-entry") {
+			if (privateBetaEntry?.id === message.id) privateBetaEntry.settle(privateBetaDesktopEntryValue(message.entry));
+			return;
+		}
 		if (message.type === "plugin-stream") {
 			const stream = pluginStreams.get(message.id);
 			stream?.enqueue(message.event);
@@ -135,6 +173,12 @@ export function startClassroom(options: {
 		}
 		if (message.type === "execute") return void execute(message);
 		if (message.type === "abort") return executions.get(message.id)?.abort();
+		// Never accept a stable/untyped reply or an SDK error for the
+		// matching private call. Unrelated numeric requests keep their ABI.
+		if (privateBetaEntry && "id" in message && privateBetaEntry.id === message.id) {
+			privateBetaEntry.settle();
+			return;
+		}
 		const pending = requests.get(message.id);
 		if (!pending && message.type === "error") {
 			pluginStreams.get(message.id)?.error(new Error(message.error));
@@ -143,32 +187,129 @@ export function startClassroom(options: {
 			return;
 		}
 		if (!pending) return;
+		if (pending.productModel || message.type === "product-select" || message.type === "product-choices") {
+			requests.delete(message.id);
+			if (pending.productModel === "product-choices" && message.type === pending.productModel &&
+				Array.isArray(message.choices) && message.choices.length <= 256) {
+				const choices = message.choices.map(privateBetaSelection);
+				if (choices.every((item): item is PrivateBetaDshDefault => !!item)) return pending.resolve(choices);
+			}
+			if (pending.productModel === "product-select" && message.type === pending.productModel) {
+				const selection = privateBetaSelection(message.selection);
+				if (selection) return pending.resolve(selection);
+			}
+			pending.reject(new Error("DSH profile selection unavailable"));
+			return;
+		}
+		if (pending.privateBetaDefault || message.type === "private-beta-default") {
+			requests.delete(message.id);
+			const selection = pending.privateBetaDefault && message.type === "private-beta-default"
+				? privateBetaSelection(message.selection) : undefined;
+			if (selection === undefined) pending.reject(new Error("DSH profile selection unavailable"));
+			else pending.resolve(selection);
+			return;
+		}
 		if (message.type === "stream") return pending.stream?.(message.event);
 		requests.delete(message.id);
 		if (message.type === "result" || message.type === "generated") pending.resolve(message.result);
 		else if (message.type === "catalog") pending.resolve(message.models);
+		else if (message.type === "markdown-output") pending.resolve(message.output);
 		else if (message.type === "desktop-entry") pending.resolve(message.url);
+		else if (message.type === "legacy-ack") pending.resolve(undefined);
 		else pending.reject(new Error(message.error));
 	});
 
-	function request(command: Command, stream?: Stream): Promise<LessonResult>;
+	function request(command: LegacyControl): Promise<undefined>;
+	function request(command: Exclude<Command, LegacyControl>, stream?: Stream): Promise<LessonResult>;
 	function request(command: { type: "catalog" }): Promise<DshModel[]>;
+	function request(command: { type: "markdown-output"; lookup: DshMarkdownLookup }, stream: undefined, signal: AbortSignal): Promise<DshMarkdownOutput | undefined>;
 	function request(command: { type: "desktop-entry" }): Promise<string>;
+	function request(command: { type: "private-beta-default" }): Promise<PrivateBetaDshDefault | null>;
+	function request(command: { type: "product-choices" }, stream: undefined, signal: AbortSignal): Promise<PrivateBetaDshDefault[]>;
+	function request(command: { type: "product-select"; choice: PrivateBetaDshDefault }, stream: undefined, signal: AbortSignal): Promise<PrivateBetaDshDefault>;
 	function request(command: { type: "generate"; input: TextRequest }, stream: Stream, signal: AbortSignal): Promise<TextResult>;
 	function request(command: Operation, stream?: Stream, signal?: AbortSignal) {
 		const id = ++nextId;
-		const cancel = () => send({ id, type: "cancel-generation" });
+		const cancel = () => {
+			if (command.type === "product-choices" || command.type === "product-select") {
+				const pending = requests.get(id);
+				if (requests.delete(id)) {
+					send({ id, type: "cancel-product-select" });
+					pending?.reject(new Error("DSH profile selection unavailable"));
+				}
+				return;
+			}
+			if (command.type === "markdown-output") {
+				const pending = requests.get(id);
+				requests.delete(id);
+				pending?.reject(new Error("Markdown output unavailable"));
+				return;
+			}
+			send({ id, type: "cancel-generation" });
+		};
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		return new Promise<ResponseValue>((resolve, reject) => {
 			signal?.throwIfAborted();
 			if (!child.connected) return reject(new Error("DSH classroom disconnected"));
 			signal?.addEventListener("abort", cancel, { once: true });
-			requests.set(id, { resolve, reject, stream });
+			if (command.type === "private-beta-default") {
+				requests.set(id, { resolve, reject, privateBetaDefault: true });
+				timer = setTimeout(() => {
+					if (requests.delete(id)) reject(new Error("DSH profile selection unavailable"));
+				}, 15_000);
+				timer.unref();
+			} else if (command.type === "product-choices" || command.type === "product-select") {
+				requests.set(id, { resolve, reject, productModel: command.type });
+				// The first list also boots the Windows worker. Its caller already
+				// owns the bounded startup signal, including peer loss and cancel.
+				// The separate edit deadline only applies to a live editor.
+				if (command.type === "product-select") {
+					timer = setTimeout(cancel, 15_000);
+					timer.unref();
+				}
+			} else requests.set(id, { resolve, reject, stream });
 			send({ id, ...command });
-		}).finally(() => signal?.removeEventListener("abort", cancel));
+		}).finally(() => {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", cancel);
+		});
 	}
 
-	async function run(command: Extract<Command, { type: "open" | "prompt" | "answer" }>, stream?: Stream) {
-		const sessionId = command.type === "open" ? command.lesson.sessionId : command.sessionId;
+	/** One pending read on this exact child, separately typed and bounded. */
+	async function privateBetaDesktopEntry(signal: AbortSignal) {
+		const unavailable = () => new Error("Native DSH entry unavailable");
+		if (privateBetaEntry || signal.aborted || !child.connected) throw unavailable();
+		const id = ++nextId;
+		const bounded = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
+		let cancel = () => {};
+		try {
+			const entry = await new Promise<PrivateBetaDshDesktopEntry>((resolve, reject) => {
+				const settle = (entry?: PrivateBetaDshDesktopEntry) => {
+					if (privateBetaEntry?.id !== id) return;
+					privateBetaEntry = undefined;
+					if (entry) resolve(entry);
+					else reject(unavailable());
+				};
+				cancel = () => {
+					if (privateBetaEntry?.id !== id) return;
+					settle();
+					try { send({ type: "cancel-private-beta-desktop-entry", id }); }
+					catch { /* Nothing may restore a withdrawn reply. */ }
+				};
+				privateBetaEntry = { id, settle };
+				bounded.addEventListener("abort", cancel, { once: true });
+				try { send({ type: "private-beta-desktop-entry", id }); }
+				catch { settle(); }
+			});
+			if (bounded.aborted || !child.connected) throw unavailable();
+			return entry;
+		} finally {
+			bounded.removeEventListener("abort", cancel);
+		}
+	}
+
+	async function run(command: Extract<Command, { type: "open" | "commit-legacy" | "prompt" | "answer" }>, stream?: Stream) {
+		const sessionId = "lesson" in command ? command.lesson.sessionId : command.sessionId;
 		const lesson = lessons.get(sessionId);
 		if (!lesson) throw new Error("Lesson is not active");
 		const result = await request(command, stream);
@@ -298,10 +439,32 @@ export function startClassroom(options: {
 		return { completion: completion.promise, answer, abort: () => fail(abortError()) };
 	};
 
+	async function registerLesson(
+		{ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] },
+		command: (spec: LessonSpec, tools: Extract<Command, { type: "open" }>["tools"]) => Extract<Command, { type: "open" | "commit-legacy" }>,
+	) {
+		if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
+		const entry = { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } };
+		lessons.set(lesson.sessionId, entry);
+		try {
+			return await run(command(lesson, registry.map(({ name, description, parameters }) => ({ name, description, parameters }))));
+		} catch (error) {
+			if (lessons.get(lesson.sessionId) === entry) lessons.delete(lesson.sessionId);
+			throw error;
+		}
+	}
+
 	return {
 		exited,
+		peerLost: peerLost.signal,
 		catalog: () => request({ type: "catalog" }),
+		markdownOutput: (lookup: DshMarkdownLookup) => request({ type: "markdown-output", lookup }, undefined, AbortSignal.timeout(1200)),
 		desktopEntry: () => request({ type: "desktop-entry" }),
+		privateBetaDesktopEntry,
+		privateBetaDefault: () => request({ type: "private-beta-default" }),
+		productChoices: (signal: AbortSignal) => request({ type: "product-choices" }, undefined, signal),
+		productSelect: (choice: PrivateBetaDshDefault, signal: AbortSignal) =>
+			request({ type: "product-select", choice }, undefined, signal),
 		generate(input: TextRequest, signal: AbortSignal, delta: (text: string) => void) {
 			return request({ type: "generate", input }, event => {
 				if (event.type === "text") delta(event.text);
@@ -309,19 +472,17 @@ export function startClassroom(options: {
 		},
 		pluginStream,
 		managedAgent,
-		async open({ tools: registry, ...lesson }: LessonSpec & { tools: Tool[] }, mode: LessonOpenMode = false) {
-			if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
-			lessons.set(lesson.sessionId, { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } });
-			try {
-				return await run({
-					type: "open", lesson, mode,
-					tools: registry.map(({ name, description, parameters }) => ({ name, description, parameters })),
-				});
-			} catch (error) {
-				lessons.delete(lesson.sessionId);
-				throw error;
-			}
+		open(lesson: LessonSpec & { tools: Tool[] }, mode: LessonOpenMode = false) {
+			return registerLesson(lesson, (spec, tools) => ({ type: "open", lesson: spec, mode, tools }));
 		},
+		reserveLegacy: (reservation: LegacyLessonReservation, model: LessonSpec["model"]) =>
+			request({ type: "reserve-legacy", reservation, model }),
+		discardLegacy: (reservation: LegacyLessonReservation) => request({ type: "discard-legacy", reservation }),
+		commitLegacy(reservation: LegacyLessonReservation, lesson: LessonSpec & { tools: Tool[] }) {
+			return registerLesson(lesson, (spec, tools) => ({ type: "commit-legacy", reservation, lesson: spec, tools }));
+		},
+		finishLegacy: (reservation: LegacyLessonReservation) => request({ type: "finish-legacy", reservation }),
+		recoverLegacy: (sessionId: string, inputId: string, sourceHash: string) => request({ type: "recover-legacy", sessionId, inputId, sourceHash }),
 		async prompt(sessionId: string, input: string | LessonPrompt, stream?: Stream, history?: readonly LhMessage[]) {
 			const prompt = typeof input === "string" ? { text: input } : input;
 			const batch = lessons.get(sessionId)?.batch;
@@ -344,6 +505,7 @@ export function startClassroom(options: {
 			lessons.delete(sessionId);
 		},
 		close() {
+			peerLost.abort();
 			if (child.connected) child.disconnect();
 			return exited;
 		},

@@ -91,7 +91,7 @@ async function readThreads(chatId: string, signal?: AbortSignal): Promise<SideTh
 	return payload;
 }
 
-export function useSideThread(chatId: string, messages: readonly LhMessage[], getWorking?: () => string, restoreHistory?: SideThreadRestoreHistory) {
+export function useSideThread(chatId: string, messages: readonly LhMessage[], getWorking?: () => string, restoreHistory?: SideThreadRestoreHistory, enabled = true) {
 	const [state, setState] = useState<SideThreadState | null>(null);
 	const [threads, setThreads] = useState<SideChatThread[]>([]);
 	const stateRef = useRef(state);
@@ -135,7 +135,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 			? current.map((entry) => entry.id === thread.id ? thread : entry) : [...current, thread]);
 	}, [replaceThreads]);
 	const refresh = useCallback(async () => {
-		if (chatRef.current !== chatId) return;
+		if (!enabled || chatRef.current !== chatId) return;
 		// Chat may restore from its layout effect before this hook's passive
 		// mount read. The exact restore owns its read; keep notifications for
 		// one trailing refresh rather than superseding that admission.
@@ -157,7 +157,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 			if (thread) dispatch({ type: "snapshot", thread,
 				answering: Object.hasOwn(payload.answering, thread.id), text: payload.answering[thread.id] ?? "" });
 		} catch { /* a later change/resync retries a detached view's read */ }
-	}, [chatId, dispatch, replaceThreads]);
+	}, [chatId, dispatch, replaceThreads, enabled]);
 	const cancelRestore = useCallback(() => {
 		invalidateRestore();
 		if (refreshDeferred.current) void refresh();

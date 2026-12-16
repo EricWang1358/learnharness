@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -57,12 +58,29 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 		res.writeHead(200, { "Content-Type": "text/event-stream" });
 		res.end(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`);
 	});
+	const children = new Set<ChildProcess>();
+	function trackChild(child: ChildProcess) {
+		children.add(child);
+		child.once("exit", () => children.delete(child));
+	}
 	t.after(async () => {
 		try {
 			await stop?.();
 		} finally {
 			upstream.close();
 			upstream.closeAllConnections();
+			// A later t.after hook runs too late to release a Windows cwd.
+			// Retire only this fixture's own children before removing its tree.
+			for (const child of children) {
+				if (child.exitCode !== null || child.signalCode !== null || !child.pid) continue;
+				const closed = once(child, "exit");
+				const timer = setTimeout(() => child.kill(), 3000);
+				try {
+					if (child.connected) child.disconnect();
+					else child.kill();
+					await closed;
+				} finally { clearTimeout(timer); }
+			}
 			await rm(home, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
 		}
 	});
@@ -89,5 +107,5 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 		HOME: home, USERPROFILE: home, PATH: process.env.PATH,
 		SystemRoot: process.env.SystemRoot, TEMP: tmpdir(), TMP: tmpdir(),
 	};
-	return { home, env, requests, auth, endpoint: `http://127.0.0.1:${address.port}/v1` };
+	return { home, env, requests, auth, trackChild, endpoint: `http://127.0.0.1:${address.port}/v1` };
 }

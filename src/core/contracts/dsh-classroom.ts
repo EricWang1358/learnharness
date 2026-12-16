@@ -47,6 +47,8 @@ export type ManagedAgentEvent =
 
 /** Private Node IPC. Only serializable data crosses the application/runtime boundary. */
 export interface LessonSpec {
+	/** Accepted only by the isolated LearnHarness practice worker. */
+	practice?: true;
 	sessionId: string;
 	instructions: string;
 	model: { provider: string; model: string; reasoningEffort?: string };
@@ -103,6 +105,8 @@ export interface CompletedTool extends LessonCall {
 
 export interface LessonPrompt {
 	text: string;
+	/** Private host only. A separate app-confirmed request, never inferred from text. */
+	saveMarkdown?: { courseId: string; replyId: string };
 	inputId?: string;
 	graphContext?: string;
 	sideUpdates?: SideUpdate[];
@@ -126,6 +130,7 @@ export interface Answer {
 }
 
 export type StreamUpdate =
+	| { type: "retry"; waiting: boolean }
 	| { type: "start"; attempt: string }
 	| { type: "text"; attempt: string; text: string }
 	| { type: "end"; attempt: string; committed: boolean };
@@ -146,12 +151,29 @@ export interface NativeInputImage {
 	mimeType: string;
 }
 
+/** Display only: DSH retains the file, its reference and all access to it. */
+export interface NativeInputFile {
+	name: string;
+	bytes: number;
+}
+
+export type PracticeImageInput = "supported" | "unsupported" | "unknown";
+
 export interface LessonResult {
 	text: string;
+	/** Private practice open reply only. Never exposed as a record or UI field. */
+	practiceImageInput?: PracticeImageInput;
 	/** Only the question batch that was pending when DSH claimed native input. */
 	skippedOwnerId?: string;
-	/** Native text sent before a model step, including steering messages. */
-	nativeInputs?: { id: string; text: string; images?: NativeInputImage[]; timestamp: number; beforeStep: number }[];
+	/** Native input sent before a model step, including steering messages. */
+	nativeInputs?: {
+		id: string;
+		text: string;
+		images?: NativeInputImage[];
+		files?: NativeInputFile[];
+		timestamp: number;
+		beforeStep: number;
+	}[];
 	sideUpdates?: SideUpdate[];
 	batch: QuestionBatch;
 	steps: LessonStep[];
@@ -160,10 +182,27 @@ export interface LessonResult {
 
 export type LessonOpenMode = boolean | { forkFrom: string };
 
-export type Command =
-	| { type: "open"; lesson: LessonSpec; mode: LessonOpenMode; tools: {
-		name: string; description: string; parameters: Record<string, unknown>;
-	}[] }
+type LessonTool = { name: string; description: string; parameters: Record<string, unknown> };
+
+/** Private, single-host lease identity. Neither the token nor the historical
+ * context is exposed to the browser or treated as an on-disk receipt. */
+export interface LegacyLessonReservation {
+	sessionId: string;
+	inputId: string;
+	/** SHA-256 of the course identity, unchanged old history and first request. */
+	sourceHash: string;
+	token: string;
+}
+
+export type LegacyControl =
+	| { type: "reserve-legacy"; reservation: LegacyLessonReservation; model: LessonSpec["model"] }
+	| { type: "discard-legacy"; reservation: LegacyLessonReservation }
+	| { type: "finish-legacy"; reservation: LegacyLessonReservation };
+
+export type Command = LegacyControl
+	| { type: "open"; lesson: LessonSpec; mode: LessonOpenMode; tools: LessonTool[] }
+	| { type: "commit-legacy"; reservation: LegacyLessonReservation; lesson: LessonSpec; tools: LessonTool[] }
+	| { type: "recover-legacy"; sessionId: string; inputId: string; sourceHash: string }
 	| { type: "prompt"; sessionId: string; input: LessonPrompt }
 	| { type: "answer"; sessionId: string; answers: readonly Answer[]; followup?: LessonPrompt }
 	| { type: "cancel" | "release"; sessionId: string };
@@ -178,8 +217,80 @@ export interface DshModel {
 	contextWindow: number | null;
 }
 
+/** One persisted app-owned ordinary classroom turn. No filesystem path crosses IPC. */
+export interface DshMarkdownLookup {
+	sessionId: string;
+	inputId: string;
+	replyId: string;
+	outputId?: string;
+	/** Owned managed receipt, or its saved write text when its exact ID is named. */
+	view?: "managed-dsh";
+}
+
+/** Display-only metadata for the app-owned course, not a path or file grant. */
+export interface DshManagedMarkdownReceipt {
+	id: string;
+	name: string;
+	view: "managed-dsh";
+}
+
+/** Original UTF-8 text of the durably saved DSH write, never the current file. */
+export interface DshManagedMarkdownSnapshot {
+	id: string;
+	name: string;
+	view: "managed-dsh-snapshot";
+	size: number;
+	text: string;
+}
+
+export interface DshClassroomMarkdownFile {
+	id: string;
+	name: string;
+	view?: never;
+	size: number;
+	/** Actual verified file content, requested only for an individual download. */
+	text?: string;
+}
+
+/** Original held file, verified against the completed native writer.
+ * No public route accepts this view until a product carrier is verified. */
+export interface DshManagedMarkdownNativeFile {
+	id: string;
+	name: string;
+	view: "managed-dsh-native";
+	size: number;
+	text: string;
+}
+
+export type DshMarkdownOutput = DshClassroomMarkdownFile | DshManagedMarkdownReceipt |
+	DshManagedMarkdownSnapshot | DshManagedMarkdownNativeFile;
+
+/** A verified explicit profile selection, not a model or credential catalog. */
+export interface PrivateBetaDshDefault {
+	provider: string;
+	model: string;
+	effort?: string;
+}
+
+/**
+ * Private worker transport only. The official launch URL carries a
+ * process-scoped DSH credential, not a one-shot grant. Keep it in memory
+ * and off HTTP, renderer IPC, logs, and public/session records.
+ */
+export interface PrivateBetaDshDesktopEntry {
+	origin: string;
+	entryUrl: string;
+}
+
 export type FromApplication = { id: number } & (Command
+	| { type: "markdown-output"; lookup: DshMarkdownLookup }
 	| { type: "desktop-entry" }
+	| { type: "private-beta-desktop-entry" }
+	| { type: "cancel-private-beta-desktop-entry" }
+	| { type: "private-beta-default" }
+	| { type: "product-choices" }
+	| { type: "product-select"; choice: PrivateBetaDshDefault }
+	| { type: "cancel-product-select" }
 	| { type: "generate"; input: TextRequest }
 	| { type: "plugin-stream"; input: PluginStreamRequest }
 	| { type: "managed-agent"; input: ManagedAgentRequest }
@@ -192,12 +303,18 @@ export type FromApplication = { id: number } & (Command
 
 export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; result?: LessonResult } | { id: number } & (
 	| { type: "desktop-entry"; url: string }
+	| { type: "private-beta-desktop-entry"; entry: PrivateBetaDshDesktopEntry }
+	| { type: "private-beta-default"; selection: PrivateBetaDshDefault | null }
+	| { type: "product-choices"; choices: PrivateBetaDshDefault[] }
+	| { type: "product-select"; selection: PrivateBetaDshDefault }
 	| { type: "generated"; result: TextResult }
+	| { type: "markdown-output"; output?: DshMarkdownOutput }
 	| { type: "plugin-stream"; event: AssistantMessageEvent }
 	| { type: "managed-event"; event: ManagedAgentEvent; checkpoint?: number }
 	| { type: "managed-done"; usage: Usage }
 	| { type: "catalog"; models: DshModel[] }
 	| { type: "result"; result: LessonResult }
+	| { type: "legacy-ack" }
 	| { type: "error"; error: string }
 	| { type: "stream"; event: StreamUpdate }
 	| { type: "execute"; sessionId: string; name: string; callId: string; input: unknown }

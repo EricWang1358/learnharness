@@ -1,0 +1,55 @@
+# Private beta material only. Default release config is not changed.
+# Direct builder calls are refused by beforePack. The separate in-process
+# QA entry can stage a private, unvalidated dir only. No tag, installer,
+# updater feed, signing or notarization.
+# Do not extend the stable config: this builder merges list entries and
+# would silently retain the stable NSIS target even with dir below.
+extends: null
+appId: io.github.ericwang1358.learnharness.dsh.beta
+productName: LearnHarness DSH Beta
+executableName: LearnHarnessDshBeta
+directories:
+  output: dist/windows-private-dsh-beta
+electronVersion: 44.9.3
+electronDist: dist/windows-private-dsh-beta-inputs/electron-v44.9.3-win32-x64.zip
+beforePack: ./scripts/build-windows-private-beta.mjs
+npmRebuild: false
+forceCodeSigning: false
+publish: null
+files:
+  - "!**/*"
+  - electron/**/*
+  - package.json
+  - node_modules/jose/**/*
+extraResources:
+  - from: LICENSE
+    to: licenses/LearnHarness-AGPL-3.0.txt
+  - from: docs/compaction-accounting.md
+    to: licenses/pi-compaction.md
+  - from: docs/parakeet-model.md
+    to: licenses/parakeet-model.md
+  - from: docs/licenses/sherpa-onnx.txt
+    to: licenses/sherpa-onnx.txt
+  - from: docs/licenses/onnxruntime.txt
+    to: licenses/onnxruntime.txt
+  - from: docs/licenses/onnxruntime-third-party.txt
+    to: licenses/onnxruntime-third-party.txt
+  - from: .next
+    to: server
+    filter:
+      - "standalone/**/*"
+      - "dsh/**/*"
+extraMetadata:
+  name: learnharness-dsh-private-beta
+  productName: LearnHarness DSH Beta
+  main: electron/main.cjs
+  learnharnessDesktopFlavor: windows-private-dsh-beta-v1
+  learnharnessPrivateAppId: io.github.ericwang1358.learnharness.dsh.beta
+win:
+  target:
+    - target: dir
+      arch:
+        - x64
+  signExecutable: false
+  signAndEditExecutable: false
+  publish: null

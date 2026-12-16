@@ -48,7 +48,7 @@ import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortc
 // spelling here is how the ⌘B bug happened.
 export { kbdEventForAction };
 
-export function KeyboardShortcuts() {
+export function KeyboardShortcuts({ product = false }: { product?: boolean } = {}) {
 	const router = useRouter();
 	const [cheatOpen, setCheatOpen] = useState(false);
 	const { open: openSettings } = useSettingsDialog();
@@ -114,6 +114,7 @@ export function KeyboardShortcuts() {
 				// then abort the turn (a server-side turn has no client
 				// request to abort — the abort seam in Chat decides what's
 				// honestly stoppable, layered by escAbortTarget).
+				if (product) return;
 				if (isDictationActive()) {
 					e.preventDefault();
 					window.dispatchEvent(new CustomEvent("lh:kbd-cancel-dictation"));
@@ -126,6 +127,7 @@ export function KeyboardShortcuts() {
 			// ── Registry dispatch. Leaf editors/rebinding keep their claims.
 			if (e.defaultPrevented) return;
 			const action = actionForBinding(eventBinding(e));
+			if (product && action !== "toggle-sidebar") return;
 			if (!action) { dispatchPluginActionShortcut(e, manager, controller); return; }
 
 			// The input guard: inside a typing surface only mod/alt combos
@@ -181,9 +183,9 @@ export function KeyboardShortcuts() {
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [controller, manager]);
+	}, [controller, manager, product]);
 
-	return <CheatSheet open={cheatOpen} onClose={() => setCheatOpen(false)} />;
+	return product ? null : <CheatSheet open={cheatOpen} onClose={() => setCheatOpen(false)} />;
 }
 
 /** The ? overlay — the registry rendered as a table (grouped by scope).

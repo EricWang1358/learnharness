@@ -96,9 +96,12 @@ export async function refreshRemoteModelCatalog() {
 	return outcome;
 }
 
-export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefined; failed: boolean; refresh: () => void } {
-	const [snapshot, setSnapshot] = useState(() => ({ catalog: catalogCache, failed: catalogError }));
+const disabledCatalog = { catalog: undefined, failed: false };
+
+export function useModelCatalog(enabled = true): { catalog: ModelCatalogHttpResponse | undefined; failed: boolean; refresh: () => void } {
+	const [snapshot, setSnapshot] = useState(() => enabled ? { catalog: catalogCache, failed: catalogError } : disabledCatalog);
 	useEffect(() => {
+		if (!enabled) return;
 		const first = catalogReaders.size === 0;
 		const read = () => setSnapshot({ catalog: catalogCache, failed: catalogError });
 		catalogReaders.add(read);
@@ -113,7 +116,7 @@ export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefin
 		} else fetchCatalog();
 		read();
 		return () => { catalogReaders.delete(read); if (!catalogReaders.size) { stopCatalogSignals?.(); stopCatalogSignals = undefined; } };
-	}, []);
-	const refresh = useCallback(() => fetchCatalog(true), []);
-	return { ...snapshot, refresh };
+	}, [enabled]);
+	const refresh = useCallback(() => { if (enabled) fetchCatalog(true); }, [enabled]);
+	return { ...(enabled ? snapshot : disabledCatalog), refresh };
 }
