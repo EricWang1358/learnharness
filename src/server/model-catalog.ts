@@ -262,6 +262,13 @@ export function modelCatalogHttp(): ModelCatalogHttpResponse {
 
 /** Let DSH describe its own routes while older chats still use the connection catalog. */
 export function pickerCatalog(entries: ModelDto[], catalog: ModelCatalogHttpResponse = modelCatalogHttp()): ModelCatalogHttpResponse {
+	if (process.env.LH_DSH_DESKTOP_PROVIDERS === "1") {
+		const ids = [...new Set(entries.map(model => model.provider))].sort();
+		return {
+			defaults: catalog.defaults, rolePins: catalog.rolePins, slots: catalog.slots,
+			providers: ids.map(id => ({ id, keyPresent: true, envVar: "" })), models: entries,
+		};
+	}
 	if (!entries.length) return catalog;
 	const providers = new Map(catalog.providers.map(row => [row.id, row]));
 	const models = new Map(catalog.models.map(row => [JSON.stringify([row.provider, row.id]), row]));
@@ -287,6 +294,7 @@ export function validateChatSettings(settings: ChatSettings, routes: ModelDto[] 
 	if (settings.model) {
 		const { provider, id } = settings.model;
 		if (routes.some(row => row.provider === provider && row.id === id)) return { ok: true };
+		if (process.env.LH_DSH_DESKTOP_PROVIDERS === "1") return { ok: false, error: "Choose a model connected in DSH Providers." };
 		const providers = connectionProviderIds();
 		if (!providers.includes(provider)) {
 			return { ok: false, error: `Unknown provider "${provider}" — configured: ${providers.join(", ")}` };

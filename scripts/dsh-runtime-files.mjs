@@ -4,6 +4,10 @@ export const DSH_RUNTIME_FILES = [
 	"package-lock.json",
 	"worker.ts",
 	"host.ts",
+	"providers.ts",
+	"desktop-import.ts",
+	"desktop-library.ts",
+	"workspace.ts",
 	"lesson-writer.ts",
 	"private-course-tools.ts",
 	"private-course-tools.patch.yml",
@@ -15,6 +19,7 @@ export const DSH_RUNTIME_FILES = [
 	"managed-checkpoints.ts",
 	"managed-plugin-context.ts",
 	"host.patch.yml",
+	"native-workspace.patch.yml",
 ];
 
 /** Staged alongside the compiled owner only in the distinct Windows product. */

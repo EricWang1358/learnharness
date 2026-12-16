@@ -48,6 +48,9 @@ export interface ServerEvents {
     "jobs-changed": {
         chatId?: string;
     };
+    "workspace-changed": {
+        catalog?: true;
+    };
     "activity-changed": Record<string, never>;
     "chats-changed": Record<string, never>;
     "sources-changed": Record<string, never>;
@@ -81,6 +84,8 @@ export interface ServerEvents {
 - ["turn-settled".chatId](#serverevents-turn-settledchatid)
 - ["jobs-changed"](#serverevents-jobs-changed)
 - ["jobs-changed".chatId](#serverevents-jobs-changedchatid)
+- ["workspace-changed"](#serverevents-workspace-changed)
+- ["workspace-changed".catalog](#serverevents-workspace-changedcatalog)
 - ["activity-changed"](#serverevents-activity-changed)
 - ["chats-changed"](#serverevents-chats-changed)
 - ["sources-changed"](#serverevents-sources-changed)
@@ -148,6 +153,22 @@ chatId when known — consumers that own one chat filter on it.
 
 ```ts
 chatId?: string;
+```
+
+### ServerEvents "workspace-changed"
+
+Workspace, DSH approval, or assistant progress. Never triggers a teacher turn.
+
+```ts
+"workspace-changed": {
+    catalog?: true;
+};
+```
+
+### ServerEvents "workspace-changed".catalog
+
+```ts
+catalog?: true;
 ```
 
 ### ServerEvents "activity-changed"

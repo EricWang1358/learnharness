@@ -43,6 +43,7 @@ import {
 	promptOverrides,
 	readSettingsRecord,
 	refreshWorkerRequestAdmission,
+	syncDshPrimary,
 	themeStore,
 	validateChatSettings,
 	validateModelsSettings,
@@ -157,9 +158,17 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		}
 	}
 	const stored = writeSettingsRecord(next);
+	let primaryWarning: string | undefined;
+	if (section === "models" && stored.models?.strong?.model &&
+		JSON.stringify(stored.models.strong) !== JSON.stringify(record.models?.strong)) {
+		// Keep existing sessions on their selected models. DSH's own default
+		// selector applies the new route only when opening new sessions.
+		try { await syncDshPrimary(stored.models.strong); }
+		catch { primaryWarning = "课堂主模型已保存，请在 DSH 工作区核对新会话的默认模型。"; }
+	}
 	// Only a successful durable write changes admission. Increasing the
 	// limit immediately drains queued requests; decreasing never cancels active work.
 	refreshWorkerRequestAdmission();
 	const fileAccessError = fileAccessConfigurationError();
-	return Response.json({ settings: stored, ...(fileAccessError ? { fileAccessError } : {}) });
+	return Response.json({ settings: stored, ...(primaryWarning && { primaryWarning }), ...(fileAccessError ? { fileAccessError } : {}) });
 }

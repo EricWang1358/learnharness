@@ -1,4 +1,6 @@
 "use client";
+import { isDsh, useWorkspace } from "./dsh/workspace";
+import { GraphScope } from "./dsh/course-controls";
 
 /**
  * The home knowledge-graph view (W4; vision §1 "Rendering (DECIDED)").
@@ -828,7 +830,7 @@ export function GraphChromeRow({
 				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
-						label="Search nodes"
+						label={isDsh ? "搜索知识点" : "Search nodes"}
 						action="find"
 						side="bottom"
 					>
@@ -838,22 +840,22 @@ export function GraphChromeRow({
 							ref={searchInputRef}
 							value={query}
 							onChange={(e) => onQuery(e.target.value)}
-							placeholder="Search nodes…"
-							aria-label="Search nodes"
+							placeholder={isDsh ? "搜索知识点…" : "Search nodes…"}
+							aria-label={isDsh ? "搜索知识点" : "Search nodes"}
 							spellCheck={false}
 							className="h-7 w-full rounded-lg border bg-background pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 						/>
 					</div>
 					</Hint>
 					{noMatch && (
-						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">No matching nodes.</div>
+						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">{isDsh ? "没有匹配的知识点" : "No matching nodes."}</div>
 					)}
 				</div>
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
 			    container (36px band), between the search and Import. */}
 			<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
-					<Hint label="Every reasoning chain" side="bottom">
+					<Hint label={isDsh ? "查看全部推理链" : "Every reasoning chain"} side="bottom">
 						<button
 							type="button"
 							onClick={onOpenChains}
@@ -861,7 +863,7 @@ export function GraphChromeRow({
 							className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
 						>
 							<ListTreeIcon className="size-3" />
-							Chains
+							{isDsh ? "推理链" : "Chains"}
 						</button>
 					</Hint>
 				</div>
@@ -896,10 +898,10 @@ export function GraphEmptyState() {
 		<div className="flex h-full w-full items-center justify-center px-4">
 			<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
 				<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
-				<div className="text-lg font-medium text-foreground">Knowledge graph</div>
+				<div className="text-lg font-medium text-foreground">{isDsh ? "学习图谱" : "Knowledge graph"}</div>
 				<div className="max-w-sm text-sm">
-					<p>Start a session to begin learning.</p>
-					<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
+					<p>{isDsh ? "课程中学到的知识点会出现在这里。" : "Start a session to begin learning."}</p>
+					<p className="mt-1 text-xs">{isDsh ? "可以在下方开课，或从文件提取知识点。" : "Attach your material with the paperclip or drag and drop."}</p>
 				</div>
 			</div>
 		</div>
@@ -1102,9 +1104,10 @@ export function GraphView({
 	useEffect(() => {
 		if (chainSelectOpen) setChainsOpen(true);
 	}, [chainSelectOpen]);
+	const graphSpace = useWorkspace()?.graphSpace;
 	useEffect(() => {
 		let cancelled = false;
-		fetch("/api/graph")
+		fetch(graphSpace ? "/api/graph?space=" + encodeURIComponent(graphSpace) : "/api/graph")
 			.then((res) => {
 				if (!res.ok) throw new Error(`Graph request failed (${res.status})`);
 				return res.json() as Promise<GraphSnapshot>;
@@ -1119,7 +1122,7 @@ export function GraphView({
 		return () => {
 			cancelled = true;
 		};
-	}, [refreshTick]);
+	}, [refreshTick, graphSpace]);
 
 	// Notes import (the format-agnostic front door): file picker → POST
 	// /api/graph/import; the runs surface in the status chips below, and the
@@ -1630,6 +1633,7 @@ export function GraphView({
 				    Import Notes always — the empty graph's entry point; search +
 				    settings only when nodes exist, fading in on their mount. */}
 				{folderFilter}
+				<GraphScope />
 				<GraphChromeRow
 					isEmpty={isEmpty}
 					query={query}
@@ -1709,7 +1713,7 @@ export function GraphView({
 							})}
 						</div>
 					) : (
-						<div className="mt-3 text-xs text-muted-foreground">No sessions recorded.</div>
+						<div className="mt-3 text-xs text-muted-foreground">{isDsh ? "还没有相关课程" : "No sessions recorded."}</div>
 					)}
 				</div>
 			)}

@@ -1,0 +1,132 @@
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { stageInstallerServer } from "./dsh-installer-payload.mjs";
+
+const require = createRequire(import.meta.url);
+const yaml = require("js-yaml");
+const release = require("../dsh-windows.json");
+const { feed, installerName, validateManifest } = require("../electron/dsh-windows-updates.cjs");
+const root = resolve(import.meta.dirname, "..");
+const output = join(root, "dist", "dsh-windows");
+
+export function configuration() {
+	// Reuse only the reviewed shell dependency list and notices, never the
+	// upstream publish settings, private beta stamp or product-only modules.
+	const base = yaml.load(readFileSync(join(root, "electron-builder.yml"), "utf8"));
+	const electronVersion = require("electron/package.json").version;
+	const archive = join(root, "dist", "windows-private-dsh-beta-inputs", "electron-v" + electronVersion + "-win32-x64.zip");
+	if (existsSync(archive) && createHash("sha256").update(readFileSync(archive)).digest("hex") !==
+		"41a1ffa0541cb0f2c9b9fe920dd2cef1793ad0ea2ada1a9582958880f4d1b23c") throw new Error("Unexpected Electron archive");
+	return {
+		extends: null, appId: release.appId, productName: release.productName,
+		electronVersion, ...(existsSync(archive) && { electronDist: archive }),
+		extraMetadata: { name: release.name, version: release.version, homepage: release.homepage,
+			productName: release.productName, main: "electron/main.cjs" },
+		directories: { output, buildResources: "build" },
+		// Use the native makensis.exe entry on Windows (the bundled .cmd
+		// launcher loses quotes on the generated NSIS version commands).
+		toolsets: { nsis: "0.0.0", winCodeSign: "1.1.0" },
+		npmRebuild: false,
+		files: [...base.files, "dsh-windows.json"],
+		extraResources: [
+			{ from: "LICENSE", to: "licenses/LearnHarness-AGPL-3.0.txt" },
+			...base.extraResources.filter(item => item.to.startsWith("licenses/")),
+		],
+		afterPack: "./scripts/pack-dsh-server.cjs",
+		win: { icon: "build/icon.ico", executableName: "LearnHarness DSH", target: [{ target: "nsis", arch: ["x64"] }],
+			artifactName: installerName(release.version), signExecutable: false },
+		nsis: { oneClick: false, perMachine: false, allowElevation: false, allowToChangeInstallationDirectory: true,
+			createDesktopShortcut: true, createStartMenuShortcut: true, shortcutName: release.productName,
+			deleteAppDataOnUninstall: false, installerLanguages: ["en_US", "zh_CN", "zh_TW"] },
+		publish: [feed],
+	};
+}
+
+async function digest(file, algorithm, encoding) {
+	const hash = createHash(algorithm);
+	for await (const chunk of createReadStream(file)) hash.update(chunk);
+	return hash.digest(encoding);
+}
+
+export function mainConfiguration(directory) {
+	const config = configuration();
+	const name = release.productName + " Main";
+	config.productName = name;
+	config.appId += ".main";
+	config.extraMetadata.name += "-main";
+	config.extraMetadata.productName = name;
+	config.directories.output = directory;
+	config.win.executableName = name;
+	config.win.target = [{ target: "dir", arch: ["x64"] }];
+	config.publish = null;
+	delete config.nsis;
+	return config;
+}
+
+export function mainChecks(env) {
+	const checks = ["providers"];
+	if (env.LH_DSH_BROWSER_TEST === "1") {
+		checks.push("onboarding", "workspace", "advanced", "delegation");
+		if (env.LH_DSH_VOICE_MODEL) checks.push("voice");
+		if (env.LH_DSH_TEST_ELECTRON) checks.push("embedded");
+	}
+	return checks.map(name => "tests/dsh/" + name + ".smoke.ts");
+}
+
+async function main() {
+	if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Windows x64 required");
+	const { config: { env } } = JSON.parse(readFileSync(join(root, ".next/required-server-files.json"), "utf8"));
+	if (env.LH_HOMEPAGE !== release.homepage || env.LH_VERSION !== release.version || env.LH_RELEASE_PREFIX !== "dsh-") {
+		throw new Error("Run npm run desktop:dsh:windows to rebuild the DSH interface");
+	}
+	const { build, Platform, Arch } = require("electron-builder");
+	if (process.argv.includes("--main")) {
+		const id = env.LH_DSH_MAIN_BUILD;
+		if (!/^[0-9a-f]{10,40}-\d{8}T\d{9}Z$/.test(id) || id !== process.env.LH_DSH_MAIN_BUILD) throw new Error("Rebuild Main first");
+		const base = process.env.LH_DSH_MAIN_ROOT || join(process.env.LOCALAPPDATA, "Programs", "LearnHarness DSH Main");
+		const directory = resolve(base, "builds", id);
+		if (existsSync(directory)) throw new Error("Main build already exists");
+		const config = join(root, "dist", "dsh-main-builder.json");
+		mkdirSync(output, { recursive: true });
+		writeFileSync(config, JSON.stringify(mainConfiguration(directory), null, 2));
+		await build({ projectDir: root, config, targets: Platform.WINDOWS.createTarget(["dir"], Arch.x64), publish: "never" });
+		const app = join(directory, "win-unpacked");
+		const exe = join(app, "LearnHarness DSH Main.exe");
+		const server = join(app, "resources", "server");
+		// Run isolated integration tests against the new binaries before switching shortcuts.
+		execFileSync(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=1", ...mainChecks(process.env)], {
+			cwd: root, stdio: "inherit", env: { ...process.env, LH_DSH_SMOKE_SERVER: server, LH_DSH_SMOKE_ELECTRON: exe },
+		});
+		execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", join(root, "scripts/link-dsh-main.ps1"), exe, id],
+			{ windowsHide: true, stdio: "inherit" });
+		console.log("LearnHarness DSH Main ready", exe);
+		return;
+	}
+	if (env.LH_DSH_MAIN_BUILD) throw new Error("Never publish a Main build through the Release channel");
+	mkdirSync(output, { recursive: true });
+	// Explicit file prevents builder from merging the root release config.
+	const config = join(root, "dist", "dsh-windows-builder.json");
+	const settings = configuration();
+	const restoreUnpacked = await stageInstallerServer(root, settings);
+	writeFileSync(config, JSON.stringify(settings, null, 2));
+	await build({ projectDir: root, config, targets: Platform.WINDOWS.createTarget(["nsis"], Arch.x64), publish: "never" });
+	const name = installerName(release.version);
+	restoreUnpacked(join(output, name));
+	const channel = release.channel + ".yml";
+	const manifest = validateManifest(yaml.load(readFileSync(join(output, channel), "utf8")));
+	if (manifest.path !== name || manifest.sha512 !== await digest(join(output, name), "sha512", "base64")) {
+		throw new Error("Installer does not match the DSH update manifest");
+	}
+	const checksums = [];
+	for (const file of [name, name + ".blockmap", channel]) {
+		checksums.push(await digest(join(output, file), "sha256", "hex") + "  " + file);
+	}
+	writeFileSync(join(output, "SHA256SUMS-windows.txt"), checksums.join("\n") + "\n");
+	console.log("Verified Windows release files in", output);
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) await main();

@@ -1,0 +1,122 @@
+/** Serializable classroom state. The desktop host owns all absolute paths. */
+export type DshMode = "create" | "learn" | "smart";
+export type DshLane = Exclude<DshMode, "smart">;
+export type AccessLevel = "read-only" | "workspace-write" | "danger-full-access";
+export const MODE_NAMES = { create: "创造模式", learn: "纯净带学", smart: "智能模式" } as const;
+export const ACCESS_NAMES = { "read-only": "仅查看", "workspace-write": "工作区内修改", "danger-full-access": "完全权限" } as const;
+export const isDshMode = (v: unknown): v is DshMode => v === "learn" || v === "create" || v === "smart";
+export const isAccess = (v: unknown): v is AccessLevel => v === "read-only" || v === "workspace-write" || v === "danger-full-access";
+export type AssistantKind = "notes" | "handout" | "work";
+export type AssistantModel = { provider: string; model: string; reasoningEffort?: string };
+export type AssistantStatus = "queued" | "running" | "approval" | "conflict" | "review" | "completed" | "failed" | "cancelled";
+export type CreatorTurn = {
+	id: string; owner: string; time: number; request: string; status: "running" | "completed" | "interrupted";
+	parts: ({ type: "thinking"; thinking: string } | { type: "text"; text: string })[];
+};
+
+export interface LearningSpace {
+	id: string;
+	name: string;
+	root: string;
+	output: string;
+}
+export interface CoursePrefs {
+	spaceId?: string;
+	mode: DshMode;
+	permission: AccessLevel;
+	notes: boolean;
+	folder?: string;
+	lastLane?: DshLane;
+	lastAssistant?: boolean;
+	nextLane?: DshLane;
+	origin?: string;
+}
+export interface Flavor {
+	mode: DshMode;
+	autoNotes: boolean;
+	assistant?: AssistantModel;
+	roles?: Partial<Record<AssistantKind, AssistantModel>>;
+}
+export type AssistantInfo = {
+	id: string; course: string; title: string; kind: AssistantKind; status: AssistantStatus;
+	stage: string; created: number; updated: number; permission: AccessLevel; file?: string; summary?: string;
+};
+export interface WorkspaceApproval {
+	requestId: string; sessionId: string; tool: string; reason: string; callId?: string; task?: string;
+}
+export interface WorkspaceTrace {
+	callId: string; tool: string; phase: "start" | "update" | "end"; text: string; isError?: boolean; timestamp: number;
+}
+export interface WorkspaceView {
+	spaces: LearningSpace[];
+	active?: string;
+	flavor: Flavor;
+	defaultPermission: AccessLevel;
+	permissions: { value: string; name: string; description?: string; sandbox: string; approval: string }[];
+	defaultPermissions: WorkspaceView["permissions"];
+	courses: Record<string, CoursePrefs>;
+	tasks: AssistantInfo[];
+	approvals: WorkspaceApproval[];
+	traces: Record<string, WorkspaceTrace[]>;
+	creator: Record<string, number>;
+}
+export type WorkspaceFile = { path: string; text: string; revision: string; exists: boolean };
+export type FileEntry = { path: string; name: string; folder: boolean; bytes: number };
+export type LegacyCourse = { key: string; source: string; title: string; updated: string; count: number; importedId?: string };
+export const PRACTICE_RESULTS = { solved: "独立完成", solvedWithHints: "提示后完成", movedOn: "暂时跳过", surrendered: "未解决" } as const;
+export type MasteryEntry = { id: string; name: string; sources: string[]; attempts: {
+	course: string; time: number; correct: boolean | null; confidence?: string; practice?: keyof typeof PRACTICE_RESULTS;
+}[] };
+
+// A negated pause ("不要暂停讲课", "don't pause the lesson") is
+// permission to keep teaching. Strip only that clause, never "不要做…".
+const continueClass = /(?:不要|不用|不必|无需|别)(?:打断|影响|中断|停止|暂停|停下)(?:我|课堂|课程|上课|教学|讲课|讲解)*|(?:do not|don't) (?:pause|interrupt|stop) (?:me|teaching|(?:the )?(?:lesson|class))/giu;
+const teachRequest = /教我|带我|讲讲|解释一下|先讲|请讲|一边学|考考?我|问我|给我(?:出|讲)(?:个|一?道)?题|出(?:[一二三四五六七八九十几两\d]+道|个|一道)?(?:选择|判断|练习|测试)?题|批改|判题|teach me|explain|quiz me|ask me|give me (?:a |another )?(?:question|quiz)|grade my/iu;
+
+/** An explicit interruption wins over a background cue. A single manual
+ * correction applies to one prompt; ambiguous prompts stay with the teacher. */
+export function chooseLane(course: Pick<CoursePrefs, "mode" | "nextLane">, input: string, inClass: boolean): DshLane {
+	if (course.mode !== "smart") return course.mode;
+	if (course.nextLane) return course.nextLane;
+	const raw = input.trim();
+	const text = raw.replace(continueClass, "");
+	if (/先别(?:讲|上课|做题)|暂停(?:一下)?(?:上课|带学|课|讲|教学)|先停(?:一下|课)|切到创造|你来接手|现在专心|先不(?:学|讲|做题)|stop teaching|pause (?:the )?(?:lesson|class)|take over/iu.test(text)) return "create";
+	if (text !== raw || teachRequest.test(text)) return "learn";
+	if (/顺(?:便|手)|另外|同时|后台|不(?:要|用|必)?(?:打断|影响|停课)|我继续|交给助教|while I|in the background|on the side|without (?:pausing|interrupting)/iu.test(text)) return "learn";
+	if (/教我|带我|没(?:懂|理解|学会)|讲解|讲讲|怎么|为什么|练习|出题|考我|解释|复习|学习|help me understand|teach|explain|quiz me|how (?:does|do|can)|why\b/iu.test(text)) return "learn";
+	if (/帮我做完|你来做|一起(?:写|改|做)|直接(?:写|做|生成|修改|实现|完成)|请你(?:写|改|做)|finish (?:this|it)|do it for me/iu.test(text)) return "create";
+	return !inClass && /(?:写|建|生成|制作|修复|改|做|实现|设计|开发|创建|交付)|\b(?:build|create|write|implement|fix|change|generate|design|make)\b/iu.test(text)
+		? "create" : "learn";
+}
+
+/** Direct background requests can be submitted while a question is parked.
+ * Mixed teaching prompts still go to the teacher, who has a delegation tool. */
+export function assistantIntent(input: string): AssistantKind | undefined {
+	const s = input.trim().replace(continueClass, "");
+	if (!s || /不要|不用|别(?:做|记|写|生成|整理)|取消|停止|怎么|如何|为什么|能否解释|\b(?:don't|do not|cancel|why|how to)\b/iu.test(s)) return;
+	if (/(?:将|把)?(?:笔记|错题本|obsidian).{0,12}(?:整理|汇总|合并|改|做|编|制作)成.{0,8}(?:讲义|复习资料|复习提纲)/iu.test(s)) return "handout";
+	if (/(?:记|整理|写|更[新改]|生成|保存|补充|同步|放入|存入|加入|记录|归纳|输出).{0,48}(?:笔记|错题本|obsidian)|(?:笔记|错题本).{0,16}(?:更新|整理|记一下|保存)|(?:记下来|记一下|记一笔)|\b(?:take|write|update|save|make|put)\b.*\b(?:notes?|obsidian)\b/iu.test(s)) return "notes";
+	if (requestsHandout(s)) return "handout";
+	if (/(?:顺便|顺手|后台|助教|额外|同时).{0,70}(?:改|做|写|编|画|跑|创建|制作|执行|生成|整理|查|读|分析)|\b(?:in the background|on the side|delegate)\b/iu.test(s)) return "work";
+}
+
+export function requestsHandout(text: string) {
+	// Mentioning an existing handout as source material is not a request
+	// to create a second, separately billed deliverable.
+	return /(?:整理|制作|写|生成|做|出|给我|编|汇总|合并|改成|变成).{0,45}(?:讲义|复习资料|复习提纲)|\b(?:make|create|prepare|write)\b.*\b(?:handout|study guide)\b/iu.test(text)
+		&& !/(?:不要|不用|别|取消).{0,14}(?:讲义|复习资料|复习提纲)/iu.test(text);
+}
+
+export function backgroundRequest(prefs: Pick<CoursePrefs, "mode" | "nextLane"> | undefined, text: string) {
+	if (!prefs || !text || teachRequest.test(text)) return;
+	const kind = assistantIntent(text);
+	if (!kind) return;
+	const explicitlyDelegated = /(?:交给|委托|让)助教|后台|in the background|delegate/iu.test(text);
+	if (!explicitlyDelegated && (prefs.mode === "smart" || kind === "work") && chooseLane(prefs, text, true) === "create") return;
+	return { kind, handout: kind === "notes" && requestsHandout(text) };
+}
+
+export function workspaceNotePath(space: LearningSpace, course?: CoursePrefs) {
+	const sep = space.root.includes("\\") ? "\\" : "/";
+	return [space.root, space.output.replaceAll("/", sep), ...(course ? [course.folder || "〈课程名称〉", "课堂笔记.md"] : [])].join(sep);
+}

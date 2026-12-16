@@ -1,26 +1,59 @@
 import path from "node:path";
 import { DICTATION_MODELS_DIR } from "../../../config.ts";
 import type { LocalSttStatus } from "../../core/local-stt.ts";
-import { createLocalSttModel, PARAKEET_V3, type LocalSttModel } from "./model.ts";
+import { createLocalSttModel, PARAKEET_V3, SENSEVOICE, WHISPER_TURBO, type LocalSttModel } from "./model.ts";
+import { isLocalDictationEngine, type LocalDictationEngine } from "../../core/dictation.ts";
+import { apiRequestRefusal } from "../desktop-access.ts";
 import { createLocalTranscriber, type LocalTranscriber } from "./runtime.ts";
 
 export interface LocalSttDeps {
-	model: LocalSttModel;
+	model: Omit<LocalSttModel, "location" | "verify">;
 	transcriber: LocalTranscriber;
 	removal?: Promise<void>;
 }
 
 // The gate and child must be shared across route bundles and dev reloads.
-const GLOBAL_KEY = Symbol.for("learnharness.localStt");
-function localSttDeps(): LocalSttDeps {
-	const store = globalThis as unknown as Record<symbol, LocalSttDeps | undefined>;
+export function localSttDeps(engine: LocalDictationEngine = "parakeet"): LocalSttDeps & { model: LocalSttModel } {
+	const spec = engine === "sensevoice" ? SENSEVOICE : engine === "whisper-turbo" ? WHISPER_TURBO : PARAKEET_V3;
+	const GLOBAL_KEY = Symbol.for("learnharness.localStt." + spec.id);
+	const store = globalThis as unknown as Record<symbol, (LocalSttDeps & { model: LocalSttModel }) | undefined>;
 	return (store[GLOBAL_KEY] ??= {
-		model: createLocalSttModel({ spec: PARAKEET_V3, dir: path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, PARAKEET_V3.id) }),
+		model: createLocalSttModel({ spec, dir: path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, spec.id) }),
 		transcriber: createLocalTranscriber(),
 	});
 }
 
 const headers = { "Cache-Control": "no-store" };
+
+/** One authenticated endpoint per selected model, with no automatic download. */
+export async function manageLocalStt(request: Request) {
+	const refusal = apiRequestRefusal(request);
+	if (refusal) return Response.json({ error: refusal }, { status: 403, headers });
+	const engine = new URL(request.url).searchParams.get("engine") ?? "parakeet";
+	if (!isLocalDictationEngine(engine)) return Response.json({ error: "未找到语音模型" }, { status: 404, headers });
+	const deps = localSttDeps(engine);
+	const { model } = deps;
+	if (request.method === "DELETE") return localSttRemoveResponse(deps);
+	if (request.method === "PATCH") {
+		const ok = await model.verify().catch(() => false);
+		return Response.json({ ok }, { headers });
+	}
+	if (request.method === "POST") {
+		if (deps.removal) return Response.json({ error: "正在移除模型" }, { status: 409, headers });
+		let folder: string | undefined;
+		if (request.body) {
+			const body = await request.json().catch(() => undefined);
+			if (process.env.LH_DSH_DESKTOP_PROVIDERS !== "1" || process.env.LH_DESKTOP_SERVER !== "1" ||
+				!request.headers.get("content-type")?.startsWith("application/json") ||
+				typeof body?.folder !== "string" || !/^[a-z]:[\\/]/i.test(body.folder) || body.folder.length > 1024) {
+				return Response.json({ error: "请选择本机的模型目录" }, { status: 400, headers });
+			}
+			folder = body.folder;
+		}
+		void model.download(folder).catch(() => {});
+	}
+	return Response.json({ model: { ...model.status(), id: model.spec.id, label: model.spec.label }, location: model.location }, { headers });
+}
 
 export function localSttStatusResponse(deps: LocalSttDeps = localSttDeps()): Response {
 	const status: LocalSttStatus = { model: { ...deps.model.status(), id: deps.model.spec.id, label: deps.model.spec.label } };

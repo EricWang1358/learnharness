@@ -1,6 +1,6 @@
 "use client";
 
-import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES } from "@/src/core";
+import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, DSH_CLIP_SECONDS, DICTATION_SAMPLE_RATE, dictationKey, isLocalDictationEngine } from "@/src/core";
 import type { DictationRunConfig } from "./dictation-preference";
 
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
@@ -152,6 +152,7 @@ function deepgramSession(config: DictationRunConfig, token: Promise<string>, eve
 }
 
 function batchSession(config: DictationRunConfig, events: SessionEvents): DictationSession {
+	const maxBytes = process.env.LH_RELEASE_PREFIX === "dsh-" ? DSH_CLIP_SECONDS * DICTATION_SAMPLE_RATE * 2 : DICTATION_MAX_PCM_BYTES;
 	const done = completion();
 	const controller = new AbortController();
 	let frames: Int16Array[] = [];
@@ -163,10 +164,10 @@ function batchSession(config: DictationRunConfig, events: SessionEvents): Dictat
 		connect: events.ready,
 		push(frame) {
 			if (finishing || controller.signal.aborted) return;
-			const remaining = DICTATION_MAX_PCM_BYTES - bytes;
+			const remaining = maxBytes - bytes;
 			if (frame.byteLength > remaining) frame = frame.slice(0, remaining / 2);
 			if (frame.length) { frames.push(frame); bytes += frame.byteLength; }
-			if (bytes >= DICTATION_MAX_PCM_BYTES) events.limit();
+			if (bytes >= maxBytes) events.limit();
 		},
 		finish() {
 			if (finishing || controller.signal.aborted) return;
@@ -203,18 +204,18 @@ export async function startDictationSession(config: DictationRunConfig, events: 
 		void token.catch(() => {});
 		return deepgramSession(config, token, events);
 	}
-	if (config.engine === "parakeet") {
-		const response = await fetch("/api/stt/local", { signal });
+	if (isLocalDictationEngine(config.engine)) {
+		const response = await fetch(config.engine === "parakeet" ? "/api/stt/local" : "/api/stt/local?engine=" + config.engine, { signal });
 		const status = await response.json() as { model?: { state?: string } };
-		if (!response.ok || status.model?.state !== "ready") throw new DictationSetupError("Download the Parakeet speech model", "dictation");
+		if (!response.ok || status.model?.state !== "ready") throw new DictationSetupError(process.env.LH_RELEASE_PREFIX === "dsh-" ? "请先安装本机语音模型" : "Download the Parakeet speech model", "dictation");
 	} else if (config.engine === "custom") {
 		if (!config.customBaseUrl || !config.customModel) throw new DictationSetupError("Set up the transcription server", "dictation");
 	} else {
-		const keyId = config.engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY";
+		const keyId = dictationKey(config.engine);
 		const response = await fetch("/api/keys", { signal });
 		const body = await response.json() as { keys?: { id: string; present: boolean }[] };
 		if (!response.ok || !Array.isArray(body.keys)) throw new Error("Could not check dictation credentials");
-		if (!body.keys.some(key => key.id === keyId && key.present)) throw new DictationSetupError(`Dictation needs ${config.engine === "openai" ? "an OpenAI" : "a Groq"} API key`, "dictation");
+		if (!body.keys.some(key => key.id === keyId && key.present)) throw new DictationSetupError(process.env.LH_RELEASE_PREFIX === "dsh-" ? "请先配置语音服务密钥" : `Dictation needs ${config.engine === "openai" ? "an OpenAI" : "a Groq"} API key`, "dictation");
 	}
 	return batchSession(config, events);
 }

@@ -1,0 +1,347 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import type { ChatRecord, GraphNode } from "../../src/core/contracts.ts";
+import { chooseLane, assistantIntent, backgroundRequest } from "../../src/core/dsh-workspace.ts";
+import { mergeNote } from "../../src/core/dsh-merge.ts";
+import { browseWorkspace, writeNote, workspaceFile } from "../../src/server/dsh-files.ts";
+import { CourseDirectory, hashText, relativeName, resolveMember } from "../../src/server/dsh-workspaces.ts";
+import { AssistantQueue } from "../../src/server/dsh-assistants.ts";
+import { buildNote, lessonExcerpt, managedSection } from "../../src/server/dsh-task-context.ts";
+import { collectEvidence } from "../../src/server/dsh-evidence.ts";
+
+function fixture(t: TestContext) {
+	const root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), "lh-workspace-")));
+	const math = join(root, "高数"), other = join(root, "机器学习");
+	fs.mkdirSync(math); fs.mkdirSync(other);
+	t.after(() => {
+		assert.equal(resolve(root, ".."), fs.realpathSync.native(tmpdir()));
+		fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+	});
+	const dir = new CourseDirectory(join(root,"data"));
+	const a = dir.register(math);
+	dir.birth("class1","workspace-write");
+	const b = dir.register(other);
+	dir.birth("class2","read-only");
+	return { root, dir, math, other, a, b };
+}
+
+test("fixed binding, per-space output, stable names and two levels of defaults", t => {
+	const { dir, root, math, a, b } = fixture(t);
+	assert.equal(dir.read().courses.class1?.mode, "learn");
+	assert.equal(dir.read().courses.class1?.spaceId, a.id);
+	assert.equal(dir.read().courses.class2?.spaceId, b.id);
+	assert.throws(() => dir.bind(["first","class1"], b.id,"workspace-write"));
+	assert.equal(dir.read().courses.first, undefined);
+	dir.edit(x => { x.flavor.mode = "smart"; x.flavor.autoNotes = true; x.spaces[0]!.output = "课堂/笔记"; });
+	dir.birth("class3","read-only");
+	assert.equal(dir.read().courses.class3?.mode, "smart");
+	assert.equal(dir.read().courses.class3?.notes, true);
+	assert.equal(dir.read().courses.class1?.notes, false);
+	assert.equal(dir.output("class1","导数/切线").directory, "课堂/笔记/导数 切线");
+	assert.equal(dir.output("class1","renamed").directory, "课堂/笔记/导数 切线");
+	assert.equal(dir.register(math).id, a.id);
+	dir.birth("class4","workspace-write");
+	assert.equal(dir.output("class4","导数 切线").directory, "课堂/笔记/导数 切线 (2)");
+	assert.equal(new CourseDirectory(join(root,"data")).read().courses.class1?.folder, "导数 切线");
+	dir.birth("fork","read-only","class2");
+	assert.equal(dir.read().courses.fork?.spaceId, b.id);
+});
+
+test("pure teaching, delivery and per-turn smart corrections", t => {
+	const { dir } = fixture(t);
+	const smart = { mode: "smart" } as const;
+	assert.equal(chooseLane(smart, "顺手做个动画，我继续答题", true), "learn");
+	assert.equal(chooseLane(smart, "先别讲了，我们一起改动画", true), "create");
+	assert.equal(chooseLane(smart, "请给我一个例子", true), "learn");
+	assert.equal(chooseLane(smart, "写一个切线网页", false), "create");
+	assert.equal(chooseLane({mode:"learn"}, "暂停讲课，一起改网页", true), "learn");
+	assert.equal(chooseLane({mode:"create"}, "教我", false), "create");
+	dir.edit(x => { x.courses.class1!.mode = "smart"; x.courses.class1!.nextLane = "create"; });
+	assert.equal(dir.route("class1", "再讲一遍", true), "create");
+	assert.equal(dir.route("class1", "再讲一遍", true), "learn");
+	assert.equal(dir.read().courses.class1?.mode, "smart");
+	assert.equal(assistantIntent("把例题和我刚才的错误记下来"), "notes");
+	assert.equal(assistantIntent("顺便做个网页"), "work");
+	assert.equal(assistantIntent("不要再整理笔记了"), undefined);
+	assert.equal(assistantIntent("根据错题做一份复习讲义"), "handout");
+	assert.deepEqual(backgroundRequest(smart, "顺便做一个可视化网页，不用打断上课"), {kind:"work", handout:false});
+	assert.deepEqual(backgroundRequest(smart, "把这节课整理进我的 Obsidian，再根据错题做一份复习讲义"), {kind:"notes", handout:true});
+	assert.deepEqual(backgroundRequest(smart, "把讲义整理成笔记"), {kind:"notes", handout:false});
+	assert.deepEqual(backgroundRequest(smart, "把笔记整理成复习讲义"), {kind:"handout", handout:false});
+	assert.equal(backgroundRequest({ ...smart, nextLane:"create" }, "顺便制作一份讲义"),undefined);
+	assert.equal(backgroundRequest(smart, "不要做网页"),undefined);
+	assert.equal(backgroundRequest(smart, "教我微积分，顺便写一份笔记"),undefined);
+	assert.equal(backgroundRequest(smart, "读这份讲义，出一道题，顺便把例题写进笔记"), undefined);
+	assert.equal(backgroundRequest(smart, "读一下课程资料.txt，出一道题，顺便把切线整理成讲义。"), undefined);
+	assert.equal(backgroundRequest(smart, "Quiz me and create a study guide in the background."), undefined);
+	assert.equal(chooseLane(smart, "不要暂停讲课，顺便做个动画", true), "learn");
+	assert.deepEqual(backgroundRequest(smart, "不要暂停讲课，顺便做个动画"), {kind:"work", handout:false});
+	assert.equal(chooseLane(smart, "Don't pause the lesson, make a graph in the background.", true), "learn");
+	assert.equal(chooseLane(smart, "暂停上课，我们一起写这份讲义", true), "create");
+	assert.equal(backgroundRequest(smart, "暂停上课，我们一起写这份讲义"), undefined);
+});
+
+test("disk edits, links, stale revisions, hidden files and restricted writes", t => {
+	const { a, math, other } = fixture(t);
+	for (const bad of ["..",".","../notes","a\\..\\b","/tmp","C:\\Temp","f.md:alt","a./b",".DSHLearn/data","nul.txt"]) assert.throws(() => relativeName(bad));
+	const src = join(other,"external.md");
+	fs.writeFileSync(src,"private");
+	fs.symlinkSync(other,join(math,"link"),process.platform === "win32" ? "junction" : "dir");
+	fs.linkSync(src, join(math,"double.md"));
+	fs.writeFileSync(join(math,".env"),"hidden");
+	assert.throws(() => resolveMember(a, "link/external.md"));
+	assert.throws(() => workspaceFile(a, "double.md"));
+	assert.throws(() => workspaceFile(a, ".env"));
+	assert.equal(browseWorkspace(a,"").length, 0);
+	const file = "DSHLearn/课/课堂笔记.md";
+	const fresh = workspaceFile(a, file);
+	assert.throws(() => writeNote(a,"read-only",fresh,"new"));
+	assert.ok(!fs.existsSync(join(math,"DSHLearn")));
+	const saved = writeNote(a, "workspace-write", fresh, "a\r\nb\r\nc");
+	assert.ok(saved.ok);
+	assert.equal(writeNote(a, "workspace-write", fresh, "stale").ok, false);
+	fs.writeFileSync(join(math,file),"A\r\nb\r\nc");
+	const merged = writeNote(a,"workspace-write",saved.file,"a\r\nb\r\nC");
+	assert.ok(merged.ok && merged.merged);
+	assert.equal(merged.file.text,"A\r\nb\r\nC");
+	assert.equal(writeNote(a, "workspace-write", saved.file, "a\nb\nZ").ok, false);
+	assert.equal(workspaceFile(a, file).text, merged.file.text);
+	assert.throws(() => writeNote(a, "workspace-write", {...merged.file, text:"forged"}, "x"));
+	assert.ok(!mergeNote("a\nb","a\nx\nb","a\ny\nb").ok);
+	assert.deepEqual(mergeNote("a\nb","a\nx\nb","a\nx\nb"),{ ok:true, text:"a\nx\nb" });
+	assert.ok(!mergeNote("a\nb\nc","a\nB\nc","a\nz\nc").ok);
+	assert.equal(fs.readFileSync(src,"utf8"),"private");
+});
+
+function graded() {
+	return { id:"class1", title:"导数和切线", messages:[
+		{ role:"user", id:"user", content:"我会算斜率" },
+		{ role:"assistant", id:"p", content:[{ type:"thinking", thinking:"hidden" }, { type:"text", text:"来试一试" },
+			{ type:"toolCall", id:"q", name:"probe", arguments:{ question:"切点斜率？", correctAnswer:"secret" } }] },
+		{ role:"toolResult", id:"r", toolCallId:"q", details:{ kind:"quiz", confidence:80, correct:false, answeredAt:"2026-12-16T10:00:00Z", text:"3" } },
+	]} as unknown as ChatRecord;
+}
+
+test("evidence is associated with an actual exchange, never applied course-wide", () => {
+	const record = graded();
+	const nodes = [{id:"a", name:"导数", provenance:[{ chatId:"class1", messageId:"p" }]},
+		{id:"b",name:"极限",provenance:[{chatId:"class1",messageId:""}]}] as GraphNode[];
+	const entries = collectEvidence(nodes,[record]);
+	assert.deepEqual(entries[0]?.attempts,[{course:"class1", time:Date.parse("2026-12-16T10:00:00Z"), correct:false, confidence:"80%"}]);
+	assert.deepEqual(entries[1]?.attempts, []);
+	const text = lessonExcerpt(record);
+	assert.match(text,/切点斜率/); assert.match(text,/错误/); assert.doesNotMatch(text,/secret|hidden/);
+	const note = buildNote("手写段落", "第一个要点", "导数");
+	assert.equal(managedSection(note)?.content, "第一个要点");
+	assert.match(buildNote(note,"新要点","导数"),/^手写段落/);
+	assert.equal(collectEvidence([], [record])[0]?.name,"导数和切线");
+});
+
+async function settled(f: () => boolean) {
+	for (let i=0; i<100 && !f(); i++) await wait(20);
+	assert.ok(f());
+}
+test("assistant admission follows live DSH capacity per course and respects depth zero", async t => {
+	const { dir } = fixture(t);
+	const record = graded();
+	const blocks: ReturnType<typeof Promise.withResolvers<string>>[] = [];
+	let depth = 1, capacity = 1;
+	const queue = new AssistantQueue({
+		courses:dir, read: () => record, model: async () => ({provider:"test", model:"offline"}),
+		limits: async () => ({ maxDepth:depth, maxActiveSubagents:capacity }),
+		runtime: () => ({ open: async () => ({}), cancel: async () => undefined, release: async () => undefined,
+			prompt: async () => { const b = Promise.withResolvers<string>(); blocks.push(b); return {text:await b.promise}; } }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0]);
+	const first = queue.add("class1","work","查询资料甲");
+	const second = queue.add("class1","work","查询资料乙");
+	const third = queue.add("class2","work","查询资料丙");
+	const state = (id:string) => queue.list().find(t => t.id === id)?.status;
+	await settled(() => blocks.length === 2);
+	assert.equal(state(first),"running");
+	assert.equal(state(second),"queued");
+	assert.equal(state(third),"running");
+	capacity = 2;
+	queue.refreshLimits();
+	await settled(() => blocks.length === 3);
+	assert.equal(state(second),"running");
+	for (const b of blocks) b.resolve("完成");
+	await settled(() => queue.list().every(t => t.status === "completed"));
+	depth = 0;
+	const blocked = queue.add("class1","work","查询资料丁");
+	await settled(() => state(blocked) === "failed");
+	assert.match(queue.list().find(t => t.id === blocked)!.stage,/委派深度/);
+	assert.equal(blocks.length,3);
+	depth = 1;
+	queue.resolve(blocked,"resume");
+	await settled(() => blocks.length === 4);
+	blocks[3]!.resolve("完成");
+	await settled(() => state(blocked) === "completed");
+});
+test("assistant approvals, conflict decisions, crash recovery and isolated paths", async t => {
+	const { dir, math, other } = fixture(t);
+	const record = graded();
+	let calls = 0;
+	const blocks: ReturnType<typeof Promise.withResolvers<string>>[] = [];
+	const deps = {
+		courses:dir, read: () => record, model: async () => ({provider:"test", model:"offline"}),
+		runtime: () => ({ open: async () => ({}), cancel: async () => undefined, release: async () => undefined,
+			prompt: async () => { const blocker = Promise.withResolvers<string>(); blocks.push(blocker); calls++;
+				return { text:await blocker.promise }; } }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0];
+	const queue = new AssistantQueue(deps);
+	dir.edit(i => { i.courses.class1!.permission = "read-only"; });
+	const id = queue.add("class1","notes","整理本次错误");
+	assert.equal(queue.add("class1","notes","也记录我改正后的答案"),id);
+	assert.match(queue.detail(id).request,/整理本次错误\n也记录我改正后的答案/);
+	assert.equal(queue.list()[0]?.status,"approval");
+	assert.equal(calls,0);
+	dir.edit(i => { i.courses.class1!.permission = "workspace-write"; });
+	queue.allow("class1");
+	await settled(() => calls===1);
+	assert.equal(queue.list()[0]?.id,id);
+	assert.ok(!fs.existsSync(join(math,"DSHLearn")));
+	blocks[0]!.resolve("原始段落");
+	await settled(() => queue.list()[0]?.status==="completed");
+	const file = join(math, queue.list()[0]!.file!);
+	assert.match(fs.readFileSync(file,"utf8"),/原始段落/);
+	assert.ok(!fs.existsSync(join(other,"DSHLearn")));
+	assert.match(queue.results("class1"),/课堂笔记/);
+	assert.equal(queue.results("class2"),"");
+	assert.equal(fs.readdirSync(join(math,".DSHLearn","tasks")).length,1);
+	queue.advance("class1");
+	await wait(25); assert.equal(calls,1);
+	const another = queue.add("class1","notes","补充一段");
+	await settled(() => calls===2);
+	fs.writeFileSync(file,fs.readFileSync(file,"utf8").replace("原始段落","我修改的版本"));
+	blocks[1]!.resolve("助教修改的版本");
+	await settled(() => queue.list()[0]?.status==="conflict");
+	const diff = queue.detail(another);
+	assert.match(diff.current!.text,/我修改的版本/); assert.match(diff.incoming!,/助教修改的版本/);
+	assert.throws(() => queue.resolve(another,"merge","stale",diff.incoming!));
+	queue.resolve(another,"keep");
+	assert.match(fs.readFileSync(file,"utf8"),/我修改的版本/);
+	const handout = queue.add("class1","handout","出讲义");
+	await settled(() => calls===3);
+	await queue.pause();
+	blocks[2]!.resolve("unconfirmed");
+	const reopened = new AssistantQueue(deps);
+	assert.equal(reopened.list().find(j => j.id===handout)?.status, "review");
+	await wait(40); assert.equal(calls,3);
+	reopened.resolve(handout,"resume");
+	await settled(() => calls===4);
+	blocks[3]!.resolve("复习讲义");
+	await settled(() => reopened.list().find(j => j.id===handout)?.status==="completed");
+	assert.equal(fs.readFileSync(join(math,reopened.list().find(j => j.id===handout)!.file!),"utf8"),"复习讲义\n");
+	await reopened.pause();
+});
+
+test("safe restart points never regenerate or rewrite a confirmed document", async t => {
+	const { dir, a, math } = fixture(t);
+	const record = graded();
+	let calls = 0;
+	const deps = {
+		courses:dir, read: () => record, model: async () => ({provider:"test", model:"offline"}),
+		runtime: () => ({ open: async () => ({}), cancel: async () => undefined, release: async () => undefined,
+			prompt: async () => { calls++; return { text:"准备阶段已恢复" }; } }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0];
+	const stopBeforeDispatch = new AssistantQueue(deps);
+	const queued = stopBeforeDispatch.add("class1","handout","开始前重启");
+	await stopBeforeDispatch.pause();
+	assert.equal(calls,0);
+	const recoverIdle = new AssistantQueue(deps);
+	await settled(() => recoverIdle.list().find(job => job.id === queued)?.status === "completed");
+	assert.equal(calls,1);
+	await recoverIdle.pause();
+
+	// Simulate process loss between actual atomic commits using a private
+	// fixture journal in the same format produced by the queue.
+	const beforeWriting = new AssistantQueue(deps);
+	const id = beforeWriting.add("class1","notes","写入前重启");
+	await beforeWriting.pause();
+	const journal = join(dir.folder,"tasks",id + ".json");
+	const task = JSON.parse(fs.readFileSync(journal,"utf8"));
+	const text = buildNote("","第二个要点",record.title);
+	const base = workspaceFile(a,task.file);
+	const savePoint = (checkpoint:string) => fs.writeFileSync(journal,JSON.stringify({ ...task, base, text,
+		status:"running", checkpoint, digest:hashText(text) }));
+	savePoint("generated");
+	const generated = new AssistantQueue(deps);
+	await settled(() => generated.list().find(j => j.id === id)?.status === "completed");
+	assert.equal(workspaceFile(a,task.file).text,text);
+	await generated.pause();
+
+	const file = join(math,task.file);
+	const time = new Date("2026-11-01T12:00:00Z");
+	fs.utimesSync(file,time,time);
+	savePoint("writing");
+	const awaitingReceipt = new AssistantQueue(deps);
+	assert.equal(awaitingReceipt.list().find(j => j.id === id)?.status,"completed");
+	assert.equal(fs.statSync(file).mtimeMs,time.valueOf());
+	await awaitingReceipt.pause();
+	assert.equal(calls,1);
+	const afterReceipt = new AssistantQueue(deps);
+	await wait(55);
+	await afterReceipt.pause();
+	assert.equal(calls,1);
+	assert.equal(fs.statSync(file).mtimeMs,time.valueOf());
+
+	fs.writeFileSync(file,"用户重新写了文件。");
+	savePoint("writing");
+	const uncertain = new AssistantQueue(deps);
+	await wait(55);
+	assert.equal(uncertain.list().find(j => j.id === id)?.status,"review");
+	assert.equal(fs.readFileSync(file,"utf8"),"用户重新写了文件。");
+	assert.equal(calls,1);
+	await uncertain.pause();
+});
+
+test("the common ancestor protects manual edits made before regeneration and only delivered reports are acknowledged", async t => {
+	const { dir, math } = fixture(t);
+	const record = graded();
+	const answers = ["要点一\n要点二", "要点一\n要点二\n要点三", "机器新写第一行\n要点二\n要点三", "新段落"];
+	const deps = {
+		courses:dir, read: () => record, model: async () => ({ provider:"test",model:"test" }),
+		runtime: () => ({open: async () => ({}), release: async () => {}, cancel:async () => {},
+			prompt: async () => ({ text:answers.shift() })}),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0];
+	let queue = new AssistantQueue(deps);
+	const next = async (n:number, status:string) => {
+		const id = queue.add("class1","notes","更新第" + n + "次");
+		await settled(() => queue.list().find(t => t.id === id)?.status === status);
+		return id;
+	};
+	await next(1,"completed");
+	const delivered = queue.pendingReports("class1")!;
+	const path = join(math, queue.list()[0]!.file!);
+	fs.writeFileSync(path, fs.readFileSync(path,"utf8").replace("要点一","我补了一句"));
+	await next(2,"completed");
+	assert.match(fs.readFileSync(path,"utf8"),/我补了一句\n要点二\n要点三/);
+	delivered.acknowledge();
+	assert.equal(queue.results("class1").match(/课堂笔记\.md/g)?.length,1);
+	queue.pendingReports("class1")!.acknowledge();
+	await queue.pause();
+	queue = new AssistantQueue(deps);
+	assert.equal(queue.results("class1"),"");
+	const conflict = await next(3,"conflict");
+	assert.match(fs.readFileSync(path,"utf8"),/我补了一句/);
+	queue.resolve(conflict,"keep");
+	fs.writeFileSync(path,"用户改成的一篇独立笔记。");
+	await next(4,"conflict");
+	assert.equal(fs.readFileSync(path,"utf8"),"用户改成的一篇独立笔记。");
+	await queue.pause();
+});
+
+test("assistant sees the submitted option label but never the hidden solution or model reasoning", () => {
+	const record = graded();
+	const result = record.messages.at(-1)!;
+	assert.ok(result.role === "toolResult");
+	result.details = { kind:"quiz", correct:false, confidence:90, answers:[{label:"斜率为 2", value:"private-value", index:0}],
+		committed:"concealed solution", explanation:"hidden prompt", thinking:"student-draft" };
+	const body = lessonExcerpt(record);
+	assert.match(body,/斜率为 2/);
+	assert.doesNotMatch(body,/secret|private-value|concealed|hidden|student-draft/);
+});

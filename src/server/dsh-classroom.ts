@@ -1,20 +1,29 @@
 import { ReadableStream, type ReadableStreamDefaultController } from "node:stream/web";
 import { fork } from "node:child_process";
+import { lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { emit } from "../core/events.ts";
 import { validateToolArguments, type AssistantMessageEvent, type JsonObject, type JsonValue, type Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { PluginManagedAgentRunner } from "../core/plugin-agents.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, questionStep } from "./dsh-questions.ts";
+import type { DshPanel, DshPermissionCatalog, DshProviderEdit, DshWorkspaceEvent } from "../core/contracts/dsh-classroom.ts";
 import type {
 	Command, DshMarkdownLookup, DshMarkdownOutput, DshModel, FromApplication, FromHost, LegacyControl, LegacyLessonReservation, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, ManagedAgentEvent, ManagedAgentRequest, ManagedAgentToolResult,
-	PluginStreamRequest, PrivateBetaDshDefault, PrivateBetaDshDesktopEntry, QuestionBatch, StreamUpdate, TextRequest, TextResult,
+	InterludePrompt, PluginStreamRequest, PrivateBetaDshDefault, PrivateBetaDshDesktopEntry, QuestionBatch, StreamUpdate, TextRequest, TextResult,
 } from "../core/contracts/dsh-classroom.ts";
 
 type Stream = (event: StreamUpdate) => void;
 type Tool = AgentTool<any>;
-type ResponseValue = LessonResult | DshMarkdownOutput | DshModel[] | TextResult | PrivateBetaDshDefault | PrivateBetaDshDefault[] | string | undefined | null;
-type Operation = Command | { type: "catalog" | "desktop-entry" | "private-beta-default" } | { type: "generate"; input: TextRequest }
+type ResponseValue = LessonResult | DshMarkdownOutput | DshModel[] | DshPanel | DshPermissionCatalog | boolean | TextResult | PrivateBetaDshDefault | PrivateBetaDshDefault[] | string | undefined | null;
+type PermissionEdit = Extract<FromApplication, { type: "default-permission" | "approval-answer" }>;
+type PermissionCommand = Omit<Extract<PermissionEdit, { type: "default-permission" }>, "id">
+	| Omit<Extract<PermissionEdit, { type: "approval-answer" }>, "id">;
+type Operation = Command | { type: "catalog" | "private-beta-default" } | { type: "desktop-entry"; workspaceRoot?: string } | { type: "generate"; input: TextRequest }
 	| { type: "product-choices" } | { type: "product-select"; choice: PrivateBetaDshDefault }
+	| { type: "providers"; edit: DshProviderEdit }
+	| { type: "permissions" } | PermissionCommand
 	| { type: "markdown-output"; lookup: DshMarkdownLookup };
 interface Request {
 	resolve: (value: ResponseValue) => void;
@@ -70,6 +79,23 @@ async function executeTeachingTool(tool: Tool, call: Extract<FromHost, { type: "
 	};
 }
 
+// DSH grants workspace-write tools access to the platform temp root too.
+// Give each desktop host a private temp area before any DSH module loads.
+function classroomEnvironment(env: NodeJS.ProcessEnv) {
+	const native = env.LH_DSH_NATIVE_WORKSPACE === "1";
+	if ((!native && env.LH_DSH_DESKTOP_PROVIDERS !== "1") || env.LH_DSH_PRIVATE_BETA_DEFAULT === "1" ||
+		env.LH_DSH_PRIVATE_PRACTICE === "1" || env.LH_WINDOWS_PRIVATE_DSH_PROFILE === "product-v1") return env;
+	// The ordinary desktop normally forwards only the resolved DSH_HOME,
+	// which already lives inside LH_DATA_DIR. Never fall back to process.cwd().
+	const data = env.LH_DATA_DIR || env.DSH_HOME;
+	if (!data || !isAbsolute(data)) throw new Error("DSH classroom storage is unavailable");
+	const root = realpathSync.native(data);
+	const temp = join(root, native ? "native-worker-temp" : "worker-temp");
+	mkdirSync(temp, { mode: 0o700, recursive: true });
+	if (!lstatSync(temp).isDirectory() || realpathSync.native(temp) !== temp) throw new Error("DSH classroom temp unavailable");
+	return { ...env, TEMP: temp, TMP: temp, TMPDIR: temp };
+}
+
 interface ManagedExecution {
 	event(event: ManagedAgentEvent, checkpoint?: number): void;
 	done(usage: Usage): void;
@@ -79,19 +105,24 @@ interface ManagedExecution {
 export function startClassroom(options: {
 	node: string; entry: string; cwd: string; env: NodeJS.ProcessEnv;
 	onNativeTurn?: (sessionId: string, busy: boolean, result?: LessonResult) => void;
+	onWorkspaceEvent?: (event: DshWorkspaceEvent) => void;
+	onCatalogChanged?: () => void;
 }) {
 	let child: ReturnType<typeof fork>;
 	try {
 		child = fork(options.entry, [], {
-			execPath: options.node, execArgv: [], cwd: options.cwd, env: options.env,
+			execPath: options.node, execArgv: [], cwd: options.cwd, env: classroomEnvironment(options.env),
 			stdio: ["ignore", "ignore", options.env.LH_DSH_DEBUG === "1" ? "pipe" : "ignore", "ipc"],
 		});
 	} catch (error) {
 		throw new Error("DSH classroom could not start", { cause: error });
 	}
 	const peerLost = new AbortController();
+	let native: { desktopEntry(workspaceRoot?: string): Promise<string>; close(): Promise<void>; peerLost: AbortSignal } | undefined;
 	const requests = new Map<number, Request>();
 	const lessons = new Map<string, { tools: Map<string, Tool>; batch: QuestionBatch }>();
+	const cards = new Map<string, Extract<FromHost, { type: "clarification" }>>();
+	const approvals = new Map<string, string>();
 	const executions = new Map<number, AbortController>();
 	let nextId = 0;
 	let privateBetaEntry: { id: number; settle: (entry?: PrivateBetaDshDesktopEntry) => void } | undefined;
@@ -107,6 +138,15 @@ export function startClassroom(options: {
 	});
 
 	function disconnect() {
+		void native?.close();
+		for (const [requestId, sessionId] of approvals) {
+			options.onWorkspaceEvent?.({ type: "approval-closed", requestId, sessionId, outcome: "cancelled" });
+		}
+		approvals.clear();
+		if (cards.size) {
+			cards.clear();
+			emit("chats-changed", {});
+		}
 		peerLost.abort();
 		privateBetaEntry?.settle();
 		for (const controller of executions.values()) controller.abort();
@@ -145,6 +185,30 @@ export function startClassroom(options: {
 	}
 
 	child.on("message", (message: FromHost) => {
+		if (message.type === "catalog-changed") return options.onCatalogChanged?.();
+		if (message.type === "workspace-event") {
+			const { event } = message;
+			if (event.type === "approval-closed") approvals.delete(event.requestId);
+			else if (!lessons.has(event.sessionId) || !options.onWorkspaceEvent) {
+				// A missing UI cannot grant an operation or leave the turn blocked.
+				if (event.type === "approval") send({ type: "approval-answer", id: ++nextId,
+					sessionId: event.sessionId, requestId: event.requestId, allow: false });
+				return;
+			} else if (event.type === "approval") approvals.set(event.requestId, event.sessionId);
+			options.onWorkspaceEvent?.(event);
+			return;
+		}
+		if (message.type === "clarification") {
+			if (lessons.has(message.sessionId)) {
+				cards.set(message.card.requestId, message);
+				emit("chats-changed", {});
+			}
+			return;
+		}
+		if (message.type === "clarification-closed") {
+			if (cards.delete(message.requestId)) emit("chats-changed", {});
+			return;
+		}
 		if (message.type === "private-beta-desktop-entry") {
 			if (privateBetaEntry?.id === message.id) privateBetaEntry.settle(privateBetaDesktopEntryValue(message.entry));
 			return;
@@ -213,6 +277,9 @@ export function startClassroom(options: {
 		requests.delete(message.id);
 		if (message.type === "result" || message.type === "generated") pending.resolve(message.result);
 		else if (message.type === "catalog") pending.resolve(message.models);
+		else if (message.type === "providers") pending.resolve(message.panel);
+		else if (message.type === "permissions") pending.resolve(message.catalog);
+		else if (message.type === "approval-answer" || message.type === "default-permission") pending.resolve(message.ok);
 		else if (message.type === "markdown-output") pending.resolve(message.output);
 		else if (message.type === "desktop-entry") pending.resolve(message.url);
 		else if (message.type === "legacy-ack") pending.resolve(undefined);
@@ -222,8 +289,11 @@ export function startClassroom(options: {
 	function request(command: LegacyControl): Promise<undefined>;
 	function request(command: Exclude<Command, LegacyControl>, stream?: Stream): Promise<LessonResult>;
 	function request(command: { type: "catalog" }): Promise<DshModel[]>;
+	function request(command: { type: "providers"; edit: DshProviderEdit }): Promise<DshPanel>;
+	function request(command: { type: "permissions" }): Promise<DshPermissionCatalog>;
+	function request(command: PermissionCommand): Promise<boolean>;
 	function request(command: { type: "markdown-output"; lookup: DshMarkdownLookup }, stream: undefined, signal: AbortSignal): Promise<DshMarkdownOutput | undefined>;
-	function request(command: { type: "desktop-entry" }): Promise<string>;
+	function request(command: { type: "desktop-entry"; workspaceRoot?: string }): Promise<string>;
 	function request(command: { type: "private-beta-default" }): Promise<PrivateBetaDshDefault | null>;
 	function request(command: { type: "product-choices" }, stream: undefined, signal: AbortSignal): Promise<PrivateBetaDshDefault[]>;
 	function request(command: { type: "product-select"; choice: PrivateBetaDshDefault }, stream: undefined, signal: AbortSignal): Promise<PrivateBetaDshDefault>;
@@ -308,7 +378,7 @@ export function startClassroom(options: {
 		}
 	}
 
-	async function run(command: Extract<Command, { type: "open" | "commit-legacy" | "prompt" | "answer" }>, stream?: Stream) {
+	async function run(command: Extract<Command, { type: "open" | "commit-legacy" | "prompt" | "interlude" | "answer" }>, stream?: Stream) {
 		const sessionId = "lesson" in command ? command.lesson.sessionId : command.sessionId;
 		const lesson = lessons.get(sessionId);
 		if (!lesson) throw new Error("Lesson is not active");
@@ -458,8 +528,50 @@ export function startClassroom(options: {
 		exited,
 		peerLost: peerLost.signal,
 		catalog: () => request({ type: "catalog" }),
+		providers: (edit: DshProviderEdit) => request({ type: "providers", edit }),
+		permissions: () => request({ type: "permissions" }),
+		updateDefaultPermission: (value: string) => request({ type: "default-permission", value }),
+		async answerApproval(sessionId: string, requestId: string, allow: boolean) {
+			if (approvals.get(requestId) !== sessionId || !child.connected || typeof allow !== "boolean") return false;
+			return request({ type: "approval-answer", sessionId, requestId, allow });
+		},
+		clarification(sessionId: string) {
+			return [...cards.values()].find(c => c.sessionId === sessionId)?.card ?? null;
+		},
+		reply(sessionId: string, requestId: string, answers: unknown) {
+			const pending = cards.get(requestId);
+			if (!pending || pending.sessionId !== sessionId || !child.connected ||
+				!Array.isArray(answers) || answers.length !== pending.card.questions.length) return false;
+			for (const [i, q] of pending.card.questions.entries()) {
+				const a = answers[i];
+				if (!a || a.id !== q.id || !Array.isArray(a.selected) ||
+					new Set(a.selected).size !== a.selected.length ||
+					a.selected.some((label: unknown) => !q.options?.some(o => o.label === label)) ||
+					(a.custom !== undefined && (typeof a.custom !== "string" || !a.custom.trim() || a.custom.length > 4096)) ||
+					(!q.multiSelect && a.selected.length + Number(!!a.custom) > 1)) return false;
+			}
+			cards.delete(requestId);
+			emit("chats-changed", {});
+			send({ type: "clarification-answer", id: pending.id, requestId, sessionId,
+				answers: answers.map(({ id, selected, custom }) => ({ id, selected, custom })) });
+			return true;
+		},
 		markdownOutput: (lookup: DshMarkdownLookup) => request({ type: "markdown-output", lookup }, undefined, AbortSignal.timeout(1200)),
-		desktopEntry: () => request({ type: "desktop-entry" }),
+		async desktopEntry(workspaceRoot?: string): Promise<string> {
+			if (options.env.LH_DSH_DESKTOP_PROVIDERS !== "1" || options.env.LH_DSH_PRIVATE_BETA_DEFAULT === "1" ||
+				options.env.LH_DSH_PRIVATE_PRACTICE === "1") return request({ type: "desktop-entry",
+					...(options.env.LH_DSH_NATIVE_WORKSPACE === "1" && workspaceRoot && { workspaceRoot }) });
+			if (!child.connected || peerLost.signal.aborted) throw new Error("Native DSH entry unavailable");
+			if (!native || native.peerLost.aborted) {
+				const cwd = join(options.cwd, "native-workspace");
+				mkdirSync(cwd, { recursive: true });
+				const env: NodeJS.ProcessEnv = { ...options.env, LH_DSH_NATIVE_WORKSPACE: "1" };
+				delete env.LH_DSH_DESKTOP_PROVIDERS;
+				native = startClassroom({ node: options.node, entry: options.entry, cwd, env });
+			}
+			// Only the Electron main process receives this ephemeral login URL.
+			return native.desktopEntry(workspaceRoot);
+		},
 		privateBetaDesktopEntry,
 		privateBetaDefault: () => request({ type: "private-beta-default" }),
 		productChoices: (signal: AbortSignal) => request({ type: "product-choices" }, undefined, signal),
@@ -493,6 +605,14 @@ export function startClassroom(options: {
 			}
 			return run({ type: "prompt", sessionId, input: prompt }, stream);
 		},
+		async interlude(sessionId: string, input: InterludePrompt, stream?: Stream) {
+			const batch = lessons.get(sessionId)?.batch;
+			const owner = batch?.questions[0]?.owner.id ?? batch?.practiceOwnerId;
+			if (!input.suspendedOwnerId || owner !== input.suspendedOwnerId) {
+				throw new Error("Classroom question changed");
+			}
+			return run({ type: "interlude", sessionId, input }, stream);
+		},
 		async answer(sessionId: string, messages: readonly LhMessage[], stream?: Stream, followup?: LessonPrompt) {
 			const lesson = lessons.get(sessionId);
 			if (!lesson) throw new Error("Lesson is not active");
@@ -504,10 +624,10 @@ export function startClassroom(options: {
 			await request({ type: "release", sessionId });
 			lessons.delete(sessionId);
 		},
-		close() {
+		async close(): Promise<void> {
 			peerLost.abort();
 			if (child.connected) child.disconnect();
-			return exited;
+			await Promise.all([exited, native?.close()]);
 		},
 	};
 }

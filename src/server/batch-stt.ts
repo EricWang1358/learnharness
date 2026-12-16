@@ -1,5 +1,5 @@
 import {
-	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, batchDictationLanguageHint, isDictationEngineId, isDictationLanguage, isGroqDictationModel,
+	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, batchDictationLanguageHint, dictationKey, isDictationEngineId, isDictationLanguage, isGroqDictationModel, isLocalDictationEngine,
 } from "../core/dictation.ts";
 import { normalizeBaseUrl, type DictationSettings } from "../core/settings.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
@@ -7,7 +7,7 @@ import { readSettings } from "../store/settings.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
 import { keyValue } from "./keys.ts";
-import { transcribeParakeet } from "./local-stt/http.ts";
+import { transcribeParakeet, localSttDeps } from "./local-stt/http.ts";
 
 type Config = Required<DictationSettings>;
 const HEADER_LIMIT = 8192;
@@ -31,9 +31,14 @@ function recordingConfig(request: Request): Config | undefined {
 }
 
 function stillCurrent(config: Config): boolean {
-	const current = resolveSettings(readSettings()).dictation;
+	const saved = readSettings();
+	const current = resolveSettings(saved).dictation;
+	if (process.env.LH_DSH_DESKTOP_PROVIDERS === "1") {
+		current.engine = saved?.dictation?.engine ?? "sensevoice";
+		current.language = saved?.dictation?.language ?? "multi";
+	}
 	return config.engine === current.engine
-		&& (config.engine === "parakeet" || config.language === current.language)
+		&& (isLocalDictationEngine(config.engine) || config.language === current.language)
 		&& (config.engine !== "groq" || config.groqModel === current.groqModel)
 		&& (config.engine !== "custom" || (config.customBaseUrl === current.customBaseUrl && config.customModel === current.customModel));
 }
@@ -141,10 +146,10 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 
 	let pcm: Uint8Array<ArrayBuffer>;
 	try {
-		pcm = await readBytes(request, DICTATION_MAX_PCM_BYTES, request.signal);
+		pcm = await readBytes(request, process.env.LH_DSH_DESKTOP_PROVIDERS === "1" ? DSH_CLIP_SECONDS * DICTATION_SAMPLE_RATE * 2 : DICTATION_MAX_PCM_BYTES, request.signal);
 	} catch (error) {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);
-		return error instanceof BodyLimitError ? failure("Recording exceeds the ten-minute limit.", 413) : failure("Could not read dictation audio.");
+		return error instanceof BodyLimitError ? failure(process.env.LH_DSH_DESKTOP_PROVIDERS === "1" ? "语音输入最长 90 秒" : "Recording exceeds the ten-minute limit.", 413) : failure("Could not read dictation audio.");
 	}
 	const announced = request.headers.get("content-length");
 	if (!pcm.byteLength || pcm.byteLength % 2 !== 0 || (announced !== null && Number(announced) !== pcm.byteLength)) return failure("Invalid PCM audio.");
@@ -154,23 +159,42 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(300_000)]);
 	try {
 		signal.throwIfAborted();
-		if (engine === "parakeet") {
-			const text = await deps.local(pcm, signal);
+		if (isLocalDictationEngine(engine)) {
+			const text = await deps.local(pcm, signal, localSttDeps(engine));
 			signal.throwIfAborted();
 			return response({ text });
 		}
-		const key = engine === "custom" ? customSttKey(config.customBaseUrl) : keyValue(engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY");
-		const label = engine === "openai" ? "OpenAI" : engine === "groq" ? "Groq" : "Custom transcription server";
+		const key = engine === "custom" ? customSttKey(config.customBaseUrl) : keyValue(dictationKey(engine)!);
+		const label = engine === "openai" ? "OpenAI" : engine === "groq" ? "Groq" : engine === "siliconflow" ? "硅基流动" : engine === "gemini-asr" ? "Gemini" : "Custom transcription server";
 		if (engine !== "custom" && !key?.trim()) return failure(`${label} dictation needs an API key in Settings.`, 503);
+		if (engine === "gemini-asr") {
+			// One short WAV and one explicit destination. No Files API or paid retry.
+			const data = Buffer.from(await wav(pcm).arrayBuffer()).toString("base64");
+			if (!stillCurrent(config)) return stale();
+			const upstream = await deps.fetchFn("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent", {
+				method: "POST", redirect: "error", cache: "no-store", signal,
+				headers: { "content-type": "application/json", "x-goog-api-key": key!.trim() },
+				body: JSON.stringify({ contents: [{ parts: [{ inlineData: { mimeType: "audio/wav", data } }] }] }),
+			});
+			if (!upstream.ok) {
+				void upstream.body?.cancel().catch(() => undefined);
+				return failure(`Gemini 转写失败（${upstream.status}）`, 502);
+			}
+			const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, RESPONSE_LIMIT, signal)));
+			const parts = result?.candidates?.[0]?.content?.parts;
+			if (!Array.isArray(parts)) return failure("Gemini 没有返回文字", 502);
+			return response({ text: parts.flatMap(p => typeof p?.text === "string" && !p.thought ? [p.text] : []).join("").trim() });
+		}
 		const endpoint = engine === "openai" ? "https://api.openai.com/v1/audio/transcriptions"
 			: engine === "groq" ? "https://api.groq.com/openai/v1/audio/transcriptions"
+				: engine === "siliconflow" ? "https://api.siliconflow.cn/v1/audio/transcriptions"
 				: `${config.customBaseUrl}/audio/transcriptions`;
 		const form = new FormData();
 		form.append("file", wav(pcm), "dictation.wav");
-		form.append("model", engine === "openai" ? "gpt-transcribe" : engine === "groq" ? config.groqModel : config.customModel);
-		form.append("response_format", "json");
+		form.append("model", engine === "openai" ? "gpt-transcribe" : engine === "groq" ? config.groqModel : engine === "siliconflow" ? "FunAudioLLM/SenseVoiceSmall" : config.customModel);
+		if (engine !== "siliconflow") form.append("response_format", "json");
 		const languageHint = batchDictationLanguageHint(config.language);
-		if (languageHint) form.append("language", languageHint);
+		if (languageHint && engine !== "siliconflow") form.append("language", languageHint);
 		const upstream = await deps.fetchFn(endpoint, {
 			method: "POST", redirect: "error", cache: "no-store", signal,
 			headers: key ? { Authorization: `Bearer ${key.trim()}` } : undefined,

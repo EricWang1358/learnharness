@@ -56,7 +56,7 @@ test("one protected DSH course diagnoses, corrects, continues, and uses automati
 		env: product?.env ?? { ...env, LH_DSH_DEBUG: undefined, LH_DSH_PRIVATE_BETA_DEFAULT: "1", LH_DSH_PRIVATE_BETA_COURSE_TOOLS: "1" },
 	});
 	stop = () => classroom.close();
-	const { id } = chatStore.createChat("二叉树：直接孩子和树高");
+	const { id } = chatStore.createChat("二叉树：子节点和树高");
 	const record = () => chatStore.getChat(id)!;
 	const location = "http://localhost/api/chats/" + id;
 	const props = { params: Promise.resolve({ id }) };

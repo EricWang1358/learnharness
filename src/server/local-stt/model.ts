@@ -13,12 +13,37 @@ export interface LocalSttModelFile {
 }
 
 export interface LocalSttModelSpec {
+	mirror?: string;
 	id: string;
 	label: string;
 	repo: string;
 	revision: string;
 	files: readonly LocalSttModelFile[];
 }
+
+/** Hashes verified against StudyHub's pinned ModelScope exports. Short
+ * dictation uses LearnHarness quiet-point segmentation, no extra VAD file. */
+export const SENSEVOICE: LocalSttModelSpec = {
+	id: "sensevoice", label: "SenseVoice Small",
+	repo: "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+	revision: "2365baeacb507f821a0c8120fcee3d484dba7a07",
+	mirror: "https://www.modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/73eca47697f980daa3d16112404174b6b950b514",
+	files: [
+		{ name: "tokens.txt", size: 315894, sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc" },
+		{ name: "model.int8.onnx", size: 239233841, sha256: "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51" },
+	],
+};
+
+export const WHISPER_TURBO: LocalSttModelSpec = {
+	id: "whisper-turbo", label: "Whisper large-v3-turbo",
+	repo: "csukuangfj/sherpa-onnx-whisper-turbo", revision: "2ca6ff69fc878651b770880507669577ac41c2ff",
+	mirror: "https://www.modelscope.cn/models/pengzhendong/sherpa-onnx-whisper-turbo/resolve/847121dfded570da9bdc59e20f0cbcf3f3535714",
+	files: [
+		{ name: "turbo-tokens.txt", size: 816730, sha256: "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126" },
+		{ name: "turbo-encoder.int8.onnx", size: 674716297, sha256: "b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b" },
+		{ name: "turbo-decoder.int8.onnx", size: 361080764, sha256: "20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547" },
+	],
+};
 
 /** NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0), int8 export by the sherpa-onnx project. */
 export const PARAKEET_V3: LocalSttModelSpec = {
@@ -82,7 +107,7 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 		}
 	};
 
-	async function fetchFile(file: LocalSttModelFile, target: string, download: ActiveDownload) {
+	async function fetchFile(file: LocalSttModelFile, target: string, download: ActiveDownload, url: string, source?: string) {
 		const signal = download.controller.signal;
 		let timer: ReturnType<typeof setTimeout>;
 		function resetStallTimer() {
@@ -92,10 +117,19 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 		}
 		resetStallTimer();
 		try {
-			const res = await request(modelFileUrl(spec, file.name), { signal, redirect: "follow" });
-			if (!res.ok || !res.body) {
-				await res.body?.cancel().catch(() => {});
-				throw new Error(`Download failed: HTTP ${res.status}`);
+			let input: Readable;
+			if (source) {
+				const from = path.join(/* turbopackIgnore: true */ source, file.name);
+				const stat = await fs.promises.lstat(from).catch(() => undefined);
+				if (!stat?.isFile() || stat.size !== file.size) throw new Error("缺少或无法识别模型文件 " + file.name);
+				input = fs.createReadStream(from);
+			} else {
+				const res = await request(url, { signal, redirect: "follow" });
+				if (!res.ok || !res.body) {
+					await res.body?.cancel().catch(() => {});
+					throw new Error(`Download failed: HTTP ${res.status}`);
+				}
+				input = Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
 			}
 			const hash = createHash("sha256");
 			let fileBytes = 0;
@@ -110,7 +144,7 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 				},
 			});
 			await pipeline(
-				Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]),
+				input,
 				counter,
 				fs.createWriteStream(target, { flags: "wx" }),
 				{ signal },
@@ -122,14 +156,25 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 		}
 	}
 
-	async function run(download: ActiveDownload) {
+	async function run(download: ActiveDownload, source?: string) {
 		const signal = download.controller.signal;
 		const timer = setTimeout(() => download.controller.abort(new Error("Model download timed out")), options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
 		timer.unref?.();
 		try {
 			fs.rmSync(partial, { recursive: true, force: true });
 			fs.mkdirSync(partial, { recursive: true });
-			for (const file of spec.files) await fetchFile(file, path.join(partial, file.name), download);
+			for (const file of spec.files) {
+				const target = path.join(partial, file.name);
+				const before = download.receivedBytes;
+				try {
+					await fetchFile(file, target, download, modelFileUrl(spec, file.name), source);
+				} catch (error) {
+					if (source || signal.aborted || !spec.mirror) throw error;
+					download.receivedBytes = before;
+					fs.rmSync(target, { force: true });
+					await fetchFile(file, target, download, spec.mirror + "/" + file.name);
+				}
+			}
 			// Never publish a partial, corrupt or cancelled model.
 			signal.throwIfAborted();
 			fs.rmSync(dir, { recursive: true, force: true });
@@ -140,12 +185,12 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 		}
 	}
 
-	function download(): Promise<void> {
+	function download(source?: string): Promise<void> {
 		if (active) return active.promise;
 		if (installed()) return Promise.resolve();
 		lastError = undefined;
 		const current: ActiveDownload = { receivedBytes: 0, controller: new AbortController(), promise: Promise.resolve() };
-		current.promise = run(current).catch((error: unknown) => {
+		current.promise = run(current, source).catch((error: unknown) => {
 			const reason = current.controller.signal.aborted ? current.controller.signal.reason : error;
 			const message = reason instanceof Error ? reason.message : "Download failed";
 			if (message !== DOWNLOAD_CANCELLED) lastError = message.slice(0, 300);
@@ -157,6 +202,16 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 
 	return {
 		spec,
+		location: dir,
+		async verify() {
+			if (!installed() || active) return false;
+			for (const file of spec.files) {
+				const hash = createHash("sha256");
+				for await (const chunk of fs.createReadStream(path.join(dir, file.name))) hash.update(chunk);
+				if (hash.digest("hex") !== file.sha256) return false;
+			}
+			return true;
+		},
 		status(): LocalSttModelState {
 			if (active) return { state: "downloading", receivedBytes: active.receivedBytes, totalBytes };
 			if (installed()) return { state: "ready", totalBytes };

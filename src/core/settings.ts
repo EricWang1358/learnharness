@@ -326,6 +326,7 @@ export function customProviderUsable(
  *  models section carries a model in every slot. Thinking levels stay
  *  optional (absent = the resolved tier's budget). */
 export function slotsConfigured(models: ModelsSettings | undefined): boolean {
+	if (process.env.LH_RELEASE_PREFIX === "dsh-") return Boolean(models?.strong?.model);
 	return Boolean(models?.strong?.model && models?.cheap?.model && models?.vision?.model);
 }
 

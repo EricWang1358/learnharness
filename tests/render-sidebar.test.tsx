@@ -74,6 +74,12 @@ describe("SessionRow", () => {
 		assert.ok(!html.includes("Waiting for your answer"), "old wording is gone");
 	});
 
+	it("a regular row awaiting a DSH clarification shows the pending label instead of a working spinner", () => {
+		const html = render(item({ phase: "probe", pendingQuestion: true, busy: true }));
+		assert.match(html, /Waiting for input/);
+		assert.doesNotMatch(html, /braille-spinner|Working…/);
+	});
+
 	it("a working session (turn in flight) renders the braille spinner — the ONLY indicator", () => {
 		const html = render(item({ phase: "plan", busy: true }));
 		assert.ok(html.includes('data-testid="braille-spinner"'), "the spinner");

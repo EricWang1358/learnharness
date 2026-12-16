@@ -1,7 +1,7 @@
 import type { Answer, NativeInputFile, NativeInputImage, Question, TeachingResult, LessonResponse, LessonResult, LessonStep } from "../../src/core/contracts/dsh-classroom.ts";
 import type { AttachmentStore, FileAttachmentRef } from "@deepseek-ai/dsh-attachment";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
-import { SessionLogOffset, type Session, type SessionEvent } from "@deepseek-ai/dsh-session";
+import { SessionLogOffset, type Session, type SessionEvent, type UserMessage } from "@deepseek-ai/dsh-session";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
 
 export interface TeachingTool extends ToolSchema {
@@ -14,7 +14,8 @@ declare module "@deepseek-ai/dsh-llm" {
 	}
 }
 
-const pendingMarker = "learnharness:pending-question";
+export const pendingMarker = "learnharness:pending-question";
+export const childNotice = (kind: string) => kind === "agent-message" || kind === "subagent-settled";
 
 /** The native RPC resolves same-session upload receipts before recording this
  * block. Keep its admitted display metadata without opening the stored file
@@ -63,6 +64,17 @@ export class QuestionLog {
 	private lastResponse?: { turn: number; step: number; owner: Question["owner"] };
 	private readonly calls = new Map<number, SessionEvent<"tool/call">["data"]>();
 	private readonly pending = new Map<number, Question>();
+	// Keep the owning step itself, including any sibling results delivered
+	// after the question. Creator turns replace this.steps but never this step.
+	private pendingStep?: LessonStep;
+	private suspended?: LessonStep;
+	private suspendedOwnerId?: string;
+	// Practice problems use a completed tool receipt instead of a pending
+	// question batch. Only the most recent unclosed receipt can be parked.
+	private practiceOwnerId?: string;
+	private previous?: Pick<LessonResult, "steps" | "receipt" | "suspendedOwnerId" | "sideUpdates">;
+	private parked = false;
+	private readonly notices = new Map<string, UserMessage>();
 	private turn?: number;
 	private steps: LessonStep[] = [];
 	private receipt?: LessonResult["receipt"];
@@ -99,16 +111,38 @@ export class QuestionLog {
 
 	private apply(event: SessionEvent, images?: NativeInputImage[]) {
 		if (event.type === "turn/start") {
+			this.previous = this.committed && this.pending.size ? {
+				steps: this.steps, receipt: this.receipt, suspendedOwnerId: this.suspendedOwnerId, sideUpdates: this.sideUpdates,
+			} : undefined;
+			this.parked = false;
 			this.turn = event.data.turn;
 			this.steps = [];
 			this.nativeInputs = [];
 			this.receipt = undefined;
 			this.skippedOwnerId = undefined;
+			this.suspendedOwnerId = undefined;
 			this.sideUpdates = undefined;
 			this.committed = false;
 		}
+		if (this.pending.size && event.type === "agent/inbox/spliced" && event.data.target === "next-step") {
+			for (const m of event.data.inserted) {
+				if (!childNotice(m.source.kind) || !("learnharnessParked" in m.source) || m.source.learnharnessParked !== true) continue;
+				this.parked = true;
+				this.notices.set(m.id, m);
+			}
+		}
+		if (event.type === "step/start") this.previous = undefined;
 		if (event.type === "turn/end" && this.turn === event.data.turn) {
 			this.committed = event.data.reason.kind === "completed";
+			// DSH records a no-model wake when the only input was parked for
+			// the next learner turn. Preserve the last genuine recovery receipt.
+			if (this.committed && this.previous && this.parked && !this.steps.length && !this.receipt) {
+				this.steps = this.previous.steps;
+				this.receipt = this.previous.receipt;
+				this.suspendedOwnerId = this.previous.suspendedOwnerId;
+				this.sideUpdates = this.previous.sideUpdates;
+			}
+			this.previous = undefined;
 		}
 		if (event.type === "assistant/message") {
 			const { turn, step, message } = event.data;
@@ -140,18 +174,30 @@ export class QuestionLog {
 			if (typeof result === "string") {
 				const text = message.content.map(block => block.type === "text" ? block.text : "").join("\n");
 				const tool = { ...entry, text, details: JSON.parse(result) };
+				if (tool.details?.practiceArgs) {
+					if (call.name === "problem") this.practiceOwnerId = response.owner.id;
+					if (call.name === "conclude") this.practiceOwnerId = undefined;
+				}
 				const step = this.steps.at(-1);
 				if (step?.response === entry.owner) step.tools.push(tool);
 				return;
 			}
+			this.pendingStep = this.steps.at(-1);
 			this.pending.set(seq, entry);
 		}
 		if (event.type !== "user/message") return;
+		this.notices.delete(event.data.id);
 		const { source } = event.data;
 		if ("learnharnessSideUpdates" in source && Array.isArray(source.learnharnessSideUpdates)) {
 			this.sideUpdates = source.learnharnessSideUpdates;
 		}
 		if (source.kind === "user") {
+			if ("learnharnessSuspendedOwnerId" in source && typeof source.learnharnessSuspendedOwnerId === "string" &&
+				!("rpcId" in source) && "learnharnessInputId" in source && typeof source.learnharnessInputId === "string") {
+				this.check(undefined, source.learnharnessSuspendedOwnerId);
+				this.suspended = this.pendingStep;
+				this.suspendedOwnerId = source.learnharnessSuspendedOwnerId;
+			}
 			if ("rpcId" in source) {
 				const pending = this.pending.values().next().value;
 				if (pending) {
@@ -179,15 +225,27 @@ export class QuestionLog {
 			if (ownerId && answerIds?.length === questions.length) this.receipt = inputId ? { inputId } : { ownerId, answerIds };
 			for (const seq of questions) this.pending.delete(seq);
 		}
+		if (!this.pending.size) {
+			this.notices.clear();
+			this.suspended = undefined;
+			this.pendingStep = undefined;
+		}
+	}
+
+	// Disposal cancels DSH's local queue. Restore only our unconsumed child
+	// reports from the session log, never learner messages or tool requests.
+	childReports() {
+		return Array.from(this.notices.values());
 	}
 
 	get batch() {
 		const questions = [...this.pending.values()].sort((a, b) => a.seq - b.seq);
 		const owner = questions[0]?.owner;
-		if (owner && (this.lastResponse?.owner !== owner || questions.some(q => q.owner !== owner))) {
+		if (owner && ((this.lastResponse?.owner !== owner && this.suspended?.response !== owner) || questions.some(q => q.owner !== owner))) {
 			throw new Error("Question batch spans multiple responses");
 		}
-		return structuredClone({ questions, companions: owner ? this.steps.at(-1)?.tools ?? [] : [] });
+		return structuredClone({ questions, companions: owner ? this.pendingStep?.tools ?? [] : [],
+			...(!owner && this.practiceOwnerId && { practiceOwnerId: this.practiceOwnerId }) });
 	}
 
 	/** Only the final, fully committed turn can repair a missing application write. */
@@ -197,6 +255,8 @@ export class QuestionLog {
 		const steps = this.committed && (!recovering || receipt || nativeInputs) ? this.steps : [];
 		return {
 			text, batch: this.batch, steps, receipt, nativeInputs, skippedOwnerId: this.skippedOwnerId,
+			...(this.committed && this.suspendedOwnerId && { suspendedOwnerId: this.suspendedOwnerId,
+				...(this.suspendedOwnerId === this.practiceOwnerId && !this.pending.size && { suspendedPractice: true as const }) }),
 			sideUpdates: this.committed ? this.sideUpdates : undefined,
 		};
 	}
@@ -205,7 +265,13 @@ export class QuestionLog {
 		if (!this.committed || turn === undefined || turn !== this.turn) throw new Error("DSH turn changed during settlement");
 	}
 
-	check(answers?: readonly Answer[]) {
+	check(answers?: readonly Answer[], suspendedOwnerId?: string) {
+		if (suspendedOwnerId !== undefined) {
+			if (!answers && !this.pending.size && suspendedOwnerId && suspendedOwnerId === this.practiceOwnerId) return;
+			if (answers || !suspendedOwnerId || !this.pending.size || this.pendingStep?.response.id !== suspendedOwnerId ||
+				[...this.pending.values()].some(q => q.owner !== this.pendingStep?.response)) throw new Error("Question no longer pending");
+			return;
+		}
 		const ids = [...this.pending.keys()].sort((a, b) => a - b);
 		if (!answers && !ids.length) return;
 		if (!ids.length || answers?.length !== ids.length || ids.some((id, i) => id !== answers[i]?.seq)) {

@@ -13,10 +13,10 @@ export const privateBetaAcceptanceFixture = Object.freeze({
 	provider: "classroom",
 	model: "tutor",
 	topic: "二叉树",
-	diagnosticFeedback: "你把 D 也算进了直接孩子。A 直接连 B、C；D 直接连的是 B。",
+	diagnosticFeedback: "你把 D 也算进了子节点。A 直接连 B、C；D 直接连的是 B。",
 	continuedFeedback: "正确。A→B→D 有三个节点，但树高按两条边算。",
 	name: "binary-tree-course.md",
-	markdown: "# 二叉树课笔记\n\n- A 的直接孩子是 B、C；D 是 A 的孙节点。\n- A→B→D 有三个节点、两条边；树高是 2。\n",
+	markdown: "# 二叉树课笔记\n\n- A 的子节点是 B、C；D 是 A 的孙节点。\n- A→B→D 有三个节点、两条边；树高是 2。\n",
 });
 
 type ArtifactCore = {

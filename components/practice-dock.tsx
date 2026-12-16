@@ -38,6 +38,7 @@ export interface PracticeDockProps {
 	viewReader?: ViewReaderRef<string>;
 	/** The active problem's tool-call id (submissions target it). */
 	problemCallId: string;
+	draftKey?: string;
 	/** The pose's arguments — only the statement is the learner's (the
 	 *  mode badge would edge toward announcing the target; dropped). */
 	input: { statement: string };
@@ -66,14 +67,29 @@ export interface PracticeDockProps {
 	compactionRunning?: boolean;
 }
 
-export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
+const dshPractice = process.env.LH_RELEASE_PREFIX === "dsh-";
+export function PracticeDock({ viewReader, problemCallId, draftKey, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
 	const [nativeThinking, setNativeThinking] = useState("");
+	const storageKey = !customInput && draftKey && process.env.LH_RELEASE_PREFIX === "dsh-" ? "lh.dsh.practice." + draftKey : undefined;
+	useLayoutEffect(() => {
+		if (!storageKey) return;
+		try { setNativeThinking(window.sessionStorage.getItem(storageKey) ?? ""); }
+		catch { /* The editing surface is also usable without browser storage. */ }
+	}, [storageKey]);
 	const custom = useRef(customInput); custom.current = customInput;
 	const thinking = customInput ? customInput.thinking : nativeThinking;
-	const setThinking = (value: string) => { if (custom.current) custom.current.onThinkingChange(value); else setNativeThinking(value); };
+	const setThinking = (value: string) => {
+		if (custom.current) { custom.current.onThinkingChange(value); return; }
+		setNativeThinking(value);
+		if (!storageKey) return;
+		try {
+			if (value) window.sessionStorage.setItem(storageKey, value);
+			else window.sessionStorage.removeItem(storageKey);
+		} catch { /* Keep the current draft even if storage is full. */ }
+	};
 	// Ref MIRRORS the field ("nothing gets lost", the question-dock
 	// discipline): a submit resuming after `await finishDictation()` reads
 	// the tail, never a stale closure.
@@ -133,7 +149,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				className="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
 			>
 				<ChevronRightIcon className="size-4 shrink-0 rotate-90" />
-				<span className="font-medium">Problem</span>
+				<span className="font-medium">{dshPractice ? "练习题" : "Problem"}</span>
 				<span className="min-w-0 flex-1 truncate">{input.statement}</span>
 			</button>
 		);
@@ -149,7 +165,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			    markdown + LaTeX rendered, capped by the measured column
 			    (--dock-max-h; the old fixed 40vh cut long problems short). */}
 			<div data-dock-scroll-area="" className="max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2">
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
+				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? "练习题" : "Problem"}</div>
 				<div className="lh-prose text-[15px]">
 					<ToolContentResponse>{input.statement}</ToolContentResponse>
 				</div>
@@ -192,7 +208,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 							submit();
 						}
 					}}
-					placeholder="Work here, think out loud."
+					placeholder={dshPractice ? "在这里写下或说出你的解题过程…" : "Work here, think out loud."}
 					className={cn(
 						"field-sizing-content lh-input max-h-64 min-h-16 w-full resize-none bg-transparent px-2.5 pb-2 outline-none placeholder:text-muted-foreground",
 					)}
@@ -203,7 +219,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				    field 10 − p-1 (4) = button 6. */}
 				<div className="flex items-center justify-between gap-2 p-1">
 					<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-						{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+						{dshPractice ? compactionRunning ? "整理上下文…" : "↵ 提交 · ⇧↵ 换行" : compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 					</span>
 					<Button
 						type="button"
@@ -212,7 +228,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 						onClick={() => submit()}
 						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 					>
-						{customInput ? "Submit" : "Submit thinking"}
+						{dshPractice ? "提交作答" : customInput ? "Submit" : "Submit thinking"}
 					</Button>
 				</div>
 			</div>

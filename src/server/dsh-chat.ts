@@ -20,8 +20,13 @@ import type { startClassroom } from "./dsh-classroom.ts";
 import { dshCourseHistoryKind, dshOwned, dshTextInputId, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import { dshResponse, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
 import { createTurnStream } from "./pi/ui-stream.ts";
+import { DshLiveReply } from "./dsh-live-reply.ts";
+import type { AssistantQueue } from "./dsh-assistants.ts";
+import { DELEGATION_PROMPT, delegationTool } from "./dsh-delegate.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
+import { evidenceForTeacher } from "./dsh-evidence.ts";
+import { recoverCreator } from "./dsh-interlude.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { rememberTurnFailure, settledTurnResponse } from "./turn-runs.ts";
@@ -29,7 +34,9 @@ import { persistTurn } from "./turn-service.ts";
 import { assertPracticeImageInput, assertPrivatePracticeResult, createPracticeLane, isPracticeInput, isPracticeMarker, practicePrompt, practiceToolResults, validatePracticeInput } from "./dsh-practice.ts";
 
 type Classroom = ReturnType<typeof startClassroom>;
+type DesktopLesson = { workspace: NonNullable<LessonSpec["workspace"]>; tasks: AssistantQueue; imageInput?: PracticeImageInput };
 interface Binding {
+	desktop?: DesktopLesson;
 	classroom: Classroom;
 	model: LessonSpec["model"];
 	ready: boolean;
@@ -88,9 +95,14 @@ export function peerCheckpoint(chatId: string, view: string) {
 
 function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const { agent } = effectiveSettings();
+	const desktop = binding.desktop;
 	if (binding.practice) return {
-		practice: true as const, sessionId: chatId, instructions: composeInstructions("practice", agent.prompts),
-		model: binding.model, tools: binding.practice.tools,
+		...(desktop ? { workspace: desktop.workspace } : { practice: true as const }),
+		sessionId: chatId, instructions: !desktop ? composeInstructions("practice", agent.prompts)
+			: desktop.workspace.mode === "create"
+				? "Use DSH Creator for the requested deliverable. Practice tools are optional. Do not end a practice problem during a separate task. " + DELEGATION_PROMPT
+				: composeInstructions("practice", agent.prompts) + "\n\n" + DELEGATION_PROMPT,
+		model: binding.model, tools: desktop ? [...binding.practice.tools, delegationTool(chatId, desktop.tasks)] : binding.practice.tools,
 	};
 	const ctx = { chatId, chatStore: stores.chatStore };
 	const recall = quizMechanics(agent.tools) === "free";
@@ -99,8 +111,14 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 		: [recall ? probeExplainTool : probeQuizTool, ...Object.values(probeDoneTool({
 			...ctx, deliver: steer => { binding.handoff = steer; },
 		}))];
-	return { sessionId: chatId, instructions: composeInstructions(teacher ? "teacher" : "prober", agent.prompts),
-		model: binding.model, tools: tools.map(withArgumentHeal) };
+	const teaching = composeInstructions(teacher ? "teacher" : "prober", agent.prompts);
+	const instructions = !desktop ? teaching : desktop.workspace.mode === "create"
+		? "Use DSH Creator. Prioritize the requested deliverable. You may teach and use any available classroom tools when useful. " +
+			"Do not make assessments or a study plan prerequisites for delivery. " + DELEGATION_PROMPT
+		: teaching + "\n\n" + DELEGATION_PROMPT +
+			" During guided study, you may read and query, teach and assess. Send all changes to files or projects to the assistant.";
+	return { sessionId: chatId, instructions, ...(desktop && { workspace: desktop.workspace }),
+		model: binding.model, tools: [...tools.map(withArgumentHeal), ...(desktop ? [delegationTool(chatId, desktop.tasks)] : [])] };
 }
 
 function openPhase(binding: Binding, chatId: string, teacher: boolean, mode: LessonOpenMode) {
@@ -136,7 +154,7 @@ export function dshLegacyGateHeld(chatId: string) {
 	return bindings.get(chatId)?.legacyProvisioning === true;
 }
 
-export async function bindDshChat(classroom: Classroom, chatId: string, model: LessonSpec["model"], forkFrom?: string, legacy?: LegacyDshHandoff, privatePractice = false) {
+export async function bindDshChat(classroom: Classroom, chatId: string, model: LessonSpec["model"], forkFrom?: string, legacy?: LegacyDshHandoff, privatePractice = false, desktop?: DesktopLesson) {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record || bindings.has(chatId) || (legacy ? !legacy.claim.isCurrent() || legacy.claim.signal.aborted : isTurnRunning(chatId))) {
 		throw new Error("Chat unavailable");
@@ -146,7 +164,7 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 		throw new Error("Chat requires migration");
 	}
 	const binding: Binding = {
-		classroom, model, ready: false, legacyProvisioning: !!legacy,
+		classroom, model, desktop, ready: false, legacyProvisioning: !!legacy,
 		practice: privatePractice ? createPracticeLane(() => stores.graphStore.readNodes()) : undefined,
 	};
 	bindings.set(chatId, binding);
@@ -165,7 +183,8 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 		else if (result.receipt || result.steps.length || result.batch.questions.length || result.nativeInputs?.length) {
 			throw new Error("The legacy lesson cannot use an existing DSH conversation");
 		}
-		if (privatePractice) binding.practiceImageInput = result.practiceImageInput;
+		if (privatePractice) binding.practiceImageInput = desktop?.imageInput ?? result.practiceImageInput;
+		if (desktop && result.suspendedOwnerId) recoverCreator(chatId, result);
 		binding.ready = true;
 	} catch (error) {
 		bindings.delete(chatId);
@@ -322,21 +341,15 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	};
 	let draft = startDraft();
 	binding.handoff = undefined;
-	let committed = "";
-	let live = "";
+	let live = new DshLiveReply();
 	const stream = (event: StreamUpdate) => {
 		if (!claim.isCurrent() || cancelled) return;
 		if (event.type === "retry") {
 			if (privateHandoff) wire.send({ type: "dsh_retry", waiting: event.waiting });
 			return;
 		}
-		if (event.type === "start") live = "";
-		if (event.type === "text") live += event.text;
-		if (event.type === "end") {
-			if (event.committed) committed += live;
-			live = "";
-		}
-		wire.send({ type: "message_update", message: { ...draft, content: [{ type: "text", text: committed + live }] } });
+		const content = live.apply(event);
+		if (content) wire.send({ type: "message_update", message: { ...draft, content } });
 	};
 	async function execute() {
 		wire.send({ type: "agent_start" });
@@ -349,6 +362,13 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		} : practice && isPracticeInput(input) ? practicePrompt(record, input, merged.at(-1)) : input.type === "text" ? {
 			text: input.text, images: input.images, graphContext: legacy?.context ?? initialGraphContext(record), inputId: merged.at(-1)?.id, sideUpdates,
 		} : { text: input.type === "steers" ? HANDOFF_TEXT : "", sideUpdates };
+		const reports = !save && input.type !== "steers" ? activeBinding.desktop?.tasks.pendingReports(chatId) : undefined;
+		if (!save && activeBinding.desktop && input.type !== "steers") {
+			let evidence = "";
+			try { evidence = evidenceForTeacher({ ...record, messages: merged }, prompt.text); }
+			catch { /* An unreadable graph must not block a lesson. */ }
+			prompt.graphContext = [prompt.graphContext, evidence, reports?.text].filter(Boolean).join("\n") || undefined;
+		}
 		practice?.begin(merged, () => !cancelled && claim?.isCurrent() === true);
 		const result = input.type === "answer"
 			? await classroom.answer(chatId, merged, stream, prompt)
@@ -359,6 +379,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			result.receipt.inputId !== legacy.reservation.inputId || !result.steps.length ||
 			result.nativeInputs?.length || result.skippedOwnerId)) throw new Error("First legacy reply does not match the saved request");
 		const { replies, snapshots } = persistLesson(chatId, merged, result, !!practice);
+		reports?.acknowledge();
 		if (legacy) {
 			activeBinding.legacyProvisioning = false;
 			try { await classroom.finishLegacy(legacy.reservation); }
@@ -387,7 +408,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 				const teaching = [...current.messages, handoff];
 				stores.chatStore.saveMessages(chatId, teaching, { requireAtomic: true });
 				draft = startDraft();
-				committed = live = "";
+				live = new DshLiveReply();
 				wire.send({ type: "turn_start" });
 				wire.send({ type: "message_start", message: draft });
 				const next = await classroom.prompt(chatId, { text: HANDOFF_TEXT, sideUpdates: [] }, stream, current.messages);
@@ -405,6 +426,14 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			} else void deliverJobResult(handoff);
 		}
 		wire.send({ type: "agent_end", messages: asAgentMessages(replies) });
+		if (activeBinding.desktop && input.type !== "steers") {
+			// A successful explicit note request already enabled ongoing notes
+			// and started the writer. Settling this same turn must not bill it twice.
+			const startedNotes = replies.some(m => m.role === "toolResult" && m.toolName === "delegate_to_assistant" &&
+				!m.isError && (m.details as { kind?: string } | undefined)?.kind === "notes");
+			try { if (!startedNotes) activeBinding.desktop.tasks.advance(chatId); }
+			catch { /* An unavailable note folder must not invalidate a committed lesson. */ }
+		}
 	}
 	function emitSteps(snapshots: ReturnType<typeof stepMessages>[]) {
 		for (const [i, { message, results }] of snapshots.entries()) {

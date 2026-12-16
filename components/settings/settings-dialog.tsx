@@ -56,6 +56,12 @@ import type { ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { KeysSection } from "./keys-section.tsx";
+import { MicIcon } from "lucide-react";
+import { DshVoiceSettings } from "./dsh-voice.tsx";
+import { DshSettings, DshOpenFile, dshWindows, dshFrame } from "./dsh-panel.tsx";
+import { FlavorSettings, PermissionSetting } from "../dsh/flavor";
+import { SlidersHorizontal } from "lucide-react";
+import { UserRound, DatabaseZap, Workflow, FileCode } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
@@ -76,7 +82,20 @@ const SECTIONS = [
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
 	{ id: "general", label: "General", icon: SettingsIcon },
 ] as const;
-type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "core-plugins" | `plugin:${string}`;
+type SectionId = (typeof SECTIONS)[number]["id"] | "flavor" | "voice" | "account" | "presets" | "skills" | "plugins" | "core-plugins" | `plugin:${string}`;
+const dshSections = [
+	{ id: "account", label: "账号与余额", icon: UserRound },
+	{ id: "general", label: "通用设置", icon: SettingsIcon },
+	{ id: "keys", label: "模型", icon: DatabaseZap },
+	{ id: "presets", label: "Agent 预设", icon: Workflow },
+	{ id: "skills", label: "技能", icon: FileCode },
+	{ id: "voice", label: "语音输入", icon: MicIcon },
+	{ id: "flavor", label: "风味", icon: SlidersHorizontal },
+	{ id: "agent", label: "教学与模型分工", icon: BotIcon },
+	{ id: "appearance", label: "外观", icon: PaletteIcon },
+	{ id: "graph", label: "知识图谱", icon: WaypointsIcon },
+	{ id: "keyboard", label: "快捷键", icon: KeyboardIcon },
+] as const;
 
 /** `open(section?, row?)` — the optional ROW deep-links into the Keys
  *  section with that row unfolded (zero-keys wave: the dictation error's
@@ -265,9 +284,9 @@ export function SettingsDialogBody({
 	}, [missingPlugin, management]);
 	const selected = missingPlugin ? management : active;
 	const navSections: ({ id: SectionId; label: string } & ({ icon: LucideIcon } | { plugin: PluginInfo }))[] = [
-		...SECTIONS,
-		{ id: "core-plugins", label: "Core plugins", icon: PlugIcon },
-		{ id: "plugins", label: "Community plugins", icon: PuzzleIcon },
+		...(dshWindows ? dshSections : SECTIONS),
+		{ id: "core-plugins", label: dshWindows ? "核心插件" : "Core plugins", icon: PlugIcon },
+		{ id: "plugins", label: dshWindows ? "社区插件" : "Community plugins", icon: PuzzleIcon },
 		...enabledPlugins.map(({ info }) => ({ id: `plugin:${info.id}` as const, label: info.manifest?.name ?? info.id, plugin: info })),
 	];
 
@@ -339,7 +358,7 @@ export function SettingsDialogBody({
 				}
 				// Only the acknowledged record is canonical: never substitute the
 				// request body, including when normalization leaves the old value.
-				const reply = (await res.json().catch(() => null)) as { settings?: UserSettings; fileAccessError?: string } | null;
+				const reply = (await res.json().catch(() => null)) as { settings?: UserSettings; fileAccessError?: string; primaryWarning?: string } | null;
 				const stored = reply?.settings;
 				if (!stored || typeof stored !== "object" || Array.isArray(stored) || stored.version !== 1 ||
 					!stored[section] || typeof stored[section] !== "object" || Array.isArray(stored[section])) {
@@ -355,6 +374,7 @@ export function SettingsDialogBody({
 					// appearance saved by an earlier, still-pending section request.
 					onAppearanceChange(stored.appearance);
 				}
+				if (ticket === writeOrder.current.issued && reply?.primaryWarning) setError(reply.primaryWarning);
 				notifySettingsSaved(section);
 				return confirms?.(stored) ?? true;
 			} catch (error) {
@@ -409,12 +429,13 @@ export function SettingsDialogBody({
 			aria-modal="true"
 			aria-label="Settings"
 			data-testid="settings-dialog"
-			className="settings-dialog-pop flex h-[620px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"
+			className={dshWindows ? `settings-dialog-pop flex flex-col overflow-hidden shadow-xl ${dshFrame}` : "settings-dialog-pop flex h-[620px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"}
 			onClick={(e) => e.stopPropagation()}
 		>
 			{/* Header — the app's quiet CMU title language. */}
 			<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
-				<h2 className="font-title text-2xl tracking-tight">Settings</h2>
+				<h2 className="font-title text-2xl tracking-tight">{dshWindows ? "设置" : "Settings"}</h2>
+				{dshWindows && <DshOpenFile />}
 				<Hint
 						// Esc closes through the shared interaction owner.
 						label="Close"
@@ -451,7 +472,7 @@ export function SettingsDialogBody({
 				>
 					{navSections.map((s, index) => (
 						<div key={s.id} className="shrink-0">
-							{index === SECTIONS.length && <hr className="my-2 border-border" />}
+							{index === (dshWindows ? 5 : SECTIONS.length) && <hr className="my-2 border-border" />}
 							<button
 								type="button"
 								data-testid={`settings-nav-${s.id}`}
@@ -507,9 +528,10 @@ export function SettingsDialogBody({
 						<div>
 							{active === "general" && (
 								<SettingsSection
-									title="General"
+									title={dshWindows ? "通用设置" : "General"}
 									testid="section-general"
 								>
+									{dshWindows && <PermissionSetting />}
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
 										onAutoUpdateChange={(on) =>
@@ -519,14 +541,18 @@ export function SettingsDialogBody({
 									<LegacyArchive />
 								</SettingsSection>
 							)}
-							{active === "keys" && (
+							{dshWindows && (active === "keys" || active === "account" || active === "skills" || active === "presets") && <DshSettings key={active} area={active}
+								defaults={record.models} onDefault={next => write("models", next)} />}
+							{dshWindows && active === "voice" && <DshVoiceSettings />}
+							{dshWindows && active === "flavor" && <FlavorSettings />}
+							{!dshWindows && active === "keys" && (
 								<SettingsSection title="Providers" testid="section-keys">
 									<KeysSection initialRow={initialRow ?? undefined} />
 								</SettingsSection>
 							)}
 							{active === "agent" && (
 								<SettingsSection
-									title="Agent"
+									title={dshWindows ? "教学与模型分工" : "Agent"}
 									testid="section-agent"
 								>
 									<AgentSection

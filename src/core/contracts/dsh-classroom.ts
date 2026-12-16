@@ -45,8 +45,41 @@ export type ManagedAgentEvent =
 	| { kind: "tool-start"; callId: string; name: string; input: unknown }
 	| { kind: "tool-result"; message: Extract<Message, { role: "toolResult" }> };
 
+export interface DshWorkspace {
+	cwd?: string;
+	mode: "learn" | "create";
+	permission: string;
+	role?: "teacher" | "assistant";
+}
+
+export interface DshPermissionOption {
+	value: string;
+	name: string;
+	description?: string;
+	sandbox: string;
+	approval: string;
+}
+
+export interface DshSubagentLimits {
+	maxDepth: number;
+	maxActiveSubagents: number;
+}
+export interface DshPermissionCatalog {
+	subagent?: DshSubagentLimits;
+	options: DshPermissionOption[];
+	defaultOptions: DshPermissionOption[];
+	defaultPreset: string;
+}
+
+export type DshWorkspaceEvent = { sessionId: string } & (
+	| { type: "approval"; requestId: string; tool: string; callId?: string; reason: string }
+	| { type: "approval-closed"; requestId: string; outcome: "allowed-once" | "rejected" | "cancelled" | "unavailable" }
+	| { type: "tool"; callId: string; tool: string; phase: "start" | "update" | "end"; text: string; isError?: boolean }
+);
+
 /** Private Node IPC. Only serializable data crosses the application/runtime boundary. */
 export interface LessonSpec {
+	workspace?: DshWorkspace;
 	/** Accepted only by the isolated LearnHarness practice worker. */
 	practice?: true;
 	sessionId: string;
@@ -113,6 +146,9 @@ export interface LessonPrompt {
 	images?: readonly { type: "image"; data: string; mimeType: string }[];
 }
 
+/** The host supplies the exact unanswered batch, never a model-generated ID. */
+export type InterludePrompt = LessonPrompt & { suspendedOwnerId: string; inputId: string };
+
 /** Only content is model-facing. The remaining fields restore the delivery ledger on recovery. */
 export interface SideUpdate {
 	id: string;
@@ -132,10 +168,14 @@ export interface Answer {
 export type StreamUpdate =
 	| { type: "retry"; waiting: boolean }
 	| { type: "start"; attempt: string }
-	| { type: "text"; attempt: string; text: string }
+	| { type: "text"; attempt: string; text: string; index?: number }
+	| { type: "reasoning"; attempt: string; text: string; index: number }
+	| { type: "block"; attempt: string; kind: "text" | "reasoning"; text: string; index: number }
 	| { type: "end"; attempt: string; committed: boolean };
 
 export interface QuestionBatch {
+	/** The still-open problem is a completed tool, separate from a question batch. */
+	practiceOwnerId?: string;
 	questions: Question[];
 	companions: CompletedTool[];
 }
@@ -165,6 +205,9 @@ export interface LessonResult {
 	practiceImageInput?: PracticeImageInput;
 	/** Only the question batch that was pending when DSH claimed native input. */
 	skippedOwnerId?: string;
+	/** A committed Creator turn left this original question batch untouched. */
+	suspendedOwnerId?: string;
+	suspendedPractice?: true;
 	/** Native input sent before a model step, including steering messages. */
 	nativeInputs?: {
 		id: string;
@@ -204,10 +247,65 @@ export type Command = LegacyControl
 	| { type: "commit-legacy"; reservation: LegacyLessonReservation; lesson: LessonSpec; tools: LessonTool[] }
 	| { type: "recover-legacy"; sessionId: string; inputId: string; sourceHash: string }
 	| { type: "prompt"; sessionId: string; input: LessonPrompt }
+	| { type: "interlude"; sessionId: string; input: InterludePrompt }
 	| { type: "answer"; sessionId: string; answers: readonly Answer[]; followup?: LessonPrompt }
 	| { type: "cancel" | "release"; sessionId: string };
 
 /** Provider-owned metadata only. Configuration and raw adapter records stay inside DSH. */
+export interface DshProviderRow {
+	id: string;
+	name: string;
+	active: boolean;
+	configured: boolean;
+	source: "environment" | "stored" | "account" | "none";
+	revision: number;
+	custom: boolean;
+	baseURL?: string;
+	models?: string[];
+	api?: string;
+	vision?: boolean;
+}
+
+export interface DshPanel {
+	rows: DshProviderRow[];
+	revision: number;
+	account: { signedIn: boolean; phase?: string; url?: string; balance?: string };
+	skills: { name: string; description: string; source: string; editable: boolean }[];
+	presets: { id: string; name?: string; description?: string; isDefault: boolean; editable: boolean }[];
+	subagent?: { defaultModel?: DshAgentRoute; allowedModels?: DshAgentRoute[];
+		limits?: DshSubagentLimits; limitsRevision?: number; routesRevision?: number; };
+	preset?: { id: string; prompt: string; version: string };
+	skill?: { name: string; content: string; version: string };
+	imports?: DshImportRow[];
+	importResult?: { added: number; skipped: number; keys: number };
+}
+
+export type DshAgentRoute = { provider: string; model: string };
+export type DshImportRow = {
+	token: string; kind: "provider" | "preset"; id: string; label: string; details: string;
+	keyRef?: string; unavailable?: string;
+};
+
+export type DshAdminEdit =
+	| { action: "primary-model"; choice: DshAgentRoute & { effort?: string }; initialize?: boolean }
+	| { action: "assistant-limits"; limits: DshSubagentLimits; revision: number }
+	| { action: "assistant-routes"; defaultModel?: DshAgentRoute; allowedModels?: DshAgentRoute[]; revision: number }
+	| { action: "import-preview" }
+	| { action: "import-selected"; rows: { token: string; withKey: boolean }[] }
+	| { action: "preset-view" | "preset-default"; id: string }
+	| { action: "preset-save"; id: string; name: string; prompt: string; base?: string; version?: string }
+	| { action: "preset-delete"; id: string; version: string }
+	| { action: "skill-view"; name: string }
+	| { action: "skill-save"; name: string; description: string; content: string; version?: string }
+	| { action: "skill-archive"; name: string; version: string };
+
+export type DshProviderEdit =
+	| DshAdminEdit
+	| { action: "list" | "open" | "signin" | "signout" | "balance" | "cancel" }
+	| { action: "save"; provider: string; revision: number; key: string }
+	| { action: "add" | "edit"; provider: string; revision: number; key: string; name: string; api: string; baseURL: string; models: string[]; vision: boolean }
+	| { action: "clear" | "remove"; provider: string; revision: number };
+
 export interface DshModel {
 	provider: string;
 	id: string;
@@ -282,9 +380,20 @@ export interface PrivateBetaDshDesktopEntry {
 	entryUrl: string;
 }
 
+export interface DshClarification {
+	requestId: string;
+	questions: { id: string; question: string; header?: string; detail?: string; multiSelect?: boolean;
+		options?: { label: string; description?: string }[] }[];
+}
+export type DshReply = { id: string; selected: string[]; custom?: string }[];
+
 export type FromApplication = { id: number } & (Command
+	| { type: "approval-answer"; sessionId: string; requestId: string; allow: boolean }
+	| { type: "permissions" }
+	| { type: "default-permission"; value: string }
+	| { type: "clarification-answer"; sessionId: string; requestId: string; answers: DshReply }
 	| { type: "markdown-output"; lookup: DshMarkdownLookup }
-	| { type: "desktop-entry" }
+	| { type: "desktop-entry"; workspaceRoot?: string }
 	| { type: "private-beta-desktop-entry" }
 	| { type: "cancel-private-beta-desktop-entry" }
 	| { type: "private-beta-default" }
@@ -296,12 +405,20 @@ export type FromApplication = { id: number } & (Command
 	| { type: "managed-agent"; input: ManagedAgentRequest }
 	| { type: "cancel-generation" }
 	| { type: "catalog" }
+	| { type: "providers"; edit: DshProviderEdit }
 	| { type: "managed-committed"; checkpoint: number }
 	| { type: "managed-tool-result"; callId: string; result: ManagedAgentToolResult }
 	| { type: "tool-result"; result: TeachingResult }
 	| { type: "tool-error"; error: string });
 
 export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; result?: LessonResult } | { id: number } & (
+	| { type: "workspace-event"; event: DshWorkspaceEvent }
+	| { type: "catalog-changed" }
+	| { type: "permissions"; catalog: DshPermissionCatalog }
+	| { type: "approval-answer"; ok: boolean }
+	| { type: "default-permission"; ok: boolean }
+	| { type: "clarification"; sessionId: string; card: DshClarification }
+	| { type: "clarification-closed"; sessionId: string; requestId: string }
 	| { type: "desktop-entry"; url: string }
 	| { type: "private-beta-desktop-entry"; entry: PrivateBetaDshDesktopEntry }
 	| { type: "private-beta-default"; selection: PrivateBetaDshDefault | null }
@@ -313,6 +430,7 @@ export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; 
 	| { type: "managed-event"; event: ManagedAgentEvent; checkpoint?: number }
 	| { type: "managed-done"; usage: Usage }
 	| { type: "catalog"; models: DshModel[] }
+	| { type: "providers"; panel: DshPanel }
 	| { type: "result"; result: LessonResult }
 	| { type: "legacy-ack" }
 	| { type: "error"; error: string }

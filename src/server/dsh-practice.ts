@@ -1,4 +1,5 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { classroomDesktop } from "./dsh-workspaces.ts";
 import { invalidInputResult } from "../agent/tool-execute.ts";
 import { concludeTool, problemTool, type PracticeToolContext } from "../agent/tools/practice.ts";
 import type { ChatRecord } from "../core/contracts.ts";
@@ -12,7 +13,8 @@ export const PREVIOUS_PRACTICE_READ_ONLY = "This previous practice session is re
 export function privatePracticeRequired(record: ChatRecord) {
 	// A marked product server must not fall through if setup is incomplete.
 	// Nor may an already-owned private exercise be continued through Pi.
-	return record.kind === "practice" && (process.env.LH_TAURI_SERVICE_BRIDGE === "1" || dshOwned(record));
+	return record.kind === "practice" && (process.env.LH_TAURI_SERVICE_BRIDGE === "1" || dshOwned(record) ||
+		(classroomDesktop() && supportsDshCourse(record, true)));
 }
 
 export function previousPracticeReadOnly(record: ChatRecord) {
@@ -95,6 +97,7 @@ export function createPracticeLane(graphNodes: NonNullable<PracticeToolContext["
 
 export function practiceToolResults(tools: CompletedTool[]): CompletedTool[] {
 	return tools.map(tool => {
+		if (classroomDesktop() && tool.name === "delegate_to_assistant") return tool;
 		const args = (tool.details as { practiceArgs?: unknown } | null)?.practiceArgs;
 		if ((tool.name !== "problem" && tool.name !== "conclude") || !args || typeof args !== "object" || Array.isArray(args)) {
 			throw new Error("Unrecognized practice tool receipt");

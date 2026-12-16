@@ -1,9 +1,14 @@
-import { chainsForSelection, formatChainLine } from "@/src/core";
-import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
-import { danglingQuestionOf, phaseAt3Lh, productDshModelStatus, THINKING_LEVELS, type ChatListItem, type ChatSettings } from "@/src/core";
-import { privateDshBetaRequested, privateDshBetaRequestAuthorized, readPrivateBetaDshDefault } from "@/src/server";
-import { markNewPrivateDshBetaCourse, privateDshBetaApiMatches, privateDshBetaCourseIds, privateDshBetaDenied, privateDshBetaOwnsCourse, privateDshBetaRuntimePresent, privateDshBetaUnavailable } from "@/src/server";
+import {
+	chainsForSelection, danglingQuestionOf, formatChainLine, isAccess, isDshMode, newGraphContextMessage,
+	phaseAt3Lh, productDshModelStatus, THINKING_LEVELS, type ChatListItem, type ChatSettings, type GraphContextPick,
+} from "@/src/core";
+import {
+	classroomDesktop, compactionInFlight, courses, createChat, defaultCoursePermission, desktopClassroom,
+	isTurnRunning, lessonClarifications, listChats, markNewPrivateDshBetaCourse, notifyCourseChange,
+	privateDshBetaApiMatches, privateDshBetaCourseIds, privateDshBetaDenied, privateDshBetaOwnsCourse,
+	privateDshBetaRequested, privateDshBetaRequestAuthorized, privateDshBetaRuntimePresent,
+	privateDshBetaUnavailable, readPrivateBetaDshDefault, readSettingsRecord, stores, titleFromPrompt,
+} from "@/src/server";
 
 type BetaPinnedSettings = ChatSettings & Required<Pick<ChatSettings, "model">>;
 type PrivateBetaBirthPin = { kind: "pin"; settings: BetaPinnedSettings } | { kind: "missing" } | { kind: "invalid" };
@@ -109,6 +114,7 @@ export async function GET(req?: Request): Promise<Response> {
 	}
 	const chats: ChatListItem[] = listChats().map((c) => ({
 		...c,
+		pendingQuestion: c.pendingQuestion || !!lessonClarifications()?.clarification(c.id),
 		busy: isTurnRunning(c.id),
 		compacting: compactionInFlight(c.id),
 	}));
@@ -117,13 +123,31 @@ export async function GET(req?: Request): Promise<Response> {
 
 export async function POST(req: Request) {
 	if (privateDshBetaRequested()) return createPrivateDshBetaCourse(req);
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown } | null;
+	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown;
+		workspace?: { mode?: unknown; permission?: unknown; confirmed?: unknown; space?: unknown } } | null;
 	if (body === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	const title = typeof body.title === "string" ? body.title : "";
 	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
 	// record — the practice agent + its tools from turn 1, no extraction.
 	const kind = body.kind === "practice" ? ("practice" as const) : undefined;
+	let permission = classroomDesktop() ? await defaultCoursePermission().catch(() => "read-only" as const) : undefined;
+	const draft = permission && body.workspace || undefined;
+	if (draft?.permission !== undefined) {
+		if (!isAccess(draft.permission) || (draft.permission === "danger-full-access" && draft.confirmed !== true) ||
+			!(await desktopClassroom().permissions()).options.some(p => p.value === draft.permission))
+			return Response.json({ error: "请确认本课权限。" }, { status: 400 });
+		permission = draft.permission;
+	}
+	if (draft?.space !== undefined && draft.space !== null && !courses.read().spaces.some(s => s.id === draft.space))
+		return Response.json({ error: "所选工作区不可用。" }, { status: 409 });
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
+	if (permission) {
+		courses.birth(chat.id, permission, undefined, {
+			mode: isDshMode(draft?.mode) ? draft.mode : undefined,
+			space: typeof draft?.space === "string" || draft?.space === null ? draft.space : undefined,
+		});
+		notifyCourseChange();
+	}
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,
 	// the new-session default. From here the strong slot never reaches

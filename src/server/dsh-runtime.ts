@@ -3,6 +3,14 @@ import { isDeepStrictEqual } from "node:util";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { PATHS } from "../../config.ts";
+import { emit } from "../core/events.ts";
+import { courses, classroomDesktop, checkedRoot, spaceForCourse, CourseError } from "./dsh-workspaces.ts";
+import { isAccess, chooseLane, type AccessLevel, type AssistantKind, type AssistantModel } from "../core/dsh-workspace.ts";
+import { activeProblemOccurrenceOf, pendingQuestionOf } from "../core/native-messages.ts";
+import { DshLiveReply } from "./dsh-live-reply.ts";
+import { startCreator, updateCreator, endCreator } from "./dsh-interlude.ts";
+import { receiveWorkspaceEvent, clearWorkspaceApprovals, changed } from "./dsh-activity.ts";
+import { AssistantQueue } from "./dsh-assistants.ts";
 import type { ChatRecord } from "../core/contracts.ts";
 import type { DshModel, LessonSpec } from "../core/contracts/dsh-classroom.ts";
 import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messages.ts";
@@ -21,6 +29,7 @@ import type { SideChatService } from "./side-chat.ts";
 import { compactionInFlight } from "./compaction.ts";
 import { claimPreparingTurn } from "./turn-preparation.ts";
 import { startClassroom } from "./dsh-classroom.ts";
+import type { DshProviderEdit } from "../core/contracts/dsh-classroom.ts";
 import type { PluginStreamRequest } from "../core/contracts/dsh-classroom.ts";
 import type { PluginManagedAgentRunner, PluginModelSpec } from "../core/plugin-agents.ts";
 import type { ManagedSubagentExecution } from "../agent/subagents/pi-run.ts";
@@ -48,7 +57,7 @@ interface Runtime {
 	catalog?: Promise<DshModel[]>;
 }
 
-const shared = globalThis as typeof globalThis & { __lhDshRuntime?: Runtime; __lhDshPracticeRuntime?: Runtime; __lhDshDesktop?: boolean };
+const shared = globalThis as typeof globalThis & { __lhDshRuntime?: Runtime; __lhDshPracticeRuntime?: Runtime; __lhDshDesktop?: boolean; __lhDshAssistants?: AssistantQueue };
 
 export function tauriRequiresDsh() {
 	// The product marker selects strict routing even when setup is broken.
@@ -81,13 +90,28 @@ export function attachDshDesktop() {
 	if (shared.__lhDshDesktop || !directory || !process.send || !process.connected ||
 		process.env.LH_DESKTOP_SERVER !== "1" || (process.env.LH_DESKTOP_API_SECRET?.length ?? 0) < 64) return;
 	shared.__lhDshDesktop = true;
+	if (classroomDesktop()) assistantQueue();
 	process.on("message", async (packet: unknown) => {
-		const message = packet as { channel?: string; op?: string; id?: string };
+		const message = packet as { channel?: string; op?: string; id?: string; space?: string };
 		if (message?.channel !== "lh:dsh" || message.op !== "open" || typeof message.id !== "string") return;
 		let url: string | undefined;
 		try {
 			const runtime = shared.__lhDshRuntime ??= createRuntime(directory);
-			if (!runtime.closing) url = await runtime.classroom.desktopEntry();
+			let root: string | undefined;
+			if (classroomDesktop() && message.space) {
+				const space = courses.read().spaces.find(s => s.id === message.space);
+				if (!space) throw new CourseError("工作区不存在。");
+				root = checkedRoot(space.root);
+			}
+			if (!runtime.closing) {
+				if (classroomDesktop()) {
+					const slot = stores.settingsStore.readSettings()?.models?.strong;
+					// Existing installations may have chosen a classroom model before
+					// the native view existed. Never replace a separate explicit choice.
+					if (slot?.model) await syncDshPrimary(slot, true).catch(() => undefined);
+				}
+				url = await runtime.classroom.desktopEntry(root);
+			}
 		} catch { /* Keep provider and launch errors inside the runtime. */ }
 		if (process.connected) process.send?.({ channel: "lh:dsh", op: "entry", id: message.id, url }, () => {});
 	});
@@ -164,6 +188,11 @@ function createRuntime(directory: string, privatePractice = false): Runtime {
 	mkdirSync(home, { recursive: true, ...(privatePractice ? { mode: 0o700 } : {}) });
 	mkdirSync(cwd, { recursive: true, ...(privatePractice ? { mode: 0o700 } : {}) });
 	const env: NodeJS.ProcessEnv = { DSH_HOME: home, NODE_ENV: process.env.NODE_ENV };
+	if (!exactPrivateBeta && !protectedCourse && !privatePractice && process.env.LH_DSH_DESKTOP_PROVIDERS === "1") {
+		env.LH_DSH_DESKTOP_PROVIDERS = "1";
+		if (process.env.DSH_HOME) env.LH_DSH_IMPORT_HOME = process.env.DSH_HOME;
+		if (process.env.DEEPSEEK_API_KEY) env.DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY;
+	}
 	// Only this verified product process requests the new restricted
 	// course composition. The worker also requires the exact private mode.
 	if (exactPrivateBeta) env.LH_DSH_PRIVATE_BETA_DEFAULT = "1";
@@ -190,6 +219,12 @@ function createRuntime(directory: string, privatePractice = false): Runtime {
 	const entry = join(/* turbopackIgnore: true */ directory, "worker.ts");
 	const classroom = startClassroom({
 		entry, cwd, node, env,
+		onWorkspaceEvent: env.LH_DSH_DESKTOP_PROVIDERS ? receiveWorkspaceEvent : undefined,
+		onCatalogChanged: env.LH_DSH_DESKTOP_PROVIDERS ? () => {
+			if (shared.__lhDshRuntime !== runtime || runtime.closing) return;
+			delete runtime.catalog;
+			emit("workspace-changed", { catalog: true });
+		} : undefined,
 		onNativeTurn: privatePractice ? undefined : (id, busy, result) => nativeTurnChanged(classroom, id, busy, result),
 	});
 	const runtime: Runtime = {
@@ -201,6 +236,7 @@ function createRuntime(directory: string, privatePractice = false): Runtime {
 		if (shared.__lhDshPracticeRuntime === runtime) delete shared.__lhDshPracticeRuntime;
 		if (shared.__lhDshRuntime === runtime) {
 			delete shared.__lhDshRuntime;
+			if (classroomDesktop()) clearWorkspaceApprovals();
 			if (shared.__lhDshDesktop && process.connected) process.send?.({ channel: "lh:dsh", op: "closed" }, () => {});
 		}
 	});
@@ -208,6 +244,7 @@ function createRuntime(directory: string, privatePractice = false): Runtime {
 }
 
 export async function shutdownDshRuntime() {
+	await shared.__lhDshAssistants?.pause();
 	await Promise.all([shared.__lhDshRuntime, shared.__lhDshPracticeRuntime].map(runtime =>
 		runtime && (runtime.closing ??= runtime.classroom.close())));
 }
@@ -319,7 +356,138 @@ async function dshCatalog(): Promise<DshModel[]> {
 	if (!dir) return [];
 	const runtime = shared.__lhDshRuntime ??= createRuntime(dir);
 	if (runtime.closing) throw new Error("DSH is closing");
-	return runtime.catalog ??= runtime.classroom.catalog().finally(() => { delete runtime.catalog; });
+	if (runtime.catalog) return runtime.catalog;
+	const pending = runtime.classroom.catalog().finally(() => {
+		if (runtime.catalog === pending) delete runtime.catalog;
+	});
+	return runtime.catalog = pending;
+}
+
+export function lessonClarifications() {
+	const runtime = shared.__lhDshRuntime;
+	if (process.env.LH_DSH_DESKTOP_PROVIDERS !== "1" || process.env.LH_DESKTOP_SERVER !== "1" ||
+		!runtime || runtime.closing || runtime.exactPrivateBeta) return;
+	return runtime.classroom;
+}
+
+export function desktopClassroom() {
+	const dir = process.env.LH_DSH_RUNTIME_DIR;
+	if (!dir || !classroomDesktop()) throw profileUnavailable();
+	const runtime = shared.__lhDshRuntime ??= createRuntime(dir);
+	if (runtime.closing || runtime.exactPrivateBeta) throw profileUnavailable();
+	return runtime.classroom;
+}
+
+export async function defaultCoursePermission(): Promise<AccessLevel> {
+	const { defaultPreset } = await desktopClassroom().permissions();
+	if (!isAccess(defaultPreset)) throw new CourseError("请选择受支持的 DSH 权限。");
+	return defaultPreset;
+}
+
+async function assistantModel(record: ChatRecord, kind: AssistantKind): Promise<AssistantModel> {
+	const { flavor } = courses.read();
+	const parent = resolveConversationSpec(record.settings, effectiveSettings().models.strong);
+	const panel = await dshProviders({ action: "list" });
+	const routes = panel.subagent;
+	const override = flavor.roles?.[kind] ?? flavor.assistant;
+	const model = override ?? routes?.defaultModel ?? (parent && dshSelection(parent));
+	if (!model) throw new CourseError("请先选择主模型。");
+	const models = await dshCatalog();
+	const provider = model.provider === "deepseek" && !models.some(m => m.provider === model.provider && m.id === model.model)
+		? "deepseek-official" : model.provider;
+	if (override && routes?.allowedModels?.length && !routes.allowedModels.some(m => m.provider === provider && m.model === model.model))
+		throw new CourseError("请从 DSH 允许的子代理模型中选择。");
+	if (!models.some(m => m.provider === provider && m.id === model.model)) throw new CourseError("助教模型不可用，请检查模型设置。");
+	return { ...model, provider };
+}
+
+export function assistantQueue() {
+	if (!classroomDesktop()) throw profileUnavailable();
+	return shared.__lhDshAssistants ??= new AssistantQueue({ courses, read: id => stores.chatStore.getChat(id),
+		runtime: desktopClassroom, model: assistantModel, limits: async () => {
+			const { subagent } = await desktopClassroom().permissions();
+			if (!subagent) throw new CourseError("无法读取 DSH 子代理设置。");
+			return subagent;
+		} });
+}
+
+async function courseWorkspace(record: ChatRecord, input?: TurnInput) {
+	if (!classroomDesktop()) return;
+	let index = courses.read();
+	if (!index.courses[record.id]) {
+		// Old courses remain unassigned until explicitly bound. No implicit cwd.
+		const permission = await defaultCoursePermission();
+		courses.edit(state => { state.courses[record.id] ??= { mode: "learn", permission, notes: false }; });
+		index = courses.read();
+	}
+	const prefs = index.courses[record.id]!;
+	const cwd = prefs.spaceId ? checkedRoot(spaceForCourse(index, record.id).root) : undefined;
+	const mode = input && input.type !== "steers"
+		? courses.route(record.id, input.type === "text" ? input.text : "", record.messages.length > 0 && prefs.lastLane !== "create")
+		: prefs.mode === "smart" ? prefs.lastLane ?? "learn" : prefs.mode;
+	if (input) changed();
+	return { cwd, mode, permission: prefs.permission };
+}
+
+/** A foreground Creator request borrows the existing lesson, preserving its
+ * unanswered batch. Do not simulate an answer or append unpaired tool calls. */
+export async function createWhilePaused(id: string, text: string) {
+	const record = stores.chatStore.getChat(id);
+	const prefs = courses.read().courses[id];
+	const owner = (r: ChatRecord) => r.kind === "practice" ? activeProblemOccurrenceOf(r.messages) : pendingQuestionOf(r.messages);
+	const question = record && owner(record);
+	if (!classroomDesktop() || !record || !question || !prefs?.spaceId || !text.trim()) throw new CourseError("请在有待答题的工作区课程中使用。", 409);
+	if (chooseLane(prefs, text, true) !== "create") throw new CourseError("当前分工是教学，可交给后台助教或切换到创造模式。");
+	const error = await prepareDshChat(record, { type: "text", text });
+	if (error) throw new CourseError("未能切换到创造模式，请检查模型或等待主讲完成。", error.status);
+	const classroom = desktopClassroom();
+	const current = stores.chatStore.getChat(id);
+	if (!current || owner(current)?.messageId !== question.messageId ||
+		!isDeepStrictEqual(record.messages, current.messages) || nativeTurnRunning(id)) throw new CourseError("原题已改变，请刷新。", 409);
+	const claim = claimPreparingTurn(id);
+	if (!claim) throw new CourseError("主代理正在处理上一轮。", 409);
+	let turn;
+	try { turn = startCreator(id, question.messageId, text); }
+	catch (e) { claim.finish(); throw e; }
+	const abort = () => { void classroom.cancel(id).catch(() => undefined); };
+	claim.signal.addEventListener("abort", abort, { once: true });
+	const live = new DshLiveReply();
+	const reports = assistantQueue().pendingReports(id);
+	void classroom.interlude(id, { text, suspendedOwnerId: question.messageId, inputId: turn.id,
+		graphContext: "当前教学题暂停，按本次创造需求执行，不作答、判题、出新题或推进学习进度。\n" + (reports?.text ?? ""),
+	}, event => {
+		if (event.type === "retry") return;
+		const parts = live.apply(event);
+		if (parts) updateCreator(id, turn, parts);
+	}).then(result => {
+		endCreator(id, turn, result);
+		if (turn.status === "completed") reports?.acknowledge();
+	}, () => endCreator(id, turn))
+		.catch(() => { /* The next native receipt can repair the journal. */ })
+		.finally(() => { claim.signal.removeEventListener("abort", abort); claim.finish(); });
+	return turn.id;
+}
+
+export async function dshProviders(edit: DshProviderEdit) {
+	const dir = process.env.LH_DSH_RUNTIME_DIR;
+	if (!dir || process.env.LH_DSH_DESKTOP_PROVIDERS !== "1" || process.env.LH_DESKTOP_SERVER !== "1" ||
+		process.env.LH_WINDOWS_PRIVATE_DSH_BETA || process.env.LH_WINDOWS_PRIVATE_DSH_PROFILE) throw profileUnavailable();
+	const runtime = shared.__lhDshRuntime ??= createRuntime(dir);
+	if (runtime.closing || runtime.exactPrivateBeta) throw profileUnavailable();
+	const rows = await runtime.classroom.providers(edit);
+	if (edit.action !== "list") delete runtime.catalog;
+	return rows;
+}
+
+export async function syncDshPrimary(slot: import("../core/settings.ts").ModelSlot, initialize = false) {
+	if (!classroomDesktop() || !slot.model) return;
+	const { id, provider } = slot.model;
+	const models = await dshCatalog();
+	const found = models.find(m => m.provider === provider && m.id === id) ?? (provider === "deepseek"
+		? models.find(m => m.provider === "deepseek-official" && m.id === id) : undefined);
+	if (!found) return;
+	const effort = slot.thinkingLevel && found.efforts.includes(slot.thinkingLevel) ? slot.thinkingLevel : undefined;
+	await dshProviders({ action:"primary-model", initialize, choice:{ provider:found.provider, model:id, effort } });
 }
 
 export async function dshPickerModels(): Promise<ModelCatalogEntry[]> {
@@ -463,9 +631,10 @@ export function recoverDshReply(record: ChatRecord) {
 }
 
 /** Migration switch for server-created courses. Historical records require a separate import. */
-export function prepareDshChat(record: ChatRecord): Promise<Response | undefined> | undefined {
+export function prepareDshChat(record: ChatRecord, input?: TurnInput): Promise<Response | undefined> | undefined {
 	const dir = process.env.LH_DSH_RUNTIME_DIR;
 	if (privatePracticeRequired(record)) {
+		if (classroomDesktop() && dir && supportsDshCourse(record, true)) return activate(record, dir, undefined, true, undefined, input);
 		if (!dir || !trustedTauriBridge()) return Promise.resolve(Response.json({ error: "Private DSH practice is unavailable" }, { status: 503 }));
 		if (previousPracticeReadOnly(record)) return Promise.resolve(Response.json({
 			error: PREVIOUS_PRACTICE_READ_ONLY,
@@ -484,9 +653,9 @@ export function prepareDshChat(record: ChatRecord): Promise<Response | undefined
 		if (!await recoverFirstLegacyReply(record, pending, dir)) return unconfirmedLegacyReply();
 		const current = stores.chatStore.getChat(record.id);
 		if (!current || current.createdAt !== record.createdAt || pendingLegacyDshInput(current)) return unconfirmedLegacyReply();
-		return activate(current, dir);
+		return activate(current, dir, undefined, false, undefined, input);
 	})();
-	return activate(record, dir);
+	return activate(record, dir, undefined, false, undefined, input);
 }
 
 /** A historical course may only cross on an identified learner send.
@@ -685,6 +854,7 @@ export async function forkDshCourse(chatId: string, view: string) {
 	if (blocked) return blocked;
 	// Copy learning state only. Billed steps, active jobs and provider credentials belong to the parent.
 	const child = stores.chatStore.createChat(before.title, undefined, before);
+	if (classroomDesktop()) courses.birth(child.id, await defaultCoursePermission(), chatId);
 	const failure = await activate(child, directory, chatId);
 	if (failure) {
 		stores.chatStore.deleteChat(child.id);
@@ -695,15 +865,36 @@ export async function forkDshCourse(chatId: string, view: string) {
 
 async function activate(
 	record: ChatRecord, directory: string, forkFrom?: string, privatePractice = false, exactModel?: LessonSpec["model"],
+	input?: TurnInput,
 ): Promise<Response | undefined> {
 	const { id } = record;
 	const settings = effectiveSettings();
 	const spec = exactModel ? null : resolveConversationSpec(record.settings, settings.models.strong);
 	const model = exactModel ?? (spec ? dshSelection(spec) : undefined);
 	if (!model) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
-	const key = JSON.stringify([model, settings.agent.tools, settings.agent.prompts]);
 	try {
-		const runtime = privatePractice ? (shared.__lhDshPracticeRuntime ??= createRuntime(directory, true))
+		let imageInput: "supported" | "unsupported" | undefined;
+		if (!exactModel && (!privatePractice || classroomDesktop()) && process.env.LH_DSH_DESKTOP_PROVIDERS === "1") {
+			const available = await dshCatalog();
+			const matches = (provider: string) => available.find(m => m.provider === provider && m.id === model.model);
+			// Legacy pi pins used "deepseek". Keep a declared pi route intact.
+			if (model.provider === "deepseek" && !matches("deepseek") && matches("deepseek-official") &&
+				!(await dshProviders({ action: "list" })).rows.some(p => p.id === "deepseek" && p.active)) {
+				model.provider = "deepseek-official";
+			}
+			const chosen = matches(model.provider);
+			imageInput = chosen?.input.includes("image") ? "supported" : "unsupported";
+			if (!chosen) return Response.json({ code: "DSH_PROVIDER", error: available.length
+				? "This model is not available in DSH. Choose a connected model in the model picker."
+				: "Connect a provider in Settings → Providers, then choose a model and send again." }, { status: 503 });
+			if (model.reasoningEffort && model.reasoningEffort !== "off" && !chosen.efforts.includes(model.reasoningEffort)) {
+				return Response.json({ code: "DSH_PROVIDER", error: "Choose a supported thinking level for this DSH model." }, { status: 400 });
+			}
+		}
+		if (isTurnRunning(id) || nativeTurnRunning(id)) return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+		const workspace = await courseWorkspace(record, input);
+		const key = JSON.stringify([model, settings.agent.tools, settings.agent.prompts, workspace]);
+		const runtime = privatePractice && !workspace ? (shared.__lhDshPracticeRuntime ??= createRuntime(directory, true))
 			: (shared.__lhDshRuntime ??= createRuntime(directory));
 		if (runtime.closing) return Response.json({ error: "DSH is closing" }, { status: 503 });
 		if (exactModel && !runtime.exactPrivateBeta) return Response.json({ error: "DSH classroom is unavailable." }, { status: 503 });
@@ -718,7 +909,8 @@ async function activate(
 				await prior.release();
 				runtime.sessions.delete(id);
 			}
-			const release = await bindDshChat(runtime.classroom, id, model, forkFrom, undefined, privatePractice);
+			const release = await bindDshChat(runtime.classroom, id, model, forkFrom, undefined, privatePractice,
+				workspace ? { workspace, tasks: assistantQueue(), imageInput } : undefined);
 			runtime.sessions.set(id, { key, release });
 		} finally {
 			runtime.opening.delete(id);
@@ -727,6 +919,8 @@ async function activate(
 		if (process.env.LH_DSH_DEBUG === "1") {
 			console.error("[lh-dsh] session open failed", error instanceof Error ? error.stack ?? error.message : error);
 		}
-		return Response.json({ error: "Could not open the DSH session. Check the runtime and model settings." }, { status: 503 });
+		if (error instanceof CourseError) return Response.json({ code: "DSH_WORKSPACE", error: error.message }, { status: error.status });
+		if (!classroomDesktop()) return Response.json({ error: "Could not open the DSH session. Check the runtime and model settings." }, { status: 503 });
+		return Response.json({ code: "DSH_SESSION", error: "暂时无法打开 DSH 会话。请在设置的「模型」中刷新提供商，检查当前模型和工作区是否可用。" }, { status: 503 });
 	}
 }

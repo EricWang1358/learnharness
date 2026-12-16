@@ -1,5 +1,12 @@
 # Documentation
 
+## LearnHarness × DSH on Windows
+
+- [在本地 Main 上试一节课](dsh-desktop-verification.md) · [安装与更新](dsh-windows-installer.md)
+- [工作区、三种模式与后台助教](dsh-product-decisions.md) · [语音输入与本机模型](dsh-voice-studyhub.md)
+
+The guides below cover the original LearnHarness workflows. The Windows Main build has its own model selection, workspace, and dictation settings.
+
 ## User guides
 
 - [Getting started](getting-started.md) — connections, models, sessions, dictation, files, and notes imports.

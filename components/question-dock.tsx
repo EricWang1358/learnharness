@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -64,6 +64,7 @@ import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revea
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
 
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+const noSubscription = () => () => {};
 
 // ─── The question card's static geometry ────────────────────────────────────
 // Shared by the card's JSX and by questionCardStandIn below (answered cards
@@ -74,8 +75,15 @@ const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
 
-/** The question card's label: the tool's own name for probe-phase calls. */
+const dshCourse = process.env.LH_RELEASE_PREFIX === "dsh-";
+/** The question card's label follows the tool and its phase. */
 export function questionCardLabel(tool: string | undefined, kind: string, questionType: string | undefined): string {
+	if (dshCourse) {
+		if (tool === "probe") return "摸底题";
+		if (tool === "recall") return "回忆题";
+		if (kind === "quiz") return questionType === "predict" ? "先预测" : "随堂测验";
+		return kind === "explain" ? "说说你的理解" : "问题";
+	}
 	if (tool === "probe") return "Probe";
 	if (tool === "recall") return "Recall";
 	if (kind === "quiz") return questionType === "predict" ? "Prediction" : "Check";
@@ -237,6 +245,11 @@ export function QuestionDock({
 	layoutRequest,
 	onLayout,
 }: QuestionDockProps) {
+	// The server cannot see a window's saved answer. Hydrate the empty form
+	// first, without letting its mount overwrite the local draft. A regular
+	// client-side navigation uses the restored form immediately.
+	const client = useSyncExternalStore(noSubscription, () => true, () => false);
+	const restoring = !client && process.env.LH_RELEASE_PREFIX === "dsh-" && !!initialDraft;
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
 	// the probe quiz ("probe") is quiz-shaped, the probe free-recall
@@ -280,6 +293,7 @@ export function QuestionDock({
 			)}
 			<div className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
 				<QuestionDockForm
+					key={restoring ? "hydrating" : "ready"}
 					viewReader={viewReader}
 					toolName={toolName}
 					toolCallId={toolCallId}
@@ -291,8 +305,8 @@ export function QuestionDock({
 					imageDraft={imageDraft}
 					hasPendingInput={hasPendingInput}
 					preparing={preparing}
-					initialDraft={initialDraft}
-					onSaveDraft={onSaveDraft}
+					initialDraft={restoring ? undefined : initialDraft}
+					onSaveDraft={restoring ? undefined : onSaveDraft}
 					onEscape={onEscape}
 					workingRef={workingRef}
 					dictationClaim={dictationClaim}
@@ -341,7 +355,7 @@ export function QuestionDockBar({
 					<PlayIcon className="size-3.5" />
 				</span>
 				<span className="min-w-0 flex-1">
-					<span className="block text-sm font-medium">Check your understanding</span>
+					<span className="block text-sm font-medium">{dshCourse ? "检验一下掌握情况" : "Check your understanding"}</span>
 					<span className="block text-xs text-muted-foreground">
 						<QuestionPreview>{question}</QuestionPreview>
 					</span>
@@ -457,7 +471,10 @@ function QuestionDockForm({
 	// single-select displaces, multi-select coexists — picking the ask
 	// "Other…" row in a multi-select must never clear already-picked
 	// options, and picking an option must never clear a typed custom answer.
-	const [sel, setSel] = useState<DockSelection>(() => initialDraft?.selection ?? emptyDockSelection());
+	const [sel, setSel] = useState<DockSelection>(() => {
+		const previous = initialDraft?.selection;
+		return previous && [...previous.selected].every(i => qd.options[i]) ? previous : emptyDockSelection();
+	});
 	// The learner's transfer channel — thinking, never "a note".
 	const [thinking, setThinking] = useState(initialDraft?.thinking ?? "");
 	const [other, setOther] = useState(initialDraft?.other ?? "");
@@ -478,6 +495,13 @@ function QuestionDockForm({
 	// deliberate (the same number, the same meaning). The dock unmounts
 	// between questions, so each question starts fresh at 50.
 	const [confIdx, setConfIdx] = useState<number>(initialDraft?.confidenceIndex ?? DEFAULT_CONFIDENCE_INDEX);
+	const snapshot = useRef(onSaveDraft);
+	snapshot.current = onSaveDraft;
+	useLayoutEffect(() => {
+		if (process.env.LH_RELEASE_PREFIX === "dsh-") snapshot.current?.({
+			selection: { ...sel, selected: new Set(sel.selected) }, thinking, other, text, confidenceIndex: confIdx,
+		});
+	}, [sel, thinking, other, text, confIdx]);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
 
 	// The PRIMARY dictation input (owner, STT round 1): while a question
@@ -852,7 +876,7 @@ function QuestionDockForm({
 		column's scroller (owner: the same in both arrangements). */
 	const confidenceRow = kind === "quiz" ? (
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
-				<ConfidenceControl label="Confidence" ariaLabel="Confidence — the probability your selected answer is correct"
+				<ConfidenceControl label={dshCourse ? "把握度" : "Confidence"} ariaLabel={dshCourse ? "你有多大把握选对了" : "Confidence — the probability your selected answer is correct"}
 					title="The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→."
 					value={CONFIDENCE_STOPS[confIdx]!} disabled={sel.dontKnow}
 					onChange={value => setConfIdx(CONFIDENCE_STOPS.indexOf(value))} />
@@ -920,7 +944,7 @@ function QuestionDockForm({
 						)}
 					>
 						<QuestionOptionMark multiple={false} selected={sel.dontKnow} />
-						<span>I don't know</span>
+						<span>{dshCourse ? "我还不会" : "I don't know"}</span>
 					</button>
 				)}
 
@@ -1042,7 +1066,7 @@ function QuestionDockForm({
 					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
+						{dshCourse ? qd.mode === "text" ? "你的回答" : "你的思路" : qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
 					</div>
 					<LearnerImageStrip clipboard={clipboard} />
 					{qd.mode === "text" ? (
@@ -1072,7 +1096,7 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
-							placeholder="Type your answer…"
+							placeholder={dshCourse ? "输入你的答案…" : "Type your answer…"}
 							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 						/>
 					) : (
@@ -1104,7 +1128,7 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
-							placeholder="Why this answer? Whatever comes to mind."
+							placeholder={dshCourse ? "你是怎么想的？可以打字，也可以用语音。" : "Why this answer? Whatever comes to mind."}
 							className={cn(
 								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
 								// Phase-scaled prominence: teaching invites depth,
@@ -1115,14 +1139,14 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+								{dshCourse ? compactionRunning ? "整理上下文…" : "↵ 提交 · ⇧↵ 换行" : compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
 						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}
 							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 						>
-							Submit answer
+							{dshCourse ? "提交答案" : "Submit answer"}
 						</Button>
 					</div>
 				</div>

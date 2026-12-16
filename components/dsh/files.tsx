@@ -1,0 +1,172 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowUp, AtSign, Check, Eye, File, FileText, Folder, FolderOpen, Pencil, RefreshCw, Save } from "lucide-react";
+import { Streamdown } from "streamdown";
+import { mergeNote, type FileEntry, type WorkspaceFile } from "@/src/core";
+import { errorText, useWorkspace, workspaceRequest } from "./workspace";
+
+const parent = (path: string) => path.split("/").slice(0, -1).join("/");
+const md = (path: string) => /\.(?:md|markdown)$/iu.test(path);
+const preview = (path: string) => /\.(?:png|jpe?g|gif|webp|pdf)$/iu.test(path);
+type Edit = { base: WorkspaceFile; text: string };
+type Write = { ok: true; file: WorkspaceFile; merged: boolean } | { ok: false; current: WorkspaceFile; incoming: string };
+const drafts = new Map<string, Edit>();
+
+export function Conflict({ current, incoming, busy, onSave, onKeep }: {
+	current: WorkspaceFile; incoming: string; busy: boolean; onSave: (text: string) => void; onKeep: () => void;
+}) {
+	const [text, setText] = useState(current.text);
+	const old = current.text.split(/\r?\n/u), next = incoming.split(/\r?\n/u);
+	let i = 0, a = old.length, b = next.length;
+	while (i < a && i < b && old[i] === next[i]) i++;
+	while (a > i && b > i && old[a - 1] === next[b - 1]) { a--; b--; }
+	return <div className="ds-conflict" data-testid="dsh-conflict">
+		<h3>同一段有两处修改</h3><p>已保留磁盘上的版本。核对差异后，在下方编辑要保存的内容。</p>
+		<small>当前原件 · 从第 {i + 1} 行起</small><pre>{old.slice(i,a).join("\n") || "（空）"}</pre>
+		<small>待合并内容</small><pre>{next.slice(i,b).join("\n") || "（空）"}</pre>
+		<div className="ds-row"><button className="ds-button" onClick={() => setText(current.text)}>从原件编辑</button>
+			<button className="ds-button" onClick={() => setText(incoming)}>从新版本编辑</button></div>
+		<textarea aria-label="合并后的完整内容" rows={10} value={text} onChange={e => setText(e.target.value)} />
+		<div className="ds-row"><button className="ds-button" onClick={onKeep} disabled={busy}>保留原件</button>
+			<button className="ds-button primary" onClick={() => onSave(text)} disabled={busy}>保存合并结果</button></div>
+	</div>;
+}
+
+function Editor({ course, path }: { course: string; path: string }) {
+	const w = useWorkspace()!;
+	const id = course + "/" + path;
+	const [doc, set] = useState<Edit | undefined>(() => drafts.get(id));
+	const docRef = useRef(doc);
+	const [conflict, review] = useState<WorkspaceFile>();
+	const [error, fail] = useState("");
+	const [busy, saving] = useState(false);
+	const [edit, setEdit] = useState(!!doc);
+	const sequence = useRef(0);
+	const action = useRef(false);
+	const readOnly = w.state?.courses[course]?.permission === "read-only";
+	const dirty = !!doc && doc.text !== doc.base.text;
+	const latest = w.state?.tasks.find(t => t.course === course && t.file === path && t.status === "completed")?.updated;
+	const replace = useCallback((value: Edit) => {
+		if (value.text === value.base.text) drafts.delete(id); else drafts.set(id, value);
+		docRef.current = value;
+		set(value);
+	}, [id]);
+	const read = useCallback(async () => {
+		if (action.current) return;
+		const n = ++sequence.current;
+		try {
+			const disk = await workspaceRequest<WorkspaceFile>({ action: "read", course, path });
+			if (n !== sequence.current) return;
+			const d = docRef.current;
+			fail("");
+			if (!d || d.text === d.base.text) {
+				if (!disk.exists) { fail("文件已移动或删除。"); return; }
+				replace({ base: disk, text: disk.text });
+				review(undefined);
+			} else if (disk.revision !== d.base.revision) {
+				const merged = mergeNote(d.base.text, disk.text, d.text);
+				if (!merged.ok || !disk.exists) { review(disk); return; }
+				replace({ base: disk, text: merged.text });
+				review(undefined);
+			}
+		} catch (e) { if (n === sequence.current) fail(errorText(e)); }
+	}, [course, path, replace]);
+	useEffect(() => {
+		void read();
+		window.addEventListener("focus", read);
+		return () => { ++sequence.current; window.removeEventListener("focus", read); };
+	}, [read, latest]);
+	const save = async (base: WorkspaceFile, text: string) => {
+		if (action.current) return;
+		++sequence.current;
+		action.current = true;
+		saving(true);
+		try {
+			const result = await workspaceRequest<Write>({ action: "save", course, base, text });
+			if (!result.ok) { review(result.current); return; }
+			replace({ base: result.file, text: result.file.text });
+			review(undefined); fail("");
+			w.notice(result.merged ? "已合并并保存修改" : "已保存原件");
+		} catch (e) { fail(errorText(e)); }
+		finally { action.current = false; saving(false); }
+	};
+	return <div className="ds-doc">
+		<div className="ds-row">
+			<span className="ds-filename" title={path}>{path.split("/").at(-1)}{dirty ? " · 未保存" : ""}</span>
+			<button className="ds-icon" title="重新读取原件" onClick={() => void read()}><RefreshCw size={15} /></button>
+			{md(path) && !conflict && <>
+				<button className="ds-icon" data-testid="dsh-edit" title={edit ? "预览" : "编辑原件"} onClick={() => setEdit(!edit)}>{edit ? <Eye size={16} /> : <Pencil size={15} />}</button>
+				{(edit || dirty) && <button className="ds-button" data-testid="dsh-save" disabled={!doc || readOnly || busy || !dirty} onClick={() => doc && void save(doc.base, doc.text)}><Save size={15} />保存</button>}
+			</>}
+		</div>
+		{error && <p className="ds-error">{error}</p>}
+		{doc && (conflict ? <Conflict key={conflict.revision} current={conflict} incoming={doc.text} busy={busy || readOnly}
+			onSave={text => void save(conflict, text)} onKeep={() => { replace({ base: conflict, text: conflict.text }); review(undefined); }} />
+			: edit ? <><textarea className="ds-editor" data-testid="dsh-note-editor" aria-label="编辑 Markdown 原件" value={doc.text} readOnly={readOnly || busy}
+				onChange={e => replace({ base: doc.base, text: e.target.value })}
+				onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!readOnly && dirty) void save(doc.base, doc.text); } }} />
+				<small>{readOnly ? "当前为仅查看" : dirty ? "草稿保留在此窗口，按 Ctrl + S 保存到原文件" : "已与磁盘同步"}</small></>
+				: md(path) ? <article className="ds-markdown"><Streamdown mode="static" components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{doc.text}</Streamdown></article>
+				: /\.html?$/iu.test(path) ? <><iframe title="静态网页预览" sandbox="" srcDoc={'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:;">' + doc.text} /><details><summary>查看源码</summary><pre>{doc.text}</pre></details></> : <pre>{doc.text}</pre>)}
+	</div>;
+}
+
+function Media({ course, path }: { course: string; path: string }) {
+	const [url, set] = useState("");
+	const [message, report] = useState("正在读取文件…");
+	useEffect(() => {
+		let live = true, src = "";
+		void workspaceRequest<{ mime: string; data: string }>({ action: "preview", course, path }).then(r => {
+			if (!live) return;
+			src = URL.createObjectURL(new Blob([Uint8Array.from(atob(r.data), c => c.charCodeAt(0))], { type: r.mime }));
+			set(src);
+		}).catch(e => { if (live) report(errorText(e)); });
+		return () => { live = false; if (src) URL.revokeObjectURL(src); };
+	}, [course, path]);
+	if (!url) return <p>{message}</p>;
+	if (/\.pdf$/iu.test(path)) return <iframe title={path} src={url} />;
+	// eslint-disable-next-line @next/next/no-img-element -- The local preview is a browser-only object URL.
+	return <img src={url} alt={path} />;
+}
+
+export function Files({ course }: { course: string }) {
+	const w = useWorkspace()!;
+	const path = w.panel?.path;
+	const prefs = w.state?.courses[course];
+	const space = w.state?.spaces.find(s => s.id === prefs?.spaceId);
+	const [at, setAt] = useState(path ? parent(path) : "");
+	const [items, list] = useState<FileEntry[]>();
+	const [error, fail] = useState("");
+	const [revision, reload] = useState(0);
+	const results = w.state?.tasks.filter(t => t.course === course && t.file && t.status === "completed") ?? [];
+	useEffect(() => {
+		if (path) { setAt(parent(path)); return; }
+		if (!space) return;
+		let live = true;
+		list(undefined); fail("");
+		void workspaceRequest<FileEntry[]>({ action: "list", course, at }).then(r => { if (live) list(r); }).catch(e => { if (live) fail(errorText(e)); });
+		return () => { live = false; };
+	}, [at, course, path, space?.id, revision, results[0]?.updated]);
+	if (!space) return <button className="ds-button" onClick={() => w.manage(course)}>先为本课选择工作区</button>;
+	const open = (path?: string) => w.show({ tab: "files", course, path });
+	return <>
+		<div className="ds-row ds-filebar">
+			{path ? <button className="ds-icon" onClick={() => open()} title="返回目录"><ArrowLeft size={16} /></button>
+				: <button className="ds-icon" title="上一级" disabled={!at} onClick={() => setAt(parent(at))}><ArrowUp size={16} /></button>}
+			<button className="ds-filename" title={space.root} onClick={() => { setAt(""); open(); }}>{space.name}{at ? "/" + at : ""}</button>
+			{path && course === w.current && <button className="ds-button" title="仅将相对路径插入对话草稿，手动发送后再读文件" data-testid="dsh-reference" onClick={() => w.reference(course, path)}><AtSign size={14} />引用</button>}
+			{!path && <button className="ds-icon" onClick={() => reload(n => n + 1)} title="刷新目录"><RefreshCw size={15} /></button>}
+			<button className="ds-icon" onClick={() => w.openFolder(space.id, at)} title="打开此文件夹"><FolderOpen size={17} /></button>
+		</div>
+		{path ? preview(path) ? <Media key={path} course={course} path={path} /> : <Editor key={path} course={course} path={path} /> : <>
+			{results.length > 0 && !at && <div className="ds-recent"><h3>本课成果</h3>
+				{Array.from(new Set(results.map(t => t.file!))).slice(0, 8).map(file => <button className="ds-file" key={file} onClick={() => open(file)}>
+					<FileText size={16} /><span>{file.split("/").at(-1)}</span><Check size={14} /></button>)}</div>}
+			{error && <p className="ds-error">{error}</p>}
+			{!error && !items?.length && <p>{items ? "这个文件夹还是空的。" : "读取中…"}</p>}
+			{items?.map(f => <button key={f.path} title={f.path} className="ds-file" onClick={() => f.folder ? setAt(f.path) : open(f.path)}>
+				{f.folder ? <Folder size={16} /> : md(f.path) ? <FileText size={16} /> : <File size={16} />}
+				<span>{f.name}</span>{!f.folder && <small>{Math.ceil(f.bytes / 1024)} KB</small>}</button>)}
+		</>}
+	</>;
+}

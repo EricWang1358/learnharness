@@ -13,19 +13,27 @@ let loaded = null;
 function recognizerFor(dir) {
 	if (loaded && loaded.dir === dir) return loaded.recognizer;
 	const sherpa = require("sherpa-onnx-node");
+	const engine = path.basename(dir);
+	const model = engine === "sensevoice"
+		? { senseVoice: { model: path.join(dir, "model.int8.onnx"), language: "auto", useInverseTextNormalization: 1 } }
+		: engine === "whisper-turbo"
+			? { whisper: { encoder: path.join(dir, "turbo-encoder.int8.onnx"), decoder: path.join(dir, "turbo-decoder.int8.onnx"), language: "", task: "transcribe", tailPaddings: 300 } }
+			: {
+				modelType: "nemo_transducer",
+				transducer: {
+					encoder: path.join(dir, "encoder.int8.onnx"),
+					decoder: path.join(dir, "decoder.int8.onnx"),
+					joiner: path.join(dir, "joiner.int8.onnx"),
+				},
+			};
 	const recognizer = sherpa.OfflineRecognizer.createAsync({
 		featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
 		modelConfig: {
-			transducer: {
-				encoder: path.join(dir, "encoder.int8.onnx"),
-				decoder: path.join(dir, "decoder.int8.onnx"),
-				joiner: path.join(dir, "joiner.int8.onnx"),
-			},
-			tokens: path.join(dir, "tokens.txt"),
+			...model,
+			tokens: path.join(dir, engine === "whisper-turbo" ? "turbo-tokens.txt" : "tokens.txt"),
 			numThreads: 2,
 			provider: "cpu",
 			debug: 0,
-			modelType: "nemo_transducer",
 		},
 	});
 	loaded = { dir, recognizer };
@@ -54,7 +62,7 @@ async function transcribe(dir, pcm) {
 		const text = recognizer.getResult(stream).text.trim();
 		if (text) parts.push(text);
 	}
-	return parts.join(" ");
+	return parts.join(" ").replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/gu, "$1");
 }
 
 let busy = false;

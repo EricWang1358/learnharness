@@ -51,6 +51,20 @@ contextBridge.exposeInMainWorld("lh", {
 	getPathForFile: (file) => webUtils.getPathForFile(file),
 	chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
 	openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
+	// Only the DSH classroom host registers this set of IPC handlers.
+	...(process.argv?.includes("--lh-dsh-workspace") ? {
+		selectWorkspace: () => ipcRenderer.invoke("lh:workspace:select"),
+		openWorkspaceFolder: (space, at = "") => ipcRenderer.invoke("lh:workspace:open", space, at),
+		openDshNative: space => ipcRenderer.invoke("lh:workspace:dsh", space),
+		hideDshNative: () => ipcRenderer.invoke("lh:workspace:hide"),
+		pinDshDictation: () => ipcRenderer.invoke("lh:workspace:voice-start"),
+		appendDshDictation: (ticket, text) => ipcRenderer.invoke("lh:workspace:voice-append", ticket, text),
+		onDshNativeClosed: callback => {
+			const listener = () => callback();
+			ipcRenderer.on("lh:workspace:closed", listener);
+			return () => ipcRenderer.removeListener("lh:workspace:closed", listener);
+		},
+	} : {}),
 	// Host-owned preferences only. Main checks the exact sender and key/codec.
 	uiPreferences: {
 		// One cached snapshot per renderer document, before any layout action.

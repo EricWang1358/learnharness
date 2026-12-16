@@ -8,7 +8,11 @@ import {
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
 
 export type DictationRunConfig = Required<DictationSettings>;
-const resolve = (section: DictationSettings): DictationRunConfig => ({ ...FACTORY_SETTINGS.dictation, ...section });
+const resolve = (section: DictationSettings): DictationRunConfig => ({
+	...FACTORY_SETTINGS.dictation,
+	...(process.env.LH_RELEASE_PREFIX === "dsh-" ? { language: "multi" as const, engine: "sensevoice" as const } : {}),
+	...section,
+});
 const INITIAL = { section: undefined as DictationSettings | undefined, language: undefined as DictationLanguage | undefined, selectedEngine: undefined as DictationEngineId | null | undefined, saving: false, error: null as string | null };
 
 /** One confirmed section and one write in flight, shared by every surface. */

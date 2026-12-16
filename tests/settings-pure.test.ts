@@ -301,6 +301,7 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 	it("curated tool ids always render (synthesized when absent)", () => {
 		const out = classifyKeys([synth("DEEPGRAM_API_KEY", true)], undefined);
 		assert.deepEqual(out.toolRows.map((r) => r.id), [
+			"SILICONFLOW_API_KEY",
 			"DEEPGRAM_API_KEY",
 			"TAVILY_API_KEY",
 			"BRAVE_API_KEY",
@@ -308,8 +309,7 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 			"FIRECRAWL_API_KEY",
 			"OLLAMA_API_KEY",
 		]);
-		assert.ok(out.toolRows[0]!.present);
-		assert.ok(!out.toolRows[1]!.present);
+		assert.deepEqual(out.toolRows.filter(r => r.present).map(r => r.id), ["DEEPGRAM_API_KEY"]);
 	});
 
 	it("stored Qwen regional keys stay in the editable provider group; Add offers the plan-specific keys", () => {

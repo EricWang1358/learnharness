@@ -1,0 +1,292 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile, readFile, realpath } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import test from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import { desktopFixture } from "./desktop-fixture.ts";
+import { tutorFixture } from "./upstream.ts";
+import { synthesizeWindowsSpeech } from "./speech-fixture.ts";
+import type { CreatorTurn, MasteryEntry, LegacyCourse } from "../../src/core/dsh-workspace.ts";
+
+async function until(condition: () => Promise<boolean>, message: string, n = 160) {
+	for (let i = 0; i < n; i++) { if (await condition()) return; await wait(150); }
+	assert.fail(message);
+}
+const quiz = { question: "曲线 y = x² 在 x = 2 处的切线斜率是多少？", explanation: "导函数为 2x，代入 2 得到 4。",
+	options: JSON.stringify([{ value: "four", label: "斜率是 4" }, { value: "two", label: "斜率是 2" }]), correctAnswer: "four" };
+
+test("packaged classroom · workspace, quiz, background writer, merge, Creator, restart and retest", { timeout: 240000 }, async t => {
+	let notes = 0, teacher = 0, creator = 0;
+	const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+	async function* note(n: number) {
+		yield { content: "## 切线\n\n" };
+		await gates[n-1]?.promise;
+		yield { content: `课堂要点 ${n}\n\n曲线上这一点的切线斜率等于导数在这里的值。\n\n- 先求导，得到 f′(x) = 2x。\n- 再代入 x = 2，得到切线斜率 4。` };
+	}
+	const fixture = await tutorFixture(t, n => {
+		const request = fixture.requests[n - 1]!;
+		const body = JSON.stringify(request.messages);
+		const tool = (tool: string) => request.tools.some(item => item.function.name === tool);
+		if (body.includes("本课输出目录")) {
+			if (body.includes("完整的 Markdown 复习讲义")) return "# 复习讲义\n\n切线练习";
+			return { stream: note(++notes) };
+		}
+		if (tool("write") && body.includes("改网页")) {
+			if (++creator % 2) return { name: "write", input: { file_path: "切线.html", content: "<h1>切线示意</h1>" } };
+			return "切线.html 已完成";
+		}
+		if (body.includes("只写一份演示")) return "创造模式测试完成";
+		switch (++teacher) {
+			case 1: return { name: "probe", input: quiz, text: "从熟悉的斜率开始。" };
+			case 2: return { name: "probe", input: { ...quiz, question: "再试一次，2x 在 x = 2 处等于多少？" }, text: "这里要代入导函数。" };
+			default: return "复测通过，切线斜率是 4。";
+		}
+	});
+	const { home, requests, endpoint } = fixture;
+	const { base, headers, workspacePath, select, api, send, workspace, restart } = await desktopFixture(t, fixture);
+	const high = resolve(home, "高数"), other = resolve(home, "机器学习");
+	const legacy = resolve(home, "LearnHarness/data/chats");
+	await Promise.all([high, other, legacy].map(dir => mkdir(dir, { recursive: true })));
+	await writeFile(resolve(legacy,"chat_old.json"), JSON.stringify({ id: "chat_old", title: "旧课", updatedAt: new Date().toISOString(),
+		messages: [{ id: "a", role: "user", content: "旧课对话" }, { id: "b", role: "assistant", content: [{ type: "thinking", thinking: "do-not-copy" }, { type: "text", text: "旧课文字" }] }] }));
+	assert.equal((await send(workspacePath, { action: "register", root: high })).status, 403);
+	assert.ok(!(await fetch(base + workspacePath)).ok);
+	const a = await select(await realpath(high));
+	const b = await select(await realpath(other));
+	const provider = "classroom-local";
+	const initial = await (await api("/api/dsh-providers")).json();
+	await api("/api/dsh-providers", { action: "add", provider, name: "本机测试模型", baseURL: endpoint,
+		api: "openai-completions", models: ["tutor"], vision: false, revision: initial.revision, key: "local-fixture" });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const options = await workspace();
+	assert.ok(options.permissions.some(o => o.value === "read-only"));
+	const old = await workspace<LegacyCourse[]>({ action:"legacy" });
+	assert.equal(old.length,1);
+	const archive = await workspace({ action:"legacy-view", key:old[0]!.key });
+	assert.match(JSON.stringify(archive), /旧课文字/);
+	assert.doesNotMatch(JSON.stringify(archive), /do-not-copy/);
+	await workspace({ action:"import", keys:[old[0]!.key], space:b.id });
+	assert.ok(existsSync(resolve(legacy,"chat_old.json")));
+	await workspace({ action: "switch", space: a.id });
+	await workspace({ action: "default-permission", permission: "read-only" });
+	const { id } = await (await api("/api/chats", { title:"导数和切线" })).json();
+	const info = async () => (await workspace()).courses[id]!;
+	assert.equal((await info()).permission,"read-only");
+	assert.equal((await info()).spaceId, a.id);
+	assert.equal((await info()).mode, "learn");
+	assert.equal((await send(workspacePath, { action:"bind", ids:[id], space:b.id })).status,409);
+	assert.equal((await send(workspacePath, { action:"course", course:id, permission:"danger-full-access" })).status,400);
+	await workspace({ action:"switch", space:b.id });
+	assert.equal((await info()).spaceId, a.id);
+	await workspace({ action:"switch", space:a.id });
+	const enter = await api("/api/chat", { chatId:id, input:{ type:"text", text:"我会算斜率，但不懂导数。" } });
+	await enter.body?.cancel();
+	const first = await (await api("/api/chats/" + id + "/stream")).text();
+	assert.match(first, /\[DONE\]/);
+	assert.doesNotMatch(first, /"type":"error"/);
+	assert.equal(requests.length, 1);
+	assert.ok(!requests[0]?.tools.some(t => t.function.name === "write"));
+	assert.ok(requests[0]?.tools.some(t => t.function.name === "delegate_to_assistant"));
+	const voice = process.env.LH_DSH_VOICE_MODEL;
+	const audio = resolve(home, "quiz.wav");
+	if (voice) {
+		synthesizeWindowsSpeech(audio);
+		await api("/api/stt/local/model?engine=sensevoice", { folder:resolve(voice) });
+		await until(async () => (await (await api("/api/stt/local?engine=sensevoice")).json()).model.state === "ready", "Local voice did not become ready");
+	}
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({ headless:true, channel:"chrome", defaultViewport: { width: 1520, height: 990 },
+		args: voice ? ["--use-fake-ui-for-media-stream","--use-fake-device-for-media-stream","--use-file-for-fake-audio-capture=" + audio] : [] });
+	const page = await browser.newPage();
+	page.setDefaultTimeout(20000);
+	const shots = process.env.LH_DSH_SCREENSHOTS;
+	const shot = async (name:string) => { if (shots) await page.screenshot({ path: resolve(shots, name + ".png") as `${string}.png` }); };
+	const uploads: string[] = [], errors: string[] = [];
+	let visit = 0;
+	page.on("pageerror", err => errors.push("visit " + visit + " " + String(err).slice(0,180)));
+	await page.setRequestInterception(true);
+	page.on("request", request => {
+		const url = new URL(request.url());
+		if (url.pathname.startsWith("/api/stt/transcribe/") || url.pathname === "/api/stt/token") uploads.push(url.pathname);
+		if (url.origin !== base) return void request.abort();
+		void request.continue({ headers: { ...request.headers(), ...headers } });
+	});
+	const selector = (name:string) => '[data-testid="' + name + '"]';
+	const click = async (s:string) => page.locator(selector(s)).click();
+	const draft = selector("thinking-field") + ' [contenteditable="true"]';
+	const title = async (s:string) => page.waitForFunction(s => document.body.innerText.includes(s), {}, s);
+	const submit = async (s:string) => {
+		await page.waitForSelector("[data-question-options] [data-kbdrow]", { visible:true });
+		await page.$$eval("[data-question-options] [data-kbdrow]", (items, text) => (items.find(el => el.textContent?.includes(text)) as HTMLButtonElement).click(), s);
+		await page.locator(selector("question-dock") + ' button[type="submit"]:enabled').click();
+	};
+	const open = async () => {
+		visit++;
+		await page.goto(base + "/chat/" + id);
+		await page.waitForSelector(selector("dsh-access"));
+		await page.waitForSelector(selector("question-dock"),{ visible:true });
+		await page.waitForNetworkIdle({ idleTime:400, concurrency:3 });
+	};
+	const check = async (s:string) => {
+		assert.match(await page.$eval(draft, el => el.textContent ?? ""), new RegExp(s));
+	};
+	const noteFile = resolve(high,"DSHLearn/导数和切线/课堂笔记.md");
+	const job = async () => (await workspace()).tasks.find(t => t.course === id && t.kind === "notes");
+	const state = async (s:string) => until(async () => (await job())?.status === s, "Expected note status " + s);
+	try {
+		await open();
+		await page.waitForSelector(draft,{visible:true});
+		await page.click(draft);
+		await page.keyboard.type("我先算出这个点是（2，4）。");
+		await check("我先算出这个点");
+		if (voice) {
+			await click("dictation-toggle");
+			await page.waitForFunction(() => document.querySelector('[data-testid="dictation-bar"]')?.textContent?.includes("停止"));
+			await wait(5400);
+			const [res] = await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/stt/transcribe/sensevoice")),click("dictation-toggle")]);
+			assert.equal(res.status(),200);
+			const transcript = (await res.json()).text;
+			assert.ok(transcript.length > 3);
+			await page.waitForFunction((s,t) => document.querySelector(s)?.textContent?.includes(t),{}, draft, transcript);
+			assert.deepEqual(uploads, ["/api/stt/transcribe/sensevoice"]);
+			assert.equal(requests.length,1);
+		}
+		await page.click(draft);
+		await page.keyboard.press("End");
+		await page.keyboard.type("我想再算一下。");
+		await check("我想再算一下");
+		// Revise dictated text in the focused answer before committing it.
+		await page.keyboard.down("Control"); await page.keyboard.press("a"); await page.keyboard.up("Control");
+		await page.keyboard.type("我用纵坐标除以横坐标，4 除以 2 等于 2。这样算对吗？");
+		await check("我用纵坐标除以横坐标");
+		assert.equal(requests.length, 1);
+		await shot("classroom-quiz");
+		await click("dsh-tasks");
+		await click("dsh-take-notes");
+		await state("approval");
+		assert.equal(notes,0);
+		assert.equal(existsSync(noteFile),false);
+		await title("等待授权");
+		await shot("classroom-approval");
+		for (const [width,height] of [[960,740],[680,760],[1520,990]] as const) {
+			await page.setViewport({width,height});
+			await wait(340);
+			if (width < 1400) await shot("classroom-narrow-" + width);
+			assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+		}
+		await submit("斜率是 2");
+		await title("再试一次");
+		assert.equal(teacher,2);
+		await page.select(selector("dsh-panel") + " " + selector("dsh-access"), "workspace-write");
+		await until(async () => notes === 1, "First note never started");
+		await page.waitForSelector(draft,{visible:true});
+		await page.click(draft);
+		await page.keyboard.type("求导以后是 2x，我再代入 2。");
+		await click("dsh-mode-smart");
+		await until(async () => (await info()).mode === "smart", "Smart mode");
+		await click("dsh-park");
+		await page.locator(selector("dsh-creator-input")).fill("暂停讲课，一起改网页");
+		await click("dsh-creator-send");
+		await title("切线.html 已完成");
+		assert.match(await readFile(resolve(high,"切线.html"),"utf8"), /切线示意/);
+		await check("求导以后是 2x，我再代入 2。");
+		await shot("classroom-create");
+		assert.equal((await info()).lastLane, "create");
+		gates[0]!.resolve();
+		await state("completed");
+		await until(async () => existsSync(noteFile), "Missing course note");
+		assert.ok(!existsSync(resolve(other,"DSHLearn")));
+		assert.match(await readFile(noteFile,"utf8"),/课堂要点 1/);
+		await click("dsh-result");
+		await title("课堂要点 1");
+		await click("dsh-edit");
+		const editor = selector("dsh-note-editor");
+		await page.click(editor);
+		await page.keyboard.down("Control"); await page.keyboard.press("End"); await page.keyboard.up("Control");
+		await page.keyboard.type("\n易错点：从原点到曲线的割线和切线不同。");
+		await click("dsh-save");
+		await until(async () => (await readFile(noteFile,"utf8")).includes("易错点：从原点到曲线的割线和切线不同。"), "Shared editor save");
+		await check("求导以后是 2x，我再代入 2。");
+		await shot("classroom-notes");
+		await click("dsh-edit");
+		await page.waitForSelector(".ds-markdown", { visible:true });
+		await title("易错点");
+		const preview = await page.$eval(".ds-markdown", el => el.textContent ?? "");
+		assert.match(preview, /f′\(x\) = 2x/);
+		assert.doesNotMatch(preview, /DSHLearn:(?:begin|end)/);
+		await shot("classroom-note-preview");
+		await click("dsh-tasks"); await click("dsh-take-notes");
+		await until(async () => notes === 2, "Second note never started");
+		await writeFile(noteFile,(await readFile(noteFile,"utf8")).replace("易错点：从原点到曲线的割线和切线不同。","补充：割线经过两点，切线看局部变化率。"));
+		gates[1]!.resolve();
+		await state("completed");
+		assert.match(await readFile(noteFile,"utf8"),/课堂要点 2[\s\S]*补充：割线经过两点，切线看局部变化率。/);
+		await click("dsh-take-notes");
+		await until(async () => notes === 3, "Third note never started");
+		await writeFile(noteFile,(await readFile(noteFile,"utf8")).replace("课堂要点 2","我的订正：先求导，再代入横坐标。"));
+		gates[2]!.resolve();
+		await state("conflict");
+		await page.waitForSelector('[data-testid="dsh-task"][data-status="conflict"]');
+		await page.$eval('[data-testid="dsh-task"][data-status="conflict"]', box => Array.from(box.querySelectorAll("button")).find(b => b.textContent === "查看差异")?.click());
+		await page.waitForSelector(selector("dsh-conflict"));
+		await page.$eval(selector("dsh-conflict"), box => box.scrollIntoView({ block:"center" }));
+		await shot("classroom-conflict");
+		await page.$eval(selector("dsh-conflict"), box => Array.from(box.querySelectorAll("button")).find(b => b.textContent === "保留原件")!.click());
+		await state("cancelled");
+		assert.match(await readFile(noteFile,"utf8"),/我的订正：先求导，再代入横坐标。/);
+		await workspace({ action:"course", course:id, notes:false, mode:"learn" });
+		await click("dsh-close-panel");
+		await check("求导以后是 2x，我再代入 2。");
+		await page.goto("about:blank");
+		await restart();
+		await open();
+		await title("再试一次");
+		await check("求导以后是 2x，我再代入 2。");
+		const turns = await workspace<CreatorTurn[]>({action:"creator-read",course:id});
+		assert.equal(turns.at(-1)?.status,"completed");
+		assert.equal(teacher,2);
+		await submit("斜率是 4");
+		await title("复测通过");
+		assert.equal(teacher,3);
+		assert.equal(notes,3);
+		const evidence = await workspace<MasteryEntry[]>({action:"mastery",space:a.id});
+		assert.deepEqual(evidence.flatMap(e => e.attempts.map(a => a.correct)),[true,false]);
+		assert.deepEqual(await workspace({action:"mastery",space:b.id}),[]);
+		await click("dsh-tools");
+		await page.$eval(".ds-panel nav", nav => Array.from(nav.querySelectorAll("button")).find(b => b.textContent === "掌握证据")!.click());
+		await page.waitForSelector(selector("dsh-evidence"));
+		await shot("classroom-evidence");
+		await click("dsh-library");
+		await title("全局课程");
+		await shot("classroom-library");
+		await page.click('[aria-label="关闭全局课程"]');
+		await click("settings-entry");
+		await click("settings-nav-flavor");
+		await page.waitForSelector(selector("dsh-note-path"));
+		await wait(260);
+		await shot("classroom-flavor");
+		await page.locator(".ds-subagents summary").click();
+		const limits = selector("dsh-delegation-limits");
+		await page.waitForSelector(limits, { visible:true });
+		await page.locator(limits + " input").fill("2");
+		await page.locator(limits + " button:enabled").click();
+		await title("已更新 DSH 子代理运行限制");
+		const settings = await workspace<{ limits:{maxDepth:number} }>({action:"models"});
+		assert.equal(settings.limits.maxDepth,2);
+		await page.$eval(limits, box => box.scrollIntoView({block:"end"}));
+		await shot("classroom-limits");
+		assert.deepEqual(errors,[]);
+		t.diagnostic("Two grades, one same-session Creator action, three background updates, one resolved conflict and one restart.");
+	} catch (err) {
+		await shot("classroom-error").catch(() => {});
+		t.diagnostic("Synthetic course only · requests " + requests.length + " teacher " + teacher + " notes " + notes + " creator " + creator);
+		t.diagnostic("Browser issues " + errors.join(", "));
+		t.diagnostic((await page.evaluate(() => document.body.innerText)).slice(-900));
+		t.diagnostic("Task " + (await job())?.stage);
+		throw err;
+	} finally {
+		for (const g of gates) g.resolve();
+		await browser.close();
+	}
+});

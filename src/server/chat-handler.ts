@@ -414,7 +414,7 @@ export async function handleChatInput(
 			if (error instanceof ChatInputError) return Response.json({ error: error.message }, { status: 400 });
 			throw error;
 		}
-		const blocked = await prepareDshChat(practice);
+		const blocked = await prepareDshChat(practice, input);
 		if (blocked) return blocked;
 		const current = stores.chatStore.getChat(chatId);
 		if (!current || current.createdAt !== practice.createdAt || current.kind !== "practice") {
@@ -431,7 +431,7 @@ export async function handleChatInput(
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
 	}
 	let record = initialRecord;
-	const preparingDsh = prepareDshChat(record);
+	const preparingDsh = prepareDshChat(record, input);
 	if (preparingDsh) {
 		const failure = await preparingDsh;
 		if (failure) return failure;

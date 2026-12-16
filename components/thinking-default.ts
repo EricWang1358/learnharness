@@ -20,7 +20,9 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
  *  level strings ARE the display form — the settings menus render them
  *  raw, so the composer pill and setup dialog must match, never Title
  *  Case. */
-export const THINKING_LABEL: Record<string, string> = {
+export const THINKING_LABEL: Record<string, string> = process.env.LH_RELEASE_PREFIX === "dsh-" ? {
+	off: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高",
+} : {
 	off: "off",
 	minimal: "minimal",
 	low: "low",

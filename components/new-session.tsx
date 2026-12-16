@@ -19,6 +19,8 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
+import { useWorkspace, type Birth } from "./dsh/workspace";
+import { CourseToolbar, CourseActions, DraftIntro } from "./dsh/course-controls";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
@@ -68,6 +70,7 @@ export async function startDraftSession(
 	picks?: readonly DraftPick[],
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
+	workspace?: Birth,
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t) return null;
@@ -76,9 +79,9 @@ export async function startDraftSession(
 	// same contract as the home screen's practice send (the marker with
 	// [id] name: statement lines, target validation's truth set).
 	return starter.start(
-		mode === "practice"
+		{ ...(mode === "practice"
 			? { title: t, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: { title: t },
+			: { title: t }), ...(workspace && { workspace }) },
 		fetchLike,
 		settingsIdentity,
 	);
@@ -210,6 +213,7 @@ function DraftSurface({
 			    carved control later in the tree subtracts correctly). */}
 			<div className="lh-drag absolute inset-x-0 top-0 h-13" aria-hidden="true" />
 			<div className="flex min-w-0 flex-1 flex-col">
+				{!managedDshBeta && <CourseToolbar practice={mode === "practice"} />}
 				<div ref={bodyRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
 					{/* The pointer-events pattern (953b22b): the sticky wrapper is
 					    pointer-events-none so nothing here blocks the empty-state
@@ -217,14 +221,14 @@ function DraftSurface({
 					<div className="pointer-events-none sticky bottom-0 mt-auto min-w-0 flex-1">
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
-								<ConversationEmptyState
+								{process.env.LH_RELEASE_PREFIX === "dsh-" ? <DraftIntro practice={mode === "practice"} /> : <ConversationEmptyState
 									title={mode === "practice" ? "New practice session" : "New session"}
 									description={
 										mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
 											: "The teacher will open by probing what you already know."
 									}
-								/>
+								/>}
 							</ConversationContent>
 						</Conversation>
 						<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
@@ -261,10 +265,10 @@ function DraftSurface({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={process.env.LH_RELEASE_PREFIX === "dsh-" ? mode === "practice" ? "想练习什么？" : "输入课程主题、问题或任务…" : mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
 									/>
 								</div>
-								{dictation && <StatsBar dictationSlot={<DictationBar dictation={dictation} />} turns={[]} />}
+								{dictation && <StatsBar dictationSlot={<><CourseActions /><DictationBar dictation={dictation} /></>} turns={[]} />}
 							</div>
 						</div>
 					</div>
@@ -342,11 +346,13 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 	// Save stores the slots and never sends (owner ruling 2026-10-09) —
 	// the learner sends the draft themselves.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured, !managedDshBeta);
+	const workspace = useWorkspace();
 	const [setupOpen, setSetupOpen] = useState(false);
 
 	const send = useCallback(() => {
 		const draft = textRef.current.trim();
 		if (!draft || startingRef.current) return;
+		if (!managedDshBeta && workspace?.permissionCommand(draft)) { applyText(""); return; }
 		if (!managedDshBeta) {
 			// Stable keeps the existing setup, key and model picker checks.
 			if (!configured || zeroKeys) {
@@ -366,6 +372,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 			draft, managedDshBeta ? managedDshBetaFetch : fetch,
 			practice ? "practice" : undefined, practice ? picksRef.current : undefined,
 			starterRef.current, managedDshBeta ? undefined : JSON.stringify(catalog?.slots.strong),
+			workspace?.state ? { ...workspace.draft, space: workspace.state.active ?? null } : undefined,
 		)
 			.then((target) => {
 				if (target) router.push(target);
@@ -376,7 +383,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 				setBusy(false);
 				setStartError(error instanceof NativeDshSettingsRequired ? "dsh-settings" : error instanceof ExistingDshLesson ? "existing" : "start");
 			});
-	}, [router, configured, zeroKeys, catalog, managedDshBeta, practice]);
+	}, [router, configured, zeroKeys, catalog, managedDshBeta, practice, workspace]);
 
 	return (
 		<>
@@ -432,7 +439,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 								onClick={() => setSetupOpen(true)}
 								className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 							>
-								Set up your models
+								{workspace ? "选择主模型" : "Set up your models"}
 							</button>
 						)
 					))

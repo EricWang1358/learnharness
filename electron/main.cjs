@@ -76,7 +76,20 @@ const path = require("node:path");
 // renderer owns the number; this is the IPC widen target).
 const SIDEBAR_AUTOCLOSE = 928;
 
-const PRODUCT_NAME = "LearnHarness";
+const dshMain = packagedMetadata.name === "learnharness-dsh-main" && process.platform === "win32";
+const dshDesktop = dshMain || (packagedMetadata.name === "learnharness-dsh" && process.platform === "win32");
+const PRODUCT_NAME = dshMain ? "LearnHarness DSH Main" : dshDesktop ? "LearnHarness DSH" : "LearnHarness";
+if (dshDesktop) {
+	const release = require("../dsh-windows.json");
+	const profile = path.join(app.getPath("appData"), PRODUCT_NAME);
+	fs.mkdirSync(profile, { recursive: true });
+	app.setPath("userData", profile);
+	app.setPath("sessionData", profile);
+	app.setAppUserModelId(dshMain ? release.appId + ".main" : release.appId);
+	process.env.LH_DSH_BUNDLED = "1";
+	process.env.LH_DSH_DESKTOP_PROVIDERS = "1";
+	delete process.env.LH_DEV_URL;
+}
 
 // APP NAME → userData (owner, 2026-10-10): the Application Support dir is
 // exactly "LearnHarness" in dev AND packaged. Packaged Electron would
@@ -278,7 +291,7 @@ function startServer(port) {
 		);
 		serverProcess = child;
 		if (process.env.LH_DSH_BUNDLED === "1" || process.env.LH_DSH_RUNTIME_DIR) {
-			dshWindow = createDshWindow(child, { BrowserWindow, session, dialog, openExternalLink });
+			dshWindow = createDshWindow(child, { BrowserWindow, WebContentsView: electron.WebContentsView, session, dialog, openExternalLink });
 		}
 		chatgptChild = attachChatGPTChild(child, chatgpt);
 		subscriptionChild = attachSubscriptionChild(child, subscriptions);
@@ -389,7 +402,8 @@ function createWindow(url, beforeLoad) {
 			contextIsolation: true,
 			sandbox: true,
 			nodeIntegration: false,
-			...(process.env.LH_DEV_URL ? { additionalArguments: ["--lh-web-subscriptions"] } : {}),
+			...(process.env.LH_DEV_URL ? { additionalArguments: ["--lh-web-subscriptions"] } :
+				dshDesktop && desktopAPISecret ? { additionalArguments: ["--lh-dsh-workspace"] } : {}),
 			preload: path.join(__dirname, "preload.cjs"),
 		},
 		// Live-resize + first-paint flash (owner, 2026-09-17): during a resize
@@ -580,19 +594,26 @@ function installUpdateNow() {
 }
 
 function setupAutoUpdater() {
+	if (dshMain) {
+		log("Main follows local builds only");
+		reportUpdateStatus("disabled");
+		return;
+	}
 	if (!app.isPackaged) {
 		log("auto-update: dev build — updater disabled");
 		reportUpdateStatus("disabled");
 		return;
 	}
 	try {
-		autoUpdater = require("electron-updater").autoUpdater;
+		autoUpdater = dshDesktop
+			? require("./dsh-windows-updates.cjs").createUpdater()
+			: require("electron-updater").autoUpdater;
 	} catch (err) {
 		log(`auto-update: electron-updater unavailable (${err?.message ?? err}) — updates disabled`);
 		reportUpdateStatus("disabled");
 		return;
 	}
-	const feed = process.env.LH_UPDATE_FEED;
+	const feed = !dshDesktop && process.env.LH_UPDATE_FEED;
 	if (feed) {
 		autoUpdater.setFeedURL({ provider: "generic", url: feed });
 		log(`auto-update: LH_UPDATE_FEED override → ${feed}`);
@@ -670,6 +691,7 @@ function applyZoom(win, factor) {
 	if (!win) return;
 	factor = Math.min(2, Math.max(0.75, factor)); // ladder clamps; ⌘0 = 1
 	win.webContents.setZoomFactor(factor);
+	dshWindow?.layout(win);
 	if (trustedAppWindows.has(win)) win.webContents.send("lh:zoom", factor);
 }
 
@@ -808,6 +830,17 @@ async function main() {
 
 	registerUIPreferences({ ipcMain, BrowserWindow, trustedAppWindows, origin: new URL(url).origin, profile: app.getPath("userData") });
 
+	if (dshDesktop && desktopAPISecret && !devUrl) {
+		const workspace = require("./dsh-workspace.cjs");
+		workspace.registerWorkspace({
+			ipcMain, BrowserWindow, trustedAppWindows, trustedSender, dialog, shell,
+			origin: new URL(url).origin, secret: desktopAPISecret,
+			openDsh: (win, space) => dshWindow?.openInline(win, space) ?? false,
+			hideDsh: win => dshWindow?.hideInline(win),
+			dictate: (win, ticket, text) => dshWindow?.dictate(win, ticket, text) ?? false,
+		});
+	}
+
 	// Renderer controls contain no token/URL/code operation. The separate server
 	// child is the only recipient of credential leases over inherited IPC.
 	ipcMain.handle("lh:chatgpt:control", async (event, command) => {
@@ -888,15 +921,18 @@ async function main() {
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);
 		for (const win of trustedAppWindows) applyChrome(win);
 	});
-	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
+	// Open in the current DSH workspace. The graph remains at / and
+	// switching to it must not create an empty course on disk.
+	const startPage = dshDesktop && !devUrl ? new URL("/chat/new", url).href : url;
+	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(startPage); };
 	app.on("activate", () => {
 		if (!trustedAppWindows.size) reopenWindow();
 	});
-	createWindow(url, firstWindow => {
+	createWindow(startPage, firstWindow => {
 		const fromFirstWindow = event => !firstWindow.isDestroyed() && event.sender === firstWindow.webContents &&
 			trustedSender(event, new URL(url).origin, BrowserWindow);
 		let messages;
-		if (app.isPackaged && !devUrl) {
+		if (app.isPackaged && !devUrl && !dshDesktop) {
 			const { dismissalStore, startMessages } = require("./startup-messages.cjs");
 			messages = startMessages(firstWindow, dismissalStore(app.getPath("userData")));
 		}

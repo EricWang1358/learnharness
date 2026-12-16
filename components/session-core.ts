@@ -13,6 +13,7 @@
  * ready | submitted | streaming | error.
  */
 
+import { rememberDraft, restoreDraft } from "./dsh/drafts.ts";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
@@ -402,6 +403,11 @@ export class SessionModel {
 		this.onFork = this.managedDshBeta ? undefined : opts.onFork;
 		this.chatId = opts.chatId;
 		this.base = copyImmutableData(opts.initialMessages);
+		if (!this.managedDshBeta && process.env.LH_RELEASE_PREFIX === "dsh-") {
+			const pending = pendingQuestionOf(this.base);
+			const draft = pending && restoreDraft(this.chatId, pending.key);
+			if (pending && draft) this.questionDrafts.set(pending.key, draft);
+		}
 		this.tail = copyImmutableData(this.tail);
 		if (pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) { this.reconciliationValue = "syncing"; this.readyRef = false; }
 		this.errorValue = opts.initialError === undefined ? null : { message: opts.initialError };
@@ -748,10 +754,10 @@ export class SessionModel {
 				// the wire) still wins.
 				const id = message.id ?? this.streamingMessageId ?? localId();
 				const withId = { ...message, id } as LhMessage;
-				// The private DSH stream starts with a provisional id. The first
+				// Every DSH stream starts with a provisional id. The first
 				// committed step owns a different, durable id used by the next
 				// question. Retire the provisional slot in the same view update.
-				const draftId = this.managedDshBeta && agent.type === "message_end" &&
+				const draftId = agent.type === "message_end" &&
 					message.role === "assistant" && message.api === "dsh" && this.streamingMessageId !== id
 					? this.streamingMessageId : null;
 				if (agent.type === "message_end") {
@@ -1099,7 +1105,8 @@ export class SessionModel {
 				// flow parses them. Retry's 400s are ordinary user-facing
 				// guidance, so show their error text without JSON syntax.
 				let message = (await res.text()) || `The send failed (${res.status}).`;
-				if (this.managedDshBeta || ((input.type === "retry" || input.type === "retry-question") && res.status === 400)) {
+				if (this.managedDshBeta || message.includes('"DSH_PROVIDER"') || message.includes('"DSH_SESSION"') ||
+					((input.type === "retry" || input.type === "retry-question") && res.status === 400)) {
 					try {
 						const refusal = JSON.parse(message) as { error?: unknown } | null;
 						if (typeof refusal?.error === "string" && refusal.error.length > 0) message = refusal.error;
@@ -1308,13 +1315,15 @@ export class SessionModel {
 		this.setStatus("ready");
 	}
 
-	/** Submission snapshots outlive the dock, not the session mount. */
+	/** Drafts outlive the dock. DSH also restores written answers in this window. */
 	questionDraft(questionKey: string): QuestionDraft | undefined {
 		return this.questionDrafts.get(questionKey);
 	}
 
 	saveQuestionDraft(questionKey: string, draft: Partial<QuestionDraft>): void {
-		this.questionDrafts.set(questionKey, { ...this.questionDrafts.get(questionKey), ...draft });
+		const value = { ...this.questionDrafts.get(questionKey), ...draft };
+		this.questionDrafts.set(questionKey, value);
+		if (!this.managedDshBeta) rememberDraft(this.chatId, questionKey, value);
 	}
 
 	/** Same lifetime and question key as the existing in-memory form draft. */
@@ -1328,7 +1337,10 @@ export class SessionModel {
 	private forgetResolvedDrafts(record: readonly LhMessage[], livePendingKey?: string): void {
 		const pendingKey = pendingQuestionOf(record)?.key;
 		for (const key of this.questionDrafts.keys()) {
-			if (key !== pendingKey && key !== livePendingKey) this.questionDrafts.delete(key);
+			if (key !== pendingKey && key !== livePendingKey) {
+				this.questionDrafts.delete(key);
+				if (!this.managedDshBeta) rememberDraft(this.chatId, key);
+			}
 		}
 		for (const [id, key] of this.unconfirmedAnswers) {
 			if (key !== pendingKey) this.unconfirmedAnswers.delete(id);

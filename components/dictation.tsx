@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
-import { DICTATION_SAMPLE_RATE } from "@/src/core";
+import { DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, isLocalDictationEngine, type LocalDictationEngine } from "@/src/core";
+import { selectedMic, VoiceSourcePicker } from "@/components/settings/dsh-voice-source";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
@@ -17,6 +18,7 @@ export { DICTATION_KEYLESS, WARM_TOKEN_TTL_MS, createWarmMinter, type WarmMinter
  * the input. The generation guard retires every pending await on cancellation.
  * Preserve the warmed audio graph and the owner's meter tuning. */
 const METER_FLOOR_DB = -50;
+const dshVoice = process.env.LH_RELEASE_PREFIX === "dsh-";
 const METER_CEILING_DB = -10;
 export const METER_TICK_MS = 60;
 export const METER_CELLS = 48;
@@ -102,7 +104,11 @@ export function useDictationTarget(append: (text: string) => void, claimed: bool
 	useEffect(() => {
 		if (!claimed) return;
 		questionTarget = append;
-		return () => { if (questionTarget === append) questionTarget = null; };
+		return () => {
+			if (questionTarget !== append) return;
+			if (dshVoice && recordingTarget === append) cancelGlobalDictation();
+			questionTarget = null;
+		};
 	}, [append, claimed]);
 }
 
@@ -127,7 +133,9 @@ export type Dictation = {
 	clearError: () => void;
 };
 
-export function useDictation({ append, destination = "primary", disabled = false, enabled = true }: {
+export function useDictation({ append, destination = "primary", disabled = false, enabled = true, localTrial }: {
+	/** Pin the Settings preview to its installed model, including across preference changes. */
+	localTrial?: LocalDictationEngine;
 	append: (text: string) => void;
 	destination?: "primary" | "explicit";
 	disabled?: boolean;
@@ -167,9 +175,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const appendFailureRef = useRef<{ error: unknown } | null>(null);
 	const appendPendingRef = useRef(false);
 	const selectedRef = useRef(selectedEngine);
-	selectedRef.current = selectedEngine;
+	selectedRef.current = localTrial ?? selectedEngine;
 	// Warm only the selected streaming engine, not every mounted input.
-	useEffect(() => { if (enabled && selectedEngine === "deepgram") warmDeepgram(); }, [enabled, selectedEngine]);
+	useEffect(() => { if (enabled && !localTrial && selectedEngine === "deepgram") warmDeepgram(); }, [enabled, localTrial, selectedEngine]);
 	useEffect(() => { if (phaseRef.current === "idle") { setError(null); setSetupRow(null); } }, [selectedEngine]);
 
 	const stopMic = useCallback(() => {
@@ -257,9 +265,16 @@ export function useDictation({ append, destination = "primary", disabled = false
 		const controller = new AbortController();
 		controllerRef.current = controller;
 		try {
+			const visibleEngine = selectedRef.current;
 			const config = await confirmRecordingConfig();
 			if (gen !== genRef.current) return;
 			if (!config) throw new DictationSetupError("Choose a dictation engine in Settings.", "dictation");
+			if (localTrial && (config.engine !== localTrial || !isLocalDictationEngine(config.engine))) {
+				throw new DictationSetupError("请重新选用本机模型后试录", "dictation");
+			}
+			if (dshVoice && visibleEngine !== config.engine && !isLocalDictationEngine(config.engine)) {
+				throw new DictationSetupError("语音服务已更改，请确认后重新录音", "dictation");
+			}
 			const session = await startDictationSession(config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
 				limit: () => { if (gen === genRef.current) stop(); },
@@ -271,9 +286,13 @@ export function useDictation({ append, destination = "primary", disabled = false
 			}, error => {
 				if (gen === genRef.current) cleanup(error instanceof DictationTransportError ? error.transcript : "", { error });
 			});
-			const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+			const deviceId = dshVoice ? selectedMic() : "";
+			const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(deviceId && { deviceId: { exact: deviceId } }), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
 			if (gen !== genRef.current) { for (const track of stream.getTracks()) track.stop(); return; }
 			streamRef.current = stream;
+			if (dshVoice) for (const track of stream.getTracks()) track.addEventListener?.("ended", () => {
+				if (gen === genRef.current) cleanup("", { error: new Error("麦克风断开，请重新录音") });
+			}, { once: true });
 			const { ctx, module } = ensureAudioGraph();
 			await module;
 			if (ctx.state === "suspended") await ctx.resume();
@@ -294,18 +313,26 @@ export function useDictation({ append, destination = "primary", disabled = false
 		} catch (error) {
 			if (gen !== genRef.current) return;
 			if (error instanceof DictationSetupError) {
-				// The next click opens the engine chooser, just as a keyless
-				// Deepgram recording previously opened the key row.
+				// Desktop opens voice setup immediately. Other builds keep
+				// their original second-click flow through the keys page.
 				cleanup("", { error }, false);
 				return;
 			}
 			const message = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError")
-				? "Microphone permission denied" : error instanceof Error ? error.message : "Dictation unavailable";
+				? (dshVoice ? "请在系统设置中允许麦克风访问" : "Microphone permission denied") : error instanceof Error ? error.message : "Dictation unavailable";
 			cleanup("", { error: new Error(message) });
 		}
-	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop]);
+	}, [confirmRecordingConfig, cleanup, localTrial, owner, primary, setPhase, stop]);
 
 	const cancel = useCallback(() => { if (phaseRef.current !== "idle") cleanup(); }, [cleanup]);
+	useEffect(() => {
+		if (dshVoice && disabled) cancel();
+	}, [disabled, cancel]);
+	useEffect(() => {
+		if (!dshVoice || phase !== "recording") return;
+		const timer = setTimeout(stop, DSH_CLIP_SECONDS * 1000);
+		return () => clearTimeout(timer);
+	}, [phase, stop]);
 	const finishCurrent = useCallback((): Promise<void> => new Promise((resolve, reject) => {
 		if (phaseRef.current === "idle") {
 			if (appendFailureRef.current) reject(appendFailureRef.current.error); else resolve();
@@ -332,11 +359,33 @@ export function useDictation({ append, destination = "primary", disabled = false
 	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); } };
 }
 
-/** The meter is the only live recording feedback. */
-export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
+/** A caller with multiple fields keys this by question; unmount cancels delayed results. */
+export function VoiceDraftButton({ onText, disabled = false }: { onText: (text: string) => void; disabled?: boolean }) {
+	const recording = useDictation({ destination: "explicit", append: onText, disabled });
+	return <DictationBar dictation={recording} disabled={disabled} compact />;
+}
+
+export function DictationBar({ dictation, disabled = false, compact = false, beforeSettings }: {
+	dictation: Dictation; disabled?: boolean; compact?: boolean; beforeSettings?: () => void;
+}) {
 	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	const row = setupRow ?? (error === DICTATION_KEYLESS ? "dictation" : null);
+	useEffect(() => {
+		if (!dshVoice || !row || active) return;
+		// The preflight failed before the microphone was opened. Let the
+		// user install or choose a service, never resume a capture on save.
+		clearError();
+		beforeSettings?.();
+		openSettings("voice");
+	}, [row, active, clearError, openSettings, beforeSettings]);
+	const [seconds, setSeconds] = useState(0);
+	useEffect(() => {
+		if (!dshVoice || phase !== "recording") return;
+		setSeconds(0);
+		const timer = setInterval(() => setSeconds(n => n + 1), 1000);
+		return () => clearInterval(timer);
+	}, [phase]);
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
 	const [cellCount, setCellCount] = useState(METER_CELLS);
 	const meterRef = useRef<HTMLDivElement | null>(null);
@@ -355,6 +404,17 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 		const ro = new ResizeObserver(fit); ro.observe(el);
 		return () => ro.disconnect();
 	}, [active]);
+	if (!active && dshVoice) {
+		const settings = () => { clearError(); beforeSettings?.(); openSettings("voice"); };
+		const label = error || "语音输入";
+		return <div className="inline-flex h-7 min-w-0 items-center justify-center gap-2 text-muted-foreground">
+			<button type="button" title={label} aria-label={label} data-testid="dictation-toggle" data-error={error ? "true" : undefined} disabled={disabled || blocked}
+				onClick={row ? settings : toggle} className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-accent disabled:opacity-50">
+				<MicIcon className="size-4 shrink-0"/>{(!compact || error) && <span className="truncate">{label}</span>}
+			</button>
+			<VoiceSourcePicker openSettings={settings} compact={compact}/>
+		</div>;
+	}
 	if (!active) {
 		return <Hint label={error ?? "Dictate"} action={error ? undefined : "toggle-dictation"} side="top">
 			<button type="button" onClick={() => {
@@ -366,12 +426,13 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 		</Hint>;
 	}
 	return <div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar">
-		<Hint label="Stop dictation (Esc)" side="top">
-			<button type="button" onClick={toggle} disabled={phase === "stopping"} aria-label="Stop dictation" data-testid="dictation-toggle"
+		<Hint label={dshVoice ? "停止并插入草稿" : "Stop dictation (Esc)"} side="top">
+			<button type="button" onClick={toggle} disabled={phase === "stopping"} aria-label={dshVoice ? "停止并插入草稿" : "Stop dictation"} data-testid="dictation-toggle"
 				className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20">
-				{phase === "stopping" ? <Loader2Icon className="size-3.5 animate-spin" /> : <MicIcon className="size-3.5" />}Stop
+				{phase === "stopping" ? <Loader2Icon className="size-3.5 animate-spin" /> : <MicIcon className="size-3.5" />}{dshVoice ? phase === "stopping" ? "转写中" : phase === "connecting" ? "准备中" : "停止 · " + seconds + "s" : "Stop"}
 			</button>
 		</Hint>
+		{dshVoice && <button type="button" className="shrink-0 text-xs" onClick={dictation.cancel}>取消</button>}
 		<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
 		<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
 			{levels.slice(-cellCount).map((v, i) => <span key={i} className="min-w-0 flex-1 rounded-full bg-foreground/40" style={{ height: `${2 + Math.round(v * 14)}px` }} />)}
