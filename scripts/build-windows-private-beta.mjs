@@ -36,7 +36,7 @@ const NODE_ARCHIVE_SHA = "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853
 const ELECTRON_VERSION = "44.9.3";
 const ELECTRON_ARCHIVE = "electron-v44.9.3-win32-x64.zip";
 const ELECTRON_ARCHIVE_SHA = "41a1ffa0541cb0f2c9b9fe920dd2cef1793ad0ea2ada1a9582958880f4d1b23c";
-const ROOT_LOCK = "deceeba14b077bfd3697f47dd86f5b77a6ecae9929a8f922df045a17309cbc92";
+const ROOT_LOCK = "71913c01a147c2a2d02ed93cf8d43d76d5d6e320a9530608931969a563f89e5e";
 const DSH_LOCK = "3e3cce9806084eefc9659e9c6dbb5d22500894bab4dfe2bf42d97edbe562f00c";
 
 class Refusal extends Error {}

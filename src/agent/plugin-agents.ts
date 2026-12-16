@@ -103,6 +103,7 @@ interface StagedNativeAnswer {
 }
 interface Run {
 	controller: AbortController;
+	native: boolean;
 	agent?: Agent;
 	managed?: PluginManagedAgentRun;
 	cancelled: boolean;
@@ -150,12 +151,14 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	const assertCurrentRecord = (s: Session) => {
 		if (JSON.stringify(deps.store.get(s.record.id)) !== JSON.stringify(s.record)) throw new Error("Plugin agent record changed or was removed");
 	};
-	const commit = (s: Session, next: StoredPluginAgentRecord, touch = true) => {
+	const commit = (s: Session, next: StoredPluginAgentRecord, options?: { touch?: boolean; nativeAdmission?: boolean }) => {
 		if (disposed) throw new Error("Plugin agent service disposed");
 		if (s.poisoned) throw s.poisoned;
-		const record = clone({ ...next, updatedAt: touch ? new Date().toISOString() : s.record.updatedAt });
+		const record = clone({ ...next, updatedAt: options?.touch === false ? s.record.updatedAt : new Date().toISOString() });
 		try {
-			if (sessions.has(s.record.id)) assertCurrentRecord(s);
+			// An ordinary session is a single writer over its loaded record. Only
+			// a native run or reference depends on the exact current disk state.
+			if (sessions.has(s.record.id) && (options?.nativeAdmission || s.run?.native || s.record.antigravityResume || record.antigravityResume)) assertCurrentRecord(s);
 			deps.store.save(record);
 		}
 		catch (error) {
@@ -240,7 +243,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	const clearResume = (s: Session, expected = s.record.antigravityResume) => {
 		assertCurrentRecord(s);
 		if (!sameAntigravityResume(s.record.antigravityResume, expected)) throw new Error("Native plugin resume reference changed");
-		if (s.record.antigravityResume) commit(s, { ...s.record, antigravityResume: undefined }, false);
+		if (s.record.antigravityResume) commit(s, { ...s.record, antigravityResume: undefined }, { touch: false });
 	};
 	const cancel = (s: Session) => {
 		const run = s.run;
@@ -261,7 +264,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 		commit(s, { ...s.record, status: s.record.pending.length ? "waiting" : "interrupted", error: "Run cancelled" });
 	};
 	const launchManaged = async (s: Session, d: PluginAgentDefinition, runner: PluginManagedAgentRunner) => {
-		const run: Run = { controller: new AbortController(), cancelled: false };
+		const run: Run = { controller: new AbortController(), native: false, cancelled: false };
 		s.run = run;
 		const active = () => {
 			if (disposed || s.run !== run || run.cancelled || s.poisoned || definitions.get(d.id) !== d) {
@@ -311,7 +314,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			void launchManaged(s, d, deps.managedRunner);
 			return;
 		}
-		const run: Run = { controller: new AbortController(), cancelled: false, staged };
+		const run: Run = { controller: new AbortController(), native: d.model.provider === ANTIGRAVITY_PROVIDER, cancelled: false, staged };
 		s.run = run; // Reserve the writer before engine resolution or any other await.
 		const active = () => {
 			if (disposed || s.run !== run || run.cancelled || run.controller.signal.aborted || s.poisoned || definitions.get(d.id) !== d) {
@@ -499,8 +502,8 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 		if (s.run && !(answering && s.run.managed && !s.run.cancelled && s.record.status === "waiting")) throw new Error("Plugin agent session is busy");
 		return true;
 	};
-	const accepted = (s: Session, options: PluginAgentInputOptions, patch: Partial<StoredPluginAgentRecord>) => {
-		commit(s, { ...s.record, ...patch, error: undefined, acceptedInputs: [...s.record.acceptedInputs, options.requestId] });
+	const accepted = (s: Session, options: PluginAgentInputOptions, patch: Partial<StoredPluginAgentRecord>, nativeAdmission = false) => {
+		commit(s, { ...s.record, ...patch, error: undefined, acceptedInputs: [...s.record.acceptedInputs, options.requestId] }, { nativeAdmission });
 	};
 	const service: PluginAgentService = {
 		register(input) {
@@ -548,9 +551,10 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			if (typeof text !== "string" || !text.trim()) throw new Error("Explicit nonempty prompt required");
 			if (s.record.pending.length) throw new Error("External inputs are pending; answer all pending calls before sending");
 			const d = definition(s);
-			if (d.model.provider === ANTIGRAVITY_PROVIDER) assertCurrentRecord(s);
+			const native = d.model.provider === ANTIGRAVITY_PROVIDER;
+			if (native) assertCurrentRecord(s);
 			const inputStart = canonicalHistory(s.record.messages).length;
-			accepted(s, options, { status: "running", messages: [...s.record.messages, { role: "user", content: text, timestamp: Date.now() }] });
+			accepted(s, options, { status: "running", messages: [...s.record.messages, { role: "user", content: text, timestamp: Date.now() }] }, native);
 			launch(s, d, options.purpose ?? "user", inputStart);
 			return snapshot(s);
 		},
@@ -616,12 +620,13 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			modelHistory(s.record.messages); // Reject unsafe side-effect replay before acceptance.
 			if (!s.record.messages.length || s.record.messages.at(-1)?.role === "assistant") throw new Error("No runnable persisted input; use .send(id, explicitPrompt, {requestId, purpose:'background'}) to start a task");
 			const d = definition(s);
+			const native = d.model.provider === ANTIGRAVITY_PROVIDER;
 			let inputStart = 0;
-			if (d.model.provider === ANTIGRAVITY_PROVIDER) {
+			if (native) {
 				assertCurrentRecord(s);
 				inputStart = nativeRunInputStart(s.record.messages);
 			}
-			accepted(s, options, { status: "running" });
+			accepted(s, options, { status: "running" }, native);
 			launch(s, d, options.purpose ?? "background", inputStart);
 			return snapshot(s);
 		},

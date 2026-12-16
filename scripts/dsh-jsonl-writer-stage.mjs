@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 // Only the reviewed private product stages this package-private RC writer.
 // Keep it out of the normal desktop/QA build, dev loaders and installers.
 const PACKAGE = "@deepseek-ai/dsh-session-persistence-jsonl";
-const APP_LOCK = "deceeba14b077bfd3697f47dd86f5b77a6ecae9929a8f922df045a17309cbc92";
+const APP_LOCK = "71913c01a147c2a2d02ed93cf8d43d76d5d6e320a9530608931969a563f89e5e";
 const DSH_LOCK = "3e3cce9806084eefc9659e9c6dbb5d22500894bab4dfe2bf42d97edbe562f00c";
 const DISTRIBUTION = "062bedf05da1c2963f1549e2dcdff875cee774e92aeef1493078df1309a3ff05";
 const SOURCE = "8ed946abaa2484648c6a250b760abcad7c2aead2f384df591d10adeb6fef1927";

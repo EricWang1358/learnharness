@@ -18,7 +18,7 @@ const version = "0.3.0-rc.1";
 const docName = "@deepseek-ai/dsh-client-ui-sidebar-documentpreview";
 const primName = "@deepseek-ai/dsh-client-ui-primitives";
 const lockDigests = {
-	app: "deceeba14b077bfd3697f47dd86f5b77a6ecae9929a8f922df045a17309cbc92",
+	app: "71913c01a147c2a2d02ed93cf8d43d76d5d6e320a9530608931969a563f89e5e",
 	dsh: "3e3cce9806084eefc9659e9c6dbb5d22500894bab4dfe2bf42d97edbe562f00c",
 };
 // Canonical (lock, relative package path, SHA-256) inventory in the audited

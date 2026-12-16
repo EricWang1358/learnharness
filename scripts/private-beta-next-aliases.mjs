@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-const rootLock = "deceeba14b077bfd3697f47dd86f5b77a6ecae9929a8f922df045a17309cbc92";
+const rootLock = "71913c01a147c2a2d02ed93cf8d43d76d5d6e320a9530608931969a563f89e5e";
 const aliasBase = "standalone/.next/node_modules";
 const pairs = [
 	["pdfjs-dist-29912611d2e8a9df", "pdfjs-dist"],

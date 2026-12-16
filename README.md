@@ -1,4 +1,4 @@
-# LearnHarness × DSH
+# LearnHarness × DSH · 0.9.1
 
 **先做一道题，再决定从哪儿学起。** 选答案，报把握度，写下思路，再用第二题检验自己。下课时，带走一页复习笔记。
 
@@ -7,6 +7,8 @@
 [![播放 LearnHarness × DSH 课堂演示。图中 A 连着 B 和 C，B 又连着 D。D 也算 A 的直接孩子吗？](docs/assets/learnharness-dsh-cover.jpg)](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/assets/learnharness-dsh-demo.mp4)
 
 普通话合成旁白 · 1080p · 7.7 MiB · [中文字幕](docs/assets/learnharness-dsh.zh-Hans.srt)
+
+想把视频和题目一起带走？在[发行页](https://github.com/EricWang1358/learnharness/releases)下载 `LearnHarness-DSH-student.zip`，解压整个文件夹后双击 `index.html`。点击章节或文字稿中的一句话，就能跳到视频里的那一步。
 
 ## 现在就能试的两道题
 
@@ -18,7 +20,7 @@
 
 ## Windows 版怎样上一节自己的课
 
-这是 [EricWang1358 维护的独立分支](https://github.com/EricWang1358/learnharness/tree/migration/dsh-runtime)，沿用 LearnHarness 0.8.0 的课堂，接入 DSH `0.3.0-rc.1`。**目前提供候选版源码，尚未发布 Windows 安装包。** 视频中使用真实课堂界面和本地模拟模型，便于反复演示同一道题和一次限流。
+这是 [EricWang1358 维护的独立分支](https://github.com/EricWang1358/learnharness/tree/migration/dsh-runtime)，已合入 LearnHarness **0.9.1**，课堂使用 DSH `0.3.0-rc.1`。**本次预览提供源码和离线试学材料，尚未发布 Windows 安装包。** 视频录于合入 0.9.1 之前，使用本分支的真实课堂界面和本地模拟模型，演示答题、笔记和一次临时限流。
 
 | 视频位置 | 你可以这样做 |
 | --- | --- |
@@ -41,7 +43,7 @@
 | 做完题后想让模型梳理这一课，再把文件带走 | 这个分支的 **Save lesson note** 在你确认后生成一份新文件，可读回原文。遇到可恢复的限流，DSH 从中断的步骤继续。 |
 | 明天就考试，先花一分钟试一试 | 下载上面的离线样课，两道固定题直接在浏览器里练。 |
 
-上游仍在更新。本分支保留自己的提交历史。[查看 0.9.1 兼容性比较与 DSH 升级说明](docs/dsh-upstream-0.9.1.md)
+本次更新保留了上游的 Session Notes 插件源码。受管 Windows 课堂目前使用确认后生成笔记的流程，未开放右侧手写插件。[查看 0.9.1 合并记录与 DSH 升级说明](docs/dsh-upstream-0.9.1.md)
 
 ## 参与开发
 
@@ -62,7 +64,7 @@ node --import tsx --test --test-concurrency=1 tests/dsh/*.test.ts
 
 这些测试在 Windows 上按文件串行运行，减少多个模型进程同时冷启动造成的超时。普通 Web 开发模式没有 Windows 产品专属的选模和原件写入权限。完整的桌面构建、隔离验证和仍待完成的实机检查见 [Windows 产品说明](docs/dsh-product-handoff.md)。
 
-[迁移设计](docs/dsh-runtime-migration.md)　·　[文档索引](docs/README.md)　·　[开发指南](docs/development.md)　·　[上游基线说明](https://github.com/amosblomqvist/learnharness/blob/91ebc9ff1aadf5cef6881384fb18c98a513d0a2f/README.md)
+[迁移设计](docs/dsh-runtime-migration.md)　·　[文档索引](docs/README.md)　·　[开发指南](docs/development.md)　·　[上游 0.9.1 说明](https://github.com/amosblomqvist/learnharness/blob/v0.9.1/README.md)
 
 项目基于 [amosblomqvist/learnharness](https://github.com/amosblomqvist/learnharness)，沿用 [AGPL-3.0](LICENSE)。感谢 LearnHarness 和 DSH 的开发者。
 

@@ -256,6 +256,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			modelThread = thread;
 		}
 		const native = !("dsh" in engine) && engine.model.provider === ANTIGRAVITY_PROVIDER;
+		const writeOptions = native ? { nativeSettlement: true } : undefined;
 		const reference = native ? deps.chatStore.getSideAntigravityResume(chatId, thread.id) : undefined;
 		const inputStart = thread.messages.findLastIndex(message => message.role === "user");
 		if (native && inputStart < 0) return Response.json({ error: "No side question to answer" }, { status: 409 });
@@ -274,7 +275,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			return Response.json({ error: "This side conversation and lesson exceed the selected model's context window. Select a model with a larger context window." }, { status: 400 });
 		}
 		const stored = deps.chatStore.updateSideChats(chatId, (current) => current.some((entry) => entry.id === thread.id)
-			? current.map((entry) => entry.id === thread.id ? thread : entry) : [...current, thread]);
+			? current.map((entry) => entry.id === thread.id ? thread : entry) : [...current, thread], writeOptions);
 		if (!stored) return Response.json({ error: "Unknown chat" }, { status: 404 });
 		clearSettlementError(chatId, thread.id);
 		const nativeKey = JSON.stringify(["side-thread", nativeNamespace, chatId, thread.id]);
@@ -323,14 +324,14 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 					if (entry.id !== thread.id || native && (entry.createdAt !== thread.createdAt || JSON.stringify(entry.anchor) !== JSON.stringify(thread.anchor) || JSON.stringify(entry.messages) !== JSON.stringify(thread.messages))) return entry;
 					settledThread = { ...entry, messages: [...entry.messages, answer] };
 					return settledThread;
-				}));
+				}), writeOptions);
 				if (result.usage && usageWasAdmitted(result.usage) && ("dsh" in engine || engine.sideUsageAdmitted?.() !== false)) {
 					try {
 						deps.chatStore.appendTurnUsage(chatId, { id: run.answerId, messageId: answer.id, at, model: run.model, steps: [{
 							inputTokens: result.usage.input, outputTokens: result.usage.output, cacheReadTokens: result.usage.cacheRead,
 							cacheWriteTokens: result.usage.cacheWrite, cacheWrite1hTokens: result.usage.cacheWrite1h ?? 0,
 							reasoningTokens: result.usage.reasoning ?? 0,
-						}] });
+						}] }, writeOptions);
 					} catch { /* deleted session has no usage destination */ }
 				}
 				if (native && settledThread && result.outcome === "done") {
