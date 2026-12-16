@@ -2,7 +2,7 @@
 
 **先做一道题，再决定从哪儿学起。** 选答案，报把握度，写下思路，再用第二题检验自己。下课时，带走一页复习笔记。
 
-[**下载离线样课**](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/try-binary-tree.html)　·　[**看演示**](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/assets/learnharness-dsh-demo.mp4)　·　[源码 ZIP](https://github.com/EricWang1358/learnharness/archive/refs/heads/migration/dsh-runtime.zip)　·　[PR #1](https://github.com/EricWang1358/learnharness/pull/1)
+[**下载离线样课**](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/assets/try-binary-tree-source.zip)　·　[**下载视频**](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/assets/learnharness-dsh-demo.mp4)　·　[项目源码](https://github.com/EricWang1358/learnharness/archive/refs/heads/migration/dsh-runtime.zip)　·　[PR #1](https://github.com/EricWang1358/learnharness/pull/1)
 
 [![播放 LearnHarness × DSH 课堂演示。图中 A 连着 B 和 C，B 又连着 D。D 也算 A 的直接孩子吗？](docs/assets/learnharness-dsh-cover.jpg)](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/assets/learnharness-dsh-demo.mp4)
 
@@ -10,11 +10,11 @@
 
 ## 现在就能试的两道题
 
-1. 下载 [`try-binary-tree.html`](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/try-binary-tree.html)，双击用浏览器打开。若看到源码，到 [GitHub 文件页](docs/try-binary-tree.html) 点 **Download raw file**，保留 `.html` 后缀。
+1. [下载样课 ZIP](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/assets/try-binary-tree-source.zip)（约 6 KB），解压后双击 `try-binary-tree.html`。也可以右键点击 [单个 HTML 文件](https://github.com/EricWang1358/learnharness/raw/refs/heads/migration/dsh-runtime/docs/try-binary-tree.html)，选「链接另存为」，保留 `.html` 后缀。
 2. 看图选答案，调一下把握度。哪怕只写一句「我把图里的字母都数了一遍」，也能帮你回想当时是怎么想的。
 3. 做完第二题，检查笔记，点 **下载 Markdown**。关闭页面会清空这次作答，想再挑战可以点 **再练一次**。
 
-样课只有一个文件，两题和讲解都写在里面。断网能用，无需安装、账号或密钥，答题内容留在浏览器里。
+样课压缩包里只有这一份 HTML 源码，两题和讲解都写在里面。断网能用，无需安装、账号或密钥，答题内容留在浏览器里。
 
 ## Windows 版怎样上一节自己的课
 
@@ -57,10 +57,10 @@ npm.cmd run typecheck
 npm.cmd --prefix runtime/dsh run typecheck
 npm.cmd test --prefix runtime/dsh
 $env:NODE_ENV = "test"
-node --import tsx --test --test-concurrency=2 tests/dsh/*.test.ts
+node --import tsx --test --test-concurrency=1 tests/dsh/*.test.ts
 ```
 
-普通 Web 开发模式没有 Windows 产品专属的选模和原件写入权限。完整的桌面构建、隔离验证和仍待完成的实机检查见 [Windows 产品说明](docs/dsh-product-handoff.md)。
+这些测试在 Windows 上按文件串行运行，减少多个模型进程同时冷启动造成的超时。普通 Web 开发模式没有 Windows 产品专属的选模和原件写入权限。完整的桌面构建、隔离验证和仍待完成的实机检查见 [Windows 产品说明](docs/dsh-product-handoff.md)。
 
 [迁移设计](docs/dsh-runtime-migration.md)　·　[文档索引](docs/README.md)　·　[开发指南](docs/development.md)　·　[上游基线说明](https://github.com/amosblomqvist/learnharness/blob/91ebc9ff1aadf5cef6881384fb18c98a513d0a2f/README.md)
 
