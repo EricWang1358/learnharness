@@ -92,6 +92,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		? { available: cardInner, base: geometry.base, floor: geometry.floor, key: fontKey }
 		: null;
 	const multiSelect = (answer.kind === "quiz" ? parseQuizInput(input)?.multiSelect : parseAskInput(input)?.multiSelect) ?? false;
+	const dsh = process.env.LH_RELEASE_PREFIX === "dsh-";
 	const label = questionCardLabel(answer.tool, answer.kind, answer.questionType);
 	const layout = useQuestionLayout({
 		cacheId: `answered|${toolCallId ?? ""}`,
@@ -153,7 +154,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		    ThinkingBlock, instead of an inset inside the answer. Same muted
 		    rail as before; the label is now plain "Your thinking". */}
 		{(answer.readingThinking || answer.images?.readingThinking?.length) && (
-			<ThinkingBlock testId="reading-thinking-block" label="YOUR THINKING" text={answer.readingThinking ?? ""} images={answer.images?.readingThinking} />
+			<ThinkingBlock testId="reading-thinking-block" label={dsh ? "阅读思路" : "YOUR THINKING"} text={answer.readingThinking ?? ""} images={answer.images?.readingThinking} />
 		)}
 		{/* [&>*:last-child]:mb-0 (owner round, 2026-10-07): on ask cards the
 		    thinking row is the last child — its my-3 stacked with the card's
@@ -178,11 +179,11 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				{label}
 				{isQuiz &&
 					(answer.dontKnow ? (
-						<StatusBadge text="didn't know" />
+						<StatusBadge text={dsh ? "未作答" : "didn't know"} />
 					) : answer.correct ? (
-						<StatusBadge text="correct" color="var(--lh-success)" />
+						<StatusBadge text={dsh ? "正确" : "correct"} color="var(--lh-success)" />
 					) : (
-						<StatusBadge text="incorrect" color="var(--lh-error)" />
+						<StatusBadge text={dsh ? "错误" : "incorrect"} color="var(--lh-error)" />
 					))}
 			</div>
 			<div ref={questionTextRef} className="mb-3 font-medium">
@@ -246,7 +247,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				<ConfidenceReadout value={answer.confidence} className="mt-3" data-testid="answered-confidence" />
 			)}
 			{answer.dontKnow && isQuiz && (
-				<div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>
+				<div className="mt-2 text-sm text-muted-foreground">{dsh ? "你选择了「我还不会」。" : "Answered “I don't know”."}</div>
 			)}
 			</div>
 			</div>
@@ -258,7 +259,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				    the accent lift read too light); rail only, heights identical. */
 				<ThinkingBlock
 					testId="your-thinking"
-					label="YOUR THINKING"
+					label={dsh ? "你的思路" : "YOUR THINKING"}
 					text={answer.thinking ?? answer.note ?? ""}
 					images={answer.images?.thinking}
 					inCard
@@ -280,11 +281,11 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 						onClick={() => setWhyOpen((v) => !v)}
 						className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
 					>
-						{whyOpen ? "Hide why" : "Why"}
+						{dsh ? whyOpen ? "收起解析" : "查看解析" : whyOpen ? "Hide why" : "Why"}
 					</button>
 					{whyOpen && (
 						<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
-							<span className="font-medium text-muted-foreground">Why: </span>
+							<span className="font-medium text-muted-foreground">{dsh ? "解析　" : "Why: "}</span>
 							{/* Keep the first paragraph beside the label, not every paragraph:
 							   later paragraphs must retain their recovered document structure. */}
 							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse>
@@ -298,7 +299,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			    the model's next reply IS the grading. */}
 			{isExplain && answer.committed && (
 				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
-					<span className="font-medium text-foreground">The answer: </span>
+					<span className="font-medium text-foreground">{dsh ? "参考答案　" : "The answer: "}</span>
 					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
 				</div>
 			)}

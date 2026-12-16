@@ -17,6 +17,8 @@ export interface ServerEvents {
 	/** A job record changed (dispatch, progress, settle, abort, recovery).
 	 *  chatId when known — consumers that own one chat filter on it. */
 	"jobs-changed": { chatId?: string };
+	/** Workspace, DSH approval, or assistant progress. Never triggers a teacher turn. */
+	"workspace-changed": { catalog?: true };
 	/** An extraction run changed phase (activity dock). */
 	"activity-changed": Record<string, never>;
 	/** The session list changed (create, delete, title). */
@@ -52,6 +54,7 @@ export const SERVER_EVENT_TYPES = [
 	"turn-started",
 	"turn-settled",
 	"jobs-changed",
+	"workspace-changed",
 	"activity-changed",
 	"chats-changed",
 	"sources-changed",

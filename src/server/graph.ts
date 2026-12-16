@@ -19,9 +19,22 @@ import { callCost } from "./pricing.ts";
  * answers in sessions (turn-service), never from here — the home view
  * reflects whatever the pipeline has merged so far.
  */
-export function graphView(): GraphSnapshot {
+export function graphView(courseIds?: ReadonlySet<string>): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
+	if (courseIds) {
+		const local = (p: { chatId: string }) => courseIds.has(p.chatId);
+		const nodes = stores.graphStore.readNodes().filter(n => n.provenance.some(local))
+			.map(n => ({ ...n, provenance: n.provenance.filter(local) }));
+		const ids = new Set(nodes.map(n => n.id));
+		const chains = stores.graphStore.readChains()
+			.filter(c => c.provenance.some(local) && ids.has(c.conclusion) && c.premises.every(id => ids.has(id)))
+			.map(c => ({ ...c, provenance: c.provenance.filter(local) }));
+		return graphSnapshot({ ...stores, graphStore: { ...stores.graphStore,
+			readNodes: () => nodes, readChains: () => chains, readSources: () => [],
+			readPositions: () => Object.fromEntries(Object.entries(stores.graphStore.readPositions() ?? {}).filter(([id]) => ids.has(id))),
+		} }, names);
+	}
 	return graphSnapshot(stores, names);
 }
 

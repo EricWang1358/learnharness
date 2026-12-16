@@ -834,7 +834,7 @@ export function AgentSection({
 						/>
 					</SettingsRow>
 				))}
-				{(() => {
+				{process.env.LH_RELEASE_PREFIX !== "dsh-" && (() => {
 					const folders = agent?.fileAccess?.folders ?? [];
 					const restricted = Boolean(fileAccessError) || agent?.fileAccess?.restricted === true;
 					const effectiveAgent = fileAccessError ? { ...agent, fileAccess: { restricted: true, folders } } : agent;

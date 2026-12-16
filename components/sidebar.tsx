@@ -24,6 +24,9 @@ import { useAppearance } from "@/components/settings/appearance";
 import { SourceDragRow } from "@/components/source-folder-tree";
 import { OverlayScrollArea } from "@/components/overlay-scroll";
 import { useServerEvent, useServerResync } from "@/components/server-events";
+import { NativeWorkspaceLayer, WorkspaceProvider, useWorkspace, isDsh } from "./dsh/workspace";
+import { WorkspaceNav, WorkspaceFooter, CourseLibrary } from "./dsh/navigator";
+import { WorkspacePanel } from "./dsh/panel";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
@@ -80,6 +83,13 @@ declare global {
 			chooseAttachmentFolder?: () => Promise<string | null>;
 			/** Open only the app-owned community plugins directory. */
 			openPluginsFolder?: () => Promise<void>;
+			selectWorkspace?: () => Promise<string | null>;
+			openWorkspaceFolder?: (space: string, at?: string) => Promise<void>;
+			openDshNative?: (space?: string) => Promise<boolean>;
+			hideDshNative?: () => Promise<void>;
+			pinDshDictation?: () => Promise<string | false>;
+			appendDshDictation?: (ticket: string, text: string) => Promise<boolean>;
+			onDshNativeClosed?: (callback: () => void) => () => void;
 			/** Host-owned device UI preferences. Not a plugin API. */
 			uiPreferences?: DesktopUIPreferences;
 			/** External Next desktop-dev uses the server's web connections. */
@@ -286,13 +296,13 @@ function SessionStatus({ busy }: { busy: boolean }) {
  *  — trivial, a format function swap). Pure — exported for tests. */
 export function timeAgo(iso: string, now = new Date()): string {
 	const ms = now.getTime() - new Date(iso).getTime();
-	if (ms < 60_000) return "just now";
+	if (ms < 60_000) return isDsh ? "刚刚" : "just now";
 	const min = Math.floor(ms / 60_000);
-	if (min < 60) return `${min}m ago`;
+	if (min < 60) return isDsh ? `${min} 分钟前` : `${min}m ago`;
 	const h = Math.floor(min / 60);
-	if (h < 24) return `${h}h ago`;
+	if (h < 24) return isDsh ? `${h} 小时前` : `${h}h ago`;
 	const d = Math.floor(h / 24);
-	if (d < 7) return `${d}d ago`;
+	if (d < 7) return isDsh ? `${d} 天前` : `${d}d ago`;
 	const date = new Date(iso);
 	const mm = String(date.getMonth() + 1).padStart(2, "0");
 	const dd = String(date.getDate()).padStart(2, "0");
@@ -305,12 +315,12 @@ export function timeAgo(iso: string, now = new Date()): string {
  *  still rides the API payload, so this is a one-line flip back if it's
  *  ever wanted. */
 function sessionMeta(chat: ChatListItem): string {
-	if (chat.compacting) return `Compacting context · ${timeAgo(chat.updatedAt)}`;
-	if (chat.pendingQuestion) return `Waiting for input · ${timeAgo(chat.updatedAt)}`;
+	if (chat.compacting) return `${isDsh ? "整理上下文" : "Compacting context"} · ${timeAgo(chat.updatedAt)}`;
+	if (chat.pendingQuestion) return `${isDsh ? "等待回答" : "Waiting for input"} · ${timeAgo(chat.updatedAt)}`;
 	if ((chat.kind ?? "teach") === "practice" && chat.pendingProblem) {
-		return `Problem waiting · ${timeAgo(chat.updatedAt)}`;
+		return `${isDsh ? "待练习" : "Problem waiting"} · ${timeAgo(chat.updatedAt)}`;
 	}
-	if (chat.busy) return "Working…";
+	if (chat.busy) return isDsh ? "处理中…" : "Working…";
 	return timeAgo(chat.updatedAt);
 }
 
@@ -355,7 +365,7 @@ export function SessionRow({
 			)}
 			style={{ paddingLeft: sidebarRowBox(depth).paddingLeft }}
 		>
-			<SessionStatus busy={chat.busy || chat.compacting} />
+			<SessionStatus busy={(chat.busy && (compact || !chat.pendingQuestion)) || chat.compacting} />
 			<span className="min-w-0 flex-1">
 				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
 				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat)}</span>}
@@ -431,6 +441,7 @@ export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
 function SessionsSidebar() {
+	const w = useWorkspace();
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
 	const { open, toggle } = useSidebar();
@@ -487,8 +498,9 @@ function SessionsSidebar() {
 	const tree = useMemo(() => {
 		if (!chats) return null;
 		const include = kindFilter === "all" ? undefined : (c: ChatListItem) => (c.kind ?? "teach") === kindFilter;
-		return buildSessionTree(chats, organization, { query, include });
-	}, [chats, kindFilter, organization, query]);
+		const inSpace = w?.state ? chats.filter(c => w.state!.courses[c.id]?.spaceId === w.state!.active) : chats;
+		return buildSessionTree(inSpace, organization, { query, include });
+	}, [chats, kindFilter, organization, query, w?.state]);
 	const rows = useMemo(() => tree && flattenSessionTree(tree, isFolderOpen), [tree, isFolderOpen]);
 	// The keyboard walk follows the visible session rows in tree order.
 	const shown = useMemo(() => rows?.flatMap((r) => r.type === "session" ? [r.session] : []) ?? null, [rows]);
@@ -869,6 +881,7 @@ function SessionsSidebar() {
 							<LhMark className="size-6" />
 						</Link>
 					</Hint>
+					{w && <span className="ds ds-brand">DSH <b>Learn</b></span>}
 					<Hint label="Close sidebar" action="toggle-sidebar">
 						<Button
 							variant="ghost"
@@ -882,34 +895,35 @@ function SessionsSidebar() {
 					</Hint>
 				</div>
 
+				<WorkspaceNav />
 				{/* Core doors always lead explicit plugin sidebar placements. */}
 				<PluginSidebarActions>
 					<button
 						type="button"
 						data-testid="new-session"
-						title="Teaching"
+						title={w ? "新建课程" : "Teaching"}
 						onClick={() => void newSession()}
 						className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<PlusIcon className="size-3 shrink-0" />
-						<span className="min-w-0 truncate">Teaching</span>
+						<span className="min-w-0 truncate">{w ? "新建课程" : "Teaching"}</span>
 						<span className="sr-only">create a new teaching session</span>
 					</button>
 					<button
 						type="button"
 						data-testid="new-session-practice"
-						title="Practice"
+						title={w ? "新建练习" : "Practice"}
 						onClick={() => router.push("/chat/new?mode=practice")}
 						className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<DumbbellIcon className="size-3 shrink-0" />
-						<span className="min-w-0 truncate">Practice</span>
+						<span className="min-w-0 truncate">{w ? "新建练习" : "Practice"}</span>
 						<span className="sr-only">create a new practice session</span>
 					</button>
 				</PluginSidebarActions>
 
 				<div className="mx-3 mb-2 flex items-center gap-2">
-					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>
+					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">{w ? "课程" : "Sessions"}</span>
 					<Hint label="Search sessions" action="sessions-search" side="bottom">
 					<span className="relative flex-1">
 						<Input
@@ -962,7 +976,7 @@ function SessionsSidebar() {
 									e.currentTarget.blur();
 								}
 							}}
-							placeholder="Search…"
+							placeholder={w ? "搜索课程…" : "Search…"}
 							aria-label="Search sessions"
 							className="h-6 rounded-sm border-border bg-background pl-6 text-xs placeholder:text-muted-foreground/60"
 						/>
@@ -1006,7 +1020,7 @@ function SessionsSidebar() {
 									: "text-muted-foreground hover:text-foreground",
 							)}
 						>
-							{f === "teach" ? "Teaching" : f === "all" ? "All" : "Practice"}
+							{w ? f === "teach" ? "教学" : f === "all" ? "全部" : "练习" : f === "teach" ? "Teaching" : f === "all" ? "All" : "Practice"}
 						</button>
 					))}
 				</div>
@@ -1035,10 +1049,10 @@ function SessionsSidebar() {
 						</div>
 					)}
 					{rows === null ? (
-						<div className="px-4 py-4 text-xs text-muted-foreground">Loading…</div>
+						<div className="px-4 py-4 text-xs text-muted-foreground">{w ? "正在加载…" : "Loading…"}</div>
 					) : rows.length === 0 && (
 						<div className="px-4 py-4 text-xs text-muted-foreground">
-							{query.trim() ? "No sessions match." : "No sessions yet."}
+							{w ? query.trim() ? "没有匹配的课程" : "还没有课程" : query.trim() ? "No sessions match." : "No sessions yet."}
 						</div>
 					)}
 					{/* Empty space below the list: drop here to move out of all folders. */}
@@ -1055,12 +1069,13 @@ function SessionsSidebar() {
 					    flex-1, so this pins to the bottom. Sidebar closed = the
 					    learner opted out (no ambient signal, user decision). */}
 					<ActivitySection />
+					<WorkspaceFooter />
 
 					{/* Settings entry (settings-app wave): same row language as
 					    New session — quiet, bottom-pinned, opens the centered
 					    dialog (also mod+, in the keyboard registry). */}
 					<div className="px-3 pb-3 pt-1">
-						<Hint label="Settings" action="open-settings" side="right">
+						<Hint label={w ? "设置" : "Settings"} action="open-settings" side="right">
 							<button
 								type="button"
 								onClick={() => openSettings()}
@@ -1068,7 +1083,9 @@ function SessionsSidebar() {
 								className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 							>
 								<SettingsIcon className="size-3" />
-								Settings
+								{w ? "设置" : "Settings"}
+								{process.env.LH_DSH_MAIN_BUILD && <span title={process.env.LH_DSH_MAIN_BUILD}
+									className="ml-2 rounded border border-current px-1.5 py-0.5 text-[10px] font-semibold text-primary">MAIN</span>}
 							</button>
 						</Hint>
 					</div>
@@ -1272,16 +1289,19 @@ export function AppShell({ children, product = false }: { children: React.ReactN
 				<ProductSidebar pathname={pathname} />
 				<div className="relative isolate min-w-0 flex-1" ref={setContentRoot}>{children}</div>
 				<KeyboardShortcuts product />
-			</> : <SettingsDialogProvider>
+			</> : <WorkspaceProvider><SettingsDialogProvider>
 				<SessionsSidebar />
 				<FilePathDropZone className="relative isolate min-w-0 flex-1" onContentRoot={setContentRoot}>{children}</FilePathDropZone>
+				<WorkspacePanel />
+				<CourseLibrary />
+				<NativeWorkspaceLayer />
 				{/* The single document-level keydown listener (keyboard wave A) —
 				    after the content in the tree, but it's window-level so order only
 				    matters for the events it dispatches, never for DOM priority. */}
 				<KeyboardShortcuts />
 				<PluginWidgets />
 				<StartupMessage />
-			</SettingsDialogProvider>}</InteractionLayersProvider>
+			</SettingsDialogProvider></WorkspaceProvider>}</InteractionLayersProvider>
 		</HostContentRootContext.Provider>
 		</HostRouteLifetimeProvider>
 	);

@@ -84,7 +84,7 @@ test("H21: standalone Next server routes a new course to the isolated DSH runtim
 		env: {
 			...env, NODE_ENV: "production", PORT: String(address.port), HOSTNAME: "127.0.0.1",
 			NEXT_TELEMETRY_DISABLED: "1", OPENROUTER_API_KEY: "local-fixture",
-			LH_DATA_DIR: data, ELECTRON_RUN_AS_NODE: "1", ...bundled,
+			LH_DATA_DIR: data, LH_AUTH_FILE: resolve(home, "auth.json"), ELECTRON_RUN_AS_NODE: "1", ...bundled,
 		},
 	});
 	const exited = once(server, "exit");

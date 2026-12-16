@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 
 type Call = { name: string; input: object; id?: string };
-type Response = 429 | string | object[] | (Call & { text?: string }) | { calls: Call[]; text?: string } | undefined;
+type Delta = { reasoning_content?: string; content?: string };
+type Response = 429 | string | object[] | (Call & { text?: string }) | { calls: Call[]; text?: string } | { stream: AsyncIterable<Delta> } | undefined;
 
 /** A DSH session reminder may follow the learner's answer on the provider wire. */
 export function gradedMessage(messages: unknown[], expectedCount: number) {
@@ -17,11 +18,50 @@ export function gradedMessage(messages: unknown[], expectedCount: number) {
 	return grades.at(-1)!;
 }
 
+/** Direct DSH DeepSeek routes use the Messages protocol. Send thinking
+ * and its signature on separate events, closing the block before any prose. */
+async function serveMessages(res: ServerResponse, stream: AsyncIterable<Delta>) {
+	const send = (type: string, data = {}) => {
+		if (!res.destroyed) res.write("event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n");
+	};
+	send("message_start", { message: { id: "fixture", type: "message", role: "assistant", model: "deepseek-flash",
+		content: [], usage: { input_tokens: 32, output_tokens: 0 } } });
+	send("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } });
+	let prose = false;
+	for await (const fragment of stream) {
+		if (res.destroyed) return;
+		if (fragment.reasoning_content) {
+			send("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: fragment.reasoning_content } });
+		}
+		if (fragment.content === undefined) continue;
+		if (!prose) {
+			send("content_block_delta", { index: 0, delta: { type: "signature_delta", signature: "fixture-signature" } });
+			send("content_block_stop", { index: 0 });
+			send("content_block_start", { index: 1, content_block: { type: "text", text: "" } });
+			prose = true;
+		}
+		if (fragment.content) send("content_block_delta", { index: 1, delta: { type: "text_delta", text: fragment.content } });
+	}
+	send("content_block_stop", { index: prose ? 1 : 0 });
+	send("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 15 } });
+	send("message_stop");
+	res.end();
+}
+
+export function localDeepSeekPatch(endpoint: string) {
+	const base = new URL("/anthropic", endpoint);
+	assert.equal(base.hostname, "127.0.0.1");
+	return "- id: llm-deepseek\n  config:\n    baseURL: " + base.href + "\n";
+}
+
 /** A private model endpoint. Undefined holds a request open for cancellation tests. */
 export async function tutorFixture(t: TestContext, reply: (attempt: number) => Response, stop?: () => Promise<void> | undefined) {
 	const home = await mkdtemp(join(tmpdir(), "lh-dsh-"));
 	const requests: {
 		model: string;
+		stream?: boolean;
+		thinking?: { type: string };
+		output_config?: { effort: string };
 		reasoning_effort?: string;
 		reasoning?: { effort?: string };
 		messages: unknown[];
@@ -36,6 +76,22 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 		auth.push(bearer === "Bearer fixture-router" ? "router" : bearer === "Bearer fixture-go" ? "go" : "other");
 		const response = reply(requests.length);
 		if (response === undefined) return;
+		if (typeof response === "object" && "stream" in response) {
+			res.writeHead(200, { "Content-Type": "text/event-stream" });
+			if (req.url?.startsWith("/anthropic/v1/messages")) return serveMessages(res, response.stream);
+			const chunk = (delta: object, finish_reason: string | null = null) => res.write("data: " + JSON.stringify({
+				id: "test-stream", object: "chat.completion.chunk", model: "tutor",
+				choices: [{ index: 0, delta, finish_reason }],
+			}) + "\n\n");
+			chunk({ role: "assistant" });
+			for await (const fragment of response.stream) {
+				if (res.destroyed) return;
+				chunk(fragment);
+			}
+			chunk({}, "stop");
+			res.end("data: [DONE]\n\n");
+			return;
+		}
 		if (response === 429) {
 			res.writeHead(429, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ error: { message: "Rate limited" } }));

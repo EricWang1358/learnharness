@@ -75,7 +75,8 @@ export function UpdateSettings({
 	const busy = state?.status === "checking" || state?.status === "downloading";
 	const status = state?.status === "downloaded" ? updateStatusText(state)
 		: failed || checkFailed ? UPDATE_ERROR : updateStatusText(state);
-	const releaseNotes = version && homepage ? `${homepage}/releases/tag/v${version}` : null;
+	const mainBuild = process.env.LH_DSH_MAIN_BUILD;
+	const releaseNotes = !mainBuild && version && homepage ? `${homepage}/releases/tag/${process.env.LH_RELEASE_PREFIX ?? "v"}${version}` : null;
 	const check = () => {
 		setCheckFailed(false);
 		void window.lh?.checkForUpdates?.().catch(() => setCheckFailed(true));
@@ -84,11 +85,12 @@ export function UpdateSettings({
 	return (
 		<>
 			<SettingsRow
-				label={`Version ${version || "unknown"}`}
+				label={mainBuild ? `Main · ${version} · ${mainBuild}` : `Version ${version || "unknown"}`}
 				testid="row-version"
 				hint={
 					<>
 						{status && <span className="block" role="status" data-testid="update-status">{status}</span>}
+						{mainBuild && <span className="block">跟随本机 main 最新成功构建，独立于 Release 更新。</span>}
 						{active && <span className="block">{MANUAL_UPDATE_HINT}</span>}
 						{releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">Release notes</a>}
 					</>

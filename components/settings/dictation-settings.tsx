@@ -60,7 +60,7 @@ export function DictationEngineSetting() {
 	const disabled = active || preference.saving || preference.section === undefined;
 	return <>
 		<SettingsRow label="Engine" dimmed={active} testid="row-dictation-engine">
-			<DictationChoiceMenu label="Dictation engine" selected={selected} choices={DICTATION_ENGINES} placeholder={placeholder}
+			<DictationChoiceMenu label="Dictation engine" selected={selected} choices={DICTATION_ENGINES.filter(e => ["deepgram", "parakeet", "custom", "openai", "groq"].includes(e.id))} placeholder={placeholder}
 				testid="dictation-engine" disabled={disabled} onPick={value => {
 					if (isDictationEngineId(value)) void preference.savePatch({ engine: value });
 				}} />

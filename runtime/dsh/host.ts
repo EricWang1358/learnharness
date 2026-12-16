@@ -14,17 +14,20 @@ import type {} from "@deepseek-ai/dsh-session-query";
 import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
 import type { Answer, DshMarkdownLookup, LegacyLessonReservation, LessonOpenMode, LessonPart, LessonPrompt, LessonResult, PracticeImageInput, StreamUpdate, TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
-import { QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
+import { childNotice, pendingMarker, QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
 import { streamPluginInference } from "./plugin-inference.ts";
 import { runManagedAgent, type ManagedRun } from "./managed-agent.ts";
 import { captureMarkdownWorkspace, managedMarkdownOutput, markdownOutput } from "./markdown-artifact.ts";
 import { protectedCourseTools, type PrivateCourseTools } from "./private-course-tools.ts";
+import { prepareWorkspace, type WorkspaceBridge } from "./workspace.ts";
+import type { DshWorkspace, InterludePrompt } from "../../src/core/contracts/dsh-classroom.ts";
 import type { NativeLessonFiles, OwnedJsonlWriterLane, OwnedJsonlWriterProvider, OwnedJsonlWriterTurn } from "./lesson-writer.ts";
 
 type Stream = (event: StreamUpdate) => void;
 type NativeTurn = (sessionId: string, busy: boolean, result?: LessonResult) => void;
 interface LessonInput {
 	parts: readonly LessonPart[];
+	suspendedOwnerId?: string;
 	saveMarkdown?: LessonPrompt["saveMarkdown"];
 	inputId?: string;
 	sideUpdates?: LessonPrompt["sideUpdates"];
@@ -44,6 +47,7 @@ function sameLegacyOwner(a: LegacyLessonReservation, b: LegacyLessonReservation)
 }
 
 interface Lesson {
+	workspace?: DshWorkspace;
 	practice?: true;
 	tools?: readonly TeachingTool[];
 	sessionId: string;
@@ -234,7 +238,8 @@ type OwnedLane = Readonly<{ lane: OwnedJsonlWriterLane; onSave?: SaveObserver }>
 
 /** Run once in the Node process that owns DSH_HOME and its shutdown hooks. */
 export async function startHost(onNativeTurn?: NativeTurn, privatePractice = false, exactPrivateBeta = false,
-	protectedCourse = false, owned?: OwnedProvider) {
+	protectedCourse = false, owned?: OwnedProvider, bridge?: WorkspaceBridge) {
+	if (bridge && (privatePractice || exactPrivateBeta || protectedCourse || owned)) throw new Error("Invalid classroom workspace host");
 	if ((protectedCourse && (privatePractice || !exactPrivateBeta)) ||
 		(owned && (!protectedCourse || !Object.isFrozen(owned) || !Object.isFrozen(owned.provider) ||
 			(owned.installedWriter ? !owned.native : typeof owned.onSave !== "function") || (owned.native && (!Object.isFrozen(owned.native) ||
@@ -253,9 +258,12 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 		profile: "web",
 		args: ["--host", "127.0.0.1", "--port", "0", "--no-open"],
 		patchFiles: [join(import.meta.dirname, "host.patch.yml"),
+			...(!exactPrivateBeta && !bridge && process.env.LH_DSH_NATIVE_WORKSPACE === "1"
+				? [join(import.meta.dirname, "native-workspace.patch.yml")] : []),
 			...(protectedCourse ? [join(import.meta.dirname, "private-course-tools.patch.yml")] : []),
 			...(owned?.installedWriter ? [join(import.meta.dirname, "windows-product.patch.yml")] : [])],
 	});
+	if (bridge) bridge.observeCatalog(ctx);
 	if (protectedCourse && !nativeMarkdownCwd) {
 		await shutdown.shutdown(1);
 		throw new Error("Private classroom workspace is unavailable");
@@ -400,26 +408,48 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 		// Beta stores the selected native tuple verbatim. The older app-only
 		// interpretation of "off" must not silently modify that selection.
 		const selection = legacy?.prepared.selection ?? (exactPrivateBeta ? lesson.model : await resolveSelection(lesson.model));
-		const agentOptions = legacy?.prepared.agentOptions ?? await ctx.llm.resolveCallConfig(selection);
+		const options = legacy?.prepared.agentOptions ?? await ctx.llm.resolveCallConfig(selection);
+		// Classroom jobs run independently so their results never wake the
+		// speaker. They still consume one level of DSH's delegation budget.
+		const background = lesson.workspace?.role === "assistant";
+		if (background && !ctx.get("subagents")?.resolveMaxDepth()) throw new Error("DSH delegation is disabled");
+		const agentOptions = background ? { ...options, subagentDepth: 1 } : options;
 		const practiceImageInput = privatePractice
 			? practiceImageInputOf((await ctx.llm.resolveModelInfo(selection.provider, selection.model)).inputModalities)
 			: undefined;
-		const preset = privatePractice ? undefined
+		if (lesson.workspace !== undefined && !bridge) throw new Error("This runtime does not support classroom workspaces");
+		const workspace = bridge ? prepareWorkspace(ctx, lesson.workspace ?? {
+			mode: "learn", permission: ctx.permissionPresets.defaultPreset,
+		}, bridge) : undefined;
+		const preset = privatePractice ? undefined : workspace ? workspace.preset
 			: legacy?.prepared.preset ?? (mode === false ? (await ctx.agentPresets.resolve()).id : cut?.preset);
+		const creator = workspace && lesson.workspace?.mode === "create" && lesson.workspace.role !== "assistant"
+			? { paused: false } : undefined;
 		const setup: AgentSetup = async (scope, agent) => {
 			if (privatePractice) scope.tools.restrict({ allow: [] });
-			else await ctx.agentPresets.mount(scope, ctx.agentPresets.presetForSession(agent.session) ?? preset);
+			else await ctx.agentPresets.mount(scope, workspace?.preset ?? ctx.agentPresets.presetForSession(agent.session) ?? preset);
 			const names = (lesson.tools ?? []).map(tool => tool.name);
 			ownedScope?.configure(scope, names);
+			if (workspace) await workspace.bind(scope, agent, names);
 			scope.systemPrompt.section({
 				name: PERSONA_PREFIX_SECTION,
 				order: scope.systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX"),
-				text: lesson.instructions,
+				text: workspace ? workspace.instructions + "\n\n" + lesson.instructions : lesson.instructions,
 				interpolate: false,
 			});
 			for (const tool of lesson.tools ?? []) {
-				if (scope.tools.get(tool.name, privatePractice || ownedScope ? agent : undefined)) throw new Error(`Tool already registered: ${tool.name}`);
-				scope.tools.register(teachingTool(tool));
+				if (scope.tools.get(tool.name, privatePractice || ownedScope || workspace ? agent : undefined)) throw new Error(`Tool already registered: ${tool.name}`);
+				const entry = teachingTool(tool);
+				if (!creator || tool.name === "delegate_to_assistant") {
+					scope.tools.register(entry);
+				} else {
+					// Hide the classroom definitions at both declaration and dispatch.
+					// A Creator interlude must never issue another pending batch.
+					scope.tools.include({
+						get: name => !creator.paused && name === entry.name ? entry : undefined,
+						getAll: () => creator.paused ? [] : [entry],
+					});
+				}
 			}
 			if (privatePractice) {
 				const tools = scope.tools.getAll(agent);
@@ -474,7 +504,7 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 			if (legacy) return ctx.agents.createFromData(legacy.prepared.data, { mode: "create", agentOptions, setup });
 			if (cut) {
 				using source = await ctx.sessionQuery.observeSession(cut.id);
-				const data = await source.data.fork(sessionId, { at: cut.at, meta: { agentPreset: preset } });
+				const data = await source.data.fork(sessionId, { at: cut.at, meta: { agentPreset: preset, ...(workspace?.cwd && { cwd: workspace.cwd }) } });
 				return ctx.agents.createFromData(data, { mode: "create", agentOptions, setup });
 			}
 			if (mode === true) return ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup });
@@ -493,7 +523,7 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 			}
 			return ctx.agents.create({
 				sessionId, agentOptions, setup,
-				meta: { cwd: ownedScope?.path ?? await realpath(process.cwd()), agentPreset: preset },
+				meta: { cwd: ownedScope?.path ?? workspace?.cwd ?? await realpath(process.cwd()), agentPreset: preset },
 			});
 		}
 		const handle = await acquire();
@@ -505,7 +535,7 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 			return new ActiveLesson(handle, log, () => {
 				lessons.delete(sessionId);
 				courseScopes.delete(sessionId);
-			}, onNativeTurn, legacy?.first, practiceImageInput, ownedScope, observed);
+			}, onNativeTurn, legacy?.first, practiceImageInput, ownedScope, observed, creator);
 		} catch (error) {
 			await handle.dispose();
 			throw error;
@@ -651,10 +681,11 @@ class ActiveLesson {
 	private readonly practiceImageInput?: PracticeImageInput;
 	private readonly ownedScope?: PrivateCourseTools;
 	private readonly observed?: OwnedLane;
+	private readonly creator?: { paused: boolean };
 	private saveRequest?: AbortController;
 
 	constructor(handle: AgentHandle, log: QuestionLog, released: () => void, onNativeTurn?: NativeTurn, legacy?: LegacyFirstStep,
-		practiceImageInput?: PracticeImageInput, ownedScope?: PrivateCourseTools, observed?: OwnedLane) {
+		practiceImageInput?: PracticeImageInput, ownedScope?: PrivateCourseTools, observed?: OwnedLane, creator?: { paused: boolean }) {
 		this.handle = handle;
 		this.log = log;
 		this.released = released;
@@ -662,11 +693,27 @@ class ActiveLesson {
 		this.practiceImageInput = practiceImageInput;
 		this.ownedScope = ownedScope;
 		this.observed = observed;
+		this.creator = creator;
 		const { agent } = handle;
+		// A native delegation can finish after a question or interlude. Park
+		// that notice in DSH's durable next-step queue instead of asking the
+		// model to start a new turn while the learner is still answering.
+		let waiting = creator && log.batch.questions.length > 0;
+		if (creator) agent.ctx.on("agent/pre-step", async ({ step, messages }, next) => {
+			if (!waiting || (step > 1 && creator.paused) || !messages.length ||
+				!messages.every(m => childNotice(m.source.kind))) return next();
+			for (const m of messages) {
+				const source = { ...m.source, learnharnessParked: true };
+				agent.inject({ ...m, source });
+			}
+			return { kind: "enter", messages: [] };
+		}, { prepend: true });
 		// A native composer bypasses submit(). Capture its cut before the inbox
 		// insertion so a branch never replays the still-unclaimed user message.
 		agent.ctx.on("session/event", (session, event) => {
 			if (session !== agent.session || this.closing || (this.legacy && !this.legacy.finished)) return;
+			if (creator && event.type === "tool/result" && !event.data.message.isError && event.data.meta === pendingMarker) waiting = true;
+			if (event.type === "user/message" && event.data.source.kind === "learnharness-answer") waiting = false;
 			if (event.type === "agent/inbox/spliced" && event.data.inserted.some(m => m.source.kind === "user")
 				&& !this.pending && this.nativeCut === undefined && event.seq > 0) {
 				this.nativeCut = SessionSeq(event.seq - 1);
@@ -735,7 +782,16 @@ class ActiveLesson {
 		if (this.handle.agent.status === "running") this.handle.agent.cancel({ kind: "user" });
 	}
 
-	prompt(input: string | LessonPrompt, stream?: Stream, answers?: readonly Answer[]) {
+	interlude(input: InterludePrompt, stream?: Stream) {
+		if (!this.creator || this.legacy || typeof input.suspendedOwnerId !== "string" || !input.suspendedOwnerId ||
+			typeof input.inputId !== "string" || !input.inputId || input.inputId.length > 256 ||
+			typeof input.text !== "string" || (!input.text.trim() && !input.images?.length) || input.saveMarkdown !== undefined) {
+			throw new Error("Invalid classroom interlude");
+		}
+		return this.prompt(input, stream, undefined, input.suspendedOwnerId);
+	}
+
+	prompt(input: string | LessonPrompt, stream?: Stream, answers?: readonly Answer[], suspendedOwnerId?: string) {
 		const { text, graphContext, images, inputId, sideUpdates, saveMarkdown } = typeof input === "string" ? { text: input } : input;
 		if (saveMarkdown !== undefined && (answers !== undefined || images !== undefined || graphContext !== undefined ||
 			sideUpdates !== undefined || typeof text !== "string" || !text.trim())) {
@@ -746,7 +802,7 @@ class ActiveLesson {
 		for (const update of sideUpdates ?? []) parts.push({ type: "text", text: update.content });
 		if (text) parts.push({ type: "text", text });
 		if (images) parts.push(...images);
-		return this.submit({ parts, inputId, answers, sideUpdates, saveMarkdown }, stream);
+		return this.submit({ parts, inputId, answers, sideUpdates, saveMarkdown, suspendedOwnerId }, stream);
 	}
 
 	answer(answers: readonly Answer[], stream?: Stream, followup?: LessonPrompt) {
@@ -759,6 +815,7 @@ class ActiveLesson {
 		this.cancelled = false;
 		this.settled = undefined;
 		this.beforeInput = SessionSeq(this.handle.agent.session.seq - 1);
+		if (this.creator) this.creator.paused = input.suspendedOwnerId !== undefined;
 		this.pending = this.run(input, stream);
 		try {
 			return await this.pending;
@@ -766,10 +823,11 @@ class ActiveLesson {
 			this.pending = undefined;
 			this.classroomTurn = undefined;
 			this.beforeInput = undefined;
+			if (this.creator) this.creator.paused = false;
 		}
 	}
 
-	private async run({ parts, inputId, answers, sideUpdates, saveMarkdown }: LessonInput, stream?: Stream) {
+	private async run({ parts, inputId, answers, sideUpdates, saveMarkdown, suspendedOwnerId }: LessonInput, stream?: Stream) {
 		const { agent } = this.handle;
 		const first = this.legacy && !this.legacy.finished ? this.legacy : undefined;
 		if (first && (first.owner.inputId !== inputId || first.messageId || answers || sideUpdates?.length)) {
@@ -779,7 +837,7 @@ class ActiveLesson {
 		if (first && agent.status !== "idle") await agent.whenIdle();
 		const before = agent.session.seq;
 		await this.log.sync(agent.session);
-		this.log.check(answers);
+		this.log.check(answers, suspendedOwnerId);
 		// A confirmation belongs to the last settled reply of this exact
 		// course. Neither natural-language requests nor a prior answer confer
 		// file access, and the grant itself is not sent to the model.
@@ -813,6 +871,7 @@ class ActiveLesson {
 		} : {
 			kind: "user" as const,
 			...(inputId ? { learnharnessInputId: inputId } : {}),
+			...(suspendedOwnerId ? { learnharnessSuspendedOwnerId: suspendedOwnerId } : {}),
 			...(first ? { learnharnessLegacySource: first.owner.sourceHash } : {}),
 		};
 		const message = createUserMessage({
@@ -838,8 +897,17 @@ class ActiveLesson {
 			if (frame.type === "start" && frame.turn === turn) {
 				attempt = frame.attemptId;
 				stream({ type: "start", attempt });
-			} else if (frame.attemptId === attempt && frame.type === "chunk" && frame.chunk.type === "text-delta") {
-				stream({ type: "text", attempt, text: frame.chunk.text });
+			} else if (frame.attemptId === attempt && frame.type === "chunk") {
+				// Forward user-visible model blocks only. Tool arguments, adapter
+				// metadata and credentials never cross this stream.
+				const chunk = frame.chunk;
+				if (chunk.type === "text-delta" || chunk.type === "reasoning-delta") {
+					stream({ type: chunk.type === "text-delta" ? "text" : "reasoning", attempt, index: chunk.index, text: chunk.text });
+				} else if (chunk.type === "block-end" && (chunk.block.type === "text" || chunk.block.type === "reasoning")) {
+					// Some adapters only provide an assembled block, others also
+					// send deltas. Reconcile by index instead of appending twice.
+					stream({ type: "block", attempt, index: chunk.index, kind: chunk.block.type, text: chunk.block.text });
+				}
 			} else if (frame.attemptId === attempt && frame.type === "end") {
 				const committed = frame.outcome.kind === "committed" && frame.outcome.eventType === "assistant/message";
 				stream({ type: "end", attempt, committed });
@@ -884,6 +952,11 @@ class ActiveLesson {
 				}
 			}
 			this.ownedScope?.begin(message.id, saveMarkdown !== undefined, canPublish);
+			if (answers || suspendedOwnerId) {
+				for (const report of this.log.childReports()) {
+					if (!agent.inbox.nextStep.some(m => m.id === report.id)) agent.inject(report);
+				}
+			}
 			agent.followup(message);
 			await Promise.race([agent.whenIdle(), queued.promise]);
 			await agent.ctx.sessions.flush(agent.session);

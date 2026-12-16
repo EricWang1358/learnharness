@@ -23,10 +23,13 @@ import type { ArtifactPartProps } from "@/src/core";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { PRACTICE_RESULTS } from "@/src/core";
 import { ThinkingBlock } from "@/components/thinking-block";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
+
+const dshPractice = process.env.LH_RELEASE_PREFIX === "dsh-";
 
 /* TARGET NAMES (owner round 17, 2026-10-06): targets are normalized to
  * opaque node ids at the record seam (owner round 9 — the mastery trace
@@ -67,7 +70,7 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 	const statement = typeof input.statement === "string" ? input.statement : "";
 	return (
 		<div data-testid="problem-card" className="lh-card-enter my-1 rounded-xl border bg-card p-4">
-			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
+			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? "练习题" : "Problem"}</div>
 			<div className="lh-prose text-[15px]">
 				<ToolContentResponse>{statement}</ToolContentResponse>
 			</div>
@@ -75,7 +78,7 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 	);
 }
 
-const OUTCOME_LABEL: Record<string, string> = {
+const OUTCOME_LABEL: Record<string, string> = dshPractice ? { ...PRACTICE_RESULTS, dismissed: "已跳过" } : {
 	solved: "Solved",
 	solvedWithHints: "Solved with hints",
 	movedOn: "Moved on",
@@ -112,7 +115,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 	if (outcome === "dismissed") {
 		return (
 			<div data-testid="conclude-card" className="my-1 px-1 text-sm text-muted-foreground/70">
-				Problem dismissed.
+				{dshPractice ? "已跳过本题。" : "Problem dismissed."}
 			</div>
 		);
 	}
@@ -123,7 +126,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 			    eyebrow + the outcome in the quiz cards' EXACT chip register —
 			    no more two same-weight headings stacked. */}
 			<div className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Concluded
+				{dshPractice ? "练习结果" : "Concluded"}
 				{(OUTCOME_LABEL[outcome] ?? "") !== "" && outcome !== "dismissed" && (
 					<StatusBadge text={OUTCOME_LABEL[outcome] ?? ""} color={OUTCOME_COLOR[outcome]} />
 				)}
@@ -141,7 +144,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 				<>
 					<div className="my-3 border-t" />
 					<div>
-						<div className="mb-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Model solution</div>
+						<div className="mb-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? "参考解答" : "Model solution"}</div>
 						<div className="lh-prose text-[15px]">
 							<ToolContentResponse>{reveal}</ToolContentResponse>
 						</div>
@@ -240,7 +243,7 @@ function MetadataPopover({
 				aria-expanded={open}
 				className="flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
 			>
-				Metadata
+				{dshPractice ? "练习详情" : "Metadata"}
 			</button>
 			{open &&
 				anchor &&
@@ -258,12 +261,12 @@ function MetadataPopover({
 						className="w-80 max-w-[calc(100vw-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
 					>
 				<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-						<dt className="text-muted-foreground">Mode</dt>
+						<dt className="text-muted-foreground">{dshPractice ? "练习方式" : "Mode"}</dt>
 						<dd className="font-mono">{mode || "—"}</dd>
-						<dt className="text-muted-foreground">Targets</dt>
+						<dt className="text-muted-foreground">{dshPractice ? "知识点" : "Targets"}</dt>
 						<dd className="font-mono">
 							{targets.length === 0 ? (
-								"untagged"
+								dshPractice ? "未关联" : "untagged"
 							) : (
 								<span>
 									{targets.map((t, i) => (
@@ -275,14 +278,14 @@ function MetadataPopover({
 								</span>
 							)}
 						</dd>
-						<dt className="text-muted-foreground">Outcome</dt>
-						<dd className="font-mono">{outcome || "—"}</dd>
-						<dt className="text-muted-foreground">Hint rung</dt>
-						<dd className="font-mono">{rung || "none"}</dd>
-						<dt className="text-muted-foreground">Miss class</dt>
-						<dd className="font-mono">{miss || "none"}</dd>
-						<dt className="text-muted-foreground">Retest</dt>
-						<dd className="font-mono">{retest === undefined ? "—" : retest ? "yes" : "no"}</dd>
+						<dt className="text-muted-foreground">{dshPractice ? "结果" : "Outcome"}</dt>
+						<dd className="font-mono">{(dshPractice ? OUTCOME_LABEL[outcome] : outcome) || "—"}</dd>
+						<dt className="text-muted-foreground">{dshPractice ? "提示等级" : "Hint rung"}</dt>
+						<dd className="font-mono">{rung || (dshPractice ? "无" : "none")}</dd>
+						<dt className="text-muted-foreground">{dshPractice ? "错因" : "Miss class"}</dt>
+						<dd className="font-mono">{miss || (dshPractice ? "无" : "none")}</dd>
+						<dt className="text-muted-foreground">{dshPractice ? "复测" : "Retest"}</dt>
+						<dd className="font-mono">{retest === undefined ? "—" : dshPractice ? (retest ? "是" : "否") : retest ? "yes" : "no"}</dd>
 					</dl>
 					</div>,
 					interactions.getPortalContainer(triggerRef.current)!,
@@ -296,5 +299,5 @@ export function ThinkingCard({ data }: { data: PracticeThinkingData }) {
 	// 50%-italic quote block on expand. Legacy records' commit flag is
 	// deliberately unread (one lane now). A TRANSCRIPT row (owner round,
 	// 2026-10-07): full-width band + rail.
-	return <ThinkingBlock testId="thinking-card" label="YOUR THINKING" text={data.text} images={data.images} />;
+	return <ThinkingBlock testId="thinking-card" label={dshPractice ? "你的思路" : "YOUR THINKING"} text={data.text} images={data.images} />;
 }

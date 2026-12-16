@@ -1,0 +1,70 @@
+.dsh-frame, .dsh-panel {
+	--surface: #fff; --ink: #202022; --quiet: #66676a; --line: #dcdce0; --selected: #ededf1; --warn: #c43030;
+	background: var(--surface); color: var(--ink);
+	font: 15px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+.dark .dsh-frame, .dark .dsh-panel {
+	--surface: #2c2c2e; --ink: #f4f4f5; --quiet: #b8b8bd; --line: #535357; --selected: #434549; --warn: #ff6464;
+}
+.dsh-frame { width: min(960px,95vw); height: min(900px,92vh); border-radius: 18px; border: 1px solid #ffffff12; }
+.dsh-frame > header { border: none; min-height: 60px; gap: 12px; }
+.dsh-frame > header > h2 { font: 600 18px/1.3 "Segoe UI","Microsoft YaHei UI",sans-serif; margin-right: auto; }
+.dsh-frame > header button { margin-left: 0; color: var(--ink); }
+.dsh-frame nav[data-testid=settings-nav] { width: 25%; border: none; gap: 5px; padding: 8px; }
+.dsh-frame nav[data-testid=settings-nav] button { color: var(--ink); border-radius: 11px; font: inherit; padding: 11px 14px; }
+.dsh-frame nav[data-testid=settings-nav] button svg { width: 18px; height: 18px; }
+.dsh-frame nav[data-testid=settings-nav] button[aria-current=true] { background: var(--selected); }
+.dsh-frame nav[data-testid=settings-nav] button:hover { background: var(--selected); }
+.dsh-frame [data-testid=settings-content] { padding: 0 26px 22px; }
+.dsh-frame [data-testid=settings-content] > .dsh-panel { border-top: 1px solid var(--line); padding-top: 14px; }
+.dsh-panel, .dsh-editor { display: flex; flex-direction: column; gap: 13px; }
+.dsh-panel { padding: 2px; }
+.dsh-card { padding: 14px 16px; border-radius: 19px; border: 1px solid var(--line); }
+.dsh-line, .dsh-actions, .dsh-toggle, .dsh-add, .dsh-refresh { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.dsh-line strong { font-weight: 600; overflow-wrap: anywhere; }
+.dsh-primary-model { display: flex; flex: 1 1 230px; min-width: 0; align-items: center; white-space: nowrap; gap: 12px; font-size: 14px; font-weight: 600; }
+.dsh-primary-model select { min-width: 0; flex: 1; max-width: 335px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-weight: 400; text-overflow: ellipsis; }
+.dsh-line small { border: 1px solid var(--line); border-radius: 6px; font-size: 12px; padding: 1px 6px; color: var(--quiet); }
+.dsh-dot { width: 9px; height: 9px; border-radius: 50%; background: #24c86b; }
+.dsh-actions { margin-left: auto; justify-content: end; }
+.dsh-editor > .dsh-actions { width: 100%; }
+.dsh-button, .dsh-danger, .dsh-primary, .dsh-add, .dsh-refresh {
+	cursor: pointer; background: transparent; padding: 5px 11px; border-radius: 8px;
+	border: 1px solid var(--line); font-size: 14px; color: var(--ink);
+}
+.dsh-danger { color: var(--warn); border-color: transparent; padding-inline: 5px; }
+.dsh-button:hover, .dsh-danger:hover, .dsh-add:hover, .dsh-refresh:hover { background: var(--selected); }
+.dsh-primary { background: var(--ink); color: var(--surface); padding-inline: 19px; }
+.dsh-panel :disabled { opacity: .55; cursor: default; }
+.dsh-trial { margin-top: 12px; }
+.dsh-trial .dsh-button { display: inline-flex; align-items: center; gap: 7px; }
+.dsh-trial .dsh-button[aria-pressed=true] { border-color: var(--warn); }
+.dsh-trial small { color: var(--quiet); }
+.dsh-trial output { display: block; margin-top: 10px; padding: 10px 13px; background: var(--selected); border-radius: 10px; overflow-wrap: anywhere; max-height: 100px; overflow-y: auto; }
+.dsh-add { margin-top: 12px; border-style: dashed; border-radius: 18px; justify-content: center; padding: 13px; font-size: 15px; }
+.dsh-refresh { align-self: center; font-size: 13px; border: none; color: var(--quiet); }
+.dsh-muted { color: var(--quiet); font-size: 13px; margin: 10px 0; overflow-wrap: anywhere; max-height: 136px; overflow: auto; }
+.dsh-error { color: var(--warn); font-size: 14px; position: sticky; top: 0; background: var(--surface); padding: 10px; }
+.dsh-error button { text-decoration: underline; cursor: pointer; }
+.dsh-line + .dsh-editor { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.dsh-editor label { font-size: 14px; }
+.dsh-editor input:not([type=checkbox]), .dsh-editor textarea, .dsh-editor select {
+	display: block; width: 100%; margin-top: 6px; padding: 8px 12px; border-radius: 9px;
+	background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+}
+.dsh-editor :focus-visible { outline: 2px solid #7195ea; outline-offset: 1px; }
+.dsh-panel summary { cursor: pointer; }
+.dsh-import-row { border-top: 1px solid var(--line); padding: 12px 0; overflow-wrap: anywhere; }
+.dsh-import-row label { cursor: pointer; font-size: 14px; }
+.dsh-import-row small, .dsh-import-row span { color: var(--quiet); }
+.dsh-import-row .dsh-muted { margin: 5px 0 5px 23px; }
+.dsh-import-row:has(input:checked) strong { color: var(--ink); }
+.dsh-panel > form { border-radius: 19px; border: 1px solid var(--line); padding: 16px; }
+.dsh-document { background: var(--selected); border-radius: 10px; padding: 13px; font: 14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38vh; overflow-y: auto; }
+.dsh-editor textarea { min-height: 85px; resize: vertical; }
+@media (max-width: 680px) {
+	.dsh-frame nav[data-testid=settings-nav] { width: 31%; font-size: 13px; }
+	.dsh-frame nav[data-testid=settings-nav] button { padding: 9px 6px; }
+	.dsh-frame [data-testid=settings-content] { padding-inline: 10px; }
+	.dsh-card { padding: 12px; }
+}

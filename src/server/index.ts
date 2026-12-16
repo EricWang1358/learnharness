@@ -8,7 +8,11 @@ export * from "./chat-handler.ts";
 export {
 	dshMarkdownGet, dshPickerModels, editPrivateBetaDshDefault, privateDshBetaMarkdownOutput, privateDshBetaMarkdownSnapshot,
 	privateDshBetaSaveMode, readPrivateBetaDshDefault, recoverDshReply,
+	defaultCoursePermission, desktopClassroom, dshProviders, lessonClarifications, syncDshPrimary,
 } from "./dsh-runtime.ts";
+export { classroomDesktop, courses } from "./dsh-workspaces.ts";
+export { changed as notifyCourseChange } from "./dsh-activity.ts";
+export { dshWorkspaceGet, dshWorkspacePost } from "./dsh-workspace-http.ts";
 export { PREVIOUS_PRACTICE_READ_ONLY, previousPracticeReadOnly } from "./dsh-practice.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
@@ -53,7 +57,7 @@ export { authStore, AuthStorageError } from "../store/auth.ts";
 export * from "./settings-body.ts";
 export { batchTranscriptionPost } from "./batch-stt.ts";
 export { customSttKeyGet, customSttKeyMutation, clearCustomSttKey } from "./custom-stt-key.ts";
-export { localSttStatusResponse, localSttDownloadResponse, localSttRemoveResponse, transcribeParakeet } from "./local-stt/http.ts";
+export { manageLocalStt, localSttStatusResponse, localSttDownloadResponse, localSttRemoveResponse, transcribeParakeet } from "./local-stt/http.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";
@@ -79,7 +83,7 @@ export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 
 export {
-	privateDshBetaPageTransportAuthorized, privateDshBetaRequested, privateDshBetaRequestAuthorized,
+	desktopAPIAuthorized, privateDshBetaPageTransportAuthorized, privateDshBetaRequested, privateDshBetaRequestAuthorized,
 } from "./desktop-access.ts";
 export {
 	markNewPrivateDshBetaCourse, privateDshBetaApiMatches, privateDshBetaCourseIds, privateDshBetaDenied,

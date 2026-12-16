@@ -1,10 +1,15 @@
 import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
+import type {} from "@deepseek-ai/dsh-workspace";
 import type { WebEntryUrl } from "@deepseek-ai/dsh-host-webserver";
 import type { DshModel, FromApplication, FromHost, LessonSpec, StreamUpdate, TeachingResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { ManagedCheckpoints } from "./managed-checkpoints.ts";
 import type { ManagedRun } from "./managed-agent.ts";
 import { startHost } from "./host.ts";
+import { providerSettings } from "./providers.ts";
+import { permissionCatalog, updateDefaultPermission, WorkspaceBridge } from "./workspace.ts";
 import { readExplicitDefaultModel } from "./default-model.ts";
+import { randomUUID } from "node:crypto";
+import type { AskUserQuestionAnswer } from "@deepseek-ai/dsh-user-questions";
 
 if (!process.send) throw new Error("DSH classroom requires a private IPC channel");
 const privatePractice = process.env.LH_DSH_PRIVATE_PRACTICE === "1";
@@ -22,9 +27,12 @@ if (productRequested && (process.platform !== "win32" || process.arch !== "x64" 
 // A fixed, separately packaged entry. There is no IPC operation for
 // installing a writer, supplying a profile or selecting a native module.
 const product = productRequested ? await (await import("./windows-product.ts")).prepareWindowsProduct() : undefined;
+const workspaceBridge = !privatePractice && !privateBeta && !product && process.env.LH_DSH_DESKTOP_PROVIDERS === "1"
+	? new WorkspaceBridge(event => send({ type: "workspace-event", id: 0, event }),
+		() => send({ type: "catalog-changed", id: 0 })) : undefined;
 const host = startHost(privatePractice ? undefined
 	: (sessionId, busy, result) => send({ type: "native-turn", sessionId, busy, result }), privatePractice, privateBeta, courseTools === "1",
-	product?.binding);
+	product?.binding, workspaceBridge);
 let editing: { id: number; controller: AbortController } | undefined;
 type ActiveLesson = Awaited<ReturnType<Awaited<typeof host>["openLesson"]>>;
 const lessons = new Map<string, ActiveLesson>();
@@ -34,6 +42,8 @@ const managed = new Map<number, ManagedRun>();
 const checkpoints = new ManagedCheckpoints();
 let nextCall = 0;
 let privateBetaEntryRequest: number | undefined;
+const clarifications = new Map<string, { sessionId: string; resolve: (answer: AskUserQuestionAnswer) => void; abort: () => void }>();
+let answererReady = false;
 
 function send(message: FromHost) {
 	if (process.connected) process.send!(message);
@@ -62,6 +72,21 @@ async function execute(sessionId: string, name: string, callId: string, input: u
 
 async function receive(message: FromApplication) {
 	const { id, type } = message;
+	if (type === "approval-answer") {
+		const ok = workspaceBridge?.answer(message.sessionId, message.requestId, message.allow) ?? false;
+		return send({ id, type, ok });
+	}
+	if (type === "permissions" || type === "default-permission") {
+		if (!workspaceBridge) throw new Error("Workspace permissions unavailable");
+		const { ctx } = await host;
+		if (type === "permissions") return send({ id, type, catalog: permissionCatalog(ctx) });
+		return send({ id, type, ok: await updateDefaultPermission(ctx, message.value) });
+	}
+	if (type === "clarification-answer") {
+		const pending = clarifications.get(message.requestId);
+		if (pending?.sessionId === message.sessionId) pending.resolve({ answers: message.answers });
+		return;
+	}
 	if (type === "cancel-product-select") {
 		if (editing?.id === id) editing.controller.abort();
 		return;
@@ -230,13 +255,27 @@ async function receive(message: FromApplication) {
 		return;
 	}
 	if (type === "desktop-entry") {
-		if (courseTools === "1") throw new Error("Native DSH entry unavailable");
+		if (workspaceBridge || courseTools === "1") throw new Error("Native DSH entry unavailable");
+		// Register a folder already selected through the app's trusted picker.
+		// Native sessions keep their own registry, prompt and lifecycle.
+		if (message.workspaceRoot && process.env.LH_DSH_NATIVE_WORKSPACE === "1" && !privateBeta && !privatePractice) {
+			await ctx.workspaceRegistry.create(message.workspaceRoot);
+		}
 		const origin = ctx.webServer.getOrigin();
 		const entries: WebEntryUrl[] = [];
 		ctx.emit(ctx.webServer, "webserver/entry-url", origin, entries);
 		const entry = entries.find(item => item.open && new URL(item.url).origin === origin);
 		if (!entry) throw new Error("DSH client unavailable");
 		send({ type, id, url: entry.url });
+		return;
+	}
+	if (type === "providers") {
+		try {
+			if (privateBeta || privatePractice || product || process.env.LH_DSH_DESKTOP_PROVIDERS !== "1") throw new Error();
+			send({ type, id, panel: await providerSettings(ctx, message.edit) });
+		} catch {
+			send({ type: "error", id, error: "Could not update DSH providers. Refresh your provider list and try again." });
+		}
 		return;
 	}
 	if (type === "catalog") {
@@ -259,10 +298,34 @@ async function receive(message: FromApplication) {
 		return;
 	}
 	if (type === "open" || type === "commit-legacy") {
+		if (!answererReady && !privatePractice && !privateBeta && !product && process.env.LH_DSH_DESKTOP_PROVIDERS === "1") {
+			// Claim only ordinary questions on an active LearnHarness lesson.
+			// Workspace approvals use a separate scoped DSH answerer.
+			ctx.on("user-questions/request", async (request, next) => {
+				const sessionId = request.agent?.session.id;
+				if (!sessionId || !lessons.has(sessionId) || request.questions.some(q => q.intent)) return next();
+				request.signal?.throwIfAborted();
+				const requestId = randomUUID();
+				const call = ++nextCall;
+				const { promise, resolve, reject } = Promise.withResolvers<AskUserQuestionAnswer>();
+				const abort = () => reject(new Error("Clarification cancelled"));
+				clarifications.set(requestId, { sessionId, resolve, abort });
+				request.signal?.addEventListener("abort", abort, { once: true });
+				try {
+					send({ type: "clarification", id: call, sessionId, card: { requestId, questions: request.questions } });
+					return await promise;
+				} finally {
+					request.signal?.removeEventListener("abort", abort);
+					clarifications.delete(requestId);
+					send({ type: "clarification-closed", id: call, sessionId, requestId });
+				}
+			}, { prepend: true });
+			answererReady = true;
+		}
 		const { sessionId, instructions, model, practice } = message.lesson;
 		if (!!practice !== privatePractice) throw new Error("Wrong DSH classroom profile");
 		const spec = {
-			sessionId, instructions, practice,
+			sessionId, instructions, practice, workspace: message.lesson.workspace,
 			model: modelSelection(model),
 			tools: message.tools.map(tool => ({
 				...tool,
@@ -280,9 +343,11 @@ async function receive(message: FromApplication) {
 	let text = "";
 	switch (type) {
 		case "prompt": text = await lesson.prompt(message.input, stream); break;
+		case "interlude": text = await lesson.interlude(message.input, stream); break;
 		case "answer": text = await lesson.answer(message.answers, stream, message.followup); break;
-		case "cancel": lesson.cancel(); break;
+		case "cancel": workspaceBridge?.cancel(message.sessionId); lesson.cancel(); break;
 		case "release":
+			workspaceBridge?.cancel(message.sessionId);
 			await lesson.close();
 			lessons.delete(message.sessionId);
 			break;
@@ -302,6 +367,8 @@ process.on("message", (message: FromApplication) => {
 });
 
 process.once("disconnect", async () => {
+	workspaceBridge?.cancel();
+	for (const pending of clarifications.values()) pending.abort();
 	editing?.controller.abort();
 	for (const controller of generations.values()) controller.abort();
 	for (const call of calls.values()) call.reject(new Error("Classroom disconnected"));

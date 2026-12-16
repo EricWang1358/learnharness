@@ -4,7 +4,21 @@ export const DICTATION_ENGINES = [
 	{ id: "custom", label: "Custom transcription server" },
 	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
 	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
+	{ id: "sensevoice", label: "SenseVoice Small" },
+	{ id: "whisper-turbo", label: "Whisper large-v3-turbo" },
+	{ id: "siliconflow", label: "硅基流动", keyId: "SILICONFLOW_API_KEY" },
+	{ id: "gemini-asr", label: "Gemini Transcribe", keyId: "GEMINI_API_KEY" },
 ] as const;
+export const LOCAL_DICTATION_ENGINES = ["sensevoice", "whisper-turbo", "parakeet"] as const;
+export type LocalDictationEngine = (typeof LOCAL_DICTATION_ENGINES)[number];
+export function isLocalDictationEngine(engine: unknown): engine is LocalDictationEngine {
+	return LOCAL_DICTATION_ENGINES.some(id => id === engine);
+}
+export function dictationKey(engine: DictationEngineId) {
+	const item = DICTATION_ENGINES.find(e => e.id === engine);
+	return item && "keyId" in item ? item.keyId : undefined;
+}
+export const DSH_CLIP_SECONDS = 90;
 export type DictationEngineId = (typeof DICTATION_ENGINES)[number]["id"];
 export function isDictationEngineId(value: unknown): value is DictationEngineId {
 	return DICTATION_ENGINES.some(engine => engine.id === value);

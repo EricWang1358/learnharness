@@ -24,11 +24,11 @@ export const dynamic = "force-dynamic";
 export async function GET() {
 	const fileAccessError = fileAccessConfigurationError();
 	const { settings, dictationRoutingValid } = readSettingsSnapshot();
-	// Runtime selection, not part of the saved record: only an explicit
-	// choice or an existing Deepgram key enables dictation. Reconfirmed
-	// by the recorder before it captures any audio.
+	// DSH starts locally even when the machine has cloud credentials.
 	const dictationEngine = dictationRoutingValid
-		? selectedDictationEngine(settings?.dictation?.engine, Boolean(keyValue("DEEPGRAM_API_KEY")?.trim()))
+		? process.env.LH_DSH_DESKTOP_PROVIDERS === "1"
+			? settings?.dictation?.engine ?? "sensevoice"
+			: selectedDictationEngine(settings?.dictation?.engine, Boolean(keyValue("DEEPGRAM_API_KEY")?.trim()))
 		: undefined;
 	return Response.json({ settings, dictationEngine, ...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
 }

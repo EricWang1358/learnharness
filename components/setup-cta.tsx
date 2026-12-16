@@ -40,6 +40,7 @@ export function hasProviderKey(
 
 /** Completeness is saved identity, not current provider availability. */
 export function savedSlotsConfigured(slots: ModelCatalogResponse["slots"] | undefined): boolean {
+	if (process.env.LH_RELEASE_PREFIX === "dsh-") return !!slots?.strong?.model;
 	return MODEL_SLOTS.every((slot) => !!slots?.[slot]?.model);
 }
 
@@ -88,7 +89,7 @@ export function ZeroKeysPill({ onOpen, inline = false }: { onOpen: () => void; i
 			onClick={onOpen}
 			className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 		>
-			Add a provider key
+			{process.env.LH_RELEASE_PREFIX === "dsh-" ? "设置模型提供商" : "Add a provider key"}
 		</button>
 	);
 	return inline ? button : <div className="pointer-events-auto mb-2 flex justify-center">{button}</div>;

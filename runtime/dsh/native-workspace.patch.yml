@@ -1,0 +1,11 @@
+# A separately launched native DSH workspace must never resume a classroom
+# through the web agent factory. Share only DSH's profile and provider stores.
+- id: session-persistence-jsonl
+  config:
+    root: !!js dshHomePath('native', 'sessions')
+- id: storage-json
+  config:
+    root: !!js dshHomePath('native', 'storages')
+- id: attachment-local
+  config:
+    dshHome: !!js dshHomePath('native')

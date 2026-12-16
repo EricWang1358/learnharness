@@ -12,7 +12,7 @@ const headers = { "Cache-Control": "no-store" };
 export async function GET() {
 	// This response already refreshes its catalog readers. Still publish connection
 	// status/authority changes, but don't invalidate the read that requested them.
-	await refreshConnectionCatalog(undefined, { notifyCatalogReaders: false });
+	if (process.env.LH_DSH_DESKTOP_PROVIDERS !== "1") await refreshConnectionCatalog(undefined, { notifyCatalogReaders: false });
 	try { return Response.json(pickerCatalog(await dshPickerModels()), { headers }); }
 	catch { return Response.json({ error: "Model catalog unavailable" }, { status: 503, headers }); }
 }

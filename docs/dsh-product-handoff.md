@@ -1,4 +1,6 @@
-# LearnHarness → DSH Windows 产品候选
+# LearnHarness → DSH Windows 私有产品候选记录
+
+下文记录早期独立课堂的验收范围。当前本地 Main 的助教可以在上课时更新工作区里的笔记，右栏可以直接编辑原件。试用步骤见[第一节课与桌面验证](dsh-desktop-verification.md)，两个桌面入口的区别见[安装与更新](dsh-windows-installer.md)。
 
 ## 课堂功能与验收范围
 

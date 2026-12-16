@@ -1,51 +1,42 @@
-# LearnHarness × DSH · 0.9.1
+# LearnHarness × DSH · 0.9.2
 
-一个会先出题、再讲解的 AI 自习室。告诉它你想学什么，做一道诊断题，再用下一题检查自己是不是真的懂了。下课时，把错因和思路存成一页 Markdown 笔记。
+在 DSH 工作区里上课。老师用题卡和复测带你理解一个知识点，助教可以同时把错题整理进工作区里的 Markdown 笔记。你可以接着答题，稍后再用右栏或 Obsidian 打开原件。
 
-[**下载完整试学包 · 7.9 MiB**](https://github.com/EricWang1358/learnharness/releases/download/dsh-0.9.1/LearnHarness-DSH-student.zip)　·　[看 65 秒演示](https://github.com/EricWang1358/learnharness/releases/download/dsh-0.9.1/learnharness-dsh-demo.mp4)　·　[只做两道题 · 6 KB](https://github.com/EricWang1358/learnharness/releases/download/dsh-0.9.1/try-binary-tree-source.zip)　·　[发行说明](https://github.com/EricWang1358/learnharness/releases/tag/dsh-0.9.1)
+[**下载 Windows x64 安装器（EXE）**](https://github.com/EricWang1358/learnharness/releases/download/dsh-0.9.2/LearnHarness-DSH-0.9.2-x64-Setup.exe)　·　[安装与更新](docs/dsh-windows-installer.md)　·　[第一节课](docs/dsh-desktop-verification.md)　·　[发行说明与校验值](https://github.com/EricWang1358/learnharness/releases/tag/dsh-0.9.2)
 
-把 ZIP **完整解压**，双击 `index.html`。有浏览器就能试，不用安装应用、注册账号或填写 API 密钥。
-
-[![点击下载课堂演示。A 连着 B 和 C，B 又连着 D。D 算 A 的直接孩子吗？](docs/assets/learnharness-dsh-cover.jpg)](https://github.com/EricWang1358/learnharness/releases/download/dsh-0.9.1/learnharness-dsh-demo.mp4)
+安装器尚未签名。首次安装后可在设置中检查更新。已经装过临时版的同学请手动安装一次。桌面课堂需要配置模型，费用由所选服务决定。
 
 ## 花一分钟试一节课
 
-**A 连着 B 和 C，B 又连着 D。D 也算 A 的直接孩子吗？**
+[下载离线样课（ZIP，约 6 KB）](https://github.com/EricWang1358/learnharness/releases/download/dsh-0.9.2/try-binary-tree-source.zip)，解压后双击 `try-binary-tree.html`。有浏览器就能试，不用安装应用、注册账号或填写 API 密钥。
 
-1. **先选再看。** 数一数 A 有几个直接孩子，选好答案，填上把握度，再写一句你是怎么数的。
-2. **换道题检验一下。** 看完讲解，试试按边数计算树高。卡住时，点击视频章节或文字稿里的一句话就能跳回对应片段。
+**A 连着 B 和 C，B 又连着 D。D 也算 A 的子节点吗？**
+
+1. **先选再看。** 数一数 A 有几个子节点，选好答案，填上把握度，再写一句你是怎么数的。
+2. **换道题检验一下。** 看完讲解，试试按边数计算树高。卡住时，沿着图中高亮的路径再数一次。
 3. **带走复习笔记。** 点 **下载 Markdown**，保存这次的答案、把握度和思路。关掉网页会清空本次作答，想重新挑战可以点 **再练一次**。
 
-离线样课使用两道固定题和预写讲解，断网也能做。只下载了 6 KB 题包的同学，解压后打开 `try-binary-tree.html`。另有[中文字幕](https://github.com/EricWang1358/learnharness/releases/download/dsh-0.9.1/learnharness-dsh.zh-Hans.srt)和[文件校验值](https://github.com/EricWang1358/learnharness/releases/download/dsh-0.9.1/SHA256SUMS.txt)。
+离线样课使用两道固定题和预写讲解，断网也能做。桌面课堂还可以根据你的回答追问，持续更新工作区里的笔记。
 
 ## 在 Windows 上用自己的模型上课
 
-这是 [EricWang1358 维护的 LearnHarness × DSH](https://github.com/EricWang1358/learnharness)，基于 LearnHarness **0.9.1**，课堂运行时固定为 DSH `0.3.0-rc.1`。你可以把「教我二叉树」换成自己的学习目标，让模型先出题诊断，再根据回答继续讲。
+打开 LearnHarness DSH，先点左上角文件夹选择一个工作区。在**设置 → 模型**中连接提供商并选择主模型，也可以勾选导入本机 DSH Desktop 的指定配置。模型调用的联网方式和费用由所选服务决定。
 
-**本次发布包含源码和离线试学包。** Windows 桌面程序尚待独立验收，下载区没有安装包。视频录于合入 0.9.1 前，使用真实课堂界面、本地模拟模型、普通话合成旁白和原创配乐。
+建一节课，试试「我会算直线的斜率，为什么曲线在一点也有斜率？」。在题卡里选答案、调整把握度，或用麦克风填入解题思路。语音输入默认本机识别，提交前可以编辑。学习记录保留每次答题的证据，未测的知识点单独标明。
 
-| 视频位置 | 你可以这样做 |
-| --- | --- |
-| 00:07　新建课 | 先写「教我二叉树，先问我一道容易错的题」。点 **Choose model**，选一个配置好的模型和它支持的 **Thinking** 档位。点 **Save model**，草稿还在，确认后发送。 |
-| 00:18　找错因 | 在熟悉的题卡上作答，填把握度和思路。答错时先看解释，找出自己多算了哪一步。 |
-| 00:29　马上再试 | 在同一节课继续答下一题。诊断和讲解连在一起，学习目标不用重写。 |
-| 00:39　整理笔记 | 等这轮回答结束，点 **Save lesson note**。想好再点 **Confirm save**，模型会整理本课要点，另存一份 Markdown。取消就不写入，已有笔记保留。 |
-| 00:47　遇到限流 | 可恢复的临时故障会显示 **DSH IS RETRYING…**。稍等即可，已完成的工具步骤不会重复执行。 |
-| 00:51　带走原文 | 点 **View Markdown** 读回刚写入的原文件，点 **Copy Markdown** 复制。请在继续或退出前复制，当前版本尚不支持重开旧课恢复预览。 |
+| 此刻想做什么 | 选择的模式 | 课堂里会发生什么 |
+| --- | --- | --- |
+| 先把知识点学会 | 纯净带学 | 主讲负责提问、讲解、查资料和复测。请求改文件或做作品时，主讲可以派助教到后台处理 |
+| 先做出一份作品 | 创造模式 | DSH 创造预设直接处理文件和项目，需要时仍可讲解和出题 |
+| 在讲解和交付之间切换 | 智能模式 | 「顺便做个切线网页」可以交给助教。「暂停讲课，一起改网页」由主代理接手。顶部可手动指定下一轮分工 |
 
-完整课堂需要在独立的 Windows 产品环境里先配好模型连接。选模型时不会发起试推理，正式上课的联网方式和费用取决于提供方。[模型与思考档位说明](docs/dsh-product-model-settings.md)
+点**助教任务 → 开始记笔记**，或直接说「把刚才的错题记下来」。启用后，助教随课堂更新同一份笔记。要让新课自动开始整理，在**设置 → 风味**中开启。默认位置是工作区下的 `DSHLearn/课程名/课堂笔记.md`。可以按工作区自定义目录。遇到没有写权限的操作或同一段的编辑冲突，去任务区处理，原题仍能继续回答。
 
-## 和上游有什么不同
+从左侧进入 **DSH 工作区**可以使用内置 DSH 的普通对话、插件、文件和工具。点**返回课堂**回到刚才的进度。原生对话与课堂分别保存，已打开的原生对话保留自己的工作目录。
 
-原版的题卡、把握度、思路输入和逐步教学都值得保留。这个版本接入了 DSH。课前能选模型，诊断后能接着答题，临时限流时能从中断的步骤重试。
+## 项目文档
 
-| 复习时的需求 | 可以选择 |
-| --- | --- |
-| 想自己划重点，随时增删几行 | 上游 [LearnHarness v0.9.1](https://github.com/amosblomqvist/learnharness/releases/tag/v0.9.1) 的 [Session Notes](https://github.com/amosblomqvist/learnharness/blob/v0.9.1/plugins/session-notes/README.md) 可按需启用。在右栏编辑或将选中的讲解摘进笔记，摘录操作不发给模型。 |
-| 做完题后想让模型梳理这一课，再把文件带走 | 本版的 **Save lesson note** 在你确认后生成一份新文件，可读回原文。遇到可恢复的限流，DSH 从中断的步骤继续。 |
-| 明天就考试，先花一分钟试一试 | 下载上面的离线样课，两道固定题直接在浏览器里练。 |
-
-本次更新保留了上游的 Session Notes 插件源码。受管 Windows 课堂目前使用确认后生成笔记的流程，未开放右侧手写插件。[查看 0.9.1 合并记录与 DSH 升级说明](docs/dsh-upstream-0.9.1.md)
+[产品决策与后续验收](docs/dsh-product-decisions.md) · [本机语音配置](docs/dsh-voice-studyhub.md) · [上游合并记录](docs/dsh-upstream-0.9.1.md)
 
 ## 参与开发
 
@@ -66,7 +57,7 @@ $env:NODE_ENV = "test"
 node --import tsx --test --test-concurrency=1 tests/dsh/*.test.ts
 ```
 
-这些测试在 Windows 上按文件串行运行，减少多个模型进程同时冷启动造成的超时。普通 Web 开发模式没有 Windows 产品专属的选模和原件写入权限。完整的桌面构建、隔离验证和仍待完成的实机检查见 [Windows 产品说明](docs/dsh-product-handoff.md)。
+这些测试在 Windows 上按文件串行运行，减少多个模型进程同时冷启动造成的超时。普通 Web 开发模式没有 Windows 产品专属的选模和原件写入权限。最新桌面构建和隔离验证见[桌面验收记录](docs/dsh-desktop-verification.md)，早期受管 Windows 预览的限制见[归档说明](docs/dsh-product-handoff.md)。
 
 [迁移设计](docs/dsh-runtime-migration.md)　·　[文档索引](docs/README.md)　·　[开发指南](docs/development.md)　·　[上游 0.9.1 说明](https://github.com/amosblomqvist/learnharness/blob/v0.9.1/README.md)
 

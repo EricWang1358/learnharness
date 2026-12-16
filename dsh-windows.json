@@ -1,0 +1,8 @@
+{
+  "name": "learnharness-dsh",
+  "productName": "LearnHarness DSH",
+  "appId": "io.github.ericwang1358.learnharness.dsh",
+  "version": "0.9.2",
+  "homepage": "https://github.com/EricWang1358/learnharness",
+  "channel": "learnharness-dsh-win-x64"
+}

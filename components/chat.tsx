@@ -1,8 +1,11 @@
 "use client";
+import { CourseToolbar, CourseActions } from "./dsh/course-controls";
+import { useWorkspace } from "./dsh/workspace";
 
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
+import { DshQuestionSlot } from "@/components/dsh-clarification";
 import { usePlugins } from "./plugins";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
 import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
@@ -17,7 +20,7 @@ import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, rightPanelOrigin } from "./right-panel-state";
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
-import { activeProblemOccurrenceOf, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
+import { activeProblemOccurrenceOf, backgroundRequest, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -264,7 +267,7 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	return (
 		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 			<BrailleSpinner label={evaluating ? "Evaluating" : "Thinking"} />
-			<Shimmer duration={1}>{evaluating ? "EVALUATING…" : "THINKING…"}</Shimmer>
+			<Shimmer duration={1}>{process.env.LH_RELEASE_PREFIX === "dsh-" ? evaluating ? "批改中…" : "思考中…" : evaluating ? "EVALUATING…" : "THINKING…"}</Shimmer>
 		</span>
 	);
 }
@@ -863,6 +866,7 @@ export function Chat({
 			}, attempt.accepted, undefined, attempt.refused);
 		});
 	};
+	const workspace = useWorkspace();
 	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string) => boolean, captureImages?: CaptureClipboardSubmission) => {
 		const target = textTarget();
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
@@ -885,6 +889,17 @@ export function Chat({
 			draftRef.current = captured;
 			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); clipboard?.accepted(); openingAccepted?.(); attempt.accepted(); };
 			attempt.deliver();
+			const task = !input.images?.length && !openingAccepted && workspace && backgroundRequest(workspace.state?.courses[chatId], input.text);
+			if (workspace && task) {
+				if (!workspace.state?.courses[chatId]?.spaceId) {
+					workspace.manage(chatId);
+					attempt.refused();
+					return false;
+				}
+				const result = await workspace.act({ action: "delegate", course: chatId, request: input.text, fromConversation: true, ...task }, "已交给助教，可以继续上课");
+				if (result) accepted(); else attempt.refused();
+				return !!result;
+			}
 			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
 			return send(input, accepted, undefined, attempt.refused);
 		});
@@ -1036,6 +1051,19 @@ export function Chat({
 	const dictationWasActiveRef = useRef(false);
 	const composerInputRef = useRef<HTMLDivElement>(null);
 	const sideComposer = useCallback(() => composerInputRef.current, []);
+	const attachReference = workspace?.attachReference;
+	useEffect(() => attachReference?.(chatId, path => {
+		const editor = composerInputRef.current;
+		if (!editor?.isConnected || !editor.isContentEditable || pendingRef.current || activeProblemRef.current ||
+			pluginOwnsDock || openingDraftRef.current !== null) return false;
+		const cite = "工作区文件 " + JSON.stringify(path);
+		const current = textRef.current.trimEnd();
+		applyText((current ? current + "\n" : "") + cite + "\n");
+		requestAnimationFrame(() => {
+			if (editor.isConnected) { editor.focus(); window.getSelection()?.collapse(editor, editor.childNodes.length); }
+		});
+		return true;
+	}), [attachReference, chatId, applyText, pluginOwnsDock]);
 	// The shell stays mounted through composer, quiz and practice variants.
 	const sideDockAnchor = useCallback(() => sessionFindScopeRef.current?.querySelector<HTMLElement>("[data-attachment-composer]") ?? null, []);
 
@@ -1754,6 +1782,10 @@ export function Chat({
 
 	const onSend = () => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		if (!composerClipboard.images.length && !managedDshBeta && workspace?.permissionCommand(textRef.current, chatId)) {
+			applyText("");
+			return;
+		}
 		if (openingDraftRef.current !== null) { deliverOpeningPrompt(textRef.current.trim(), true); return; }
 		void prepareText(undefined, undefined, undefined, composerClipboard.capture);
 	};
@@ -1829,8 +1861,8 @@ export function Chat({
 					// The empty Thinking indicator should not split a plain tool run
 					// before the first tool arrives. Real thinking still breaks it.
 					return rendered(
-						<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
-							<ReasoningTrigger />
+						<Reasoning key={pi} isStreaming={streamingMarkdown} holdOpen={process.env.LH_RELEASE_PREFIX === "dsh-" && busy} className="mb-2">
+							<ReasoningTrigger data-testid="agent-thinking" />
 							<ReasoningContent>{part.text ?? ""}</ReasoningContent>
 						</Reasoning>, part.text?.trim() ? "visible" : "plain-tool",
 					);
@@ -2027,13 +2059,14 @@ export function Chat({
 							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
 						>
 							<DumbbellIcon className="size-3" />
-							Practice
+							{workspace ? "练习" : "Practice"}
 						</span>
 					) : (
-						<PhaseChip phase={phases.at(-1) ?? "probe"} />
+						workspace?.state?.courses[chatId]?.mode === "create" ? <span className="text-xs text-muted-foreground">创造</span> : <PhaseChip phase={phases.at(-1) ?? "probe"} />
 					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
+				{!managedDshBeta && <CourseToolbar course={chatId} practice={kind === "practice"} parked={!!pending || !!activeProblem} />}
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
@@ -2044,8 +2077,8 @@ export function Chat({
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
-									title="New session"
-									description="The teacher will open by probing what you already know."
+									title={workspace ? "新会话" : "New session"}
+									description={workspace ? "输入问题或任务即可开始。" : "The teacher will open by probing what you already know."}
 								/>
 							)}
 
@@ -2100,7 +2133,7 @@ export function Chat({
 														className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
 													>
 														<ArrowRightIcon className="size-3" />
-														Next problem
+														{workspace ? "下一题" : "Next problem"}
 													</div>
 												);
 											default:
@@ -2160,7 +2193,7 @@ export function Chat({
 												{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
 												    sits INSIDE the rail, same mono-xs register and same 1ch
 												    rail as the thinking rows — one quote geometry. */}
-												<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
+												<div className="ds-author font-medium uppercase tracking-wide text-muted-foreground">{workspace ? "你" : "You"}</div>
 												<div className="lh-prose whitespace-pre-wrap text-foreground">
 													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
 												</div>
@@ -2214,7 +2247,12 @@ export function Chat({
 									<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
 								</span>
 							)}
-							{dshRetrying ? (
+							{process.env.LH_RELEASE_PREFIX === "dsh-" && busy && !compacting ? (
+								<DshQuestionSlot key={chatId} chatId={chatId}>
+									{dshRetrying ? <span role="status">正在重试…</span> :
+										(status === "submitted" || turnInFlight || messages.at(-1)?.role === "user") && <PendingTurnIndicator evaluating={evaluating} />}
+								</DshQuestionSlot>
+							) : dshRetrying ? (
 								<span role="status" data-testid="dsh-retry" className="flex items-center gap-2 font-ui text-xs font-medium text-muted-foreground">
 									<BrailleSpinner label="Retrying" />
 									<Shimmer duration={1}>DSH IS RETRYING…</Shimmer>
@@ -2294,7 +2332,11 @@ export function Chat({
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
-					onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; }}
+					onReadingThinking={(value) => {
+						applyReadingThinking(value);
+						if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value;
+						else if (workspace && pending) saveQuestionDraft(pending.key, { readingThinking: value });
+					}}
 					phase={phases.at(-1) ?? "probe"}
 					turns={turns}
 					contextTokens={contextTokens}
@@ -2302,7 +2344,7 @@ export function Chat({
 					pricing={pricing}
 					managedDshBeta={managedDshBeta}
 					onReserve={reportDockReserve}
-					dictationSlot={!managedDshBeta && <DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
+					dictationSlot={!managedDshBeta && <><CourseActions course={chatId} /><DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} /></>}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={!managedDshBeta && (
@@ -2347,7 +2389,7 @@ export function Chat({
 							// applies.
 							nextProblem={nextReady}
 							onNext={sendNext}
-							placeholder={nextReady ? "Ask anything, or press Enter for the next one." :
+							placeholder={nextReady ? workspace ? "继续提问，或按回车开始下一题。" : "Ask anything, or press Enter for the next one." :
 								managedDshBeta ? "Ask a question about this lesson…" : undefined}
 						/>
 					}
@@ -3235,6 +3277,7 @@ export function DockOverlay({
 								<PracticeDock
 									viewReader={practiceViewReader}
 									problemCallId={practice.toolCallId}
+									draftKey={practiceDraftKey ? chatId + "/" + practiceDraftKey : undefined}
 									input={practice.input as { statement: string }}
 									expanded={expanded}
 									onExpand={() => {

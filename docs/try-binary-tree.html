@@ -91,7 +91,7 @@ footer a{font-weight:700}
  <figure>
   <span class="index">01 / 二叉树入门</span>
   <h1 id="topic">D 也算吗？</h1>
-  <svg id="tree" viewBox="0 0 420 350" role="img" aria-label="A 的左孩子是 B，右孩子是 C。B 的右孩子是 D。">
+  <svg id="tree" viewBox="0 0 420 350" role="img" aria-label="A 的左子节点是 B，右子节点是 C。B 的右子节点是 D。">
    <path class="edge ab" d="M210 53 95 174"/><path class="edge ac" d="M210 53 325 174"/><path class="edge bd" d="M95 174 210 295"/>
    <g><text class="count" x="126" y="100">1</text><text class="count" x="126" y="259">2</text></g>
    <g class="a"><circle class="node" cx="210" cy="53" r="39"/><text x="210" y="65">A</text></g>
@@ -99,11 +99,11 @@ footer a{font-weight:700}
    <g class="c"><circle class="node" cx="325" cy="174" r="39"/><text x="325" y="186">C</text></g>
    <g class="d"><circle class="node" cx="210" cy="295" r="39"/><text x="210" y="307">D</text></g>
   </svg>
-  <figcaption id="caption">A 的左孩子是 B，右孩子是 C。B 的右孩子是 D。</figcaption>
+  <figcaption id="caption">A 的左子节点是 B，右子节点是 C。B 的右子节点是 D。</figcaption>
  </figure>
  <section aria-labelledby="question">
   <div class="row"><span id="progress" class="index">第 1 题 / 共 2 题</span><div class="steps" aria-hidden="true"><i class="on"></i><i id="step2"></i></div></div>
-  <h2 id="question" tabindex="-1">A 有几个直接孩子？</h2>
+  <h2 id="question" tabindex="-1">A 有几个子节点？</h2>
   <noscript>请启用浏览器的 JavaScript 来操作这两道题。本页不联网。</noscript>
   <form id="lesson" hidden>
    <p class="muted" id="hint"></p>
@@ -133,7 +133,7 @@ footer a{font-weight:700}
 const byId = id => document.getElementById(id);
 const questions = [
  {
-  title:"A 有几个直接孩子？", topic:"D 也算吗？", hint:"看图，选出你的判断。", diagram:"A 的左孩子是 B，右孩子是 C。B 的右孩子是 D。",
+  title:"A 有几个子节点？", topic:"D 也算吗？", hint:"看图，选出你的判断。", diagram:"A 的左子节点是 B，右子节点是 C。B 的右子节点是 D。",
   options:["三个（B、C、D）","两个（B 和 C）","还不确定"], correct:1,
   why:"A 直接连着 B 和 C。D 的父节点是 B，所以 D 是 A 的孙节点。",
   miss:"把 D 也算进去了？从 A 出发，只走一条边试试。",
@@ -214,7 +214,7 @@ function finish(){
  form.hidden=true;
  byId("progress").textContent="已完成 2 题";
  byId("topic").textContent="带走这两点。";
- byId("caption").textContent="找直接孩子只走一步。按边计树高，就数最长路径上的连线。";
+ byId("caption").textContent="找子节点只走一步。按边计树高，就数最长路径上的连线。";
  byId("question").textContent="我的二叉树笔记";
  const lines=["# 二叉树入门",""];
  answers.forEach((a,i)=>{

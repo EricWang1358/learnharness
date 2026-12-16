@@ -30,6 +30,7 @@ export interface AuthKeyInfo {
 }
 
 export const AUTH_KEYS: readonly AuthKeyInfo[] = [
+	{ id: "SILICONFLOW_API_KEY", label: "硅基流动 SenseVoice", description: "语音输入 · 手动选择后发送录音", docsUrl: "https://cloud.siliconflow.cn/account/ak" },
 	{
 		id: "DEEPGRAM_API_KEY",
 		label: "Deepgram",
@@ -198,6 +199,7 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 			// No public format — a length floor + paste hygiene only.
 			return nonEmpty(20);
 		case "EXA_API_KEY":
+		case "SILICONFLOW_API_KEY":
 		case "OLLAMA_API_KEY":
 			// No documented key prefix: use the provider-key paste guard.
 			return nonEmpty(12);

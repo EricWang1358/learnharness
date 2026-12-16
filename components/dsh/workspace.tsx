@@ -1,0 +1,248 @@
+"use client";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
+import { ArrowLeft, LoaderCircle } from "lucide-react";
+import { HostDialog } from "@/components/host-dialog";
+import { NativeDictation } from "./native-dictation";
+import { notifySettingsSaved } from "@/components/settings-signal";
+import { useServerEvent, useServerResync } from "@/components/server-events";
+import { ACCESS_NAMES, isAccess, type AccessLevel, type DshMode, type LearningSpace, type WorkspaceView } from "@/src/core";
+
+export const isDsh = process.env.LH_RELEASE_PREFIX === "dsh-";
+export type Panel = { tab: "tasks" | "files" | "tools" | "mastery" | "create"; course?: string; path?: string; task?: string; focus?: boolean };
+export type Birth = { mode?: DshMode; permission?: AccessLevel; space?: string | null; confirmed?: boolean };
+type Payload = Record<string, unknown>;
+type Feedback = { text: string; error: boolean };
+type Workspace = {
+	state?: WorkspaceView; space?: LearningSpace; current?: string;
+	draft: Birth; setDraft: (v: Birth) => void;
+	reload: () => Promise<void>; pick: () => Promise<string | undefined>;
+	openFolder: (space: string, at?: string) => void;
+	openNative: () => void;
+	native?: { space?: string; close: () => void; failed: () => void };
+	permissionCommand: (text: string, course?: string) => boolean;
+	attachReference: (owner: string, append: (path: string) => boolean) => () => void;
+	reference: (course: string, path: string) => void;
+	act: <T = { ok: boolean }>(payload: Payload, message?: string) => Promise<T | undefined>;
+	notice: (text: string, error?: boolean) => void;
+	panel?: Panel; show: (panel?: Panel) => void;
+	library?: string; manage: (course?: string) => void;
+	graphSpace: string; setGraphSpace: (space: string) => void;
+};
+const Context = createContext<Workspace | null>(null);
+export const useWorkspace = () => useContext(Context);
+export const errorText = (e: unknown) => e instanceof Error ? e.message : "工作区暂不可用";
+export async function workspaceRequest<T>(payload?: Payload): Promise<T> {
+	const res = await fetch("/api/dsh-workspace", {
+		cache: "no-store", signal: AbortSignal.timeout(30000),
+		...(payload && { method: "POST", headers: { "Content-Type": "application/json", "X-LH-Workspace": "1" }, body: JSON.stringify(payload) }),
+	});
+	const data = await res.json();
+	if (!res.ok) throw new Error(data?.error || "工作区暂不可用");
+	return data as T;
+}
+export function WorkspaceProvider({ children }: { children: ReactNode }) {
+	return isDsh ? <Desktop>{children}</Desktop> : children;
+}
+function Desktop({ children }: { children: ReactNode }) {
+	const pathname = usePathname();
+	const current = /^\/chat\/(?!new$)([a-zA-Z0-9_-]+)$/u.exec(pathname)?.[1];
+	const [state, setState] = useState<WorkspaceView>();
+	const [panel, show] = useState<Panel>();
+	const [library, manage] = useState<string>();
+	const [native, setNative] = useState<{ space?: string }>();
+	const [access, setAccess] = useState<{ course?: string; requested?: AccessLevel }>();
+	const composer = useRef<{ owner: string; append: (path: string) => boolean } | undefined>(undefined);
+	const attachReference = useCallback((owner: string, append: (path: string) => boolean) => {
+		const target = { owner, append };
+		composer.current = target;
+		return () => { if (composer.current === target) composer.current = undefined; };
+	}, []);
+	const [graphSpace, setGraphSpace] = useState("");
+	const [draft, setDraft] = useState<Birth>({});
+	const [feedback, setFeedback] = useState<Feedback>();
+	const [loadError, setLoadError] = useState("");
+	const version = useRef(0);
+	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const notice = useCallback((text: string, error = false) => setFeedback({ text, error }), []);
+	const reload = useCallback(async () => {
+		const next = ++version.current;
+		try {
+			const value = await workspaceRequest<WorkspaceView>();
+			if (next === version.current) { setState(value); setLoadError(""); }
+		} catch (e) { if (next === version.current) setLoadError(errorText(e)); }
+	}, []);
+	const schedule = useCallback(() => {
+		if (!timer.current) timer.current = setTimeout(() => { timer.current = null; void reload(); }, 90);
+	}, [reload]);
+	useServerEvent("workspace-changed", event => {
+		schedule();
+		if (event.catalog) notifySettingsSaved("keys");
+	});
+	useServerEvent("chats-changed", schedule);
+	useServerEvent("turn-started", schedule);
+	useServerEvent("turn-settled", schedule);
+	useServerResync(schedule);
+	useEffect(() => {
+		void reload();
+		window.addEventListener("focus", schedule);
+		document.documentElement.dataset.dshDesktop = "true";
+		return () => {
+			window.removeEventListener("focus", schedule);
+			if (timer.current) clearTimeout(timer.current);
+			timer.current = null;
+			delete document.documentElement.dataset.dshDesktop;
+		};
+	}, [reload, schedule]);
+	useEffect(() => {
+		setDraft({});
+		setAccess(undefined);
+		show(p => p && (p.tab === "mastery" || (p.tab === "tasks" && !p.course) || p.course === current) ? p : undefined);
+	}, [pathname, current]);
+	useEffect(() => {
+		if (!feedback) return;
+		const t = setTimeout(() => setFeedback(undefined), feedback.error ? 9000 : 3500);
+		return () => clearTimeout(t);
+	}, [feedback]);
+	const act = useCallback(async <T,>(payload: Payload, message?: string) => {
+		try {
+			const result = await workspaceRequest<T>(payload);
+			await reload();
+			if (message) notice(message);
+			return result;
+		} catch (e) { notice(errorText(e), true); }
+	}, [notice, reload]);
+	// A history jump or desktop deep link can open a course from a different
+	// folder. Activate its pinned folder once on entry. A later manual switch
+	// is allowed to navigate away without being undone by the refresh event.
+	const visited = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!current) { visited.current = undefined; return; }
+		if (!state || visited.current === current) return;
+		const prefs = state.courses[current];
+		if (!prefs) return;
+		visited.current = current;
+		if (prefs.spaceId !== state.active) void act({ action:"switch", space:prefs.spaceId ?? null });
+	}, [current, state, act]);
+	const pick = useCallback(async () => {
+		try {
+			if (!window.lh?.selectWorkspace) throw new Error("请从桌面版选择文件夹。");
+			const id = await window.lh.selectWorkspace();
+			if (!id) return;
+			await reload();
+			return id;
+		} catch (e) { notice(errorText(e), true); }
+	}, [notice, reload]);
+	const openFolder = useCallback((space: string, at = "") => {
+		if (!window.lh?.openWorkspaceFolder) { notice("请从桌面版打开文件夹。", true); return; }
+		void window.lh.openWorkspaceFolder(space, at).catch(e => notice(errorText(e), true));
+	}, [notice]);
+	const closeNative = useCallback(() => { setNative(undefined); schedule(); }, [schedule]);
+	const nativeFailed = useCallback(() => {
+		closeNative();
+		notice("无法打开 DSH 工作区，请检查所选文件夹和运行时。", true);
+	}, [closeNative, notice]);
+	const reference = (course: string, path: string) => {
+		if (current !== course || composer.current?.owner !== course || !composer.current.append(path)) {
+			notice("当前是答题或追问状态，请在对话输入框可用时引用文件。", true);
+		}
+	};
+	const permissionCommand = (text: string, course?: string) => {
+		const match = /^\/permission(?:\s+(.+))?$/iu.exec(text.trim());
+		if (!match) return false;
+		const asked = match[1]?.trim();
+		const requested = isAccess(asked) ? asked : (Object.keys(ACCESS_NAMES) as AccessLevel[]).find(key => ACCESS_NAMES[key] === asked);
+		if (asked && !requested) notice("可用权限为仅查看、工作区内修改、完全权限。", true);
+		else if (!state) notice("正在加载 DSH 权限，请稍后重试。", true);
+		else setAccess({ course, requested });
+		return true;
+	};
+	const openNative = () => {
+		if (!window.lh?.openDshNative) { notice("请从桌面版打开 DSH 工作区。", true); return; }
+		setNative({ space: state?.active });
+	};
+	return <Context.Provider value={{
+		state, space: state?.spaces.find(s => s.id === state.active), current,
+		reload, act, notice, pick, openFolder, openNative, panel, show, library, manage, draft, setDraft, graphSpace, setGraphSpace,
+		permissionCommand, attachReference, reference,
+		native: native && { space: native.space, close: closeNative, failed: nativeFailed },
+	}}>
+		{children}
+		{access && state && <Permissions {...access} state={state} close={() => setAccess(undefined)} />}
+		{(feedback || loadError) && <div className="ds ds-feedback" role={feedback?.error || loadError ? "alert" : "status"}>
+			{feedback?.text || loadError}
+			{loadError && <button onClick={() => void reload()}>重试</button>}
+			{feedback && <button aria-label="关闭提示" onClick={() => setFeedback(undefined)}>×</button>}
+		</div>}
+	</Context.Provider>;
+}
+function Permissions({ course, requested, state, close }: {
+	course?: string; requested?: AccessLevel; state: WorkspaceView; close: () => void;
+}) {
+	const w = useWorkspace()!;
+	const current = (course ? state.courses[course]?.permission : w.draft.permission) ?? state.defaultPermission;
+	const [level, choose] = useState(requested ?? current);
+	const [saving, pending] = useState(false);
+	const choices = state.permissions.filter(o => isAccess(o.value));
+	const save = async () => {
+		if (saving) return;
+		if (level === current) { close(); return; }
+		if (!askAccess(level)) return;
+		const value = { permission: level, confirmed: level === "danger-full-access" };
+		if (!course) { w.setDraft({ ...w.draft, ...value }); close(); return; }
+		pending(true);
+		if (await w.act({ action: "course", course, ...value }, "本课权限已更新")) close();
+		pending(false);
+	};
+	return <HostDialog open aria-label="本课权限" onClose={close}
+		backdropProps={{ className: "ds-access-backdrop" }} frame={<div className="ds ds-permissions" data-testid="dsh-permissions" />}>
+		<h2>本课权限</h2>
+		<p>只影响这节课接下来的操作。已派发的助教任务仍使用原权限。</p>
+		{choices.map(o => <label key={o.value} data-selected={level === o.value}>
+			<input type="radio" name="permission" value={o.value} checked={level === o.value} onChange={() => choose(o.value as AccessLevel)} />
+			<span><strong>{ACCESS_NAMES[o.value as AccessLevel]}</strong>{current === o.value && <small>当前</small>}
+				{o.description && <p>{o.description}</p>}
+				<small>沙箱 {o.sandbox} · 审批 {o.approval}</small>
+			</span>
+		</label>)}
+		<div className="ds-row"><button className="ds-button" disabled={saving} onClick={close}>取消</button>
+			<button className="ds-button primary" disabled={saving || !choices.some(o => o.value === level)} onClick={() => void save()}>确定</button></div>
+	</HostDialog>;
+}
+
+// The recording controls use the same settings host as the classroom.
+export function NativeWorkspaceLayer() {
+	const native = useWorkspace()?.native;
+	return native ? <NativeWorkspace {...native} /> : null;
+}
+
+function NativeWorkspace({ space, close, failed }: NonNullable<Workspace["native"]>) {
+	const [loading, setLoading] = useState(true);
+	useEffect(() => {
+		let active = true;
+		const bridge = window.lh!;
+		const remove = bridge.onDshNativeClosed?.(() => { if (active) failed(); });
+		void bridge.openDshNative!(space).then(ok => {
+			if (!active) return;
+			if (ok) setLoading(false);
+			else failed();
+		}, () => { if (active) failed(); });
+		return () => {
+			active = false;
+			remove?.();
+			void bridge.hideDshNative?.().catch(() => {});
+		};
+	}, [close, failed, space]);
+	return <HostDialog open aria-label="DSH 工作区" onClose={close} frame={<div className="ds ds-native" />}>
+		<header>
+			<button data-testid="dsh-back" onClick={close}><ArrowLeft size={17} />返回课堂</button>
+			<strong>DSH 工作区</strong><span>原生对话单独保存</span>
+			{!loading && <NativeDictation close={close} />}
+		</header>
+		{loading && <div role="status"><LoaderCircle className="animate-spin" size={19} />正在启动 DSH…</div>}
+	</HostDialog>;
+}
+
+export function askAccess(value: string) {
+	return value !== "danger-full-access" || window.confirm("完全权限允许 DSH 在工作区之外读写和执行命令，可能无需再次确认。确认启用？");
+}

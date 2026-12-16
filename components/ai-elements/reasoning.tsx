@@ -47,6 +47,8 @@ export const useReasoning = () => {
 
 export type ReasoningProps = Omit<ComponentProps<typeof Collapsible>, "defaultOpen"> & {
   isStreaming?: boolean;
+  /** Preserve a manually expanded trace while the same DSH turn continues. */
+  holdOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 };
@@ -57,16 +59,15 @@ export const Reasoning = memo(
   ({
     className,
     isStreaming = false,
+    holdOpen = false,
     open,
     onOpenChange,
     children,
     ...props
   }: ReasoningProps) => {
-    // The row starts at the Agent thinking setting (factory: collapsed)
-    // and never auto-opens on streaming (owner, streaming round
-    // 2026-10-01): an auto-open effect re-fought a manual collapse, so
-    // the block "wasn't collapsible until it finished".
-    const [ownOpen, setOwnOpen] = useDisclosure("agentThinking");
+    // Reveal the current DSH stream on first mount only. A later chunk
+    // must never undo a manual collapse or a keyboard disclosure choice.
+    const [ownOpen, setOwnOpen] = useDisclosure("agentThinking", holdOpen && isStreaming);
     const expandByDefault = useAppearance().appearance.expandByDefault.agentThinking;
     const isOpen = open ?? ownOpen;
     const setIsOpen = useCallback(
@@ -88,6 +89,7 @@ export const Reasoning = memo(
         !kindOpen("agentThinking", expandByDefault) &&
         hasEverStreamedRef.current &&
         !isStreaming &&
+        !holdOpen &&
         isOpen &&
         !hasAutoClosed
       ) {
@@ -99,7 +101,7 @@ export const Reasoning = memo(
 
         return () => clearTimeout(timer);
       }
-    }, [expandByDefault, isStreaming, isOpen, setIsOpen, hasAutoClosed]);
+    }, [expandByDefault, isStreaming, holdOpen, isOpen, setIsOpen, hasAutoClosed]);
 
     const handleOpenChange = useCallback(
       (newOpen: boolean) => {
@@ -141,9 +143,9 @@ export type ReasoningTriggerProps = ComponentProps<
    language; motion (spinner + shimmer) stays the working signal. */
 const defaultGetThinkingMessage = (isStreaming: boolean) => {
   if (isStreaming) {
-    return <Shimmer duration={1}>Thinking...</Shimmer>;
+    return <Shimmer duration={1}>{process.env.LH_RELEASE_PREFIX === "dsh-" ? "思考中…" : "Thinking..."}</Shimmer>;
   }
-  return <p>AGENT’S THINKING</p>;
+  return <p>{process.env.LH_RELEASE_PREFIX === "dsh-" ? "思考过程" : "AGENT’S THINKING"}</p>;
 };
 
 export const ReasoningTrigger = memo(

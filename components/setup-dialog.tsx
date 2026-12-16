@@ -46,6 +46,8 @@ import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { MODEL_CATALOG_LOAD_ERROR, useModelCatalog } from "@/components/model-catalog";
+import { useWorkspace } from "./dsh/workspace";
+import { DshSettings, dshWindows } from "./settings/dsh-panel.tsx";
 import { savedSlotsConfigured } from "@/components/setup-cta";
 import { Hint } from "@/components/ui/hint";
 import { type ProviderKeyInfo, CUSTOM_PROVIDER_INFO, CustomEndpointSetup } from "@/components/settings/keys-section";
@@ -258,6 +260,7 @@ export function SetupDialog(props: SetupDialogProps) {
 }
 
 function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
+	const workspace = useWorkspace();
 	const controller = useInteractionLayers();
 	const { catalog, failed, refresh } = useModelCatalog();
 	const catalogFailure = failed
@@ -296,6 +299,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	});
 
 	useEffect(() => {
+		if (dshWindows) return;
 		let cancelled = false;
 		fetch("/api/keys")
 			.then((r) => r.json())
@@ -362,7 +366,8 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	// closing an already-configured setup. No saved model/thinking writes.
 	if (closeAfterConnection) return null;
 
-	const allPicked = SLOT_ORDER.every((s) => picked[s]);
+	const visibleSlots = dshWindows ? SLOT_ORDER.slice(0, 1) : SLOT_ORDER;
+	const allPicked = visibleSlots.every((s) => picked[s]);
 
 	/** Stage 1's save: PUT the pasted key, dispatch the keys signal, and
 	 *  CLEAN the local key field. The fresh catalog decides whether to
@@ -395,11 +400,14 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		setError(null);
 		const models: ModelsSettings = {};
 		for (const slot of SLOT_ORDER) {
+			const selected = picked[slot] ?? (dshWindows && (slot === "cheap" || catalog?.models.some(m =>
+				m.provider === picked.strong?.provider && m.id === picked.strong.id && m.input.includes("image"))) ? picked.strong : undefined);
+			if (!selected) continue;
 			const level = levels[slot];
 			models[slot] = {
 				// Advanced controls stay out of setup; never erase their saved choice.
 				...(catalog?.slots[slot]?.cacheRetention !== undefined ? { cacheRetention: catalog.slots[slot]!.cacheRetention } : {}),
-				model: { provider: picked[slot]!.provider, id: picked[slot]!.id },
+				model: { provider: selected.provider, id: selected.id },
 				...(level ? { thinkingLevel: level } : {}),
 			};
 		}
@@ -410,8 +418,12 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		}).catch(() => null);
 		if (!res || !res.ok) {
 			setSaving(false);
-			setError(res ? `Save failed: ${(await res.json().catch(() => ({}))).error ?? res.status}` : "Save failed. Check your connection and try again.");
+			setError(dshWindows ? "主模型保存失败，请核对模型设置后重试。" : res ? `Save failed: ${(await res.json().catch(() => ({}))).error ?? res.status}` : "Save failed. Check your connection and try again.");
 			return;
+		}
+		if (workspace) {
+			const result = await res.json().catch(() => null);
+			if (result?.primaryWarning) workspace.notice(result.primaryWarning, true);
 		}
 		notifySettingsSaved("models");
 		onDone(models);
@@ -440,7 +452,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 			className="settings-dialog-pop flex max-h-[85vh] w-[640px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"
 			onClick={(e) => e.stopPropagation()} />}>
 				<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
-					<h2 className="font-title text-2xl tracking-tight">Set up your models</h2>
+					<h2 className="font-title text-2xl tracking-tight">{dshWindows ? "设置主模型" : "Set up your models"}</h2>
 					<Hint label="Close" binding="escape" side="left">
 <button
 						type="button"
@@ -456,19 +468,19 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 
 				{catalogFailure && (
 					<p role="alert" data-testid="setup-catalog-error" className="px-6 py-3 text-sm text-foreground">
-						{catalogFailure} <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>Retry</button>
+						{catalogFailure} <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>{dshWindows ? "重试" : "Retry"}</button>
 					</p>
 				)}
 				{stage === "loading" ? (
-					!failed && <p data-testid="setup-stage-loading" role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading models…</p>
+					!failed && <p data-testid="setup-stage-loading" role="status" className="px-6 py-5 text-xs text-muted-foreground">{dshWindows ? "正在加载模型…" : "Loading models…"}</p>
 				) : stage === "keys" ? (
-					<div className="flex flex-col px-6 py-5">{keysBody}</div>
+					<div className="flex flex-col overflow-y-auto px-6 py-5">{dshWindows ? <DshSettings /> : keysBody}</div>
 				) : (
 					<div className="flex flex-col gap-4 overflow-y-auto px-6 py-5" data-testid="setup-stage-pickers">
 						<p className="text-xs text-muted-foreground">
-							Pick the model for each tier. All three are required before chats can start.
+							{dshWindows ? "选择一个主模型即可开课。助教默认跟随 DSH 子代理设置，可在「风味」里单独指定。" : "Pick the model for each tier. All three are required before chats can start."}
 						</p>
-						{SLOT_ORDER.map((slot) => {
+						{visibleSlots.map((slot) => {
 							const entry = picked[slot];
 							const level = levels[slot];
 							const metadata = catalog?.models.find((m) => m.id === entry?.id && m.provider === entry.provider);
@@ -481,17 +493,17 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 							return (
 								<div key={slot} data-testid={`setup-slot-${slot}`} className="flex flex-col gap-1.5">
 									<span className="flex items-center gap-1.5">
-										<span className="font-ui text-sm text-foreground">{SLOT_META[slot].label}</span>
+										<span className="font-ui text-sm text-foreground">{dshWindows ? "主模型" : SLOT_META[slot].label}</span>
 										{!catalog?.slots?.[slot]?.model && !picked[slot] && (
 											<span
 												data-testid={`setup-needed-${slot}`}
 												className="rounded-sm border border-border px-1 py-0.5 text-[10px] font-normal tracking-wide text-muted-foreground"
 											>
-												needed
+												{dshWindows ? "必选" : "needed"}
 											</span>
 										)}
 									</span>
-									<span className="text-xs text-muted-foreground/70">{SLOT_META[slot].roster}</span>
+									<span className="text-xs text-muted-foreground/70">{dshWindows ? "用于新课程和 DSH 新会话，可随时切换。" : SLOT_META[slot].roster}</span>
 									{slot !== "strong" && <><ChatGPTBackgroundAccess provider={entry?.provider} /><NativeSubscriptionBackgroundAccess provider={entry?.provider} /></>}
 									<div className="flex items-center gap-2">
 										<div className="relative flex-1">
@@ -504,7 +516,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 												onClick={() => setOpenMenu(openMenu?.slot === slot && openMenu.kind === "model" ? null : { slot, kind: "model" })}
 												className="flex h-7 min-w-40 w-full items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
 											>
-												<span className="min-w-0 flex-1 truncate">{entry ? prettyModel(entry.id) : "Pick a model…"}</span>
+												<span className="min-w-0 flex-1 truncate">{entry ? prettyModel(entry.id) : dshWindows ? "选择模型…" : "Pick a model…"}</span>
 												<span aria-hidden className="text-muted-foreground">
 													▾
 												</span>
@@ -603,7 +615,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 								onClick={() => void save()}
 								className="rounded-sm border border-border bg-background px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-40"
 							>
-								{saving ? "Saving…" : "Save models"}
+								{dshWindows ? saving ? "保存中…" : "保存主模型" : saving ? "Saving…" : "Save models"}
 							</button>
 							{error && <p className="text-xs text-error">{error}</p>}
 						</div>

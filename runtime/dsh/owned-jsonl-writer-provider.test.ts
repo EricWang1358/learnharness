@@ -44,7 +44,7 @@ const plan = [
 
 const teachingPlan = [
 	{ name: "probe", input: {} },
-	{ name: "probe_done", text: "D 是孙节点，不是 A 的直接孩子。", input: {} },
+	{ name: "probe_done", text: "D 是孙节点，不是 A 的子节点。", input: {} },
 	{ name: "quiz", input: {} },
 	"正确，树高是两条边。",
 	plan[0], 429 as const, plan[1], plan[2],
@@ -308,7 +308,7 @@ async function teachingTransition(scenario: string) {
 		await first.prompt({ text: "诊断我对二叉树的理解。", inputId: "first-diagnostic" });
 		const question = first.questions[0];
 		assert.ok(question && question.name === "probe");
-		await first.answer(answer(question.seq, "wrong", "三个直接孩子。"));
+		await first.answer(answer(question.seq, "wrong", "三个子节点。"));
 		const prefix = await old.session.readEvents();
 		assert.equal(prefix.at(-1)?.type, "turn/end");
 		assert.equal(provider.permits(ctx, id, true), false);
@@ -378,7 +378,7 @@ async function teachingTransition(scenario: string) {
 		await second.prompt("再出一题。");
 		const card = second.questions[0];
 		assert.ok(card && card.name === "quiz");
-		await assert.rejects(second.answer(answer(question.seq, "stale", "三个直接孩子。")), /pending/);
+		await assert.rejects(second.answer(answer(question.seq, "stale", "三个子节点。")), /pending/);
 		assert.equal(await second.answer(answer(card.seq, "right", "两条边。")), "正确，树高是两条边。");
 		const replyId = second.result("").steps.at(-1)?.response.id;
 		assert.ok(replyId);

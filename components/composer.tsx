@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
+import { ArrowRightIcon, ArrowUpIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
@@ -123,7 +123,7 @@ export function Composer({
 	autoFocus,
 	inputRef,
 	onEscape,
-	placeholder = "Ask, answer, or steer the lesson…",
+	placeholder = process.env.LH_RELEASE_PREFIX === "dsh-" ? "提问、回答或交给助教…   /permission 切换权限" : "Ask, answer, or steer the lesson…",
 	nextProblem = false,
 	onNext,
 	defaultDropTarget = true,
@@ -237,7 +237,7 @@ export function Composer({
 						aria-label="Next problem"
 						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
 					>
-						Next problem
+						{process.env.LH_RELEASE_PREFIX === "dsh-" ? "下一题" : "Next problem"}
 						<ArrowRightIcon className="size-4" />
 					</button>
 				) : (
@@ -252,7 +252,8 @@ export function Composer({
 								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
 						)}
 					>
-						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
+						{busy && !canSend ? <SquareIcon className="size-4" /> : process.env.LH_RELEASE_PREFIX === "dsh-" ?
+							<ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
 					</button>
 				)}
 			</div>
