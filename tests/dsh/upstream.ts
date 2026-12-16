@@ -30,7 +30,7 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 	const auth: string[] = [];
 	const upstream = createServer(async (req, res) => {
 		let body = "";
-		for await (const chunk of req) body += chunk;
+		for await (const chunk of req.setEncoding("utf8")) body += chunk;
 		requests.push(JSON.parse(body));
 		const bearer = req.headers.authorization;
 		auth.push(bearer === "Bearer fixture-router" ? "router" : bearer === "Bearer fixture-go" ? "go" : "other");
