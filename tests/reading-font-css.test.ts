@@ -50,6 +50,16 @@ it("mono chrome/code and the independent serif title remain separate font contra
 	assert.match(css, /--font-title:\s*"lh-cmu", serif;/);
 });
 
+it("the CMU title face is a build dependency so Next serves it through desktop static assets", async () => {
+	const face = rules("@font-face").find(rule => /font-family:\s*["']?lh-cmu["']?\s*;/.test(rule));
+	assert.ok(face);
+	const source = /url\(["']?([^"')]+)["']?\)/.exec(face)?.[1];
+	assert.ok(source && source.startsWith("."), "root-relative font URLs are unavailable in the Windows classroom");
+	const font = fileURLToPath(new URL("../public/fonts/cmunbx.ttf", import.meta.url));
+	assert.equal(path.resolve(path.dirname(stylesheet), source), font);
+	await fs.access(font);
+});
+
 it("reading-family repair does not change reading/input size, leading, or title weight", () => {
 	assert.match(rules(".lh-prose")[0]!, /font-family:\s*var\(--font-prose\);/);
 	assert.match(rules(".lh-prose")[0]!, /font-size:\s*var\(--lh-prose-size\);/);

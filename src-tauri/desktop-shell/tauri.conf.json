@@ -1,0 +1,15 @@
+{
+  "productName": "LearnHarness DSH Desktop",
+  "version": "0.0.0",
+  "identifier": "io.github.ericwang1358.learnharness.dsh",
+  "build": { "frontendDist": "unused-assets" },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false,
+    "security": {
+      "capabilities": [],
+      "csp": "default-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": { "active": false }
+}

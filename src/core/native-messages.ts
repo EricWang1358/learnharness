@@ -105,6 +105,12 @@ declare module "@earendil-works/pi-agent-core" {
 /** A record message: a native pi message (or our marker) plus the record id. */
 export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | LhMarkerMessage) & {
 	id: string;
+	/** Write-ahead ownership survives even if the first DSH reply never arrives. */
+	dshInput?: true;
+	/** Display and replay identity only. Never reconstitutes a note grant. */
+	dshSaveFor?: string;
+	/** Native DSH receipt display metadata, never user/model message content. */
+	dshNativeFiles?: readonly { name: string; bytes: number }[];
 	/** CLI-reported effective context budget, not a catalog model maximum.
 	 * App-only metadata: never transmitted as provider/model message content. */
 	cliContextWindow?: number;
@@ -730,8 +736,8 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 			});
 			continue;
 		}
-		// Strip app-only id/CLI context metadata: the wire carries the native shape only.
-		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, ...native } = m as LhMessage;
+		// Strip app-only metadata: display-only DSH filenames are not learner text.
+		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, dshNativeFiles: _dshNativeFiles, dshSaveFor: _dshSaveFor, ...native } = m as LhMessage;
 		// Learner citations are links in the record; the wire carries them
 		// expanded (core/citations.ts) — the one model-facing rewrite.
 		out.push(role === "user" ? expandUserCitations(native as UserMessage) : (native as Message));

@@ -1,5 +1,5 @@
 /**
- * verify-release.ts — the final desktop-release gate (2026-10-13).
+ * verify-release.ts — desktop-release preflight and final asset gate.
  *
  * Runs in the release workflow's LAST job, after all three packaging jobs
  * have uploaded to the tag's single draft GitHub Release, and fails the
@@ -44,6 +44,9 @@
  * the v-tag and split the assets across two releases.
  *
  * CLI (cwd = the checked-out tag revision):
+ *   tsx scripts/verify-release.ts preflight
+ *     → stop before draft creation unless the Actions repository matches the
+ *       configured GitHub publish target.
  *   tsx scripts/verify-release.ts select <releases.json> --tag <tag>
  *     → one JSON object on stdout: {releaseId, matchedTagName, warnings,
  *       assets:[{id,name,size,state}]}; diagnostics on stderr. Used by the
@@ -252,6 +255,35 @@ export function selectDraft(releases: ReleaseRecord[], tag: string, version: str
 // Packaging-config drift guard
 // ---------------------------------------------------------------------------
 
+const GITHUB_REPOSITORY = /^[a-z\d](?:[a-z\d-]*[a-z\d])?\/(?!\.{1,2}$)[a-z\d_.-]+$/i;
+
+/** The Actions token and draft API are scoped to the workflow repository;
+ *  electron-builder uses electron-builder.yml instead. Never let the two
+ *  disagree, and never rely on builder inference or an alternate target. */
+export function verifyReleaseTarget(config: unknown, repository: unknown, serverUrl: unknown): { ok: true; target: string } | Failures {
+	const reject = (error: string): Failures => ({ ok: false, errors: [error] });
+	if (serverUrl !== "https://github.com" || typeof repository !== "string" || !GITHUB_REPOSITORY.test(repository)) {
+		return reject("release preflight needs GITHUB_SERVER_URL=https://github.com and a valid GITHUB_REPOSITORY");
+	}
+	if (!isPlainObject(config) || config.extends != null || !Array.isArray(config.publish) || config.publish.length !== 1) {
+		return reject("electron-builder.yml must declare one explicit publish target without extending another config");
+	}
+	const publish: unknown = config.publish[0];
+	if (!isPlainObject(publish) || publish.provider !== "github" || publish.releaseType !== "draft" ||
+		(publish.host != null && publish.host !== "github.com") || (publish.protocol != null && publish.protocol !== "https") ||
+		typeof publish.owner !== "string" || typeof publish.repo !== "string") {
+		return reject("the publish target must specify owner and repo for a github.com draft via HTTPS");
+	}
+	const target = `${publish.owner}/${publish.repo}`;
+	if (!GITHUB_REPOSITORY.test(target)) return reject("the publish target owner or repo is invalid");
+	const override = Object.entries(config).find(([key, value]) => key !== "publish" && isPlainObject(value) && Object.hasOwn(value, "publish"));
+	if (override) return reject(`electron-builder.yml ${override[0]}.publish overrides the release target`);
+	if (target.toLowerCase() !== repository.toLowerCase()) {
+		return reject(`the configured publish target (${target}) does not match this workflow's repository (${repository}); do not tag this fork for release. Use workflow_dispatch for an artifact-only rehearsal.`);
+	}
+	return { ok: true, target };
+}
+
 /** Names below were derived from these exact config shapes; drift means the
  *  expectations in this file must be re-derived against the new builder
  *  output. Failing here is deliberate: a silently stale gate is worse. */
@@ -459,6 +491,7 @@ export function verifyMetadataFiles(
 function usage(): string {
 	return [
 		"usage:",
+		"  verify-release.ts preflight",
 		"  verify-release.ts select <releases.json> --tag <tag>",
 		"  verify-release.ts verify <releases.json> <metadata-dir> --tag <tag>",
 	].join("\n");
@@ -558,6 +591,15 @@ function startGate(argv: string[]):
 }
 
 function main(argv: string[]): number {
+	if (argv[0] === "preflight") {
+		if (argv.length !== 1) return fail([usage()]);
+		const repo = loadRepoConfig();
+		if (!repo.ok) return fail(repo.errors);
+		const target = verifyReleaseTarget(repo.config, process.env.GITHUB_REPOSITORY, process.env.GITHUB_SERVER_URL);
+		if (!target.ok) return fail(target.errors);
+		console.log(`OK: configured draft target matches the workflow repository (${target.target}).`);
+		return 0;
+	}
 	const start = startGate(argv);
 	if (!start.ok) return fail(start.errors);
 	const expected = expectedAssets(start.version);

@@ -178,6 +178,11 @@ test("model retry reuses accepted transformed history and never re-intercepts le
 	attempt.deliver(); await model.send({ type: "text", text: prepared.content.text }, attempt.accepted, undefined, attempt.refused);
 	await model.send({ type: "retry" });
 	assert.equal(hooks, 1); assert.equal(accepts, 1);
-	assert.deepEqual(posted, [{ chatId: "chat", input: { type: "text", text: "accepted transformed text" } }, { chatId: "chat", input: { type: "retry" } }]);
+	assert.equal(posted.length, 2);
+	const first = posted[0] as { chatId: string; input: { type: string; text: string; requestId: string } };
+	const { requestId, ...event } = first.input;
+	assert.match(requestId, /^[a-f0-9]{32}$/);
+	assert.deepEqual({ ...first, input: event }, { chatId: "chat", input: { type: "text", text: "accepted transformed text" } });
+	assert.deepEqual(posted[1], { chatId: "chat", input: { type: "retry" } });
 	assert.equal(model.getState().nativeMessages[0]?.role, "user");
 });

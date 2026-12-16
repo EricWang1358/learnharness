@@ -62,6 +62,7 @@ export function ChatSessionComposer({
 	nextProblem,
 	onNext,
 	pendingInput = false,
+	textOnly = false,
 	clipboard,
 }: {
 	busy: boolean;
@@ -79,6 +80,7 @@ export function ChatSessionComposer({
 	nextProblem?: boolean;
 	onNext?: () => void;
 	pendingInput?: boolean;
+	textOnly?: boolean;
 	clipboard?: LearnerImageClipboard;
 }) {
 	const [draft, setDraft] = useState(value);
@@ -91,7 +93,10 @@ export function ChatSessionComposer({
 
 	return (
 		<Composer
-			busy={busy}
+			busy={busy && !textOnly}
+			allowAttachments={!textOnly}
+			defaultDropTarget={!textOnly}
+			fileInsertion={!textOnly}
 			value={draft}
 			onChange={applyDraft}
 			onSend={onSend}
@@ -123,6 +128,7 @@ export function Composer({
 	onNext,
 	defaultDropTarget = true,
 	fileInsertion = true,
+	allowAttachments = true,
 	clipboard,
 }: {
 	busy: boolean;
@@ -152,6 +158,8 @@ export function Composer({
 	/** Neutral plugin composers opt out without changing core defaults. */
 	defaultDropTarget?: boolean;
 	fileInsertion?: boolean;
+	/** Text-only drafts do not mount the native attachment chooser. */
+	allowAttachments?: boolean;
 	/** Only the in-session native composer opts into learner image paste. */
 	clipboard?: LearnerImageClipboard;
 }) {
@@ -207,7 +215,7 @@ export function Composer({
 				autoFocus={autoFocus}
 				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 			/>
-			<AttachFilesButton editorRef={editorRef} />
+			{allowAttachments && <AttachFilesButton editorRef={editorRef} />}
 			{/* The button follows the text (owner report 2026-10-03): while
 				 a turn runs WITH text typed it stays the SEND affordance
 				 (click = steer — steering must be clickable, not Enter-only);

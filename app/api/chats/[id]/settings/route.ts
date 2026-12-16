@@ -1,5 +1,6 @@
 import {
 	clampChatLevel,
+	dshPickerModels,
 	effectiveSettings,
 	getChat,
 	parseSettingsBody,
@@ -32,7 +33,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 	const parsed = parseSettingsBody(body);
 	if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
 
-	const verdict = validateChatSettings(parsed.settings);
+	const routes = await dshPickerModels().catch(() => []);
+	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
+	const verdict = validateChatSettings(parsed.settings, routes);
 	if (!verdict.ok) {
 		return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 	}
@@ -42,7 +45,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 	// Clamp-on-write (owner, interlude 2026-09-22): a pinned thinking
 	// level never rejects — it clamps to the named model's nearest
 	// supported (body model, else the record's strong slot).
-	const settings = clampChatLevel(parsed.settings, effectiveSettings().models.strong);
+	const settings = clampChatLevel(parsed.settings, effectiveSettings().models.strong, routes);
 	stores.chatStore.saveSettings(id, settings);
 	return Response.json({ settings });
 }

@@ -198,7 +198,11 @@ describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW 
 		const res = await m.postInputEvent({ type: "text", text: "hi" });
 		assert.equal(res.status, 200);
 		assert.equal(calls.length, 1, "no polling, single call");
-		assert.deepEqual(JSON.parse(calls[0]!.body!), { chatId: "chat_x", input: { type: "text", text: "hi" } });
+		const { input: { requestId, ...event }, ...body } = JSON.parse(calls[0]!.body!);
+		assert.deepEqual({ ...body, input: event }, { chatId: "chat_x", input: { type: "text", text: "hi" } });
+		assert.match(requestId, /^[a-f0-9]{32}$/);
+		await m.postInputEvent({ type: "text", text: "hi" });
+		assert.notEqual(JSON.parse(calls[1]!.body!).input.requestId, requestId, "a new send gets a new identity even if its text matches");
 	});
 
 	it("plugin answers return a readable busy refusal without polling or automatically invoking grading again", async () => {
@@ -289,12 +293,31 @@ describe("send (one input event, verbatim consumption)", () => {
 		assert.match((m.getState().nativeMessages.at(-1) as { id?: string }).id ?? "", /^c_/);
 		assert.equal(m.getState().messages.at(-1)!.parts[0]!.text, "my topic");
 		await pending;
-		assert.deepEqual(JSON.parse(posts[0]!), { chatId: "chat_x", input: { type: "text", text: "my topic" } });
+		const { input: { requestId, ...event }, ...body } = JSON.parse(posts[0]!);
+		assert.deepEqual({ ...body, input: event }, { chatId: "chat_x", input: { type: "text", text: "my topic" } });
+		assert.match(requestId, /^[a-f0-9]{32}$/);
 		assert.equal(m.getState().status, "ready");
 		// The streamed assistant REPLACED through full partials (never deltas):
 		const view = m.getState().messages;
 		assert.equal(view.at(-1)!.role, "assistant");
 		assert.equal(view.at(-1)!.parts.at(-1)!.text, "hello there");
+	});
+
+	it("replaces the private DSH draft with its durable step before the teacher takes over", () => {
+		const m = model({ managedDshBeta: true });
+		const step = (id: string, text: string) => ({ ...assistantMsg(id, text), api: "dsh" });
+		const messages = () => m.getState().nativeMessages.map(message => message.id);
+		for (const [phase, text] of [["probe", "Check the direct children."], ["teacher", "Now count edges."]] as const) {
+			const draft = phase + "-draft";
+			m.applyWireEvent({ type: "message_start", message: step(draft, "") });
+			m.applyWireEvent({ type: "message_update", message: step(draft, text) });
+			assert.equal(messages().at(-1), draft);
+			m.applyWireEvent({ type: "message_end", message: step(phase, text) });
+			assert.equal(messages().includes(draft), false);
+			assert.equal(messages().at(-1), phase);
+			assert.equal(JSON.stringify(m.getState().nativeMessages).split(text).length - 1, 1);
+		}
+		assert.deepEqual(messages(), ["probe", "teacher"]);
 	});
 
 	it("N id-less updates replace the SAME tail slot (the per-chunk divider bug pin)", async () => {
@@ -1058,7 +1081,20 @@ describe("answer submission recovery", () => {
 			} });
 			await m.send({ type: "text", text: "original input" });
 			await m.send(next);
-			assert.deepEqual(posted, [{ type: "text", text: "original input" }, next, next]);
+			assert.equal(posted.length, 3);
+			const original = posted[0]!;
+			assert.equal(original.type, "text");
+			assert.match(original.requestId ?? "", /^[a-f0-9]{32}$/);
+			assert.equal(original.text, "original input");
+			const fresh = posted[1]!;
+			assert.equal(fresh.type, next.type);
+			if (fresh.type === "text") {
+				const { requestId, ...event } = fresh;
+				assert.match(requestId ?? "", /^[a-f0-9]{32}$/);
+				assert.notEqual(requestId, original.requestId);
+				assert.deepEqual(event, next);
+			} else assert.deepEqual(fresh, next);
+			assert.deepEqual(posted[2], fresh, "the retry keeps the exact accepted candidate");
 			assert.equal(m.status, "ready");
 		});
 	}

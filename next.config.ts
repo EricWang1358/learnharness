@@ -58,6 +58,9 @@ const nextConfig: NextConfig = {
 			"xai-credentials.json*",
 			".env*",
 		],
+		// Next 16.4.6 also traces the original source of this route. The
+		// compiled App Route, not the TypeScript file, is the runtime entry.
+		"/api/legacy-archive": ["./app/api/legacy-archive/route.ts"],
 	},
 	// Empirically verified gaps (2026-09-17 standalone smoke): the tracer
 	// misses JSON loaded via `import ... with { type: "json" }` attributes —
@@ -99,6 +102,8 @@ const nextConfig: NextConfig = {
 			// must remain a real sibling directory of sherpa-onnx-node.
 			"src/server/local-stt/*.cjs",
 			"node_modules/sherpa-onnx-*/**/*",
+			// Disposable built-in SQLite child, outside the server module graph.
+			"src/server/session-query/*.cjs",
 			"node_modules/@earendil-works/pi-ai/dist/providers/data/**/*",
 			// Public native OAuth factories load these flows through variable imports.
 			// Electron main uses the same standalone SDK; the offline runtime gate

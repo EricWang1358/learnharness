@@ -3,7 +3,7 @@ import type { AgentEvent, AgentTool } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { PluginTaskRecordStore } from "../core/ports.ts";
-import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.ts";
+import type { PluginCallPurpose, PluginManagedAgentRunner, PluginModelSpec } from "../core/plugin-agents.ts";
 import type { PluginInferenceOptions } from "../core/plugins.ts";
 import type { PluginTaskError, PluginTaskOutcome, PluginTaskRecord, PluginTaskSnapshot, PluginWorkerContext, PluginWorkerDefinition, PluginWorkerService, PluginWorkerStartOptions } from "../core/plugin-workers.ts";
 import { validatePluginInferenceOptions, validatePluginSchema } from "../core/plugin-validation.ts";
@@ -22,6 +22,7 @@ export interface PluginWorkerServiceDeps {
 	store: PluginTaskRecordStore;
 	/** Host-only offline transport fixture. */
 	runAcp?: RunAcpBinary;
+	managedRunner?: PluginManagedAgentRunner;
 	engineFor(model: PluginModelSpec, purpose: PluginCallPurpose, options?: PluginInferenceOptions): PiEngine | Promise<PiEngine>;
 	onUsage?: (model: PluginModelSpec, usage: Usage) => void;
 	signal?: AbortSignal;
@@ -166,8 +167,7 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 			if (disposed || terminal(t.record)) return;
 			commit(t, { ...t.record, status: "running", activity: "starting" });
 			active();
-			const engine = await abortable(deps.engineFor(clone(t.record.model), t.record.purpose, clone(t.record.options)), t.controller.signal);
-			active();
+			const managed = t.record.model.provider !== ANTIGRAVITY_PROVIDER ? deps.managedRunner : undefined;
 			const context: PluginWorkerContext = Object.freeze({ taskId: t.record.id, input: freeze(json(t.record.input)), signal: t.controller.signal });
 			const resultValidator = validatePluginSchema(d.resultSchema);
 			const names = new Set(["submit_result"]);
@@ -193,8 +193,8 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 					return { content: [{ type: "text", text: "Task result accepted" }], details: null, terminate: true };
 				},
 			});
-			const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
-			t.nativeRunning = nativeAcp;
+			const nativeAcp = t.record.model.provider === ANTIGRAVITY_PROVIDER;
+			t.nativeRunning = nativeAcp || !!managed;
 			const accountUsage = (usage: Usage) => {
 				try { deps.onUsage?.(clone(t.record.model), clone(usage)); }
 				catch (error) { // Accounting writes are host persistence, never a model-correctable error.
@@ -217,46 +217,68 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 				}
 				commit(t, { ...t.record, messages });
 			};
-			await runSubagent(tools, { engine, systemPrompt: d.instructions, messages: clone(t.record.messages), maxTurns: t.record.maxTurns, abortSignal: t.controller.signal,
-				runAcp: deps.runAcp,
-				beforeRequest: nativeAcp ? async () => {
-					active();
-					const current = await abortable(deps.engineFor(clone(t.record.model), t.record.purpose, clone(t.record.options)), t.controller.signal);
-					active();
-					if (current.model.provider !== engine.model.provider || current.model.id !== engine.model.id || current.level !== engine.level) throw new Error("Native worker model selection changed during the task");
-				} : active,
-				shouldStop: () => terminal(t.record),
-				...(nativeAcp ? { onUsage: (usage: Usage) => {
-					// ACP reports the aggregate after tool checkpoints, not once
-					// per assistant snapshot. The successful result remains durable.
-					if (disposed || t.closed || t.poisoned) return;
-					commit(t, { ...t.record, usage: accumulateJobUsage(t.record.usage, `${engine.model.provider}:${engine.model.id}`, piUsageToStep(usage)) });
-					accountUsage(usage);
-				} } : {}),
-				onEvent: (event: AgentEvent) => {
-					if (disposed || t.closed || t.poisoned || t.controller.signal.aborted) throw t.poisoned ?? new Error("Task writer is closed");
-					if (event.type === "message_update" && event.message.role === "assistant") {
-						t.partial = event.message;
-						if (!t.flush) { t.flush = setTimeout(() => { if (!disposed && !t.closed) notify(t); }, 100); t.flush.unref?.(); }
-					} else if (event.type === "message_end" && event.message.role === "assistant") {
-						const m = event.message; t.partial = undefined; batchStart = t.record.messages.length;
-						const called = m.content.filter(c => c.type === "toolCall").map(c => c.id);
-						const usage = !nativeAcp && m.stopReason !== "aborted" && usageWasAdmitted(m.usage);
-						commit(t, { ...t.record, messages: [...t.record.messages, m], turns: t.record.turns + 1,
-							...(usage ? { usage: accumulateJobUsage(t.record.usage, `${m.provider}:${m.model}`, piUsageToStep(m.usage)) } : {}) });
-						if (usage) accountUsage(m.usage);
-						if (new Set(called).size !== called.length) {
-							const message = "Duplicate tool call IDs in response";
-							finish(t, "failed", { code: "run_error", message }); throw new Error(message);
-						}
-					} else if (event.type === "tool_execution_start") {
-						if (!terminal(t.record)) commit(t, { ...t.record, activity: `tool: ${event.toolName}` });
-					} else if (event.type === "tool_execution_end") {
-						saveResult({ role: "toolResult", toolCallId: event.toolCallId, toolName: event.toolName, content: event.result.content ?? [], details: event.result.details,
-							usage: event.result.usage, isError: event.isError, ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }), timestamp: Date.now() });
-					} else if (event.type === "message_end" && event.message.role === "toolResult") saveResult(event.message);
-				},
-			});
+			const onEvent = (event: AgentEvent) => {
+				if (disposed || t.closed || t.poisoned || t.controller.signal.aborted) throw t.poisoned ?? new Error("Task writer is closed");
+				if (event.type === "message_update" && event.message.role === "assistant") {
+					t.partial = event.message;
+					if (!t.flush) { t.flush = setTimeout(() => { if (!disposed && !t.closed) notify(t); }, 100); t.flush.unref?.(); }
+				} else if (event.type === "message_end" && event.message.role === "assistant") {
+					const m = event.message; t.partial = undefined; batchStart = t.record.messages.length;
+					const called = m.content.filter(c => c.type === "toolCall").map(c => c.id);
+					const usage = !nativeAcp && m.stopReason !== "aborted" && usageWasAdmitted(m.usage);
+					commit(t, { ...t.record, messages: [...t.record.messages, m], turns: t.record.turns + 1,
+						...(usage ? { usage: accumulateJobUsage(t.record.usage, `${m.provider}:${m.model}`, piUsageToStep(m.usage)) } : {}) });
+					if (usage) accountUsage(m.usage);
+					if (new Set(called).size !== called.length) {
+						const message = "Duplicate tool call IDs in response";
+						finish(t, "failed", { code: "run_error", message }); throw new Error(message);
+					}
+				} else if (event.type === "tool_execution_start") {
+					if (!terminal(t.record)) commit(t, { ...t.record, activity: `tool: ${event.toolName}` });
+				} else if (event.type === "tool_execution_end") {
+					saveResult({ role: "toolResult", toolCallId: event.toolCallId, toolName: event.toolName, content: event.result.content ?? [], details: event.result.details,
+						usage: event.result.usage, isError: event.isError, ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }), timestamp: Date.now() });
+				} else if (event.type === "message_end" && event.message.role === "toolResult") saveResult(event.message);
+			};
+			if (managed) {
+				const run = managed.start({
+					instructions: d.instructions, messages: t.record.messages, model: t.record.model,
+					maxTurns: t.record.maxTurns, options: t.record.options,
+				}, tools, {
+					onAssistant: message => onEvent({ type: "message_end", message }),
+					onToolStart: call => onEvent({
+						type: "tool_execution_start", toolCallId: call.toolCallId, toolName: call.toolName, args: call.input,
+					}),
+					onToolResult: message => onEvent({ type: "message_end", message }),
+				});
+				t.controller.signal.addEventListener("abort", run.abort, { once: true });
+				try {
+					await run.completion;
+				} finally {
+					t.controller.signal.removeEventListener("abort", run.abort);
+				}
+			} else {
+				const engine = await abortable(deps.engineFor(clone(t.record.model), t.record.purpose, clone(t.record.options)), t.controller.signal);
+				active();
+				await runSubagent(tools, { engine, systemPrompt: d.instructions, messages: clone(t.record.messages), maxTurns: t.record.maxTurns, abortSignal: t.controller.signal,
+					runAcp: deps.runAcp,
+					beforeRequest: nativeAcp ? async () => {
+						active();
+						const current = await abortable(deps.engineFor(clone(t.record.model), t.record.purpose, clone(t.record.options)), t.controller.signal);
+						active();
+						if (current.model.provider !== engine.model.provider || current.model.id !== engine.model.id || current.level !== engine.level) throw new Error("Native worker model selection changed during the task");
+					} : active,
+					shouldStop: () => terminal(t.record),
+					...(nativeAcp ? { onUsage: (usage: Usage) => {
+						// ACP reports the aggregate after tool checkpoints, not once
+						// per assistant snapshot. The successful result remains durable.
+						if (disposed || t.closed || t.poisoned) return;
+						commit(t, { ...t.record, usage: accumulateJobUsage(t.record.usage, `${engine.model.provider}:${engine.model.id}`, piUsageToStep(usage)) });
+						accountUsage(usage);
+					} } : {}),
+					onEvent,
+				});
+			}
 			if (!terminal(t.record)) {
 				active();
 				const exhausted = t.record.maxTurns !== undefined && t.record.turns >= t.record.maxTurns;
@@ -320,8 +342,8 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 			return new Promise((resolve, reject) => {
 				const aborted = () => { cleanup(); reject(Object.assign(new Error("Task wait aborted"), { name: "AbortError" })); };
 				const changed = () => {
-					// Native submit_result checkpoints success before the terminal
-					// ACP usage arrives. A waiter that immediately disposes the
+					// Native and DSH submit_result checkpoints success before the terminal
+					// final checkpoints arrive. A waiter that immediately disposes the
 					// service must not truncate that final accounting.
 					if (terminal(t.record)) {
 						if (t.nativeRunning && t.record.status === "succeeded" && !t.closed) return;

@@ -11,6 +11,10 @@
 - [PluginAgentSnapshot](#pluginagentsnapshot)
 - [PluginAgentTool](#pluginagenttool)
 - [PluginCallPurpose](#plugincallpurpose)
+- [PluginManagedAgentObserver](#pluginmanagedagentobserver)
+- [PluginManagedAgentRequest](#pluginmanagedagentrequest)
+- [PluginManagedAgentRun](#pluginmanagedagentrun)
+- [PluginManagedAgentRunner](#pluginmanagedagentrunner)
 - [PluginModelSpec](#pluginmodelspec)
 - [PluginPendingInput](#pluginpendinginput)
 
@@ -539,6 +543,207 @@ Public SDK type, exported as `PluginCallPurpose`. Import with `import type`; the
 ```ts
 export type PluginCallPurpose = "user" | "background";
 ```
+
+## PluginManagedAgentObserver
+
+Public SDK type, exported as `PluginManagedAgentObserver`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginManagedAgentObserver {
+    onAssistant(message: AssistantMessage): void;
+    onToolStart(call: PluginPendingInput): void;
+    onToolResult(message: Extract<AgentMessage, {
+        role: "toolResult";
+    }>): void;
+}
+```
+
+**Related types:** [PluginPendingInput](plugin-agents.md#pluginpendinginput).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [onAssistant](#pluginmanagedagentobserver-onassistant)
+- [onToolStart](#pluginmanagedagentobserver-ontoolstart)
+- [onToolResult](#pluginmanagedagentobserver-ontoolresult)
+
+### PluginManagedAgentObserver onAssistant
+
+```ts
+onAssistant(message: AssistantMessage): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `message` | `AssistantMessage` |
+
+**Returns:** `void`.
+
+### PluginManagedAgentObserver onToolStart
+
+```ts
+onToolStart(call: PluginPendingInput): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `call` | `PluginPendingInput` |
+
+**Returns:** `void`.
+
+### PluginManagedAgentObserver onToolResult
+
+```ts
+onToolResult(message: Extract<AgentMessage, {
+    role: "toolResult";
+}>): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `message` | `Extract<AgentMessage, {         role: "toolResult";     }>` |
+
+**Returns:** `void`.
+
+## PluginManagedAgentRequest
+
+Public SDK type, exported as `PluginManagedAgentRequest`. Import with `import type`; the SDK has no runtime exports.
+
+Adapter boundary between plugin-owned records and a DSH managed Agent session.
+
+```ts
+export interface PluginManagedAgentRequest {
+    instructions: string;
+    model: PluginModelSpec;
+    messages: AgentMessage[];
+    maxTurns?: number;
+    options?: import("./plugins.ts").PluginInferenceOptions;
+    isolated?: boolean;
+}
+```
+
+**Related types:** [PluginInferenceOptions](plugins.md#plugininferenceoptions), [PluginModelSpec](plugin-agents.md#pluginmodelspec).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [instructions](#pluginmanagedagentrequest-instructions)
+- [model](#pluginmanagedagentrequest-model)
+- [messages](#pluginmanagedagentrequest-messages)
+- [maxTurns](#pluginmanagedagentrequest-maxturns)
+- [options](#pluginmanagedagentrequest-options)
+- [isolated](#pluginmanagedagentrequest-isolated)
+
+### PluginManagedAgentRequest instructions
+
+```ts
+instructions: string;
+```
+
+### PluginManagedAgentRequest model
+
+```ts
+model: PluginModelSpec;
+```
+
+### PluginManagedAgentRequest messages
+
+```ts
+messages: AgentMessage[];
+```
+
+### PluginManagedAgentRequest maxTurns
+
+```ts
+maxTurns?: number;
+```
+
+### PluginManagedAgentRequest options
+
+```ts
+options?: import("./plugins.ts").PluginInferenceOptions;
+```
+
+### PluginManagedAgentRequest isolated
+
+Keep only the supplied instructions and tools; used by isolated core sub-agents.
+
+```ts
+isolated?: boolean;
+```
+
+## PluginManagedAgentRun
+
+Public SDK type, exported as `PluginManagedAgentRun`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginManagedAgentRun {
+    completion: Promise<AssistantMessage["usage"]>;
+    answer(toolCallId: string, result: AgentToolResult<unknown>): void;
+    abort(): void;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [completion](#pluginmanagedagentrun-completion)
+- [answer](#pluginmanagedagentrun-answer)
+- [abort](#pluginmanagedagentrun-abort)
+
+### PluginManagedAgentRun completion
+
+```ts
+completion: Promise<AssistantMessage["usage"]>;
+```
+
+### PluginManagedAgentRun answer
+
+```ts
+answer(toolCallId: string, result: AgentToolResult<unknown>): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `toolCallId` | `string` |
+| `result` | `AgentToolResult<unknown>` |
+
+**Returns:** `void`.
+
+### PluginManagedAgentRun abort
+
+```ts
+abort(): void;
+```
+
+**Returns:** `void`.
+
+## PluginManagedAgentRunner
+
+Public SDK type, exported as `PluginManagedAgentRunner`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginManagedAgentRunner {
+    start(request: PluginManagedAgentRequest, tools: PluginAgentTool[], observer: PluginManagedAgentObserver): PluginManagedAgentRun;
+}
+```
+
+**Related types:** [PluginAgentTool](plugin-agents.md#pluginagenttool), [PluginManagedAgentObserver](plugin-agents.md#pluginmanagedagentobserver), [PluginManagedAgentRequest](plugin-agents.md#pluginmanagedagentrequest), [PluginManagedAgentRun](plugin-agents.md#pluginmanagedagentrun).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [start](#pluginmanagedagentrunner-start)
+
+### PluginManagedAgentRunner start
+
+```ts
+start(request: PluginManagedAgentRequest, tools: PluginAgentTool[], observer: PluginManagedAgentObserver): PluginManagedAgentRun;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `request` | `PluginManagedAgentRequest` |
+| `tools` | `PluginAgentTool[]` |
+| `observer` | `PluginManagedAgentObserver` |
+
+**Returns:** `PluginManagedAgentRun`.
 
 ## PluginModelSpec
 

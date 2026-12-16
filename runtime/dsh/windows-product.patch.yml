@@ -1,0 +1,7 @@
+# Product only. The pinned backend keeps stock compression and owns both
+# phases of the newly created lesson. Overlay names are relative to this file.
+- id: session-persistence-jsonl
+  disabled: true
+- insert:
+    - id: isolated-owned-jsonl
+      name: ./owned-jsonl-writer-provider.ts

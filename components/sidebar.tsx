@@ -118,7 +118,7 @@ export function useSidebar() {
 	return useContext(SidebarContext);
 }
 
-export function SidebarProvider({ children }: { children: React.ReactNode }) {
+export function SidebarProvider({ children, product = false }: { children: React.ReactNode; product?: boolean }) {
 	useEffect(() => {
 		const bridge = window.lh?.chatgpt;
 		if (!bridge) return;
@@ -167,14 +167,16 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	// Both this and the mount effect land before the first paint, so a
 	// narrow window never flashes the open sidebar on load.
 	useEffect(() => {
-		if (!IS_ELECTRON) return; // plain-browser tabs open freely
+		if (!IS_ELECTRON && !product) return; // plain-browser tabs open freely
 		const onResize = () => setNarrow(window.innerWidth < SIDEBAR_AUTOCLOSE);
 		onResize();
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
-	}, []);
+	}, [product]);
 
+	const [peek, setPeek] = useState(false);
 	const toggle = useCallback(() => {
+		if (product && narrow) { setPeek(value => !value); return; }
 		// Opening while narrow (auto-closed, or the user's own closed-at-
 		// narrow): ask the shell to widen to the threshold — the resize
 		// listener flips `narrow` and the sidebar appears. The preference
@@ -190,7 +192,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 			localStorage.setItem(STORAGE_KEY, v ? "0" : "1");
 			return !v;
 		});
-	}, [narrow, open]);
+	}, [narrow, open, product]);
 
 	// ⌘B: the global shortcut dispatches kbdEventForAction("toggle-sidebar")
 	// and the context answers on exactly that name — the shared spelling
@@ -206,11 +208,21 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, [toggle]);
 
 	return (
-		<SidebarContext.Provider value={{ open: open && !narrow, requestedOpen: open, toggle }}>
+		<SidebarContext.Provider value={{ open: narrow ? product && peek : open, requestedOpen: open, toggle }}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
 			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>
 	);
+}
+
+const sidebarToggleFootprint = (open: boolean) => cn("sidebar-motion h-9 shrink-0 duration-200",
+	open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle");
+
+/** Reserve the toggle's animated width and native traffic-light gutter
+ * in a separate paint layer without adding a second control or drag mask. */
+export function SidebarToggleSpacer() {
+	const { open } = useSidebar();
+	return <span aria-hidden="true" className={sidebarToggleFootprint(open)} />;
 }
 
 /** Hamburger for page headers — only visible when the sidebar is closed.
@@ -228,12 +240,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 export function SidebarToggle() {
 	const { open, toggle } = useSidebar();
 	return (
-		<span
-			className={cn(
-				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-200",
-				open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
-			)}
-		>
+		<span className={cn(sidebarToggleFootprint(open), "lh-no-drag relative flex overflow-hidden")}>
 			<Hint label="Open sidebar" action="toggle-sidebar">
 			<Button
 				variant="ghost"
@@ -1202,13 +1209,70 @@ function SessionsSidebar() {
 }
 
 /** The app frame: sidebar inline + content. Rendered once in the root layout. */
-export function AppShell({ children }: { children: React.ReactNode }) {
+/** The product owns a single lesson. Its sidebar reads that lesson only,
+ * with the same row, turn-state notifications and toggle as the full app. */
+function ProductSidebar({ pathname }: { pathname: string }) {
+	const { open, toggle } = useSidebar();
+	const router = useRouter();
+	const [chat, setChat] = useState<ChatListItem>();
+	const [failed, setFailed] = useState(false);
+	const [revision, setRevision] = useState(0);
+	useEffect(() => {
+		const current = new AbortController();
+		void fetch("/api/chats", { cache: "no-store", signal: current.signal, redirect: "error" })
+			.then(async response => {
+				if (!response.ok) throw new Error("Lesson unavailable");
+				const { chats } = await response.json() as { chats: ChatListItem[] };
+				if (!current.signal.aborted) { setChat(chats[0]); setFailed(false); }
+			}).catch(() => { if (!current.signal.aborted) setFailed(true); });
+		const update = () => setRevision(value => value + 1);
+		window.addEventListener("lh:turn-state", update);
+		return () => { current.abort(); window.removeEventListener("lh:turn-state", update); };
+	}, [pathname, revision]);
+	const url = chat ? "/chat/" + encodeURIComponent(chat.id) : "/chat/new";
+	const active = pathname === url;
+	const onOpen = () => {
+		if (!active) router.push(url);
+		if (window.innerWidth < SIDEBAR_AUTOCLOSE) toggle();
+	};
+	return <>
+		{open && <button type="button" aria-label="Dismiss sidebar" onClick={toggle}
+			className="fixed inset-0 z-30 bg-foreground/10 min-[928px]:hidden" />}
+		<aside className={cn("sidebar-motion shrink-0 overflow-hidden duration-200 max-[928px]:fixed max-[928px]:inset-y-0 max-[928px]:z-40",
+			open ? "w-72" : "w-0")} aria-hidden={!open} inert={!open}>
+			<div className="flex h-full w-72 flex-col border-r bg-background">
+				<div className="lh-drag lh-lights-gutter flex items-center justify-between px-4 py-3">
+					<span className="grid size-9 place-items-center"><LhMark className="size-6" /></span>
+					<Hint label="Close sidebar" action="toggle-sidebar">
+						<Button variant="ghost" size="icon" aria-label="Close sidebar" onClick={toggle} className="lh-no-drag">
+							<PanelLeftCloseIcon className="size-4" />
+						</Button>
+					</Hint>
+				</div>
+				<div className="px-5 py-2 text-xs uppercase tracking-widest text-muted-foreground/70">Teaching</div>
+				{chat ? <SessionRow chat={chat} active={active} onOpen={onOpen} /> :
+					!failed && <button type="button" onClick={onOpen}
+						className={cn("flex items-center gap-2 px-5 py-3 text-sm hover:bg-accent", active && "bg-accent")}>
+						<PlusIcon className="size-3.5" />New session
+					</button>}
+				{failed && <Button type="button" variant="ghost" onClick={() => setRevision(value => value + 1)}>Reload lesson</Button>}
+				<div className="mt-auto p-5 text-xs text-muted-foreground">DSH · Private Beta</div>
+			</div>
+		</aside>
+	</>;
+}
+
+export function AppShell({ children, product = false }: { children: React.ReactNode; product?: boolean }) {
 	const [contentRoot, setContentRoot] = useState<HTMLElement | null>(null);
 	const pathname = usePathname();
 	return (
 		<HostRouteLifetimeProvider pathname={pathname}>
 		<HostContentRootContext.Provider value={contentRoot}>
-			<InteractionLayersProvider><SettingsDialogProvider>
+			<InteractionLayersProvider>{product ? <>
+				<ProductSidebar pathname={pathname} />
+				<div className="relative isolate min-w-0 flex-1" ref={setContentRoot}>{children}</div>
+				<KeyboardShortcuts product />
+			</> : <SettingsDialogProvider>
 				<SessionsSidebar />
 				<FilePathDropZone className="relative isolate min-w-0 flex-1" onContentRoot={setContentRoot}>{children}</FilePathDropZone>
 				{/* The single document-level keydown listener (keyboard wave A) —
@@ -1217,7 +1281,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 				<KeyboardShortcuts />
 				<PluginWidgets />
 				<StartupMessage />
-			</SettingsDialogProvider></InteractionLayersProvider>
+			</SettingsDialogProvider>}</InteractionLayersProvider>
 		</HostContentRootContext.Provider>
 		</HostRouteLifetimeProvider>
 	);

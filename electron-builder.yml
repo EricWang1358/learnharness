@@ -108,6 +108,7 @@ extraResources:
     to: server
     filter:
       - "standalone/**/*"
+      - "dsh/**/*"
 mac:
   # The backend's --require runs before Next loads. Keep this resource
   # outside app.asar so early Node-mode loading needs no ASAR support.

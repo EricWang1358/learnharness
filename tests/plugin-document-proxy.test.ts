@@ -39,7 +39,17 @@ it("Proxy retains API roots, siblings, endpoint lookalikes and all other API rou
 		"/api/plugins/document-one/other/documents/markdown", "/api/plugins/documents/markdown",
 		"/api/graph/import", "/api/events", "/api/chat", "/api/settings/models", "/api/chats/scratch/markdown",
 	]) assert.equal(proxyMatches(path), true, path);
-	for (const path of ["/", "/chat/new", "/apix", "/api-other/plugins/document-one/documents/markdown"]) {
+	for (const path of ["/", "/chat/new"]) {
+		assert.equal(proxyMatches(path), true, "beta can protect this page without changing the document exemption");
+		const beta = process.env.LH_WINDOWS_PRIVATE_DSH_BETA;
+		try {
+			delete process.env.LH_WINDOWS_PRIVATE_DSH_BETA;
+			assert.equal(proxy(new NextRequest(new URL(path, origin))).headers.get("x-middleware-next"), "1");
+		} finally {
+			if (beta === undefined) delete process.env.LH_WINDOWS_PRIVATE_DSH_BETA; else process.env.LH_WINDOWS_PRIVATE_DSH_BETA = beta;
+		}
+	}
+	for (const path of ["/apix", "/api-other/plugins/document-one/documents/markdown"]) {
 		assert.equal(proxyMatches(path), false, path);
 	}
 });

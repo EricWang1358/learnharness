@@ -32,6 +32,7 @@ import { runDemoBuilder } from "./demo-builder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
+import type { ManagedSubagentExecution } from "./pi-run.ts";
 import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
 import { loadPdfFigureSource, type PdfFigureSource } from "../tools/pdf-figure.ts";
 
@@ -86,6 +87,9 @@ export interface JobRunnerDeps {
 	engineFor?: (role: ModelRole) => PiEngine | undefined;
 	/** Optional native catalog refresh before resolving a saved model pin. */
 	prepareEngine?: (role: ModelRole) => Promise<void> | undefined;
+	/** DSH-managed execution for a DSH-owned chat. Returning undefined keeps
+	 * the legacy Pi engine path; a DSH-owned chat must never fall back to Pi. */
+	managedFor?: (chatId: string, role: ModelRole) => Promise<ManagedSubagentExecution | undefined>;
 	/** The search seam (search port wave, 2026-09-20): resolves the LIVE
 	 *  provider fresh per job — server/search.ts composition injected by
 	 *  the wiring; null = honestly unavailable (the researcher's web_search
@@ -138,11 +142,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 * then writes through the job store so the poll sees progress). */
 	const usageTotals = new Map<string, JobUsage>();
 
-	function makeLoopContext(jobId: string, engine: PiEngine): LoopContext {
+	function makeLoopContext(jobId: string, model: string): LoopContext {
 		const chatId = jobStore.getJob(jobId)?.chatId;
-		// Provider-qualified stamp: the engine's actual model — the only
-		// thing that ran (BYOK: no config-pin fallback stamps exist).
-		const model = `${engine.model.provider}:${engine.model.id}`;
 		// Real-kill wiring (2026-09 abort semantics): the controller is what
 		// the abort endpoint fires (agent/subagents/aborts.ts registry); the
 		// signal rides into every model call of the loop.
@@ -184,14 +185,19 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		return testOverride[KIND_ROLE[kind]]?.current ?? deps.engineFor?.(KIND_ROLE[kind]);
 	}
 
+	interface JobExecution {
+		engine?: PiEngine;
+		managed?: ManagedSubagentExecution;
+	}
+
 	const KIND_RUNNERS: Record<
 		BuiltinJobKind,
-		(jobId: string, engine: PiEngine, input: JobToolInput | undefined, loop: LoopContext) => Promise<void>
+		(jobId: string, execution: JobExecution, input: JobToolInput | undefined, loop: LoopContext) => Promise<void>
 	> = {
-		research: (jobId, engine, input, loop) => runResearchJob(jobId, engine, input, loop),
-		demo: (jobId, engine, input, loop) => runDemoJob(jobId, engine, input, loop),
-		visual: (jobId, engine, input, loop) => runVisualJob(jobId, engine, input, loop),
-		pdf: (jobId, engine, input, loop) => runPdfJob(jobId, engine, input, loop),
+		research: (jobId, execution, input, loop) => runResearchJob(jobId, execution, input, loop),
+		demo: (jobId, execution, input, loop) => runDemoJob(jobId, execution, input, loop),
+		visual: (jobId, execution, input, loop) => runVisualJob(jobId, execution, input, loop),
+		pdf: (jobId, execution, input, loop) => runPdfJob(jobId, execution, input, loop),
 	};
 
 	async function runJob(jobId: string, input?: JobToolInput): Promise<void> {
@@ -246,43 +252,59 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			await finishJob(jobId, failure);
 		};
 		let engine: PiEngine | undefined;
+		let managed: ManagedSubagentExecution | undefined;
 		try {
 			if (isJobLive(jobId)) return;
-			const preparation = deps.prepareEngine?.(KIND_ROLE[job.kind]);
-			if (preparation) {
-				// Catalog preparation can await; claim liveness so recovery does
-				// not respawn beside it, and abort cannot admit the eventual job.
-				const controller = new AbortController();
-				registerJobAbort(jobId, controller);
-				try { await preparation; }
-				finally { unregisterJobAbort(jobId); }
-				if (controller.signal.aborted || !stillRunning(jobId)) return;
+			// Model resolution can await (DSH catalog or subscription catalog).
+			// Claim liveness so recovery cannot respawn beside it and abort
+			// cannot admit the eventual job.
+			const controller = new AbortController();
+			registerJobAbort(jobId, controller);
+			try {
+				managed = await deps.managedFor?.(job.chatId, KIND_ROLE[job.kind]);
+				if (!managed) {
+					const preparation = deps.prepareEngine?.(KIND_ROLE[job.kind]);
+					if (preparation) await preparation;
+					engine = pickEngine(job.kind);
+				}
+			} finally {
+				unregisterJobAbort(jobId);
 			}
-			engine = pickEngine(job.kind);
+			if (controller.signal.aborted || !stillRunning(jobId)) return;
 		} catch (error) {
 			await refuse(error instanceof Error ? error.message : "Model preparation failed");
 			return;
 		}
-		if (!engine) {
-			const tier = ROLE_SLOT[KIND_ROLE[job.kind]];
-			const envelope = modelsNotConfigured([tier]);
-			console.info(`[job ${jobId}] refused — ${JSON.stringify(envelope)}`);
-			await refuse(`${envelope.error} (missing: ${tier})`);
+		if (managed && job.kind === "visual") {
+			await refuse(`DSH-managed ${job.kind} jobs are not available yet`);
 			return;
 		}
-		// Key presence (2026-09-25): the engine exists, but its provider's
-		// key may be gone — refuse the spawn BEFORE the loop, same
-		// convention (the injected check reads the key store; absent in
-		// engine-injecting tests).
-		const keyRefusal =
-			deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT[KIND_ROLE[job.kind]]) ?? null;
-		if (keyRefusal) {
-			console.info(`[job ${jobId}] refused — ${JSON.stringify(keyRefusal)}`);
-			await refuse(keyRefusal.error);
-			return;
+		let loop: LoopContext;
+		if (managed) {
+			loop = makeLoopContext(jobId, `${managed.model.provider}:${managed.model.id}`);
+		} else {
+			if (!engine) {
+				const tier = ROLE_SLOT[KIND_ROLE[job.kind]];
+				const envelope = modelsNotConfigured([tier]);
+				console.info(`[job ${jobId}] refused — ${JSON.stringify(envelope)}`);
+				await refuse(`${envelope.error} (missing: ${tier})`);
+				return;
+			}
+			// Key presence (2026-09-25): the engine exists, but its provider's
+			// key may be gone — refuse the spawn BEFORE the loop, same
+			// convention (the injected check reads the key store; absent in
+			// engine-injecting tests).
+			const keyRefusal =
+				deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT[KIND_ROLE[job.kind]]) ?? null;
+			if (keyRefusal) {
+				console.info(`[job ${jobId}] refused — ${JSON.stringify(keyRefusal)}`);
+				await refuse(keyRefusal.error);
+				return;
+			}
+			loop = makeLoopContext(jobId, `${engine.model.provider}:${engine.model.id}`);
 		}
 		try {
-			await run(jobId, engine, input, makeLoopContext(jobId, engine));
+			await run(jobId, managed ? { managed } : { engine }, input, loop);
 		} finally {
 			unregisterJobAbort(jobId);
 			// The last usage write may have been mid-flight when the loop died;
@@ -360,7 +382,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	async function runResearchJob(
 		jobId: string,
-		model: PiEngine | undefined,
+		execution: JobExecution,
 		passedInput: JobToolInput | undefined,
 		loop: LoopContext,
 	): Promise<void> {
@@ -394,7 +416,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		try {
 			jobStore.updateJob(jobId, { activity: "researching" });
 			const brief = await runResearcherAgent(prompt, {
-				engine: model,
+				engine: execution.engine,
+				managed: execution.managed,
 				search: deps.searchProvider,
 				pdfDir,
 				abortSignal: loop.abortSignal,
@@ -430,7 +453,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	async function runDemoJob(
 		jobId: string,
-		model: PiEngine | undefined,
+		execution: JobExecution,
 		passedInput: JobToolInput | undefined,
 		loop: LoopContext,
 	): Promise<void> {
@@ -447,7 +470,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			const result = await runDemoBuilder(
 				{ title, brief },
 				{
-					engine: model,
+					engine: execution.engine,
+					managed: execution.managed,
 					abortSignal: loop.abortSignal,
 					chatId: loop.chatId,
 					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
@@ -467,7 +491,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	async function runVisualJob(
 		jobId: string,
-		model: PiEngine | undefined,
+		execution: JobExecution,
 		passedInput: JobToolInput | undefined,
 		loop: LoopContext,
 	): Promise<void> {
@@ -502,7 +526,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				result = await runVisualMaker(
 					{ brief, image, pdf },
 					{
-						engine: model,
+						engine: execution.engine!,
 						abortSignal: loop.abortSignal,
 						chatId: loop.chatId,
 						onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
@@ -531,7 +555,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	async function runPdfJob(
 		jobId: string,
-		model: PiEngine | undefined,
+		execution: JobExecution,
 		passedInput: JobToolInput | undefined,
 		loop: LoopContext,
 	): Promise<void> {
@@ -547,13 +571,14 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			jobStore.updateJob(jobId, { activity: "reading pdf" });
 			const result = await runPdfReaderAgent(
 				{ path, question },
-			{
-				engine: model,
-				abortSignal: loop.abortSignal,
-				chatId: loop.chatId,
-				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-				onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
-			},
+				{
+					engine: execution.engine,
+					managed: execution.managed,
+					abortSignal: loop.abortSignal,
+					chatId: loop.chatId,
+					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+				},
 			);
 			if (isPdfFailure(result) && stillRunning(jobId))
 				jobStore.updateJob(jobId, { error: result.brief.replace(/^PDF failed:\s*/i, "") });

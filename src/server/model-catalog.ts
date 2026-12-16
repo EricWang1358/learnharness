@@ -65,9 +65,9 @@ import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
 	MODEL_SLOTS,
+	THINKING_LEVELS,
 	customProviderUsable,
 	type BackgroundModelRole,
-	type ModelSlotName,
 	type ModelsSettings,
 } from "../core/settings.ts";
 
@@ -260,21 +260,34 @@ export function modelCatalogHttp(): ModelCatalogHttpResponse {
 	};
 }
 
+/** Let DSH describe its own routes while older chats still use the connection catalog. */
+export function pickerCatalog(entries: ModelDto[], catalog: ModelCatalogHttpResponse = modelCatalogHttp()): ModelCatalogHttpResponse {
+	if (!entries.length) return catalog;
+	const providers = new Map(catalog.providers.map(row => [row.id, row]));
+	const models = new Map(catalog.models.map(row => [JSON.stringify([row.provider, row.id]), row]));
+	for (const row of entries) {
+		const { provider, id } = row;
+		providers.set(provider, { id: provider, envVar: providers.get(provider)?.envVar ?? "", keyPresent: true });
+		models.set(JSON.stringify([provider, id]), row);
+	}
+	return {
+		...catalog,
+		models: [...models.values()].sort((a, b) => a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id)),
+		providers: [...providers.values()].sort((a, b) => a.id.localeCompare(b.id)),
+	};
+}
+
 /** One validated outcome for a settings write. */
 export type SettingsValidation =
 	| { ok: true }
 	| { ok: false; error: string; supported?: ThinkingLevel[] };
 
-/** Validate a picker write against the catalog (the settings route's gate).
- *  `settings` is replace-whole: absent fields mean "config default".
- *  - model: provider must be configured, id must exist in its catalog.
- *  - thinkingLevel: must be in the resolved model's supported list —
- *    the model the picker writes against (settings.model, else config's
- *    prober/teacher pin; one controller, so the two specs share it). */
-export function validateChatSettings(settings: ChatSettings): SettingsValidation {
-	const providers = connectionProviderIds();
+/** Reuse the same live directory for course and slot validation. */
+export function validateChatSettings(settings: ChatSettings, routes: ModelDto[] = []): SettingsValidation {
 	if (settings.model) {
 		const { provider, id } = settings.model;
+		if (routes.some(row => row.provider === provider && row.id === id)) return { ok: true };
+		const providers = connectionProviderIds();
 		if (!providers.includes(provider)) {
 			return { ok: false, error: `Unknown provider "${provider}" — configured: ${providers.join(", ")}` };
 		}
@@ -296,33 +309,15 @@ export function validateChatSettings(settings: ChatSettings): SettingsValidation
  * selections must not prevent repairing another slot or editing thinking.
  * Only the SAME slot's provider+id can pass through; runtime admission stays
  * separate. Callers without a stored section retain strict catalog checking. */
-export function validateModelsSettings(settings: ModelsSettings, stored?: ModelsSettings): SettingsValidation {
+export function validateModelsSettings(settings: ModelsSettings, stored?: ModelsSettings, routes: ModelDto[] = []): SettingsValidation {
 	for (const name of MODEL_SLOTS) {
 		const slot = settings[name];
 		if (!slot) continue;
 		const previous = stored?.[name]?.model;
 		if (slot.model && previous && slot.model.provider === previous.provider && slot.model.id === previous.id) continue;
-		const verdict = validateSlotSpec(name, slot);
+		const verdict = validateChatSettings(slot, routes);
 		if (!verdict.ok) return verdict;
 	}
-	return { ok: true };
-}
-
-function validateSlotSpec(name: ModelSlotName, slot: { model?: { provider: string; id: string }; thinkingLevel?: ThinkingLevel }): SettingsValidation {
-	const providers = connectionProviderIds();
-	if (slot.model) {
-		const { provider, id } = slot.model;
-		if (!providers.includes(provider)) {
-			return { ok: false, error: `Unknown provider "${provider}" — configured: ${providers.join(", ")}` };
-		}
-		if (!connectionModel(provider, id)) {
-			return { ok: false, error: `No model "${id}" in the ${provider} catalog` };
-		}
-	}
-	// BYOK interlude (owner, 2026-09-22): the supported-level verdict is
-	// DEAD — a slot write with a pinned level never rejects; the WRITE
-	// clamps the level to the model's nearest supported (clampModelsLevels
-	// below, applied by the route) and stores the clamped result.
 	return { ok: true };
 }
 
@@ -335,7 +330,13 @@ function validateSlotSpec(name: ModelSlotName, slot: { model?: { provider: strin
 
 /** Clamp one level against one model. Preserve the preference when metadata
  *  is unavailable for an unchanged saved pin; runtime clamps after reconnect. */
-function clampLevelFor(provider: string, id: string, level: ThinkingLevel): ThinkingLevel {
+function clampLevelFor(provider: string, id: string, level: ThinkingLevel, routes: ModelDto[]): ThinkingLevel {
+	const route = routes.find(row => row.provider === provider && row.id === id);
+	if (route) {
+		const levels = route.supportedLevels;
+		const requested = THINKING_LEVELS.indexOf(level);
+		return levels.find(candidate => THINKING_LEVELS.indexOf(candidate) >= requested) ?? levels.at(-1) ?? "off";
+	}
 	const model = connectionModel(provider, id);
 	return model ? clampThinkingLevel(model, level) : level;
 }
@@ -344,7 +345,7 @@ function clampLevelFor(provider: string, id: string, level: ThinkingLevel): Thin
  *  thinkingLevel clamps against THE SLOT'S OWN model (the parser requires
  *  a model on every slot write — owner, 2026-09-22). Pure: catalog in,
  *  clamped section out; the route applies it after validation. */
-export function clampModelsLevels(settings: ModelsSettings): ModelsSettings {
+export function clampModelsLevels(settings: ModelsSettings, routes: ModelDto[] = []): ModelsSettings {
 	const out: ModelsSettings = {};
 	for (const name of MODEL_SLOTS) {
 		const slot = settings[name];
@@ -353,7 +354,7 @@ export function clampModelsLevels(settings: ModelsSettings): ModelsSettings {
 			slot.thinkingLevel !== undefined
 				? {
 						...slot,
-						thinkingLevel: clampLevelFor(slot.model.provider, slot.model.id, slot.thinkingLevel),
+						thinkingLevel: clampLevelFor(slot.model.provider, slot.model.id, slot.thinkingLevel, routes),
 					}
 				: slot;
 	}
@@ -365,10 +366,10 @@ export function clampModelsLevels(settings: ModelsSettings): ModelsSettings {
  *  slot (the conversation chain's fallback — what a settings-less chat
  *  would run). No model anywhere → rides unchecked (runtime clamps at
  *  engine build; the turn gate refuses the model-less chat anyway). */
-export function clampChatLevel(settings: ChatSettings, strong: EffectiveSlot | null): ChatSettings {
+export function clampChatLevel(settings: ChatSettings, strong: EffectiveSlot | null, routes: ModelDto[] = []): ChatSettings {
 	if (settings.thinkingLevel === undefined) return settings;
 	const provider = settings.model?.provider ?? strong?.provider;
 	const id = settings.model?.id ?? strong?.id;
 	if (!provider || !id) return settings;
-	return { ...settings, thinkingLevel: clampLevelFor(provider, id, settings.thinkingLevel) };
+	return { ...settings, thinkingLevel: clampLevelFor(provider, id, settings.thinkingLevel, routes) };
 }

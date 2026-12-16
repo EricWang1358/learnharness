@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -15,27 +17,210 @@ concurrency:
 
 env:
   NEXT_TELEMETRY_DISABLED: "1"
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
 
 jobs:
-  quality:
-    name: Typecheck, tests, lint
+  scope:
+    name: Classify pull request changes
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 3
+    outputs:
+      docs_only: "${{ steps.classify.outputs.docs_only }}"
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select docs-only or full CI
+        id: classify
+        env:
+          PR_BASE_SHA: "${{ github.event.pull_request.base.sha }}"
+          PR_HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
+          PR_MERGE_SHA: "${{ github.sha }}"
+        run: |
+          node --input-type=module <<'NODE'
+          import { execFileSync } from "node:child_process";
+          import { appendFileSync } from "node:fs";
+
+          function git(...args) {
+            return execFileSync("git", args, {
+              encoding: "utf8", maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "ignore"],
+            });
+          }
+
+          function docsOnly(env) {
+            const { GITHUB_EVENT_NAME, PR_BASE_SHA: base, PR_HEAD_SHA: head, PR_MERGE_SHA: merge } = env;
+            if (GITHUB_EVENT_NAME !== "pull_request" || ![base, head, merge].every(id => /^[a-f0-9]{40}$/.test(id ?? ""))) {
+              return false;
+            }
+            // Check the actual proposed merge tree, not a moving PR API file list.
+            // If the checkout is shallow in a different way, ref data is stale,
+            // or Git cannot prove both parents, stay on the full lane.
+            const parents = git("rev-list", "--parents", "-n", "1", "HEAD").trim().split(/\s+/);
+            if (parents.length !== 3 || parents[0] !== merge || parents[1] !== base || parents[2] !== head) return false;
+            const rows = git("diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff",
+              "--no-textconv", base, merge, "--").split("\0");
+            if (rows.pop() !== "" || rows.length === 0 || rows.length % 2 !== 0) return false;
+            const prose = /^(?:(?:README|CONTRIBUTING|SECURITY)\.md|docs\/(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.md)$/;
+            for (let i = 0; i < rows.length; i += 2) {
+              // Only regular-file additions/edits. A rename contributes a
+              // deletion too; deletions, mode changes, links and unknowns
+              // stay full, including for required authoring inputs.
+              const row = /^:(000000|100644) 100644 [a-f0-9]{40} [a-f0-9]{40} ([AM])$/.exec(rows[i]);
+              if (!row || (row[1] === "000000") !== (row[2] === "A") || !prose.test(rows[i + 1])) return false;
+            }
+            return true;
+          }
+
+          let docs = false;
+          try {
+            docs = docsOnly(process.env);
+          } catch {
+            // Missing commits, oversized or failed Git output are not evidence
+            // that the change is prose-only.
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, "docs_only=" + docs + "\n");
+          console.log(docs ? "Docs-only PR: validate generated references, the authoring bundle and contributor setup." : "Full CI: code, deletion, or an unknown diff.");
+          NODE
+
+  # Keep the original eight check names, including every matrix cell. On a
+  # prose-only PR the cheap skip steps leave existing required checks present;
+  # a workflow-level path filter, or a job-level if before matrix expansion,
+  # could leave a required check pending. A failed/missing scope result,
+  # main push, merge queue and manual dispatch all run the full lanes.
+  dsh:
+    name: DSH host and session recovery
+    needs: scope
+    if: "${{ !cancelled() }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CI_SCOPE: "${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true' && 'docs' || 'full' }}"
+    steps:
+      - if: env.CI_SCOPE == 'docs'
+        run: echo "Docs-only PR; DSH runtime gates skipped. See Typecheck, skills and lint."
+      - if: env.CI_SCOPE != 'docs'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: env.CI_SCOPE != 'docs'
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            plugins/*/package-lock.json
+            runtime/dsh/package-lock.json
+      - name: Install locked application and DSH trees in parallel
+        if: env.CI_SCOPE != 'docs'
+        shell: bash
+        run: |
+          # The DSH package is not an npm workspace; it has a separate lock,
+          # install tree and no SDK dependency. Only the npm download cache
+          # is shared. Plugin SDKs still wait for the root install.
+          npm ci --prefix runtime/dsh &
+          dsh_pid=$!
+          trap 'kill "$dsh_pid" 2>/dev/null || true' EXIT
+          app_status=0
+          (npm ci && npm run plugins:setup) || app_status=$?
+          dsh_status=0
+          wait "$dsh_pid" || dsh_status=$?
+          trap - EXIT
+          printf 'Application/plugin install status: %s; DSH install status: %s\n' "$app_status" "$dsh_status"
+          test "$app_status" -eq 0 && test "$dsh_status" -eq 0
+      - if: env.CI_SCOPE != 'docs'
+        run: npm --prefix runtime/dsh run typecheck
+      - if: env.CI_SCOPE != 'docs'
+        run: npm test --prefix runtime/dsh
+      - name: Classroom and plugin integration
+        if: env.CI_SCOPE != 'docs'
+        run: node --import tsx --test --test-concurrency=2 tests/dsh/*.test.ts
+        env:
+          NODE_ENV: test
+
+  tests:
+    name: Application tests (${{ matrix.shard }}/3)
+    needs: scope
+    if: "${{ !cancelled() }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI_SCOPE: "${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true' && 'docs' || 'full' }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - if: env.CI_SCOPE == 'docs'
+        run: echo "Docs-only PR; application test shard skipped. See Typecheck, skills and lint."
+      - if: env.CI_SCOPE != 'docs'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: env.CI_SCOPE != 'docs'
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            plugins/*/package-lock.json
+      - if: env.CI_SCOPE != 'docs'
+        run: npm ci
+      - if: env.CI_SCOPE != 'docs'
+        run: npm run plugins:setup
+      # Run through npm so fixtures that exercise the documented npm workflow
+      # receive npm_execpath in CI as they do for contributors.
+      - if: env.CI_SCOPE != 'docs'
+        run: npm test -- --test-shard=${{ matrix.shard }}/3
+        env:
+          NODE_ENV: test
+
+  quality:
+    name: Typecheck, skills and lint
+    needs: scope
+    if: "${{ !cancelled() }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI_SCOPE: "${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true' && 'docs' || 'full' }}"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: npm
-      - run: npm ci
-      - run: npm run plugins:setup
-      - run: npm run typecheck
-      - run: npm test
+          cache-dependency-path: |
+            package-lock.json
+            plugins/*/package-lock.json
+      - if: env.CI_SCOPE == 'docs'
+        run: npm ci --ignore-scripts
+      - name: Check generated reference, authoring bundle and contributor setup
+        if: env.CI_SCOPE == 'docs'
+        run: node --import tsx --test --test-concurrency=1 tests/plugin-api-reference.test.ts tests/plugin-authoring-bundle.test.ts tests/plugin-setup.test.ts
+        env:
+          NODE_ENV: test
+      - if: env.CI_SCOPE != 'docs'
+        run: npm ci
+      - if: env.CI_SCOPE != 'docs'
+        run: npm run plugins:setup
+      - if: env.CI_SCOPE != 'docs'
+        run: npm run typecheck
       - run: python3 -B -m unittest discover -s tests/skills -v
-      - run: npm run lint
+      - if: env.CI_SCOPE != 'docs'
+        run: npm run lint
 
   standalone:
     name: Standalone (${{ matrix.platform }})
+    needs: scope
+    if: "${{ !cancelled() }}"
+    env:
+      CI_SCOPE: "${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true' && 'docs' || 'full' }}"
     strategy:
       fail-fast: false
       matrix:
@@ -47,28 +232,70 @@ jobs:
             platform: windows-x64
           - os: ubuntu-24.04
             platform: linux-x64
-    runs-on: ${{ matrix.os }}
+    # Keep the platform labels, without allocating Windows/macOS runners
+    # just to print a docs-only skip. Full checks still use the real OS.
+    runs-on: "${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true' && 'ubuntu-24.04' || matrix.os }}"
     timeout-minutes: 25
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - if: env.CI_SCOPE == 'docs'
+        run: echo "Docs-only PR; platform builds skipped. See Typecheck, skills and lint."
+      - if: env.CI_SCOPE != 'docs'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: env.CI_SCOPE != 'docs'
+        uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: npm
-      - run: npm ci
-      - run: npm run plugins:setup
+          cache-dependency-path: |
+            package-lock.json
+            plugins/*/package-lock.json
+      - if: env.CI_SCOPE != 'docs'
+        run: npm ci
+      - if: env.CI_SCOPE != 'docs'
+        run: npm run plugins:setup
       - name: Native renderer tests on this OS
+        if: env.CI_SCOPE != 'docs'
         run: npx electron --import tsx --test tests/pdf-native-render.test.ts tests/pdf-ops.test.ts tests/svg-native-render.test.ts tests/browser-service.test.ts
         env:
           NODE_ENV: test
           ELECTRON_RUN_AS_NODE: "1"
-      - run: npm run build
+      - if: env.CI_SCOPE != 'docs'
+        run: npm run build
+        env:
+          # The macOS runner reaches its 2 GiB heap limit in Next's TypeScript worker.
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
       # Check the fresh trace before any static copying/curation.
-      - run: node scripts/smoke-provider-runtime.mjs
-      # Plan map labels fit their boxes in real Chrome, in any font (#671).
-      - run: node scripts/smoke-plan-labels.mjs
-      - run: node scripts/build-server.mjs
-      - run: node scripts/smoke-server.mjs --electron
+      - if: env.CI_SCOPE != 'docs'
+        run: node scripts/smoke-provider-runtime.mjs
+      - name: Check plan labels while staging the standalone payload
+        if: env.CI_SCOPE != 'docs'
+        run: |
+          # Plan labels use next start from the original production build
+          # and isolated fixture data. Curation only writes .next/standalone
+          # and desktop:dsh writes .next/dsh[-staging]. Wait for both before
+          # running another browser or testing the assembled payload.
+          node scripts/smoke-plan-labels.mjs &
+          labels_pid=$!
+          trap 'kill "$labels_pid" 2>/dev/null || true' EXIT
+          payload_status=0
+          (node scripts/build-server.mjs && npm run desktop:dsh) || payload_status=$?
+          labels_status=0
+          wait "$labels_pid" || labels_status=$?
+          trap - EXIT
+          printf 'Plan labels status: %s; payload staging status: %s\n' "$labels_status" "$payload_status"
+          test "$labels_status" -eq 0 && test "$payload_status" -eq 0
+      - if: env.CI_SCOPE != 'docs'
+        run: node scripts/smoke-server.mjs --electron
+      - name: Exercise bundled DSH through Electron and the built chat routes
+        if: env.CI_SCOPE != 'docs'
+        env:
+          LH_DSH_BROWSER_TEST: "${{ matrix.platform == 'linux-x64' && '1' || '0' }}"
+        run: node --import tsx --test tests/dsh/standalone.smoke.ts
+      - name: Verify native DSH window and Shell approvals
+        if: env.CI_SCOPE != 'docs' && matrix.platform == 'windows-x64'
+        run: node --import tsx --test tests/dsh/window.smoke.ts

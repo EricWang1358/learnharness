@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
+
+type Call = { name: string; input: object; id?: string };
+type Response = 429 | string | object[] | (Call & { text?: string }) | { calls: Call[]; text?: string } | undefined;
+
+/** A DSH session reminder may follow the learner's answer on the provider wire. */
+export function gradedMessage(messages: unknown[], expectedCount: number) {
+	const grades = messages.map(message => JSON.stringify(message)).filter(text => text.includes("optionOrder"));
+	assert.equal(grades.length, expectedCount);
+	return grades.at(-1)!;
+}
+
+/** A private model endpoint. Undefined holds a request open for cancellation tests. */
+export async function tutorFixture(t: TestContext, reply: (attempt: number) => Response, stop?: () => Promise<void> | undefined) {
+	const home = await mkdtemp(join(tmpdir(), "lh-dsh-"));
+	const requests: {
+		model: string;
+		reasoning_effort?: string;
+		reasoning?: { effort?: string };
+		messages: unknown[];
+		tools: { function: { name: string; parameters: unknown } }[];
+	}[] = [];
+	const auth: string[] = [];
+	const upstream = createServer(async (req, res) => {
+		let body = "";
+		for await (const chunk of req.setEncoding("utf8")) body += chunk;
+		requests.push(JSON.parse(body));
+		const bearer = req.headers.authorization;
+		auth.push(bearer === "Bearer fixture-router" ? "router" : bearer === "Bearer fixture-go" ? "go" : "other");
+		const response = reply(requests.length);
+		if (response === undefined) return;
+		if (response === 429) {
+			res.writeHead(429, { "Content-Type": "application/json" });
+			res.end(JSON.stringify({ error: { message: "Rate limited" } }));
+			return;
+		}
+		const calls: Call[] = typeof response === "string" ? [] : Array.isArray(response)
+			? response.map(input => ({ name: "probe", input })) : "calls" in response ? response.calls : [response];
+		const delta = typeof response === "string" ? { role: "assistant", content: response } : {
+			role: "assistant", content: typeof response === "object" && !Array.isArray(response) ? response.text : undefined,
+			tool_calls: calls.map(({ name, input, id }, index) => ({
+				index, id: id ?? `${name}-${index + 1}`, type: "function",
+				function: { name, arguments: JSON.stringify(input) },
+			})),
+		};
+		const event = {
+			id: "test", object: "chat.completion.chunk", model: "tutor",
+			usage: { prompt_tokens: 32, completion_tokens: 9, total_tokens: 41 },
+			choices: [{ index: 0, delta, finish_reason: calls.length ? "tool_calls" : "stop" }],
+		};
+		res.writeHead(200, { "Content-Type": "text/event-stream" });
+		res.end(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`);
+	});
+	const children = new Set<ChildProcess>();
+	function trackChild(child: ChildProcess) {
+		children.add(child);
+		child.once("exit", () => children.delete(child));
+	}
+	t.after(async () => {
+		try {
+			await stop?.();
+		} finally {
+			upstream.close();
+			upstream.closeAllConnections();
+			// A later t.after hook runs too late to release a Windows cwd.
+			// Retire only this fixture's own children before removing its tree.
+			for (const child of children) {
+				if (child.exitCode !== null || child.signalCode !== null || !child.pid) continue;
+				const closed = once(child, "exit");
+				const timer = setTimeout(() => child.kill(), 3000);
+				try {
+					if (child.connected) child.disconnect();
+					else child.kill();
+					await closed;
+				} finally { clearTimeout(timer); }
+			}
+			await rm(home, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
+		}
+	});
+	upstream.listen(0, "127.0.0.1");
+	await once(upstream, "listening");
+	const address = upstream.address();
+	assert.ok(address && typeof address === "object");
+	await writeFile(join(home, "cordis.patch.yml"), `
+- id: session-title-llm
+  disabled: true
+- insert:
+    - id: tutor-test
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: classroom
+        api: openai-completions
+        apiKeyEnv: TEST_MODEL_KEY
+        baseURL: http://127.0.0.1:${address.port}/v1
+        models:
+          - id: tutor
+`);
+	const env: NodeJS.ProcessEnv = {
+		LH_DSH_DEBUG: process.env.LH_DSH_DEBUG, NODE_ENV: "test", DSH_HOME: home, DSH_TELEMETRY_DISABLED: "1", TEST_MODEL_KEY: "local-fixture",
+		HOME: home, USERPROFILE: home, PATH: process.env.PATH,
+		SystemRoot: process.env.SystemRoot, TEMP: tmpdir(), TMP: tmpdir(),
+	};
+	return { home, env, requests, auth, trackChild, endpoint: `http://127.0.0.1:${address.port}/v1` };
+}

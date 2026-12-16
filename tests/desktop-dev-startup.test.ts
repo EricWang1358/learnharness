@@ -1,7 +1,6 @@
 /** Dev shell readiness and the REAL main-process boot path, without a display. */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
 import * as http from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
@@ -10,9 +9,10 @@ import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { mainSource } from "./helpers/electron-main.ts";
 
 const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url));
-const mainSource = readFileSync(mainFile, "utf8"), mainRequire = createRequire(mainFile);
+const mainRequire = createRequire(mainFile);
 type Options = { signal?: AbortSignal; timeoutMs?: number; retryMs?: number };
 const waitForDevServer = (url: string, options?: Options): Promise<void> => mainRequire("./dev-server-readiness.cjs").waitForDevServer(url, options);
 const short = { timeoutMs: 200, retryMs: 10 };

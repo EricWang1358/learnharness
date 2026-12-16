@@ -16,6 +16,7 @@
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
+	ANTIGRAVITY_PROVIDER,
 	needsContinuation,
 	activeProblemOf,
 	activeProblemOccurrenceOf,
@@ -28,8 +29,12 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
+	randomHex,
 	sendToUserText,
+	currentLessonReply,
+	isLessonSave,
 	type ChatInput,
+	type LessonSave,
 	type LhMarkerMessage,
 	type LhMessage,
 	type LhViewMessage,
@@ -51,6 +56,8 @@ type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
 export interface PluginProblemAvailability { problemId: string; status: "available" | "unavailable" }
 export interface PluginProblemDraft { submission: PluginProblemSubmissionState; thinking: string }
 export interface PluginQuestionAvailability { questionId: string; status: "available" | "unavailable" }
+type ManagedMarkdownReceipt = { id: string; name: string; view: "managed-dsh" };
+
 export interface SessionRecordSnapshot {
 	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhMessage[];
@@ -59,7 +66,22 @@ export interface SessionRecordSnapshot {
 	turnInFlight?: boolean;
 	turns?: TurnUsage[];
 	pricing?: SessionPricing;
+	/** Present only in an authenticated Beta course snapshot; null means no receipt. */
+	managedMarkdown?: ManagedMarkdownReceipt | null;
 }
+
+export type ManagedMarkdownSelection = { replyId: string; receipt: ManagedMarkdownReceipt } | null;
+
+function managedMarkdownFrom(record: SessionRecordSnapshot): ManagedMarkdownSelection | undefined {
+	if (!Object.hasOwn(record, "managedMarkdown")) return;
+	const receipt = record.managedMarkdown;
+	const reply = record.messages.findLast(message => message.role === "assistant");
+	if (!receipt || record.turnInFlight || reply?.api !== "dsh" ||
+		receipt.view !== "managed-dsh" || typeof receipt.id !== "string" || !/^[a-f0-9]{64}$/.test(receipt.id) ||
+		typeof receipt.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,59}\.md$/.test(receipt.name)) return null;
+	return copyImmutableData({ replyId: reply.id, receipt: { id: receipt.id, name: receipt.name, view: receipt.view } });
+}
+
 export type SessionStatsSnapshot = Pick<SessionRecordSnapshot, "turns" | "pricing">;
 
 export interface SessionRecordReadOptions {
@@ -248,6 +270,7 @@ export interface SessionState {
 	activeMarkdownPartId: string | undefined;
 	nativeMessages: LhMessage[];
 	canonicalMessages: LhMessage[];
+	managedMarkdown?: ManagedMarkdownSelection;
 	/** Server-read history only; optimistic bubbles are not delivery proof. */
 	hasConfirmedConversation: boolean;
 	/** Completed conversation usage; null after compaction or before first usage. */
@@ -255,6 +278,7 @@ export interface SessionState {
 	status: SessionStatus;
 	/** Local submission with optional grading/processing, awaiting its POST response. */
 	evaluating: boolean;
+	dshRetrying?: boolean;
 	reconciliation: "ready" | "syncing" | "failed";
 	pluginQuestionAvailability?: PluginQuestionAvailability;
 	error: { message: string } | null;
@@ -284,6 +308,8 @@ export function visibleQueuedSteers(
 }
 
 export interface SessionModelOptions extends SessionModelDeps {
+	managedDshBeta?: boolean;
+	onFork?: (chatId: string) => void;
 	chatId: string;
 	initialMessages: LhMessage[];
 	/** Retained, memory-only server failure when reopening a session. */
@@ -296,6 +322,13 @@ export interface SessionModelOptions extends SessionModelDeps {
 }
 
 export class SessionModel {
+	private readonly view = crypto.getRandomValues(new Uint32Array(4)).join("-");
+	private inputHeaders() {
+		return { "Content-Type": "application/json", ...(this.onFork && { "x-lh-view": this.view }) };
+	}
+	private readonly onFork?: (chatId: string) => void;
+	private readonly managedDshBeta: boolean;
+	private dshRetrying = false;
 	readonly chatId: string;
 	/** Injectable fetch (tests); defaults to the global. */
 	fetch: typeof globalThis.fetch;
@@ -312,6 +345,7 @@ export class SessionModel {
 	// at every full sync; the write-ahead absorbs the optimistic entries.
 	private base: LhMessage[];
 	private tail: LhMessage[] = [];
+	private managedMarkdown?: ManagedMarkdownSelection;
 	private questionDrafts = new Map<string, NativeQuestionDraft>();
 	private pluginQuestionDrafts = new Map<string, PluginQuestionDraft>();
 	private pluginProblemDrafts = new Map<string, PluginProblemDraft>();
@@ -364,6 +398,8 @@ export class SessionModel {
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
 
 	constructor(opts: SessionModelOptions) {
+		this.managedDshBeta = !!opts.managedDshBeta;
+		this.onFork = this.managedDshBeta ? undefined : opts.onFork;
 		this.chatId = opts.chatId;
 		this.base = copyImmutableData(opts.initialMessages);
 		this.tail = copyImmutableData(this.tail);
@@ -395,7 +431,7 @@ export class SessionModel {
 		return messages;
 	}
 
-	getState(): SessionState {
+	getState(selectedModel?: string): SessionState {
 		const live =
 			this.statusValue === "submitted" || this.statusValue === "streaming"
 				? { executions: this.executions, inFlight: true, streamingIds: this.streamingIds }
@@ -418,8 +454,10 @@ export class SessionModel {
 			activeMarkdownPartId: activeMarkdownPartId(activeMessage, view),
 			nativeMessages: messages,
 			canonicalMessages: this.base,
+			managedMarkdown: this.managedMarkdown,
+			...(this.dshRetrying && { dshRetrying: true }),
 			hasConfirmedConversation: this.base.some(m => m.role === "user" || m.role === "assistant"),
-			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds),
+			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds, selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)),
 			status: this.statusValue,
 			evaluating: this.statusValue === "submitted" && this.evaluationOwner !== null && this.evaluationOwner === this.consumeAbort,
 			reconciliation: this.reconciliationValue,
@@ -445,7 +483,12 @@ export class SessionModel {
 	}
 
 	private setStatus(status: SessionStatus): void {
-		if (status === "submitted") { this.liveFailureId = null; this.invalidateCanonicalReads(); }
+		if (status !== "streaming") this.dshRetrying = false;
+		if (status === "submitted") {
+			this.liveFailureId = null;
+			if (this.managedMarkdown) this.managedMarkdown = null;
+			this.invalidateCanonicalReads();
+		}
 		this.statusValue = status;
 		this.readyRef = status === "ready" && this.reconciliationValue === "ready";
 		this.onChange?.();
@@ -505,11 +548,11 @@ export class SessionModel {
 		if (mode !== "none" && this.imagePostOwner) return undefined;
 		if (mode === "replace" && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
 		if (mode === "append") {
-			if (!this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability)) return undefined;
+			if (!this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability, managedMarkdownFrom(record))) return undefined;
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
 		} else if (mode === "replace") {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
-			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability);
+			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability, managedMarkdownFrom(record));
 		}
 		return record;
 	}
@@ -601,13 +644,13 @@ export class SessionModel {
 	/** The 409 identity-retry fetch (the Wave B contract): the event was
 	 *  never persisted (write-ahead happens only on acceptance), so the
 	 *  retry waits out the running turn and re-POSTs the SAME body. Plugin
-	 *  question answers are excluded: a busy refusal needs explicit retry,
-	 *  never an automatic second grading attempt. */
-	async postInputEvent(input: ChatInput, signal?: AbortSignal, onPostPending?: (pending: boolean) => void): Promise<Response> {
-		const body = JSON.stringify({ chatId: this.chatId, input });
+	 *  submissions and confirmed lesson saves never auto-retry on 409. */
+	async postInputEvent(input: ChatInput | LessonSave, signal?: AbortSignal, onPostPending?: (pending: boolean) => void): Promise<Response> {
+		const event = input.type === "text" && !input.requestId ? { ...input, requestId: randomHex(16) } : input;
+		const body = JSON.stringify({ chatId: this.chatId, input: event });
 		const init: RequestInit = {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: this.inputHeaders(),
 			body,
 			signal,
 		};
@@ -617,7 +660,9 @@ export class SessionModel {
 			finally { onPostPending?.(false); }
 		};
 		let response = await post();
-		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") return response;
+		// A private 409 can be a stale question. Never poll unrelated jobs
+		// or resubmit a learner's answer. Inference retries belong to DSH.
+		if (this.managedDshBeta || input.type === "save-markdown" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") return response;
 		let waited = 0;
 		while (response.status === 409) {
 			await response.body?.cancel().catch(() => {});
@@ -641,6 +686,13 @@ export class SessionModel {
 	 * provider-connect gap (owner, optimistic round 3, 2026-10-02).
 	 */
 	applyWireEvent(event: Record<string, unknown>): boolean {
+		if (event.type === "dsh_retry") {
+			if (this.managedDshBeta && typeof event.waiting === "boolean" && this.dshRetrying !== event.waiting) {
+				this.dshRetrying = event.waiting;
+				this.onChange?.();
+			}
+			return false;
+		}
 		if (event.type === "error") {
 			// Loop-level failure (agent.continue threw outside the stream) —
 			// raw text (owner ruling, Wave D): the banner shows exactly this.
@@ -696,7 +748,18 @@ export class SessionModel {
 				// the wire) still wins.
 				const id = message.id ?? this.streamingMessageId ?? localId();
 				const withId = { ...message, id } as LhMessage;
+				// The private DSH stream starts with a provisional id. The first
+				// committed step owns a different, durable id used by the next
+				// question. Retire the provisional slot in the same view update.
+				const draftId = this.managedDshBeta && agent.type === "message_end" &&
+					message.role === "assistant" && message.api === "dsh" && this.streamingMessageId !== id
+					? this.streamingMessageId : null;
 				if (agent.type === "message_end") {
+					if (draftId) {
+						this.incompleteUsageIds.delete(draftId);
+						this.streamingIds.delete(draftId);
+						this.streamingIds.add(id);
+					}
 					this.incompleteUsageIds.delete(id);
 					if (message.role === "assistant" && message.stopReason === "error") {
 						this.liveFailureId = id;
@@ -716,6 +779,10 @@ export class SessionModel {
 					});
 				} else {
 					this.mutate(() => {
+						if (draftId) {
+							this.tail = this.tail.filter(m => m.id !== draftId);
+							if (this.base.some(m => m.id === id)) return;
+						}
 						const idx = this.tail.findIndex((m) => m.id === id);
 						this.tail = idx === -1 ? [...this.tail, withId] : this.tail.with(idx, withId);
 					});
@@ -907,12 +974,14 @@ export class SessionModel {
 	 * POST + consume. Ready-gated: one turn per client at a time (the
 	 * server's 409 + identity retry covers the wake-race window).
 	 */
-	async send(input: ChatInput, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void): Promise<boolean> {
+	async send(input: ChatInput | LessonSave, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void): Promise<boolean> {
 		let deliverySettled = false;
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const refused = () => { settleDelivery(); return false; };
 		const recovering = this.statusValue === "error";
 		if (this.reconciliationValue !== "ready" || (!this.readyRef && !recovering)) return refused();
+		if (input.type === "save-markdown" && (recovering || !isLessonSave(input, this.chatId) ||
+			!currentLessonReply(this.base, input.replyId))) return refused();
 		const pluginPending = pendingPluginQuestionOf(this.base);
 		if (!pluginPending && pluginQuestionCallsOf(this.base).some(call => call.status === "unreadable")) return refused();
 		if (pluginPending) {
@@ -1020,6 +1089,8 @@ export class SessionModel {
 			}
 			if (res.status === 409) {
 				settleDelivery();
+				if (input.type === "save-markdown") throw new Error("Review the latest lesson reply before saving a note.");
+				if (this.managedDshBeta && input.type === "answer") throw new Error("This question has changed. Check the latest lesson before answering.");
 				throw new Error("A turn is already running — try again in a moment.");
 			}
 			if (!res.ok) {
@@ -1028,7 +1099,7 @@ export class SessionModel {
 				// flow parses them. Retry's 400s are ordinary user-facing
 				// guidance, so show their error text without JSON syntax.
 				let message = (await res.text()) || `The send failed (${res.status}).`;
-				if ((input.type === "retry" || input.type === "retry-question") && res.status === 400) {
+				if (this.managedDshBeta || ((input.type === "retry" || input.type === "retry-question") && res.status === 400)) {
 					try {
 						const refusal = JSON.parse(message) as { error?: unknown } | null;
 						if (typeof refusal?.error === "string" && refusal.error.length > 0) message = refusal.error;
@@ -1055,6 +1126,11 @@ export class SessionModel {
 			// flight: the turn is live server-side either way — do not attach
 			// a stream from a view that is gone or superseded.
 			if (this.consumeAbort !== controller) return true;
+			const fork = res.headers.get("x-lh-fork");
+			if (fork && this.onFork) {
+				this.onFork(fork);
+				return true;
+			}
 			await this.resumeStream(true);
 			return true;
 		} catch (err) {
@@ -1114,6 +1190,7 @@ export class SessionModel {
 		if (!t && !images?.length) { settleDelivery(); return false; }
 		this.invalidateCanonicalReads();
 		const id = `steer_${localId()}`;
+		const generation = this.connectionGeneration;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
 		this.onChange?.();
 		const dropSteer = () => {
@@ -1123,10 +1200,21 @@ export class SessionModel {
 		try {
 			const res = await this.fetch(`/api/chats/${this.chatId}/steer`, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: this.inputHeaders(),
 				body: JSON.stringify({ input: { type: "steer", id, text: t, ...(images?.length ? { images } : {}) } }),
 			});
-			if (res.ok) { this.invalidateCanonicalReads(); onAccepted?.(); settleDelivery(); await res.text().catch(() => {}); return true; } // parked or delivered — the stream lands the card
+			if (res.ok) {
+				this.invalidateCanonicalReads();
+				onAccepted?.();
+				settleDelivery();
+				await res.text().catch(() => {});
+				const fork = res.headers.get("x-lh-fork");
+				if (fork) {
+					dropSteer();
+					if (generation === this.connectionGeneration) this.onFork?.(fork);
+				}
+				return true;
+			}
 			if (res.status === 409) {
 				dropSteer();
 				return await this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, onAccepted, undefined, settleDelivery); // reuse the prepared payload
@@ -1144,7 +1232,13 @@ export class SessionModel {
 	/** The answer path (the dock): the answer IS the question call's tool
 	 *  result (fork 1), riding as its input event. */
 	submitAnswer(tool: string, toolCallId: string, output: QuestionAnswerData, questionKey?: string): Promise<void> {
-		void tool;
+		if (this.managedDshBeta) {
+			const question = pendingQuestionOf(this.nativeHistory());
+			if (!question || question.tool !== tool || question.toolCallId !== toolCallId || question.key !== questionKey) return Promise.resolve();
+			const { messageId, contentIndex } = question;
+			return this.send({ type: "answer", toolCallId, answer: output, occurrence: { messageId, contentIndex, toolCallId, toolName: tool } },
+				undefined, questionKey).then(() => undefined);
+		}
 		return this.send({ type: "answer", toolCallId, answer: output }, undefined, questionKey).then(() => undefined);
 	}
 
@@ -1247,11 +1341,12 @@ export class SessionModel {
 		this.replaceMessages(record, turnError, availability, problemAvailability);
 	}
 
-	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability): void {
+	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability, managedMarkdown?: ManagedMarkdownSelection): void {
 		if (this.imagePostOwner) return;
 		record = copyImmutableData(record);
 		this.mutate(() => {
 			this.base = record;
+			this.managedMarkdown = managedMarkdown === undefined && this.managedMarkdown !== undefined ? null : managedMarkdown;
 			this.pluginQuestionAvailability = availability;
 			this.pluginProblemAvailability = problemAvailability;
 			const problemId = activeProblemOf(record)?.pluginProblem?.problemId;
@@ -1282,7 +1377,7 @@ export class SessionModel {
 		this.appendMessages(record);
 	}
 
-	private appendMessages(record: LhMessage[], availability?: PluginQuestionAvailability, updateAvailability = false, problemAvailability?: PluginProblemAvailability): boolean {
+	private appendMessages(record: LhMessage[], availability?: PluginQuestionAvailability, updateAvailability = false, problemAvailability?: PluginProblemAvailability, managedMarkdown?: ManagedMarkdownSelection): boolean {
 		if (this.imagePostOwner) return false;
 		record = copyImmutableData(record);
 		const recordIds = new Set(record.map((m) => (m as { id?: string }).id));
@@ -1290,6 +1385,7 @@ export class SessionModel {
 		if (baseAbsorbed) return false; // not a pure append — the idle full sync is the net
 		this.mutate(() => {
 			this.base = record;
+			this.managedMarkdown = managedMarkdown === undefined && this.managedMarkdown !== undefined ? null : managedMarkdown;
 			if (updateAvailability) { this.pluginQuestionAvailability = availability; this.pluginProblemAvailability = problemAvailability; }
 			this.tail = this.tail.filter((m) => !(typeof m.id === "string" && recordIds.has(m.id)) && !absorbed(m, record));
 			// Append-only refreshes can precede a live question's durable pose.
@@ -1301,7 +1397,7 @@ export class SessionModel {
 	/** Automatic mount/sync continuation is never permission to retry a
 	 * failed turn. Read current model truth, not a stale React closure. */
 	async continueIfOwed(record: readonly LhMessage[]): Promise<void> {
-		if (this.readyRef && !this.automaticContinuationBlocked && this.getState().error === null && needsContinuation(record)) {
+		if (!this.managedDshBeta && this.readyRef && !this.automaticContinuationBlocked && this.getState().error === null && needsContinuation(record)) {
 			await this.send({ type: "continue" });
 		}
 	}

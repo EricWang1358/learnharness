@@ -45,11 +45,12 @@ export function savedSlotsConfigured(slots: ModelCatalogResponse["slots"] | unde
 
 /** Keep the last known completeness during connection invalidation, but
  * follow ordinary slot repairs as soon as their shared snapshot arrives. */
-export function useModelSetup(initialConfigured: boolean) {
-	const { catalog } = useModelCatalog();
+export function useModelSetup(initialConfigured: boolean, enabled = true) {
+	const { catalog } = useModelCatalog(enabled);
 	const [lastConfigured, setLastConfigured] = useState(initialConfigured);
 	const configured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
 	useEffect(() => { if (catalog) setLastConfigured(savedSlotsConfigured(catalog.slots)); }, [catalog]);
+	if (!enabled) return { catalog: undefined, configured: false, zeroKeys: false };
 	return { catalog, configured, zeroKeys: catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((p) => p.keyPresent) : false };
 }
 

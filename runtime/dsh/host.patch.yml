@@ -1,0 +1,6 @@
+# The desktop host owns window creation. DSH still serves its native client.
+- id: web-runtime
+  config:
+    openBrowser: false
+    printUrl: false
+    surfaceContext: true

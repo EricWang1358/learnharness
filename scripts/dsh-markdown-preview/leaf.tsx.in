@@ -1,0 +1,29 @@
+import { MarkdownBody } from "official-markdown-body-source";
+import { MarkdownDelegateProvider } from "@deepseek-ai/dsh-client-ui-primitives/client";
+
+const address = "display-only-opaque";
+const opaqueMetadata = Object.freeze({ value: undefined });
+
+function useResource(key: string) {
+	if (key !== address) throw new Error("Preview unavailable");
+	// Intentionally no path, resolved metadata, file RPC, or subscription.
+	return opaqueMetadata;
+}
+
+const labels = Object.freeze({
+	"code.copy": "Copy", "code.copied": "Copied", footnotes: "Footnotes",
+	"codeBlock.title": "Code", "codeBlock.wrap": "Wrap", "codeBlock.unwrap": "Unwrap",
+});
+
+export function RcDisplayLeaf({ text }: Readonly<{ text: string }>) {
+	return (
+		<MarkdownDelegateProvider>
+			<MarkdownBody
+				t={(key: keyof typeof labels) => labels[key]}
+				content={{ kind: "text", text, pages: [], eof: true }}
+				resourceAddress={address}
+				useResource={useResource}
+			/>
+		</MarkdownDelegateProvider>
+	);
+}

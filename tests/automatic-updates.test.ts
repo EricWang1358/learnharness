@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, runInContext } from "node:vm";
+import { mainSource } from "./helpers/electron-main.ts";
 import { after, describe, it } from "node:test";
 
 const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url));
-const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
 
 function fixture({ packaged = true, updaterMissing = false, platform = "darwin", home = "/fixture/home" } = {}) {
@@ -120,6 +120,8 @@ function fixture({ packaged = true, updaterMissing = false, platform = "darwin",
 		setSettingsFailure: (value: string | Error) => { settings = value; },
 		setEnumerationFailure: (value: boolean) => { enumerationFails = value; },
 		window: () => new FakeWindow(),
+		classroom: (): FakeWindow => run('createWindow("http://127.0.0.1:9000")'),
+		closeWindows: () => { for (const win of windows.splice(0)) win.emit("closed"); },
 		state: () => JSON.parse(JSON.stringify(run("updateState"))),
 		check: async (manual = false) => { run(`checkForUpdates({ manual: ${manual} })`); await Promise.resolve(); await Promise.resolve(); },
 		menuCheck: () => menu[0]!.submenu!.find(item => item.label === "Check for Updates…")!.click!(),
@@ -133,7 +135,7 @@ describe("automatic-update preference gate", () => {
 		f.run("setupAutoUpdater()");
 		await f.check();
 		assert.equal(f.updater.checks, 0);
-		assert.deepEqual(f.settingsReads, ["/fixture/custom-user-data-dev/data/settings.json"]);
+		assert.deepEqual(f.settingsReads, [path.normalize("/fixture/custom-user-data-dev/data/settings.json")]);
 		await f.check(true);
 		assert.equal(f.updater.checks, 1);
 		assert.equal(f.settingsReads.length, 1);
@@ -181,7 +183,7 @@ describe("automatic-update preference gate", () => {
 
 describe("status observation never controls the updater", () => {
 	it("reports events, but a staged update stays visible without suppressing future checks", async () => {
-		const f = fixture(); const win = f.window(); f.run("setupAutoUpdater()");
+		const f = fixture(); const win = f.classroom(); f.run("setupAutoUpdater()");
 		f.updater.emit("checking-for-update"); assert.equal(f.state().status, "checking");
 		f.updater.emit("update-available", { version: "0.3.8" });
 		assert.equal(f.state().status, "downloading"); assert.equal(f.state().version, "0.3.8");
@@ -219,9 +221,11 @@ describe("status observation never controls the updater", () => {
 	});
 
 	it("window enumeration/send failures do not break checks or the next window's notification", async () => {
-		const f = fixture(); const bad = f.window(); bad.webContents.fails = true; const good = f.window();
+		const f = fixture(); const bad = f.classroom(); bad.webContents.fails = true; const good = f.classroom();
+		const native = f.window();
 		f.run("setupAutoUpdater()"); await f.check();
 		assert.equal(good.webContents.messages.at(-1)!.channel, "lh:update-status");
+		assert.deepEqual(native.webContents.messages, []);
 		f.setEnumerationFailure(true); await f.check();
 		f.setEnumerationFailure(false); await f.check();
 		assert.equal(f.updater.checks, 3);
@@ -247,7 +251,7 @@ describe("startup, timer, trusted IPC and menu wiring", () => {
 		assert.equal(f.intervals.length, 1); assert.equal(f.intervals[0]!.delay, 24 * 60 * 60 * 1000);
 		f.setSettings({ general: { autoUpdate: true } }); f.intervals[0]!.callback(); await Promise.resolve();
 		assert.equal(f.updater.checks, 1);
-		f.windows.length = 0; f.intervals[0]!.callback(); await Promise.resolve();
+		f.closeWindows(); f.intervals[0]!.callback(); await Promise.resolve();
 		assert.equal(f.updater.checks, 2, "checks also work with every window closed");
 	});
 
@@ -314,7 +318,7 @@ describe("startup, timer, trusted IPC and menu wiring", () => {
 
 	it("menu reopens a window and delivers General after load; loading existing windows are covered too", async () => {
 		const f = fixture(); f.setSettings({ general: { autoUpdate: false } }); await f.run("main()");
-		f.windows.length = 0; f.menuCheck();
+		f.closeWindows(); f.menuCheck();
 		assert.equal(f.windows.length, 1); assert.equal(f.updater.checks, 1);
 		const win = f.windows[0]!;
 		assert.ok(!win.webContents.messages.some(message => message.channel === "lh:open-settings"));
@@ -373,7 +377,9 @@ describe("AppImage rename keeps the menu entry launching", () => {
 			const { entry } = dataHomeWithEntry(path.join(home, ".local", "share"));
 			const other = dataHomeWithEntry();
 			const before = readFileSync(other.entry, "utf8");
-			emitRename(relative ? path.relative(process.cwd(), other.dataHome) : undefined, home);
+			// On Windows a relative path between drives is actually absolute.
+			const candidate = path.relative(process.cwd(), other.dataHome);
+			emitRename(relative ? (path.isAbsolute(candidate) ? path.basename(other.dataHome) : candidate) : undefined, home);
 			assert.equal(readFileSync(entry, "utf8"), `[Desktop Entry]\nExec="${newPath}" %U\nTryExec=${newPath}\n`);
 			assert.equal(readFileSync(other.entry, "utf8"), before);
 		});

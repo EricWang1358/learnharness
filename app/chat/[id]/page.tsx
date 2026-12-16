@@ -1,7 +1,11 @@
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
 import { slotsConfigured } from "@/src/core";
-import { compactionInFlight, getChat, isTurnRunning, readSettingsRecord, turnFailure } from "@/src/server";
+import {
+	compactionInFlight, getChat, isTurnRunning, privateDshBetaHasCourseId, privateDshBetaOwnsCourse,
+	privateDshBetaPageTransportAuthorized, privateDshBetaRequested, privateDshBetaSaveMode, readSettingsRecord, turnFailure,
+} from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -12,9 +16,14 @@ export default async function ChatPage({
 	params: Promise<{ id: string }>;
 	searchParams: Promise<{ prompt?: string }>;
 }) {
+	const beta = privateDshBetaRequested();
+	// Both HTML and Flight render this loader. Proxy admits only the route;
+	// this request still needs the capability and the exact course owner.
+	if (beta && !privateDshBetaPageTransportAuthorized(await headers())) notFound();
 	const [{ id }, { prompt }] = await Promise.all([params, searchParams]);
+	if (beta && !privateDshBetaHasCourseId(id)) notFound();
 	const chat = getChat(id);
-	if (!chat) notFound();
+	if (!chat || (beta && !privateDshBetaOwnsCourse(chat))) notFound();
 	// The persistent setup CTA's seed (BYOK, owner 2026-09-22): slotsConfigured
 	// over the settings record, server-read — the same gate home/new read. The
 	// server's 503 stays the truth; this only decides whether the pill rides.
@@ -23,6 +32,8 @@ export default async function ChatPage({
 		<Chat
 			key={chat.id}
 			chatId={chat.id}
+			managedDshBeta={beta}
+			lessonSaveMode={beta ? privateDshBetaSaveMode() : undefined}
 			title={chat.title}
 			kind={chat.kind ?? "teach"}
 			// Wave D: the record IS native agent history — the client view is

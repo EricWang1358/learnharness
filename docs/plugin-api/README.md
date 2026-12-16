@@ -90,6 +90,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginCleanup](plugins.md#plugincleanup) | `plugins` |
 | [PluginCodeBlockProps](plugins.md#plugincodeblockprops) | `plugins` |
 | [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer) | `plugins` |
+| [PluginCodeHighlightRange](plugin-ui.md#plugincodehighlightrange) | `plugin-ui` |
 | [PluginComposerProps](plugin-ui.md#plugincomposerprops) | `plugin-ui` |
 | [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops) | `plugin-ui` |
 | [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops) | `plugin-ui` |
@@ -102,6 +103,8 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginFrontendContext](plugins.md#pluginfrontendcontext) | `plugins` |
 | [PluginFrontendModule](plugins.md#pluginfrontendmodule) | `plugins` |
 | [PluginGraphFileData](plugins.md#plugingraphfiledata) | `plugins` |
+| [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops) | `plugin-ui` |
+| [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult) | `plugin-ui` |
 | [PluginInference](plugins.md#plugininference) | `plugins` |
 | [PluginInferenceOptions](plugins.md#plugininferenceoptions) | `plugins` |
 | [PluginInferenceRequest](plugins.md#plugininferencerequest) | `plugins` |
@@ -110,6 +113,10 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginInstructions](plugins.md#plugininstructions) | `plugins` |
 | [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops) | `plugin-ui` |
 | [PluginLearningData](plugins.md#pluginlearningdata) | `plugins` |
+| [PluginManagedAgentObserver](plugin-agents.md#pluginmanagedagentobserver) | `plugin-agents` |
+| [PluginManagedAgentRequest](plugin-agents.md#pluginmanagedagentrequest) | `plugin-agents` |
+| [PluginManagedAgentRun](plugin-agents.md#pluginmanagedagentrun) | `plugin-agents` |
+| [PluginManagedAgentRunner](plugin-agents.md#pluginmanagedagentrunner) | `plugin-agents` |
 | [PluginManifest](plugins.md#pluginmanifest) | `plugins` |
 | [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops) | `plugin-ui` |
 | [PluginMenuItem](plugin-ui.md#pluginmenuitem) | `plugin-ui` |
@@ -284,4 +291,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **168 public types**, **57 supporting declarations**, **1032 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **175 public types**, **57 supporting declarations**, **1064 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

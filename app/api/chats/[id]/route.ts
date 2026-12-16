@@ -1,7 +1,40 @@
 import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver, projectNativePoseMessages, sideChats } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
+import { privateDshBetaMarkdownOutput, privateDshBetaMarkdownSnapshot, recoverDshReply } from "@/src/server";
+import { privateDshBetaRequested, privateDshBetaRequestAuthorized } from "@/src/server";
+import { privateDshBetaApiMatches, privateDshBetaDenied, privateDshBetaHasCourseId, privateDshBetaOwnsCourse, privateDshBetaUnknownCourse } from "@/src/server";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+	if (privateDshBetaRequested()) {
+		if (!privateDshBetaRequestAuthorized(req)) return privateDshBetaDenied();
+		const { id } = await params;
+		const markdown = privateDshBetaApiMatches(req, "markdown", id);
+		if (!markdown && !privateDshBetaApiMatches(req, "course", id)) return privateDshBetaDenied();
+		if (!privateDshBetaHasCourseId(id)) return privateDshBetaUnknownCourse();
+		const before = getChat(id);
+		if (!before || !privateDshBetaOwnsCourse(before)) return privateDshBetaUnknownCourse();
+		const url = new URL(req.url);
+		if (markdown) {
+			const output = url.searchParams.get("output");
+			return output ? privateDshBetaMarkdownSnapshot(id, output) : privateDshBetaDenied();
+		}
+		const headers = { "Cache-Control": "no-store" };
+		if (url.search === "?view=stats") {
+			return Response.json({ turns: before.turns, pricing: sessionCost(before) }, { headers });
+		}
+		const artifact = await privateDshBetaMarkdownOutput(id);
+		const record = getChat(id);
+		if (!record || !privateDshBetaOwnsCourse(record)) return privateDshBetaUnknownCourse();
+		const { title, createdAt, updatedAt, settings, messages, tree, turns } = record;
+		const turnInFlight = isTurnRunning(id);
+		const reply = messages.findLast(message => message.role === "assistant");
+		const managedMarkdown = artifact && !turnInFlight && artifact.createdAt === createdAt &&
+			reply?.api === "dsh" && artifact.replyId === reply.id ? artifact.receipt : null;
+		return Response.json({
+			id, title, createdAt, updatedAt, settings, messages, tree, turns, pricing: sessionCost(record), kind: "teach",
+			turnInFlight, turnError: turnFailure(id), compacting: false, managedMarkdown,
+		}, { headers });
+	}
 	const { id } = await params;
 	if (new URL(req.url).searchParams.get("view") === "stats") {
 		// Stats refreshes don't adopt history or need plugin availability.
@@ -12,6 +45,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
 	let chat = getChat(id);
 	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
+	const recovery = recoverDshReply(chat);
+	if (recovery) {
+		await recovery;
+		chat = getChat(id);
+		if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
+	}
 	let questionResolver: QuestionTypeResolver | undefined;
 	if (pendingPluginQuestionOf(projectNativePoseMessages(chat))) {
 		try { questionResolver = await getPluginQuestionTypeResolver(); } catch { /* unavailable fallback */ }
@@ -60,6 +99,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
  * rule as the settings PUT).
  */
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
+	if (privateDshBetaRequested()) return privateDshBetaDenied();
 	const { id } = await params;
 	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
 	const body = (await req.json().catch(() => null)) as { title?: unknown } | null;
@@ -92,6 +132,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
  * version stamp the UI polls to refetch clusters/layout).
  */
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+	if (privateDshBetaRequested()) return privateDshBetaDenied();
 	const { id } = await params;
 	const mode = new URL(req.url).searchParams.get("mode");
 	if (mode !== "preserve-graph" && mode !== "delete-nodes") {

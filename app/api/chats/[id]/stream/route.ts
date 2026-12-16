@@ -15,9 +15,18 @@
  */
 import { getChat, runningTurn, piTurnResponse, settledTurnResponse } from "@/src/server";
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
+import { privateDshBetaRequested, privateDshBetaRequestAuthorized } from "@/src/server";
+import { privateDshBetaApiMatches, privateDshBetaDenied, privateDshBetaHasCourseId, privateDshBetaOwnsCourse, privateDshBetaUnknownCourse } from "@/src/server";
+
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
+	const beta = privateDshBetaRequested();
+	if (beta && !privateDshBetaRequestAuthorized(req)) return privateDshBetaDenied();
 	const { id } = await ctx.params;
-	if (!getChat(id)) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (beta && !privateDshBetaApiMatches(req, "stream", id)) return privateDshBetaDenied();
+	if (beta && !privateDshBetaHasCourseId(id)) return privateDshBetaUnknownCourse();
+	const record = getChat(id);
+	if (beta && !privateDshBetaOwnsCourse(record)) return privateDshBetaUnknownCourse();
+	if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	const handle = runningTurn(id);
 	if (!handle) return settledTurnResponse(id);
 	return piTurnResponse(handle);

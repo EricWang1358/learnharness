@@ -4,15 +4,14 @@
  * search-ms:/ms-msdt: have been abused, file: launches local apps). */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, runInContext } from "node:vm";
+import { mainSource } from "./helpers/electron-main.ts";
 import { describe, it } from "node:test";
 
 const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url));
-const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
 const appUrl = "http://127.0.0.1:9000";
 

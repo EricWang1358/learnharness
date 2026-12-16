@@ -1,3 +1,4 @@
+import { installFixtureCli } from "./fixtures/antigravity-cli.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,9 +9,9 @@ import { Type } from "typebox";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { AntigravityResumeReference } from "../src/core/antigravity-resume.ts";
 import type { PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
+import { withHeldChatRename } from "./helpers/held-chat-rename.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-host-settlement-"));
-const oldPath = process.env.PATH;
 const path = join(scratch, "bin");
 mkdirSync(path);
 const log = join(scratch, "calls");
@@ -63,12 +64,11 @@ rl.on('line', async line => {
  } else if (method === 'session/close') reply({});
 });
 `);
-writeFileSync(join(path, "agy"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`, { mode: 0o700 });
-process.env.PATH = `${path}:${oldPath}`;
+installFixtureCli(path, script);
 process.env.LH_DATA_DIR = scratch;
 process.env.LH_AUTH_FILE = join(scratch, "auth.json");
 writeFileSync(process.env.LH_AUTH_FILE, "{}");
-after(() => { process.env.PATH = oldPath; rmSync(scratch, { recursive: true, force: true }); });
+after(() => { rmSync(scratch, { recursive: true, force: true }); });
 
 const { settingsStore } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
@@ -82,6 +82,7 @@ const { graphStore } = await import("../src/store/graph.ts");
 const { closeLiveAcpSession } = await import("../src/agent/antigravity/acp-agent.ts");
 const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
 const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
+const { POST: postChat } = await import("../app/api/chat/route.ts");
 const { GET: getChat } = await import("../app/api/chats/[id]/route.ts");
 const { GET: listChats } = await import("../app/api/chats/route.ts");
 const { projectNativePoseMessages } = await import("../src/server/antigravity-pose.ts");
@@ -101,6 +102,44 @@ async function runInput(id: string, input: Parameters<typeof handleChatInput>[1]
  assert(handle, "actual server owns the turn");
  return new Response(handle.subscribe()).text();
 }
+for (const siblingAnswer of [false, true]) test(`native main POST refuses a held write-ahead rename for ${siblingAnswer ? "a partial sibling answer" : "new input"}`, { timeout: 15_000 }, async (t) => {
+ const chat = newSession();
+ const prior = newUserMessage("Base input");
+ const input = siblingAnswer ? questionAnswer("first") : { type: "text" as const, text: "Plain answer after a held rename" };
+ const messages = siblingAnswer ? [prior, {
+   ...fauxAssistantMessage([
+     fauxToolCall("ask_user_question", { question: "What next?" }, { id: "first" }),
+     fauxToolCall("ask_user_question", { question: "One more question?" }, { id: "second" }),
+   ], { stopReason: "toolUse" }), id: "sibling-pose",
+ }] : [prior];
+ chatStore.saveMessages(chat.id, messages);
+ const thread = newSideThread({ messageId: prior.id, partId: "base", blockIndex: 0, blockText: "Base input" });
+ thread.messages.push(newSideQuestion("Prior side question", []));
+ chatStore.updateSideChats(chat.id, () => [thread]);
+ const reference = { sessionId: "fixture-side", messageCount: 1, fingerprint: "a".repeat(64) };
+ chatStore.saveSideAntigravityResume(chat.id, thread, undefined, reference);
+ const file = join(scratch, "chats", `${chat.id}.json`);
+ const before = readFileSync(file, "utf8");
+ const priorPrompts = readFileSync(promptLog, "utf8");
+ const save = chatStore.saveMessages;
+ let writeAhead = true;
+ t.mock.method(chatStore, "saveMessages", (...args: Parameters<typeof save>) => {
+   if (args[0] !== chat.id || !writeAhead) return save(...args);
+   writeAhead = false;
+   return withHeldChatRename(file, () => save(...args));
+ });
+ const response = await postChat(new Request("http://localhost/api/chat", {
+   method: "POST", body: JSON.stringify({ chatId: chat.id, input }),
+ }));
+ const handle = runningTurn(chat.id);
+ if (handle) await new Response(handle.subscribe()).text(); // drain on regression, too
+ assert.equal(response.status, 500, await response.text());
+ assert.equal(writeAhead, false, "the write-ahead attempted to save");
+ assert.equal(readFileSync(file, "utf8"), before, "no input, output or reference change reached disk");
+ assert.equal(readFileSync(promptLog, "utf8"), priorPrompts, "no native prompt was sent");
+ assert.deepEqual(chatStore.getSideAntigravityResume(chat.id, thread.id), reference);
+});
+
 function pose(id: string, text = "Start") {
  return runInput(id, { type: "text", text });
 }

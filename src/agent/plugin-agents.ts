@@ -7,7 +7,8 @@ import type { AssistantMessage, JsonValue, ToolResultMessage, Usage } from "@ear
 import { Value } from "typebox/value";
 import type {
 	PluginAgentDefinition, PluginAgentInputOptions, PluginAgentService,
-	PluginAgentSnapshot, PluginCallPurpose, PluginModelSpec,
+	PluginAgentSnapshot, PluginCallPurpose, PluginManagedAgentRunner,
+	PluginManagedAgentRun, PluginModelSpec,
 } from "../core/plugin-agents.ts";
 import type { PiEngine } from "./models.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
@@ -21,6 +22,8 @@ export interface PluginAgentServiceDeps {
 	/** Host-only offline transport fixture. */
 	runAcp?: RunAcpBinary;
 	engineFor(model: PluginModelSpec, purpose: PluginCallPurpose): Promise<PiEngine> | PiEngine;
+	/** DSH owns the tool loop when the migration runtime is enabled. */
+	managedRunner?: PluginManagedAgentRunner;
 	onUsage?: (model: PluginModelSpec, usage: Usage) => void;
 	signal?: AbortSignal;
 	onChange?: () => void;
@@ -78,6 +81,18 @@ function nativeRunInputStart(messages: readonly AgentMessage[]): number {
 	throw new Error("No runnable persisted input; use .send(id, explicitPrompt, {requestId, purpose:'background'}) to start a task");
 }
 
+/** Keep siblings in the assistant's source order even when answers arrive out of order. */
+function withToolResult(history: AgentMessage[], message: ToolResultMessage) {
+	const messages = [...history];
+	const start = messages.findLastIndex(item => item.role === "assistant");
+	const assistant = messages[start];
+	const order = assistant?.role === "assistant" ? assistant.content.filter(c => c.type === "toolCall").map(c => c.id) : [];
+	const insertion = messages.findIndex((m, i) => i > start && m.role === "toolResult"
+		&& order.indexOf(m.toolCallId) > order.indexOf(message.toolCallId));
+	messages.splice(insertion < 0 ? messages.length : insertion, 0, message);
+	return messages;
+}
+
 interface StagedNativeAnswer {
 	proof: AcpPendingExternalInput;
 	preparedInput: JsonValue;
@@ -88,7 +103,9 @@ interface StagedNativeAnswer {
 }
 interface Run {
 	controller: AbortController;
+	native: boolean;
 	agent?: Agent;
+	managed?: PluginManagedAgentRun;
 	cancelled: boolean;
 	staged?: StagedNativeAnswer;
 }
@@ -102,7 +119,7 @@ interface Session {
 	notifyQueued?: boolean;
 }
 
-/** Native pi 1.4 Agent orchestration, independent of any transport or view.
+/** Plugin-owned conversation records and execution, independent of any view.
  * run() only retries an existing runnable input; starting a task requires send().
  * No tools are replayed after restart, and no input-tool placeholders persist.
  * dispose requests cooperative cancellation; it does not wait for uncooperative
@@ -134,18 +151,21 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	const assertCurrentRecord = (s: Session) => {
 		if (JSON.stringify(deps.store.get(s.record.id)) !== JSON.stringify(s.record)) throw new Error("Plugin agent record changed or was removed");
 	};
-	const commit = (s: Session, next: StoredPluginAgentRecord, touch = true) => {
+	const commit = (s: Session, next: StoredPluginAgentRecord, options?: { touch?: boolean; nativeAdmission?: boolean }) => {
 		if (disposed) throw new Error("Plugin agent service disposed");
 		if (s.poisoned) throw s.poisoned;
-		const record = clone({ ...next, updatedAt: touch ? new Date().toISOString() : s.record.updatedAt });
+		const record = clone({ ...next, updatedAt: options?.touch === false ? s.record.updatedAt : new Date().toISOString() });
 		try {
-			if (sessions.has(s.record.id)) assertCurrentRecord(s);
+			// An ordinary session is a single writer over its loaded record. Only
+			// a native run or reference depends on the exact current disk state.
+			if (sessions.has(s.record.id) && (options?.nativeAdmission || s.run?.native || s.record.antigravityResume || record.antigravityResume)) assertCurrentRecord(s);
 			deps.store.save(record);
 		}
 		catch (error) {
 			s.poisoned = new Error(`Plugin agent persistence failed: ${errorText(error)}`);
 			s.run?.controller.abort();
 			s.run?.agent?.abort();
+			s.run?.managed?.abort();
 			// Never install uncommitted accepted IDs, inputs, or successful results.
 			s.record = { ...s.record, status: "error", error: s.poisoned.message };
 			notify(s);
@@ -223,7 +243,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	const clearResume = (s: Session, expected = s.record.antigravityResume) => {
 		assertCurrentRecord(s);
 		if (!sameAntigravityResume(s.record.antigravityResume, expected)) throw new Error("Native plugin resume reference changed");
-		if (s.record.antigravityResume) commit(s, { ...s.record, antigravityResume: undefined }, false);
+		if (s.record.antigravityResume) commit(s, { ...s.record, antigravityResume: undefined }, { touch: false });
 	};
 	const cancel = (s: Session) => {
 		const run = s.run;
@@ -231,6 +251,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 		run.cancelled = true;
 		run.controller.abort();
 		run.agent?.abort();
+		run.managed?.abort();
 		retireNative(s);
 		s.partial = undefined;
 		if (run.staged && !run.staged.committed) {
@@ -242,8 +263,58 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 		}
 		commit(s, { ...s.record, status: s.record.pending.length ? "waiting" : "interrupted", error: "Run cancelled" });
 	};
+	const launchManaged = async (s: Session, d: PluginAgentDefinition, runner: PluginManagedAgentRunner) => {
+		const run: Run = { controller: new AbortController(), native: false, cancelled: false };
+		s.run = run;
+		const active = () => {
+			if (disposed || s.run !== run || run.cancelled || s.poisoned || definitions.get(d.id) !== d) {
+				throw new Error("Plugin agent run cancelled or unavailable");
+			}
+		};
+		try {
+			run.managed = runner.start({
+				instructions: d.instructions, model: clone(d.model),
+				messages: clone(modelHistory(s.record.messages)), maxTurns: d.maxTurns,
+			}, d.tools ?? [], {
+				onAssistant(message) {
+					active();
+					s.partial = undefined;
+					commit(s, { ...s.record, messages: [...s.record.messages, message] });
+					const ids = message.content.filter(block => block.type === "toolCall").map(call => call.id);
+					if (new Set(ids).size !== ids.length) throw new Error("Duplicate tool call IDs in assistant response");
+				},
+				onToolStart(call) {
+					active();
+					if (!d.tools?.some(tool => tool.kind === "input" && tool.name === call.toolName)) return;
+					commit(s, { ...s.record, status: "waiting", pending: [...s.record.pending, call] });
+				},
+				onToolResult(message) {
+					active();
+					// A submitted answer is already durable before the worker sees it.
+					if (!message.isError && d.tools?.some(tool => tool.kind === "input" && tool.name === message.toolName)) return;
+					commit(s, { ...s.record, messages: withToolResult(s.record.messages, message) });
+				},
+			});
+			const usage = await run.managed.completion;
+			active();
+			commit(s, { ...s.record, status: s.record.pending.length ? "waiting" : "idle" });
+			try { deps.onUsage?.(clone(d.model), usage); }
+			catch { console.error("[plugin-agents] Plugin accounting failure", { definitionId: d.id, sessionId: s.record.id }); }
+		} catch (error) {
+			if (!disposed && !run.cancelled && !s.poisoned) {
+				try { commit(s, { ...s.record, status: "error", error: errorText(error) }); } catch { /* poisoned */ }
+			}
+		} finally {
+			if (s.run === run) s.run = undefined;
+			if (!disposed) { s.partial = undefined; notify(s); }
+		}
+	};
 	const launch = (s: Session, d: PluginAgentDefinition, purpose: PluginCallPurpose, inputStart: number, staged?: StagedNativeAnswer) => {
-		const run: Run = { controller: new AbortController(), cancelled: false, staged };
+		if (deps.managedRunner && d.model.provider !== ANTIGRAVITY_PROVIDER) {
+			void launchManaged(s, d, deps.managedRunner);
+			return;
+		}
+		const run: Run = { controller: new AbortController(), native: d.model.provider === ANTIGRAVITY_PROVIDER, cancelled: false, staged };
 		s.run = run; // Reserve the writer before engine resolution or any other await.
 		const active = () => {
 			if (disposed || s.run !== run || run.cancelled || run.controller.signal.aborted || s.poisoned || definitions.get(d.id) !== d) {
@@ -421,18 +492,18 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			}
 		})();
 	};
-	const accept = (s: Session, options: PluginAgentInputOptions) => {
+	const accept = (s: Session, options: PluginAgentInputOptions, answering = false) => {
 		open();
 		identifier(options?.requestId, "request id");
 		if (options.purpose !== undefined && options.purpose !== "user" && options.purpose !== "background") throw new Error("Invalid call purpose");
 		if (s.poisoned) throw s.poisoned;
 		definition(s);
 		if (s.record.acceptedInputs.includes(options.requestId)) return false;
-		if (s.run) throw new Error("Plugin agent session is busy");
+		if (s.run && !(answering && s.run.managed && !s.run.cancelled && s.record.status === "waiting")) throw new Error("Plugin agent session is busy");
 		return true;
 	};
-	const accepted = (s: Session, options: PluginAgentInputOptions, patch: Partial<StoredPluginAgentRecord>) => {
-		commit(s, { ...s.record, ...patch, error: undefined, acceptedInputs: [...s.record.acceptedInputs, options.requestId] });
+	const accepted = (s: Session, options: PluginAgentInputOptions, patch: Partial<StoredPluginAgentRecord>, nativeAdmission = false) => {
+		commit(s, { ...s.record, ...patch, error: undefined, acceptedInputs: [...s.record.acceptedInputs, options.requestId] }, { nativeAdmission });
 	};
 	const service: PluginAgentService = {
 		register(input) {
@@ -480,15 +551,16 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			if (typeof text !== "string" || !text.trim()) throw new Error("Explicit nonempty prompt required");
 			if (s.record.pending.length) throw new Error("External inputs are pending; answer all pending calls before sending");
 			const d = definition(s);
-			if (d.model.provider === ANTIGRAVITY_PROVIDER) assertCurrentRecord(s);
+			const native = d.model.provider === ANTIGRAVITY_PROVIDER;
+			if (native) assertCurrentRecord(s);
 			const inputStart = canonicalHistory(s.record.messages).length;
-			accepted(s, options, { status: "running", messages: [...s.record.messages, { role: "user", content: text, timestamp: Date.now() }] });
+			accepted(s, options, { status: "running", messages: [...s.record.messages, { role: "user", content: text, timestamp: Date.now() }] }, native);
 			launch(s, d, options.purpose ?? "user", inputStart);
 			return snapshot(s);
 		},
 		async answer(id, toolCallId, value, options) {
 			const s = session(id); callIdentifier(toolCallId);
-			if (!accept(s, options)) return snapshot(s);
+			if (!accept(s, options, true)) return snapshot(s);
 			const pending = s.record.pending.find((p) => p.toolCallId === toolCallId);
 			if (!pending) throw new Error(`Pending input not found: ${toolCallId}`);
 			const d = definition(s);
@@ -504,14 +576,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			if (result.isError || !Array.isArray(result.content)) throw new Error("Answer formatter must return a successful tool result");
 			if (nativeInput && !result.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) throw new Error("Native external input must carry an explicit learner answer.");
 			const remaining = s.record.pending.filter((p) => p !== pending);
-			// Source-order tool results, regardless of the order external answers arrive.
-			const messages = [...s.record.messages];
-			let start = messages.length - 1;
-			while (start >= 0 && messages[start]!.role !== "assistant") start--;
-			const assistant = messages[start];
-			const order = assistant?.role === "assistant" ? assistant.content.filter((c) => c.type === "toolCall").map((c) => c.id) : [];
-			const insertion = messages.findIndex((m, i) => i > start && m.role === "toolResult" && order.indexOf(m.toolCallId) > order.indexOf(toolCallId));
-			messages.splice(insertion < 0 ? messages.length : insertion, 0, { role: "toolResult", toolCallId, toolName: tool.name,
+			const messages = withToolResult(s.record.messages, { role: "toolResult", toolCallId, toolName: tool.name,
 				content: result.content, details: result.details === undefined ? undefined : JSON.parse(JSON.stringify(result.details)), usage: result.usage, isError: false, timestamp: Date.now() });
 			if (nativeInput) {
 				// Reserve the run, but accept the answer only at the runtime's
@@ -544,7 +609,8 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 				});
 			}
 			accepted(s, options, { messages, pending: remaining, status: remaining.length ? "waiting" : "running" });
-			if (!remaining.length) launch(s, d, options.purpose ?? "user", canonicalHistory(messages).length - 1);
+			if (s.run?.managed) s.run.managed.answer(toolCallId, result);
+			else if (!remaining.length) launch(s, d, options.purpose ?? "user", canonicalHistory(messages).length - 1);
 			return snapshot(s);
 		},
 		async run(id, options) {
@@ -554,12 +620,13 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			modelHistory(s.record.messages); // Reject unsafe side-effect replay before acceptance.
 			if (!s.record.messages.length || s.record.messages.at(-1)?.role === "assistant") throw new Error("No runnable persisted input; use .send(id, explicitPrompt, {requestId, purpose:'background'}) to start a task");
 			const d = definition(s);
+			const native = d.model.provider === ANTIGRAVITY_PROVIDER;
 			let inputStart = 0;
-			if (d.model.provider === ANTIGRAVITY_PROVIDER) {
+			if (native) {
 				assertCurrentRecord(s);
 				inputStart = nativeRunInputStart(s.record.messages);
 			}
-			accepted(s, options, { status: "running" });
+			accepted(s, options, { status: "running" }, native);
 			launch(s, d, options.purpose ?? "background", inputStart);
 			return snapshot(s);
 		},

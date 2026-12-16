@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
+import { AUTH_PROVIDER_ENV_VARS } from "../src/core/auth-keys.ts";
 import type { ModelCatalogHttpResponse } from "../src/core/index.ts";
 const require = createRequire(import.meta.url);
 const { createChatGPT, SCOPES } = require("../electron/chatgpt.cjs");
@@ -13,6 +14,8 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-dev-ipc-"));
 process.env.LH_DATA_DIR = scratch;
 process.env.LH_AUTH_FILE = path.join(scratch, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}", { mode: 0o600 });
+// The manual refresh must see only the fixture provider, even on configured machines.
+for (const key of AUTH_PROVIDER_ENV_VARS) delete process.env[key];
 process.env.OPENAI_API_KEY = "sk-fixture-not-used-for-generation";
 const { GET, POST } = await import("../app/api/models/route.ts");
 const { chatGPTRequest, chatGPTConnected, chatGPTModels, chatGPTStatus } = await import("../src/agent/chatgpt-bridge.ts");

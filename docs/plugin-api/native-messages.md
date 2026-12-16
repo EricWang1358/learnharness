@@ -98,6 +98,12 @@ A record message: a native pi message (or our marker) plus the record id.
 ```ts
 export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | LhMarkerMessage) & {
     id: string;
+    dshInput?: true;
+    dshSaveFor?: string;
+    dshNativeFiles?: readonly {
+        name: string;
+        bytes: number;
+    }[];
     cliContextWindow?: number;
     cliContextUsed?: number;
     lhQuestions?: PluginQuestionOccurrenceMap;
@@ -110,6 +116,9 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [id](#lhmessage-id)
+- [dshInput](#lhmessage-dshinput)
+- [dshSaveFor](#lhmessage-dshsavefor)
+- [dshNativeFiles](#lhmessage-dshnativefiles)
 - [cliContextWindow](#lhmessage-clicontextwindow)
 - [cliContextUsed](#lhmessage-clicontextused)
 - [lhQuestions](#lhmessage-lhquestions)
@@ -119,6 +128,33 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 
 ```ts
 id: string;
+```
+
+### LhMessage dshInput
+
+Write-ahead ownership survives even if the first DSH reply never arrives.
+
+```ts
+dshInput?: true;
+```
+
+### LhMessage dshSaveFor
+
+Display and replay identity only. Never reconstitutes a note grant.
+
+```ts
+dshSaveFor?: string;
+```
+
+### LhMessage dshNativeFiles
+
+Native DSH receipt display metadata, never user/model message content.
+
+```ts
+dshNativeFiles?: readonly {
+    name: string;
+    bytes: number;
+}[];
 ```
 
 ### LhMessage cliContextWindow

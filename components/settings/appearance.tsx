@@ -160,8 +160,10 @@ export function AppearanceProvider({
 	children,
 	initialAppearance,
 	initialTheme,
+	skipCatalog,
 }: {
 	children: React.ReactNode;
+	skipCatalog?: boolean;
 	/** The record's appearance delta, read server-side by the layout. */
 	initialAppearance: AppearanceSettings | undefined;
 	/** The active theme the layout resolved (a custom one included). */
@@ -252,8 +254,8 @@ export function AppearanceProvider({
 
 	// One catalog read per app load (the imported customs).
 	useEffect(() => {
-		void refreshThemes();
-	}, [refreshThemes]);
+		if (!skipCatalog) void refreshThemes();
+	}, [refreshThemes, skipCatalog]);
 
 	const onAppearanceChange = useCallback((next: AppearanceSettings | undefined) => {
 		// There is no startup settings GET to race this save: the layout

@@ -119,9 +119,9 @@ const EventsContext = createContext<ReturnType<typeof createNotifyHub> | null>(n
 /** Transport adapters may also be mounted in isolation with an injected bridge. */
 export function useNotifyHub() { return useContext(EventsContext); }
 
-export function ServerEventsProvider({ children, connect }: { children: ReactNode; connect?: () => NotifySource }) {
+export function ServerEventsProvider({ children, connect, disabled }: { children: ReactNode; connect?: () => NotifySource; disabled?: boolean }) {
 	const hub = useMemo(() => createNotifyHub(), []);
-	useEffect(() => wireSource((connect ?? openEventsChannel)(), hub), [hub, connect]);
+	useEffect(() => disabled ? undefined : wireSource((connect ?? openEventsChannel)(), hub), [hub, connect, disabled]);
 	return <EventsContext.Provider value={hub}>{children}</EventsContext.Provider>;
 }
 

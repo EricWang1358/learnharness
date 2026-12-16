@@ -127,32 +127,34 @@ export type Dictation = {
 	clearError: () => void;
 };
 
-export function useDictation({ append, destination = "primary", disabled = false }: {
+export function useDictation({ append, destination = "primary", disabled = false, enabled = true }: {
 	append: (text: string) => void;
 	destination?: "primary" | "explicit";
 	disabled?: boolean;
+	/** No preference reads, credential warm-up, or global hotkeys. */
+	enabled?: boolean;
 }): Dictation {
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
-	const { confirmRecordingConfig, selectedEngine } = useDictationLanguage();
+	const { confirmRecordingConfig, selectedEngine } = useDictationLanguage(enabled);
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
 	const phaseRef = useRef<DictationPhase>("idle");
 	const setPhase = useCallback((next: DictationPhase) => { phaseRef.current = next; setPhaseState(next); }, []);
 	const [destinationId, setDestinationId] = useState("main");
 	const destinationRef = useRef<DictationDestination | null>(null);
-	const disabledRef = useRef(disabled);
-	disabledRef.current = disabled;
+	const disabledRef = useRef(disabled || !enabled);
+	disabledRef.current = disabled || !enabled;
 	const [error, setError] = useState<string | null>(null);
 	const [setupRow, setSetupRow] = useState<string | null>(null);
 	const levelRef = useRef(0);
 	const appendRef = useRef(append);
 	appendRef.current = append;
 	useEffect(() => {
-		if (!primary) return;
+		if (!enabled || !primary) return;
 		const target = (text: string) => appendRef.current(text);
 		composerTarget = target;
 		return () => { if (composerTarget === target) composerTarget = null; };
-	}, [primary]);
+	}, [enabled, primary]);
 
 	const controllerRef = useRef<AbortController | null>(null);
 	const sessionRef = useRef<DictationSession | null>(null);
@@ -167,7 +169,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const selectedRef = useRef(selectedEngine);
 	selectedRef.current = selectedEngine;
 	// Warm only the selected streaming engine, not every mounted input.
-	useEffect(() => { if (selectedEngine === "deepgram") warmDeepgram(); }, [selectedEngine]);
+	useEffect(() => { if (enabled && selectedEngine === "deepgram") warmDeepgram(); }, [enabled, selectedEngine]);
 	useEffect(() => { if (phaseRef.current === "idle") { setError(null); setSetupRow(null); } }, [selectedEngine]);
 
 	const stopMic = useCallback(() => {
@@ -315,17 +317,18 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const finishFor = useCallback((id: string) => destinationRef.current?.id === id ? finishCurrent() : Promise.resolve(), [finishCurrent]);
 	const finish = useCallback(() => finishFor("main"), [finishFor]);
 	useEffect(() => {
-		if (!primary) return;
+		if (!enabled || !primary) return;
 		dictationFinisher = finish;
 		return () => { if (dictationFinisher === finish) dictationFinisher = null; };
-	}, [finish, primary]);
+	}, [enabled, finish, primary]);
 	const toggleFor = useCallback((destination?: DictationDestination) => {
 		if (phaseRef.current === "idle") void start(destination);
 		else if (phaseRef.current === "recording" || phaseRef.current === "connecting") stop();
 	}, [start, stop]);
 	const toggle = useCallback(() => toggleFor(), [toggleFor]);
-	useEffect(() => () => cleanup("", undefined, false), [cleanup]);
-	useEffect(() => registerController(owner, { primary, toggle, cancel }), [owner, primary, toggle, cancel]);
+	useEffect(() => enabled ? () => cleanup("", undefined, false) : undefined, [cleanup, enabled]);
+	useEffect(() => enabled ? registerController(owner, { primary, toggle, cancel }) : undefined,
+		[enabled, owner, primary, toggle, cancel]);
 	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); } };
 }
 

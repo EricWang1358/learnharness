@@ -1,4 +1,4 @@
-/** Result-oriented tasks owned by a plugin. Execution uses the native Pi runner. */
+/** Result-oriented tasks owned by a plugin. */
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Static, TSchema } from "typebox";
