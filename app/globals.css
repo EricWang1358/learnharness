@@ -122,10 +122,10 @@
 	color-scheme: light;
 }
 
-/* CMU Serif bold (titles) — bundled local file, no CDN dependency. */
+/* A relative URL lets Next emit the title face under /_next/static/ for the desktop classroom. */
 @font-face {
 	font-family: "lh-cmu";
-	src: url("/fonts/cmunbx.ttf") format("truetype");
+	src: url("../public/fonts/cmunbx.ttf") format("truetype");
 	font-weight: 700;
 	font-style: normal;
 	font-display: swap;
