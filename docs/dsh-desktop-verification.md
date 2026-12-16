@@ -61,4 +61,6 @@ if (Test-Path -LiteralPath $electron) { $env:LH_DSH_TEST_ELECTRON = $electron }
 node --import tsx --test --test-concurrency=1 tests/dsh/providers.smoke.ts tests/dsh/onboarding.smoke.ts tests/dsh/workspace.smoke.ts tests/dsh/advanced.smoke.ts tests/dsh/delegation.smoke.ts tests/dsh/voice.smoke.ts tests/dsh/embedded.smoke.ts
 ```
 
-上述结果用于验收本地桌面工作流。Windows 以外的安装器、所有第三方登录、真实云转写计费、桌面控制与插件市场交易尚需分别验证。尚未公开发布 Windows 更新清单。
+验证 Release 时，改用稳定版的可执行文件和相邻的 `resources/server`，并清除 `LH_DSH_MAIN_BUILD`。测试会在临时目录内按对应渠道准备模型和配置。
+
+上述结果用于验收本地桌面工作流。Windows 以外的安装器、所有第三方登录、真实云转写计费、桌面控制与插件市场交易尚需分别验证。Windows 稳定版使用[独立更新清单](https://github.com/EricWang1358/learnharness/releases/latest/download/learnharness-dsh-win-x64.yml)。

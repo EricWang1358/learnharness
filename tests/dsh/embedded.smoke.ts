@@ -13,14 +13,15 @@ test("Electron · native workspace in the classroom window, folder selection, dr
 	{ timeout: 125000, skip: !electron || !root || process.platform !== "win32" }, async t => {
 	const fixture = await tutorFixture(t, () => "本机测试通过");
 	const { home, env } = fixture;
-	const profile = resolve(home, "LearnHarness DSH Main/data/dsh/home");
+	const data = resolve(home, process.env.LH_DSH_MAIN_BUILD ? "LearnHarness DSH Main/data" : "LearnHarness DSH/data");
+	const profile = resolve(data, "dsh/home");
 	await mkdir(profile, { recursive: true });
 	await writeFile(resolve(profile, "cordis.patch.yml"), "- id: session-title-llm\n  disabled: true\n");
 	const source = process.env.LH_DSH_VOICE_MODEL;
 	const clip = resolve(home, "voice.wav");
 	if (source) {
 		synthesizeWindowsSpeech(clip);
-		const model = resolve(home, "LearnHarness DSH Main/data/dictation/models/sensevoice");
+		const model = resolve(data, "dictation/models/sensevoice");
 		await mkdir(model, { recursive: true });
 		for (const name of ["model.int8.onnx", "tokens.txt"]) await copyFile(resolve(source, name), resolve(model, name));
 	}
