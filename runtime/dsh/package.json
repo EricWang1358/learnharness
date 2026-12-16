@@ -7,7 +7,7 @@
   },
   "scripts": {
     "test": "node --test *.test.ts",
-    "typecheck": "tsc --noEmit --project tsconfig.json"
+    "typecheck": "tsc --noEmit --project tsconfig.json && tsc --noEmit --project ../../tests/dsh/tsconfig.json"
   },
   "dependencies": {
     "@deepseek-ai/dsh": "0.3.0-rc.1",

@@ -266,6 +266,9 @@ jobs:
           ELECTRON_RUN_AS_NODE: "1"
       - if: env.CI_SCOPE != 'docs'
         run: npm run build
+        env:
+          # The macOS runner reaches its 2 GiB heap limit in Next's TypeScript worker.
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
       # Check the fresh trace before any static copying/curation.
       - if: env.CI_SCOPE != 'docs'
         run: node scripts/smoke-provider-runtime.mjs

@@ -12,6 +12,9 @@ import { FIRST_RUN_SOURCE_PATHS } from "../scripts/tauri-first-run-resources.mjs
 
 const nodeName = process.platform === "win32" ? "node.exe" : "node";
 const junction = process.platform === "win32" ? "junction" : "dir";
+// Staging and verifying hundreds of individual files on a cold NTFS volume
+// can take over 30 seconds. This bounds only the test's child processes.
+const stageTimeout = process.platform === "win32" ? 90_000 : 15_000;
 
 let pinnedInputs: Map<string, Buffer> | undefined;
 
@@ -87,12 +90,14 @@ function fixture(t: TestContext, bundled = false) {
 		work, repo, node, runningNode, output, write,
 		run(...args: string[]) {
 			// A foreign cwd cannot redirect either source or destination.
-			return spawnSync(process.execPath, [...command, ...args], {
+			const result = spawnSync(process.execPath, [...command, ...args], {
 				cwd: work,
 				env: fixtureEnvironment(work),
 				encoding: "utf8",
-				timeout: 15_000,
+				timeout: stageTimeout,
 			});
+			assert.ifError(result.error);
+			return result;
 		},
 		async compete() {
 			const child = spawn(process.execPath, command, { cwd: work, env: fixtureEnvironment(work), stdio: "ignore", windowsHide: true });
@@ -215,7 +220,7 @@ test("never overwrites, removes or redirects output, and rejects alternate comma
 	assert.deepEqual(fs.readdirSync(unrelated), ["marker.txt"]);
 });
 
-test("two concurrent runs cannot overwrite the completed payload", { timeout: 15_000 }, async t => {
+test("two concurrent runs cannot overwrite the completed payload", { timeout: stageTimeout }, async t => {
 	const f = fixture(t);
 	const outcomes = await Promise.all([f.compete(), f.compete()]);
 	assert.deepEqual(outcomes.sort(), [0, 1]);

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, runInContext } from "node:vm";
+import { mainSource } from "./helpers/electron-main.ts";
 import { it } from "node:test";
 const { contextMenuTemplate, attachContextMenu } = createRequire(import.meta.url)("../electron/context-menu.cjs");
 
@@ -104,7 +104,7 @@ it("the real app window (main.cjs createWindow) pops the menu for a misspelled w
 		__dirname: path.dirname(mainFile), URL,
 		setInterval() {}, setTimeout() {},
 	});
-	runInContext(readFileSync(mainFile, "utf8"), context, { filename: mainFile });
+	runInContext(mainSource, context, { filename: mainFile });
 	const win = runInContext(`createWindow("http://127.0.0.1:9000")`, context) as FakeWindow;
 	win.webContents.emit("context-menu", {}, { isEditable: true, misspelledWord: "misspeled", dictionarySuggestions: ["misspelled"], editFlags: allEdits, frame: null, menuSourceType: "mouse" });
 	assert.equal(popups.length, 1);

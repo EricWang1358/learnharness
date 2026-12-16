@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import test from "node:test";
@@ -162,15 +162,21 @@ test("the CI classifier proves docs-only against an exact merge tree and default
 	const root = mkdtempSync(path.join(tmpdir(), "lh-ci-scope-"));
 	const checkout = path.join(root, "repo");
 	const output = path.join(root, "output");
+	// Git for Windows rejects Node's null device as a config file. Isolate
+	// both user settings and hooks in the disposable fixture on every OS.
+	const config = path.join(root, "gitconfig");
+	const hooks = path.join(root, "hooks");
 	const cleanEnv: NodeJS.ProcessEnv = {
 		PATH: process.env.PATH, HOME: root, USERPROFILE: root, SystemRoot: process.env.SystemRoot,
-		GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", NODE_ENV: "test",
+		GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", NODE_ENV: "test",
 	};
 	try {
+		writeFileSync(config, "");
+		mkdirSync(hooks);
 		mkdirSync(checkout);
 		const git = (...args: string[]) => execFileSync("git", [
 			"-c", "user.name=CI scope fixture", "-c", "user.email=ci-scope@example.invalid",
-			"-c", "core.hooksPath=" + devNull, "-c", "commit.gpgsign=false", ...args,
+			"-c", "core.hooksPath=" + hooks, "-c", "commit.gpgsign=false", ...args,
 		], { cwd: checkout, env: cleanEnv, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 		const put = (name: string, text: string) => {
 			const file = path.join(checkout, name);

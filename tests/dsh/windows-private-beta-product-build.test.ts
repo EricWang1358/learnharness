@@ -11,18 +11,18 @@ import {
 	beforePack, betaPlan, buildPrivateWindowsBetaForProductAcceptance, checkBetaConfiguration,
 	checkProductBetaConfiguration, inspectProductBetaUnpacked, inspectReviewedElectronTree, inspectUnpacked,
 	productBetaAcceptancePlan,
-} from "../scripts/build-windows-private-beta.mjs";
-import { DSH_RUNTIME_FILES, DSH_WINDOWS_PRODUCT_FILES } from "../scripts/dsh-runtime-files.mjs";
-import { stageDshJsonlWriter } from "../scripts/dsh-jsonl-writer-stage.mjs";
-import { capturePrivateBetaPortableManifest } from "../scripts/private-beta-portable-manifest.mjs";
+} from "../../scripts/build-windows-private-beta.mjs";
+import { DSH_RUNTIME_FILES, DSH_WINDOWS_PRODUCT_FILES } from "../../scripts/dsh-runtime-files.mjs";
+import { stageDshJsonlWriter } from "../../scripts/dsh-jsonl-writer-stage.mjs";
+import { capturePrivateBetaPortableManifest } from "../../scripts/private-beta-portable-manifest.mjs";
 
 const require = createRequire(import.meta.url);
-const { PRODUCT_BETA } = require("../electron/windows-private-beta-product-build.cjs");
-const { BETA, BETA_REFUSAL, classifyBuild } = require("../electron/windows-private-beta.cjs");
+const { PRODUCT_BETA } = require("../../electron/windows-private-beta-product-build.cjs");
+const { BETA, BETA_REFUSAL, classifyBuild } = require("../../electron/windows-private-beta.cjs");
 const productBuild = "electron/windows-private-beta-product-build.cjs";
 const productMain = "electron/windows-private-beta-product-main.cjs";
 const qaConfig = "electron-builder.windows-private-beta.yml";
-const script = new URL("../scripts/build-windows-private-beta.mjs", import.meta.url);
+const script = new URL("../../scripts/build-windows-private-beta.mjs", import.meta.url);
 const productRequired = [
 	"electron/main.cjs", "electron/windows-private-beta.cjs", "electron/windows-private-beta-dsh-entry.cjs",
 	"electron/windows-private-beta-product-profile.cjs", "electron/windows-private-beta-classroom-preload.cjs",
@@ -54,7 +54,7 @@ test("read-only product stamp and locked pack plan never change the ordinary QA 
 		flavor: "windows-private-dsh-beta-product-v1",
 	});
 	assert.ok(Object.isFrozen(PRODUCT_BETA));
-	const before = fs.readFileSync(new URL("../" + qaConfig, import.meta.url));
+	const before = fs.readFileSync(new URL("../../" + qaConfig, import.meta.url));
 	const checked = await checkProductBetaConfiguration();
 	assert.deepEqual(checked, productBetaAcceptancePlan());
 	assert.deepEqual(checked, {
@@ -65,13 +65,13 @@ test("read-only product stamp and locked pack plan never change the ordinary QA 
 	assert.ok(Object.isFrozen(checked));
 	assert.deepEqual(await checkBetaConfiguration(), betaPlan());
 	assert.notEqual(checked.appId, betaPlan().appId);
-	assert.deepEqual(fs.readFileSync(new URL("../" + qaConfig, import.meta.url)), before);
+	assert.deepEqual(fs.readFileSync(new URL("../../" + qaConfig, import.meta.url)), before);
 });
 
 test("product acceptance rejects relabelling or widening the ordinary source config", async t => {
 	const f = fixture(t);
 	f.write("package.json", JSON.stringify({ name: "synthetic-pack-fixture", version: "1.0.0", main: "electron/main.cjs" }));
-	const original = fs.readFileSync(new URL("../" + qaConfig, import.meta.url), "utf8");
+	const original = fs.readFileSync(new URL("../../" + qaConfig, import.meta.url), "utf8");
 	for (const edited of [
 		original.replace("appId: " + BETA.appId, "appId: " + PRODUCT_BETA.appId),
 		original.replace("signExecutable: false", "signExecutable: true"),
@@ -119,10 +119,10 @@ test("product ASAR qualification requires both reviewed product shell files and 
 	const archive = path.join(stage, "resources", "app.asar");
 	const source = path.join(f.root, "asar-source");
 	let gitListing = "";
-	const hasProductMain = fs.existsSync(new URL("../" + productMain, import.meta.url));
+	const hasProductMain = fs.existsSync(new URL("../../" + productMain, import.meta.url));
 	for (const name of productRequired) {
 		if (name === productMain && !hasProductMain) continue;
-		const bytes = fs.readFileSync(new URL("../" + name, import.meta.url));
+		const bytes = fs.readFileSync(new URL("../../" + name, import.meta.url));
 		f.write("asar-source/" + name, bytes);
 		const blob = createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex");
 		gitListing += "100644 blob " + blob + "\t" + name + "\0";
@@ -140,7 +140,7 @@ test("product ASAR qualification requires both reviewed product shell files and 
 	f.write(resources + "server/dsh/LICENSE-node", "inert licence fixture");
 	f.write(resources + "server/dsh/node_modules/synthetic/package.json", "{}");
 	for (const name of DSH_RUNTIME_FILES) {
-		f.write(resources + "server/dsh/" + name, fs.readFileSync(new URL("../runtime/dsh/" + name, import.meta.url)));
+		f.write(resources + "server/dsh/" + name, fs.readFileSync(new URL("../../runtime/dsh/" + name, import.meta.url)));
 	}
 	await packageFixture(PRODUCT_BETA);
 	const identity = { platform: "win32", arch: "x64", packaged: true, execPath: PRODUCT_BETA.executable };
@@ -155,13 +155,13 @@ test("product ASAR qualification requires both reviewed product shell files and 
 	assert.throws(() => inspectProductBetaUnpacked(stage, manifest), /unrelated or unverified material/u, "a correct ASAR cannot stand in for the staged writer");
 	const vendor = "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/";
 	for (const name of ["package.json", "LICENSE", "lib/index.js", "src/storage.ts"]) {
-		f.write(resources + "server/dsh/" + vendor + name, fs.readFileSync(new URL("../runtime/dsh/" + vendor + name, import.meta.url)));
+		f.write(resources + "server/dsh/" + vendor + name, fs.readFileSync(new URL("../../runtime/dsh/" + vendor + name, import.meta.url)));
 	}
-	f.write("package-lock.json", fs.readFileSync(new URL("../package-lock.json", import.meta.url)));
+	f.write("package-lock.json", fs.readFileSync(new URL("../../package-lock.json", import.meta.url)));
 	const stagedWriter = stageDshJsonlWriter(f.root, path.join(stage, "resources", "server", "dsh"));
 	assert.throws(() => inspectProductBetaUnpacked(stage, manifest), "the writer alone does not supply the Windows host");
 	const productFiles = DSH_WINDOWS_PRODUCT_FILES.map(name => f.write(resources + "server/dsh/" + name,
-		fs.readFileSync(new URL("../runtime/dsh/" + name, import.meta.url))));
+		fs.readFileSync(new URL("../../runtime/dsh/" + name, import.meta.url))));
 	assert.throws(() => inspectProductBetaUnpacked(stage, manifest), /native Windows lesson owner/u);
 	// Structural inspection only. The real builder compiles and hashes the
 	// native module before sealing and verifying the package manifest.

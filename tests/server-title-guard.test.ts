@@ -8,11 +8,11 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { mainSource } from "./helpers/electron-main.ts";
 
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL("../", import.meta.url));
 const mainFile = path.join(root, "electron/main.cjs");
-const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
 const guardSource = readFileSync(path.join(root, "electron/server-title-guard.cjs"), "utf8");
 const backendEnv = { ELECTRON_RUN_AS_NODE: "1", LH_DESKTOP_SERVER: "1" };

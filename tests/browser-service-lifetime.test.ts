@@ -1,7 +1,6 @@
 /** Execute the real helper entry with fake Electron; no display or user profile. */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { Readable } from "node:stream";
@@ -9,10 +8,10 @@ import { describe, it } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { mainSource } from "./helpers/electron-main.ts";
 import { stopBrowserService } from "../scripts/smoke-demo-runtime.mjs";
 
 const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url));
-const mainSource = readFileSync(mainFile, "utf8");
 const requireMain = createRequire(mainFile);
 
 function helperFixture(connected = true, channel = true) {
