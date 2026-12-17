@@ -3,7 +3,7 @@ import { globSync } from "node:fs";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
-const files = globSync(["tests/*.test.ts", "tests/*.test.tsx"], { cwd: root }).sort();
+const files = globSync(["tests/*.test.ts", "tests/*.test.tsx", "tests/*.test.cjs"], { cwd: root }).sort();
 if (!files.length) throw new Error("No test files found");
 
 const child = spawn(process.execPath, ["--import", "tsx", "--test", ...process.argv.slice(2), ...files], {

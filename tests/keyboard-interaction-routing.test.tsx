@@ -470,6 +470,55 @@ it("Session Find cannot open behind a content view, modal or popup", async () =>
 	}
 });
 
+function SessionFindImeFixture() {
+	const scope = useRef<HTMLDivElement>(null), scroll = useRef(null);
+	return <><SessionFind scopeRef={scope} scrollContextRef={scroll} />
+		<div ref={scope}><input data-testid="session-field" /></div></>;
+}
+
+async function openSessionFind(f: ReturnType<typeof fixture>) {
+	// Linkedom lacks the input's native select(), which Find calls on opening.
+	const proto = f.dom.window.HTMLInputElement.prototype;
+	const select = Object.getOwnPropertyDescriptor(proto, "select");
+	Object.defineProperty(proto, "select", { configurable: true, value: () => {} });
+	try {
+		await f.render(<SessionFindImeFixture />);
+		await act(async () => { window.dispatchEvent(new CustomEvent("lh:kbd-find")); });
+	} finally {
+		if (select) Object.defineProperty(proto, "select", select);
+		else Reflect.deleteProperty(proto, "select");
+	}
+}
+
+it("Session Find lets the IME consume Enter before handling ordinary match navigation", async () => {
+	const f = fixture();
+	await openSessionFind(f);
+	const input = get("session-find").querySelector("input")!;
+	const imeEvents = [{ isComposing: true }, { keyCode: 229 }];
+	for (const flags of imeEvents) {
+		assert.equal((await f.key(input, "Enter", flags)).defaultPrevented, false);
+		assert.equal((await f.key(input, "Enter", { ...flags, shiftKey: true })).defaultPrevented, false);
+	}
+	assert.equal((await f.key(input, "Enter")).defaultPrevented, true);
+	assert.equal((await f.key(input, "Enter", { shiftKey: true })).defaultPrevented, true);
+});
+
+for (const origin of ["find input", "session field"] as const) {
+	it(`Session Find lets the IME consume Escape from the ${origin}`, async () => {
+		const f = fixture();
+		await openSessionFind(f);
+		const input = origin === "find input" ? get("session-find").querySelector("input")! : get("session-field");
+		input.focus();
+		for (const flags of [{ isComposing: true }, { keyCode: 229 }]) {
+			assert.equal((await f.key(input, "Escape", flags)).defaultPrevented, false);
+			assert.ok(get("session-find"));
+			assert.equal(f.focus(), input);
+		}
+		assert.equal((await f.key(input, "Escape")).defaultPrevented, true);
+		assert.equal(get("session-find"), null);
+	});
+}
+
 it("legacy unprovided scopes ignore their containing dialog, but reject hidden fields and unrelated foreground layers", async () => {
 	const f = fixture(); await f.render(<div role="dialog"><input data-testid="own" /></div>, false);
 	assert.equal(isInteractionScopeEligible(get("own")), true);
