@@ -9,6 +9,7 @@ import {
 import { scrollSessionTarget, type SessionScrollContext } from "@/components/session-navigation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "./plugin-input-focus";
+import { composingQuestionKey } from "./plugin-question-keys";
 import { rightPanelOrigin } from "./right-panel-state";
 
 export const SESSION_FIND_HIGHLIGHT = "lh-session-find";
@@ -96,7 +97,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 		inputRef.current?.focus({ preventScroll: true });
 		inputRef.current?.select();
 		const onEscape = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented || rightPanelOrigin(event.target) || controller?.isEscapeOwned(event) || !isInteractionScopeEligible(scopeRef.current, controller)) return;
+			if (event.key !== "Escape" || event.defaultPrevented || composingQuestionKey(event) || rightPanelOrigin(event.target) || controller?.isEscapeOwned(event) || !isInteractionScopeEligible(scopeRef.current, controller)) return;
 			controller?.claimEscape(event);
 			event.preventDefault();
 			event.stopPropagation();
@@ -166,11 +167,11 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			onKeyDown={(event) => {
 				if (event.key === "Enter") {
 					event.stopPropagation(); // NEVER reach question/global Enter submits.
-					if ((event.target as HTMLElement).tagName !== "INPUT" || event.nativeEvent.isComposing) return;
+					if ((event.target as HTMLElement).tagName !== "INPUT" || composingQuestionKey(event)) return;
 					event.preventDefault();
 					step(event.shiftKey ? -1 : 1);
 				} else if (event.key === "Escape") {
-					if (!isInteractionScopeEligible(inputRef.current, controller)) return;
+					if (composingQuestionKey(event) || !isInteractionScopeEligible(inputRef.current, controller)) return;
 					controller?.claimEscape(event);
 					event.preventDefault();
 					event.stopPropagation();
