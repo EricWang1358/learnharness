@@ -68,7 +68,7 @@ export function activate(ctx) {
 }`);
 	fs.writeFileSync(auth, "{}");
 	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "ui-showcase": true, "panel-proof": true }, communityEnabled: true }));
-	fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ version: 1, graph: { rendering: true } }));
+	fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ version: 1, general: { uiLanguage: "en" }, graph: { rendering: true } }));
 	const at = "2026-11-01T00:00:00.000Z";
 	// One proposition is enough to mount the graph's folder filter.
 	fs.mkdirSync(path.join(data, "graph"));
