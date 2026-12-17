@@ -2,6 +2,12 @@
 
 Bug reports, focused fixes, documentation, reviews, and testing are welcome. LearnHarness is a maintainer-led project with a deliberate core learning experience.
 
+## LearnHarness × DSH fork
+
+For changes specific to the Windows DSH app or the DSH integration, check this fork's [issues](https://github.com/EricWang1358/learnharness/issues) and [pull requests](https://github.com/EricWang1358/learnharness/pulls) first. Report reproducible DSH issues here. When opening a PR, start from the [fork comparison page](https://github.com/EricWang1358/learnharness/compare/main...main?expand=1), pick your branch to compare, and confirm that the base repository is `EricWang1358/learnharness` and the base branch is `main`; GitHub's default comparison for a fork may point upstream. Published builds are listed under [DSH releases](https://github.com/EricWang1358/learnharness/releases).
+
+The guidelines below apply to both the fork and upstream LearnHarness. Use the upstream links for work that belongs in upstream LearnHarness.
+
 ## Project direction
 
 Discuss meaningful changes to the project’s vision, teaching methodology, agent behavior, core architecture, or major workflows with maintainers **before implementation**. New features, integrations, and storage-format changes also need discussion first.
@@ -12,10 +18,10 @@ Plugins are the intended home for optional capabilities that do not belong in co
 
 ## Before starting
 
-Check existing issues, PRs, and the [public work board](https://github.com/users/amosblomqvist/projects/2) for related work. **In progress** means someone is already working on the problem; coordinate before starting a parallel implementation. A board item is not, by itself, agreement to implement a proposal.
+Check existing issues and PRs in the repository you plan to contribute to. For upstream work, also check the [public work board](https://github.com/users/amosblomqvist/projects/2). **In progress** means someone is already working on the problem; coordinate before starting a parallel implementation. A board item is not, by itself, agreement to implement a proposal.
 
-- [Issues](https://github.com/amosblomqvist/learnharness/issues): concrete bugs and agreed implementation work.
-- [Discussions](https://github.com/amosblomqvist/learnharness/discussions): feature ideas and substantial design proposals. Explain the problem, proposed behavior, and relevant alternatives.
+- [Upstream issues](https://github.com/amosblomqvist/learnharness/issues): concrete bugs and agreed implementation work.
+- [Upstream discussions](https://github.com/amosblomqvist/learnharness/discussions): feature ideas and substantial design proposals. Explain the problem, proposed behavior, and relevant alternatives.
 - [Discord](https://discord.gg/5tCHHQEB2e): quick questions and conversation. Record actionable proposals and decisions on GitHub so others can find the context.
 
 ## Pull requests
@@ -50,7 +56,7 @@ Maintainers decide project direction and what is accepted. Review may lead to re
 
 Where suitable, we build on contributors’ implementations and work through revisions with their authors. We may integrate a contribution with finishing changes while preserving authorship and appropriate credit; adopting part of a PR is not acceptance of the whole proposal.
 
-A PR does not guarantee acceptance or inclusion in a particular release. Integration and publication are separate; consult the [work board](https://github.com/users/amosblomqvist/projects/2) and [releases](https://github.com/amosblomqvist/learnharness/releases) for current status.
+A PR does not guarantee acceptance or inclusion in a particular release. Integration and publication are separate; check [DSH releases](https://github.com/EricWang1358/learnharness/releases) for this fork, or the [upstream work board](https://github.com/users/amosblomqvist/projects/2) and [upstream releases](https://github.com/amosblomqvist/learnharness/releases) for LearnHarness.
 
 **Interested in contributing regularly?** If you’d like to help maintain LearnHarness, review and finish fixes, or support other contributors, email me at [contribute@learnharness.ai](mailto:contribute@learnharness.ai). Tell me a little about your interests and how you’d like to help.
 
