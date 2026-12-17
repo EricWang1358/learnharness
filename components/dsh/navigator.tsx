@@ -64,6 +64,11 @@ type Row = { id: string; title: string; origin?: LegacyCourse; path?: string; sp
 function hasTextFields<Key extends string>(value: unknown, fields: readonly Key[]): value is Record<Key, string> {
 	return value !== null && typeof value === "object" && fields.every(key => typeof (value as Record<Key, unknown>)[key] === "string");
 }
+// Lowercasing can create a new combining sequence; keep the comparison in NFC.
+function courseSearchKey(value: string) {
+	return value.normalize("NFC").toLowerCase().normalize("NFC");
+}
+
 function Library({ selected }: { selected: string }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
@@ -110,8 +115,9 @@ function Library({ selected }: { selected: string }) {
 		const space = w.state?.spaces.find(s => s.id === w.state?.courses[c.id]?.spaceId);
 		return { id: c.id, title: c.title, space: space?.id, path: space?.root, updated: c.updatedAt };
 	}), ...archive.map(a => ({ id: a.key, title: a.title, origin: a, updated: a.updated }))];
+	const needle = courseSearchKey(query.trim());
 	const filtered = rows.filter(r => (filter === "all" || (filter === "pending" ? !r.space : r.space === filter))
-		&& [r.title, r.path, r.origin?.source].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+		&& (!needle || courseSearchKey([r.title, r.path, r.origin?.source].join(" ")).includes(needle)));
 	const loadStatus = !filtered.length && loadState !== "error"
 		? loadState === "loading" ? uiText("正在读取课程…") : uiText("没有匹配的课程")
 		: "";
