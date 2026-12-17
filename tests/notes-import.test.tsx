@@ -191,3 +191,59 @@ it("alerts/notices stay plain and escaped", () => {
 	const notices = renderToStaticMarkup(<NotesImportNotices notices={["a.pdf: Scanned pages may have errors."]} />);
 	assert.match(notices, /role="status"/); assert.match(notices, /text-muted-foreground/); assert.doesNotMatch(notices, /text-red/);
 });
+
+it("keyboard can choose either native notes picker and Escape returns to its trigger", async () => {
+	const selected: unknown[] = [];
+	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+	await act(async () => root!.render(<InteractionLayersProvider>
+		<NotesImportControl importing={false} onImportFiles={files => selected.push(files)} />
+	</InteractionLayersProvider>));
+	const trigger = host.querySelector<HTMLButtonElement>('[data-testid="import-notes"]')!;
+	const [fileInput, folderInput] = host.querySelectorAll<HTMLInputElement>('input[type="file"]');
+	let fileClicks = 0, folderClicks = 0;
+	fileInput!.click = () => { fileClicks++; };
+	folderInput!.click = () => { folderClicks++; };
+	const key = async (target: Element, key: string) => {
+		const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key });
+		await act(async () => { target.dispatchEvent(event); });
+		return event;
+	};
+	const enter = async (button: HTMLButtonElement) => {
+		const event = await key(button, "Enter");
+		// Linkedom does not synthesize a click for native button activation.
+		if (!event.defaultPrevented) await act(async () => { button.click(); });
+	};
+	const menu = () => document.querySelector<HTMLElement>('[role="menu"]');
+	const openFromKeyboard = async () => {
+		await act(async () => { trigger.focus(); });
+		await enter(trigger);
+		const popup = menu();
+		assert.ok(popup);
+		assert.equal(trigger.getAttribute("aria-expanded"), "true");
+		assert.ok(popup.contains(document.activeElement), "an opened keyboard menu must own focus");
+		return [...popup.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+	};
+	let [fileItem, folderItem] = await openFromKeyboard();
+	await key(document.activeElement!, "Home");
+	assert.equal(document.activeElement, fileItem);
+	await key(fileItem!, "ArrowDown");
+	assert.equal(document.activeElement, folderItem);
+	await enter(folderItem!);
+	assert.deepEqual([fileClicks, folderClicks], [0, 1]);
+	assert.equal(menu(), null);
+	[fileItem, folderItem] = await openFromKeyboard();
+	await key(document.activeElement!, "End");
+	assert.equal(document.activeElement, folderItem);
+	await key(folderItem!, "ArrowUp");
+	assert.equal(document.activeElement, fileItem);
+	await enter(fileItem!);
+	assert.deepEqual([fileClicks, folderClicks], [1, 1]);
+	assert.equal(menu(), null);
+	await openFromKeyboard();
+	await key(document.activeElement!, "Escape");
+	assert.equal(menu(), null);
+	assert.equal(trigger.getAttribute("aria-expanded"), "false");
+	assert.equal(document.activeElement, trigger);
+	assert.deepEqual([fileClicks, folderClicks], [1, 1]);
+	assert.deepEqual(selected, []);
+});
