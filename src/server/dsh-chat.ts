@@ -31,6 +31,7 @@ import { evidenceForTeacher } from "./dsh-evidence.ts";
 import { recoverCreator } from "./dsh-interlude.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
+import { answerFailure } from "./dsh-answer-failure.ts";
 import { rememberTurnFailure, settledTurnResponse } from "./turn-runs.ts";
 import { persistTurn } from "./turn-service.ts";
 import { assertPracticeImageInput, assertPrivatePracticeResult, createPracticeLane, isPracticeInput, isPracticeMarker, practicePrompt, practiceToolResults, validatePracticeInput } from "./dsh-practice.ts";
@@ -493,7 +494,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			wire.send({ type: "error", errorText });
 			return;
 		}
-		const errorText = "DSH could not complete this turn.";
+		const errorText = input.type === "answer" ? answerFailure(error) : "DSH could not complete this turn.";
 		rememberTurnFailure(chatId, errorText);
 		wire.send({ type: "error", errorText });
 	}).finally(() => {

@@ -10,7 +10,8 @@ import { createPreset, digest } from "./desktop-library.ts";
 import type { DshAdminEdit, DshImportRow, DshPanel, DshProviderRow } from "../../src/core/contracts/dsh-classroom.ts";
 
 type Row = Record<string, unknown>;
-type Candidate = { row: DshImportRow; value: Row };
+type Existing = { row: DshProviderRow; ref: unknown; namespace: string; baseURL?: unknown };
+type Candidate = { row: DshImportRow; value: Row; existing?: Existing };
 const official = "deepseek-official";
 const agentPreset = "@deepseek-ai/dsh-agent-preset";
 const builtin = new Set(["standard", "chat", "ptc", "minimal", "cordis"]);
@@ -125,7 +126,7 @@ function providerDetail(value: Row): string | undefined {
 	return [url || "默认服务地址", value.api, ...models].filter(Boolean).join(" · ").slice(0, 1500);
 }
 
-async function candidates(ctx: Context, home: string, existing: DshProviderRow[]) {
+async function candidates(ctx: Context, home: string, existing: Existing[]) {
 	const rows = [];
 	for (const part of ["profiles/desktop", ""]) rows.push(...parsePatch(await sourceFile(join(home, part, "cordis.patch.yml"))));
 	const { presets, providers } = extract(rows);
@@ -136,12 +137,22 @@ async function candidates(ctx: Context, home: string, existing: DshProviderRow[]
 		providers.set(official, { displayName: "DeepSeek API", apiKeyEnv: "DEEPSEEK_API_KEY" });
 	}
 	for (const [id, value] of providers) {
-		const own = existing.find(r => r.id === id);
+		const current = existing.find(r => r.row.id === id);
+		const own = current?.row;
 		const details = providerDetail(value);
-		const unavailable = own?.configured || (own?.active && id !== official) ? "已配置" : !details || id === "deepseek-account" ? "不支持的配置" : undefined;
+		const update = !!own && (own.configured || (own.active && id !== official));
+		// Compare the actual settings even for built-in routes without model metadata.
+		const endpoint = (url: unknown) => typeof url === "string" ? URL.parse(url)?.href.replace(/\/+$/, "") : undefined;
+		const changed = update && id !== official && (endpoint(current?.baseURL) !== endpoint(value.baseURL) ||
+			(current?.baseURL != null && !endpoint(current.baseURL)));
+		const unavailable = !details || id === "deepseek-account" || (current && id !== official && current.namespace !== "llm-pi-ai")
+			? "不支持的配置" : own?.source === "environment" ? "已使用环境变量中的密钥"
+			: changed && own?.configured ? "服务地址不同，请先在提供商设置中确认新地址和密钥。" : undefined;
 		const label = typeof value.displayName === "string" ? value.displayName : id;
-		results.push({ row: { token: digest(["provider", id, value]), id, kind: "provider", label, details: details ?? "", unavailable,
-			keyRef: !unavailable && typeof value.apiKeyEnv === "string" ? value.apiKeyEnv : undefined }, value });
+		// Bind an update to the previewed destination as well as the source.
+		const token = digest(["provider", id, value, update ? [own.revision, own.source, current?.ref] : null]);
+		results.push({ row: { token, id, kind: "provider", label, details: details ?? "", unavailable, update,
+			keyRef: !unavailable && typeof value.apiKeyEnv === "string" ? value.apiKeyEnv : undefined }, value, existing: current });
 	}
 	for (const [id, value] of presets) {
 		const plugins = value.plugins;
@@ -154,7 +165,7 @@ async function candidates(ctx: Context, home: string, existing: DshProviderRow[]
 }
 
 export async function importDesktop(ctx: Context, edit: Extract<DshAdminEdit, { action: "import-preview" | "import-selected" }>,
-	existing: DshProviderRow[], ownRef: (id: string) => string): Promise<Partial<DshPanel>> {
+	existing: Existing[], ownRef: (id: string) => string): Promise<Partial<DshPanel>> {
 	const home = resolve(process.env.LH_DSH_IMPORT_HOME || join(homedir(), ".dsh"));
 	if (!isAbsolute(home) || !process.env.DSH_HOME || home === resolve(process.env.DSH_HOME)) throw invalid();
 	const items = await candidates(ctx, home, existing);
@@ -162,11 +173,11 @@ export async function importDesktop(ctx: Context, edit: Extract<DshAdminEdit, { 
 	if (!Array.isArray(edit.rows) || !edit.rows.length || edit.rows.length > 64 ||
 		edit.rows.some(e => !e || typeof e.token !== "string" || typeof e.withKey !== "boolean") ||
 		new Set(edit.rows.map(r => r.token)).size !== edit.rows.length) throw invalid();
-	const importResult = { added: 0, skipped: 0, keys: 0 };
+	const importResult: NonNullable<DshPanel["importResult"]> = { added: 0, skipped: 0, keys: 0 };
 	for (const selection of edit.rows) {
 		const candidate = items.find(item => item.row.token === selection.token);
 		if (!candidate || candidate.row.unavailable) { importResult.skipped++; continue; }
-		const { row: { id, kind, keyRef }, value } = candidate;
+		const { row: { id, kind, keyRef, update }, value, existing: current } = candidate;
 		try {
 			if (kind === "preset") {
 				await createPreset(ctx, id, {
@@ -176,19 +187,25 @@ export async function importDesktop(ctx: Context, edit: Extract<DshAdminEdit, { 
 				});
 			} else {
 				let key: string | undefined;
-				if (selection.withKey && keyRef) {
+				if (selection.withKey) {
+					if (!keyRef) throw invalid();
 					const file = join(home, ".credentials.yaml");
 					const raw = await sourceFile(file);
 					if (raw) key = parseCredentialsDocument(raw, file).refs.get(keyRef);
+					if (!key?.trim()) throw invalid();
 				}
 				const target = id === official ? "DEEPSEEK_API_KEY" : ownRef(id);
-				if ((await ctx.credentialsController.describe([target]))[target]?.configured) throw invalid();
+				const status = (await ctx.credentialsController.describe([target]))[target];
+				if (status?.source === "env" || (status?.configured && !update)) throw invalid();
+				if (update && id !== official && status?.configured && current?.ref !== target) throw invalid();
 				if (id !== official) {
 					const ns = ctx.settingsController.describe().namespaces.find(n => n.ns === "llm-pi-ai");
-					if (!ns || ctx.llm.listProviders().some(p => p.id === id)) throw invalid();
+					if (!ns || (!update && ctx.llm.listProviders().some(p => p.id === id))) throw invalid();
 					const profile = { ...value };
 					delete profile.apiKeyEnv;
-					if (keyRef || key) profile.apiKeyEnv = target;
+					// Keep the local binding by default. A selected replacement gets a private per-provider ref.
+					if (!key && update && typeof current?.ref === "string" && current.row.configured) profile.apiKeyEnv = current.ref;
+					else if (keyRef || key) profile.apiKeyEnv = target;
 					await ctx.settingsController.mutate(ns.ns, [{ op: "set", path: ["providers", id], value: profile as JsonValue }], ns.revision);
 				} else if (!key) throw invalid();
 				if (key) {
@@ -196,7 +213,8 @@ export async function importDesktop(ctx: Context, edit: Extract<DshAdminEdit, { 
 					importResult.keys++;
 				}
 			}
-			importResult.added++;
+			if (update) importResult.updated = (importResult.updated ?? 0) + 1;
+			else importResult.added++;
 		} catch { importResult.skipped++; }
 	}
 	return { importResult };

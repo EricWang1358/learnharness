@@ -166,6 +166,48 @@ test("DSH Desktop configuration import is explicit, selective and independent", 
 	assert.equal(await readFile(credentialsPath, "utf8"), originalCredentials);
 });
 
+test("configured providers can refresh models and explicitly replace a key without trusting stale previews", { timeout: 60000 }, async t => {
+	const { call, home, original, endpoint } = await library(t);
+	const patch = resolve(original, "profiles/desktop/cordis.patch.yml");
+	const source = (url: string, model: string) => JSON.stringify([{ id: "llm-pi-ai", config: { providers: {
+		"repeat-tutor": { baseURL: url, api: "openai-completions", apiKeyEnv: "REPEAT_KEY", models: [{ id: model }] },
+	} } }]);
+	const preview = async (id = "repeat-tutor") => (await call({ action: "import-preview" })).imports!.find(r => r.id === id)!;
+	const apply = (token: string, withKey = false) => call({ action: "import-selected", rows: [{ token, withKey }] });
+	const keys = () => readFile(resolve(home, ".credentials.yaml"), "utf8");
+	await writeFile(patch, source(endpoint, "before"));
+	await writeFile(resolve(original, ".credentials.yaml"), "version: 1\nrefs:\n  REPEAT_KEY: fixture-replacement\n  DEEPSEEK_API_KEY: fixture-official\n", { mode: 0o600 });
+	const stale = await preview();
+	const panel = await call({ action: "list" });
+	await call({ action: "add", revision: panel.revision, name: "Existing", provider: stale.id, models: ["local"],
+		baseURL: endpoint, api: "openai-completions", vision: false, key: "fixture-local" });
+	assert.equal((await apply(stale.token)).importResult?.skipped, 1);
+	const old = await preview();
+	assert.equal(old.update, true);
+	assert.equal(old.unavailable, undefined);
+	await writeFile(patch, source(endpoint, "after"));
+	assert.equal((await apply(old.token)).importResult?.skipped, 1);
+	const saved = await keys();
+	const refreshed = await apply((await preview()).token);
+	assert.equal(refreshed.importResult?.updated, 1);
+	assert.deepEqual(refreshed.rows.find(p => p.id === stale.id)?.models, ["after"]);
+	assert.equal(await keys(), saved);
+	const replaced = await apply((await preview()).token, true);
+	assert.equal(replaced.importResult?.keys, 1);
+	assert.match(await keys(), /fixture-replacement/);
+	assert.doesNotMatch(JSON.stringify(replaced), /fixture-replacement|fixture-local/);
+	await writeFile(patch, source(endpoint + "/changed", "changed"));
+	const changed = await preview();
+	assert.ok(changed.unavailable);
+	assert.equal((await apply(changed.token)).importResult?.skipped, 1);
+	const official = await preview("deepseek-official");
+	assert.equal((await apply(official.token, true)).importResult?.keys, 1);
+	const again = await preview("deepseek-official");
+	assert.equal(again.update, true);
+	assert.equal((await apply(again.token)).importResult?.skipped, 1);
+	assert.equal((await apply(again.token, true)).importResult?.updated, 1);
+});
+
 test("native presets and app-managed skills can be added, edited and retired", { timeout: 60000 }, async t => {
 	const { call } = await library(t);
 	const id = "new-teacher";

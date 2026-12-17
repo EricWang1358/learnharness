@@ -12,9 +12,9 @@ test("build refuses symlinked dist and any misplaced dist/data without deleting 
   try {
     fs.mkdirSync(path.join(temporary, "scripts"));
     fs.copyFileSync(path.join(root, "scripts/build.mjs"), path.join(temporary, "scripts/build.mjs"));
-    fs.symlinkSync(path.join(root, "node_modules"), path.join(temporary, "node_modules"), "dir");
+    fs.symlinkSync(path.join(root, "node_modules"), path.join(temporary, "node_modules"), process.platform === "win32" ? "junction" : "dir");
     const target = path.join(temporary, "preserved"); fs.mkdirSync(target); fs.writeFileSync(path.join(target, "record"), "keep");
-    const dist = path.join(temporary, "dist"); fs.symlinkSync(target, dist, "dir");
+    const dist = path.join(temporary, "dist"); fs.symlinkSync(target, dist, process.platform === "win32" ? "junction" : "dir");
     const run = () => spawnSync(process.execPath, [path.join(temporary, "scripts/build.mjs")], { encoding: "utf8" });
     let result = run(); assert.notEqual(result.status, 0); assert.match(result.stderr, /symlinked dist/);
     assert.equal(fs.readFileSync(path.join(target, "record"), "utf8"), "keep");
@@ -23,7 +23,7 @@ test("build refuses symlinked dist and any misplaced dist/data without deleting 
       const misplaced = path.join(dist, "data");
       if (kind === "file") fs.writeFileSync(misplaced, "keep");
       else if (kind === "directory") { fs.mkdirSync(misplaced); fs.writeFileSync(path.join(misplaced, "record"), "keep"); }
-      else fs.symlinkSync(target, misplaced, "dir");
+      else fs.symlinkSync(target, misplaced, process.platform === "win32" ? "junction" : "dir");
       result = run(); assert.notEqual(result.status, 0); assert.match(result.stderr, /misplaced dist\/data/);
       assert.ok(fs.lstatSync(misplaced)); assert.equal(fs.readFileSync(path.join(target, "record"), "utf8"), "keep");
       fs.rmSync(misplaced, { recursive: true });

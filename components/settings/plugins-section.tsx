@@ -1,5 +1,7 @@
 "use client";
 
+import { useUiText } from "../ui-language";
+
 import { useState } from "react";
 import { ChevronRight, ExternalLink, FolderOpen, RefreshCw, Shield } from "lucide-react";
 import { usePlugins } from "@/components/plugins";
@@ -15,14 +17,15 @@ export const PLUGIN_TRUST_WARNING = "Community plugins run unreviewed third-part
 
 export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpenSettings?: (pluginId: string) => void; origin?: "core" | "community" }) {
 	const { manager, snapshot } = usePlugins();
+	const uiText = useUiText();
 	const core = origin === "core";
 	const allowed = snapshot.communityEnabled === true;
 	const modeBusy = snapshot.loading || snapshot.communityChanging || (!allowed && (snapshot.refreshing || snapshot.plugins.some(plugin => plugin.busy)));
 	const plugins = snapshot.plugins.filter(plugin => plugin.info.origin === origin);
-	const installed = snapshot.loading ? <p role="status" className="text-xs text-muted-foreground">Loading plugins…</p>
-		: plugins.length === 0 ? <p className="text-xs text-muted-foreground">{core ? "No Core plugins available." : "No community plugins installed."}</p>
+	const installed = snapshot.loading ? <p role="status" className="text-xs text-muted-foreground">{uiText("Loading plugins…")}</p>
+		: plugins.length === 0 ? <p className="text-xs text-muted-foreground">{core ? uiText("No Core plugins available.") : "No community plugins installed."}</p>
 			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} />);
-	return <SettingsSection title={core ? "Core plugins" : "Community plugins"} testid={core ? "section-core-plugins" : "section-plugins"}>
+	return <SettingsSection title={uiText(core ? "Core plugins" : "Community plugins")} testid={core ? "section-core-plugins" : "section-plugins"}>
 		{snapshot.error && snapshot.error !== snapshot.communityModeError && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
 		{core ? installed : <div className="flex flex-col gap-3 [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-border/60 [&>*:not(:last-child)]:pb-4">
 			<div>
@@ -114,7 +117,8 @@ function BrowseControl({ onOpenSettings }: { onOpenSettings?: (pluginId: string)
 function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings: () => void }) {
 	const { info } = plugin;
 	const { manager, snapshot } = usePlugins();
-	const name = info.manifest?.name ?? info.id;
+	const uiText = useUiText();
+	const name = info.origin === "core" && info.manifest ? uiText(info.manifest.name) : info.manifest?.name ?? info.id;
 	const nameWithIcon = <span className="inline-flex min-w-0 items-center gap-2"><PluginIdentityIcon info={info} className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-words">{name}</span></span>;
 	const community = info.origin === "community";
 	const status = plugin.busy ? "Saving…" : plugin.phase === "loading" ? "Loading…" : undefined;
@@ -139,8 +143,8 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 			</div>
 			{controls}
 		</div> : <>
-			<SettingsRow label={nameWithIcon} hint={plugin.busy ? "Saving…" : plugin.error ? "Error" : status ?? (info.enabled ? "Enabled" : "Disabled")}>{controls}</SettingsRow>
-			{description && <p className="mt-1 font-prose text-sm text-muted-foreground">{description}</p>}
+			<SettingsRow label={nameWithIcon} hint={uiText(plugin.busy ? "Saving…" : plugin.error ? "Error" : status ?? (info.enabled ? "Enabled" : "Disabled"))}>{controls}</SettingsRow>
+			{description && <p className="mt-1 font-prose text-sm text-muted-foreground">{uiText(description)}</p>}
 		</>}
 		{plugin.error && <p role="alert" className="mt-2 break-words text-xs text-destructive">{plugin.error}</p>}
 	</div>;

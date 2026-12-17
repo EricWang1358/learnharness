@@ -38,8 +38,33 @@ test("Chinese first launch, live English switch, persistent language and availab
 		await verify("zh-CN", "纯净带学");
 		await general();
 		await page.waitForSelector('[data-testid="ui-language-zh"][aria-pressed=true]');
+		const plugins = ["coding-questions", "drawing-pad", "flashcards", "rich-code-blocks", "session-notes"];
+		const verifyPlugins = async (names: string[]) => {
+			for (const [index, id] of plugins.entries()) {
+				const selector = '[data-testid="settings-nav-plugin:' + id + '"]';
+				await page.waitForSelector(selector);
+				assert.equal(await page.$eval(selector, el => el.textContent), names[index]);
+			}
+		};
+		// A fresh fixture has all core plugins disabled. Only enable them in this temporary profile.
+		await click("settings-nav-core-plugins");
+		for (const id of plugins) {
+			const toggle = '[data-testid="plugin-' + id + '"] [role="switch"]';
+			await page.waitForSelector(toggle + ':not(:disabled)');
+			if (await page.$(toggle + '[aria-checked=false]')) await page.click(toggle);
+			await page.waitForSelector('[data-testid="settings-nav-plugin:' + id + '"]');
+		}
+		await verifyPlugins(["编程题", "画板", "闪卡", "增强代码块", "会话笔记"]);
+		if (process.env.LH_DSH_SCREENSHOTS) {
+			await wait(300);
+			await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, "zh-core-plugins.png") as `${string}.png` });
+		}
+		await click("settings-nav-plugin:rich-code-blocks");
+		await page.waitForFunction(() => document.querySelector('[data-testid="section-plugin-rich-code-blocks"]')?.textContent?.includes("化学结构式"));
+		await click("settings-nav-general");
 		await click("ui-language-en");
 		await verify("en", "Guided learning");
+		await verifyPlugins(["Coding questions", "Drawing Pad", "Flashcards", "Rich code blocks", "Session Notes"]);
 		assert.equal(await page.$eval('[data-testid="settings-nav-general"]', e => e.textContent), "General");
 		await click("settings-close");
 		await page.waitForSelector('[data-testid="settings-dialog"]', { hidden: true });

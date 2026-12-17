@@ -1,5 +1,7 @@
 "use client";
 
+import { useUiText } from "./ui-language";
+
 import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { EllipsisIcon } from "lucide-react";
 import { PluginIcon } from "@/components/plugin-icon";
@@ -54,6 +56,11 @@ export function pluginActionDisabled(action: PluginAction, context: PluginAction
 	catch { return true; }
 }
 
+function actionName(item: PlacedPluginAction, plugins: readonly FrontendPlugin[], uiText: (value: string) => string) {
+	const name = item.action.name;
+	return plugins.some(p => p.info.id === item.pluginId && p.info.origin === "core") ? uiText(name) : name;
+}
+
 function ActionIcon({ item }: { item: PlacedPluginAction }) {
 	return item.action.icon
 		? <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: item.action.icon }} />
@@ -69,14 +76,15 @@ function ActionButton({ item, context, captureContext, className, iconOnly = fal
 	menuItem?: boolean;
 	onRun?: () => void;
 }) {
-	const { manager } = usePlugins();
-	return <Hint label={item.action.name} side={context.placement === "graph" ? "right" : "bottom"}>
-		<button type="button" role={menuItem ? "menuitem" : undefined} data-plugin-action={item.key} title={item.action.name} aria-label={item.action.name}
+	const { manager, snapshot } = usePlugins();
+	const name = actionName(item, snapshot.plugins, useUiText());
+	return <Hint label={name} side={context.placement === "graph" ? "right" : "bottom"}>
+		<button type="button" role={menuItem ? "menuitem" : undefined} data-plugin-action={item.key} title={name} aria-label={name}
 			disabled={item.busy || pluginActionDisabled(item.action, context)} aria-busy={item.busy || undefined}
 			className={`${className} disabled:pointer-events-none disabled:opacity-40`}
 			onClick={() => { void manager?.runAction(item.pluginId, item.action, () => { const captured = captureContext ? captureContext() : context; if (captured) onRun?.(); return captured; }); }}>
 			<ActionIcon item={item} />
-			{!iconOnly && <span className="min-w-0 truncate">{item.action.name}</span>}
+			{!iconOnly && <span className="min-w-0 truncate">{name}</span>}
 		</button>
 	</Hint>;
 }
@@ -189,6 +197,7 @@ function walkOverflowActions(event: ReactKeyboardEvent<HTMLDivElement>) {
 
 export function PluginTopBarActions({ context, captureContext, surfaceTarget }: { context: TopBarContext; captureContext?: () => PluginActionContext | undefined; surfaceTarget?: PluginSurfaceTarget }) {
 	const { snapshot } = usePlugins();
+	const uiText = useUiText();
 	const actions = placedPluginActions(snapshot.plugins, context);
 	const page = findSurfaceBoundary(context.surface === "session" ? context.surfaceTarget : surfaceTarget);
 	const items = page ? placedPluginTopBarItems(snapshot.plugins, context) : [];
@@ -210,7 +219,7 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 	const extraItems = items.slice(itemCount);
 	const mixed = extraItems.length > 0;
 	const hasOverflow = excess.length > 0 || mixed;
-	const signature = JSON.stringify([actions.map(item => [item.key, item.iconOnlyInTopBar ? null : item.action.name]), items.map(item => [item.key, item.width])]);
+	const signature = JSON.stringify([actions.map(item => [item.key, item.iconOnlyInTopBar ? null : actionName(item, snapshot.plugins, uiText)]), items.map(item => [item.key, item.width])]);
 	const itemWidths = useRef<number[]>([]);
 	itemWidths.current = items.map(item => item.width);
 
@@ -274,16 +283,16 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 		{/* Off-flow intrinsic probes never create focus targets or drag-mask holes. */}
 		<div ref={probes} aria-hidden="true" className="pointer-events-none invisible fixed left-0 top-0 flex w-max gap-1">
 			{actions.map(item => <span key={item.key} className={topButtonClass(item)}><ActionIcon item={item} />
-				{!item.iconOnlyInTopBar && <span className="min-w-0 truncate">{item.action.name}</span>}
+				{!item.iconOnlyInTopBar && <span className="min-w-0 truncate">{actionName(item, snapshot.plugins, uiText)}</span>}
 			</span>)}
 		</div>
 		{actions.slice(0, actionCount).map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
 			iconOnly={item.iconOnlyInTopBar} className={topButtonClass(item)} />)}
 		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={readContext} />)}
-		{hasOverflow && <Hint label="More plugin actions" side="bottom"><button ref={trigger} type="button" title="More plugin actions" aria-label="More plugin actions"
+		{hasOverflow && <Hint label={uiText("More plugin actions")} side="bottom"><button ref={trigger} type="button" title={uiText("More plugin actions")} aria-label={uiText("More plugin actions")}
 			aria-haspopup={mixed ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}
 			className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"><EllipsisIcon className="size-4" /></button></Hint>}
-		{menuOpen && mixed && page && <AnchoredPopover anchorRef={trigger} title="More plugin actions" testid="plugin-top-bar-popover"
+		{menuOpen && mixed && page && <AnchoredPopover anchorRef={trigger} title={uiText("More plugin actions")} testid="plugin-top-bar-popover"
 			onClose={() => { setMenuOpen(false); return "closed"; }} returnFocus
 			initialFocusSelector="[data-plugin-overflow-actions] button[data-plugin-action]"
 			className="w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">
@@ -299,7 +308,7 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 		</AnchoredPopover>}
 		{menuOpen && !mixed && excess.length > 0 && <MenuShell anchorRef={trigger} testid="plugin-top-bar-menu" onClose={(reason) => { setMenuOpen(false); if (reason === "escape") trigger.current?.focus(); return "closed"; }} preferredSide="down" align="right"
 			menuClass="lh-no-drag w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">
-			<div role="menu" aria-label="More plugin actions">
+			<div role="menu" aria-label={uiText("More plugin actions")}>
 			{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} menuItem onRun={() => setMenuOpen(false)}
 				className={OVERFLOW_ACTION} />)}
 			</div>

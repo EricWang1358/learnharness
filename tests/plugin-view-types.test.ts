@@ -13,7 +13,7 @@ test("portable SDK exposes whole-view context and deeply readonly drafts without
     const build = spawnSync(process.execPath, [path.join(root, "scripts/build-plugin-types.mjs"), output], { cwd: root, encoding: "utf8", timeout: 120_000 });
     assert.equal(build.status, 0, String(build.stdout) + String(build.stderr));
     assert.equal(fs.existsSync(path.join(output, "src/server")), false);
-    fs.symlinkSync(path.join(root, "node_modules"), path.join(home, "node_modules"), "dir");
+    fs.symlinkSync(path.join(root, "node_modules"), path.join(home, "node_modules"), process.platform === "win32" ? "junction" : "dir");
     const consumer = path.join(home, "consumer.mts");
     fs.writeFileSync(consumer, `
 import type { PluginFrontendContext, PluginSessionViewContext, PluginSessionViewInput, PluginNativeQuestionViewDraft, PluginSurfaceTarget } from "./api/index.d.ts";

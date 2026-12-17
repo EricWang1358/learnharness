@@ -1,3 +1,4 @@
+import { t } from "./locale.ts";
 import type { PluginFrontendContext, PluginProblemRenderer, PluginQuestionRenderer } from "learnharness-plugin-api";
 import { QUESTION_TYPE_ID, PROBLEM_TYPE_ID, type CodingPayload, type CodingQuestionPayload } from "./contract.ts";
 import { mountAnswered, mountAnswerEditor, mountSubmissionEditor } from "./editor.ts";
@@ -11,7 +12,7 @@ function recordedTestResult(outcome: RecordedOutcome): CodingTestResult {
   const result = "result" in outcome ? readTestResult(outcome.result) : null;
   return result ?? {
     status: "error", exitCode: null, stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false,
-    message: "error" in outcome ? outcome.error : "Saved test result is unavailable.",
+    message: "error" in outcome ? outcome.error : t("Saved test result is unavailable."),
   };
 }
 const formatTestBadge = (outcome: Readonly<RecordedOutcome>) => testResultBadge(recordedTestResult(outcome));

@@ -1,5 +1,7 @@
 "use client";
 
+import { useUiText } from "./ui-language";
+
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { KEYBOARD_ACTIONS, KEYMAP_CHANGED_EVENT, loadOverrides, pluginShortcutId, pluginShortcutMatches, resolvePluginShortcuts, eventBinding, isTypingSurface, type PluginPageActionContext, type PluginShortcutCandidate, type KeymapOverrides } from "@/src/core";
 import { usePlugins } from "./plugins";
@@ -7,10 +9,11 @@ import type { FrontendPlugin, PluginFrontendManager } from "./plugin-manager";
 import type { InteractionLayersController } from "./interaction-layers";
 import { findCurrentSurfaceBoundary } from "./plugin-surface-targets";
 
-export function pluginShortcutCandidates(plugins: readonly FrontendPlugin[]): PluginShortcutCandidate[] {
+export function pluginShortcutCandidates(plugins: readonly FrontendPlugin[], uiText = (text: string) => text): PluginShortcutCandidate[] {
 	return plugins.flatMap(plugin => !plugin.info.enabled || plugin.phase !== "active" ? [] : (plugin.shortcuts ?? []).flatMap(({ actionId, shortcut }) => {
 		const action = plugin.actions.find(action => action.id === actionId);
-		return action ? [{ id: pluginShortcutId(plugin.info.id, actionId), pluginId: plugin.info.id, actionId, pluginName: plugin.info.manifest?.name ?? plugin.info.id, name: action.name, shortcut }] : [];
+		const label = plugin.info.origin === "core" ? uiText : (text: string) => text;
+		return action ? [{ id: pluginShortcutId(plugin.info.id, actionId), pluginId: plugin.info.id, actionId, pluginName: label(plugin.info.manifest?.name ?? plugin.info.id), name: label(action.name), shortcut }] : [];
 	}));
 }
 export function coreShortcutBindings(overrides: KeymapOverrides = loadOverrides()): Map<string, string> {
@@ -32,7 +35,7 @@ export function useKeymapRevision() {
 export function usePluginShortcutRows() {
 	const { snapshot } = usePlugins();
 	useKeymapRevision();
-	const candidates = pluginShortcutCandidates(snapshot.plugins), overrides = loadOverrides();
+	const candidates = pluginShortcutCandidates(snapshot.plugins, useUiText()), overrides = loadOverrides();
 	return { candidates, rows: resolvePluginShortcuts(candidates, overrides, coreShortcutBindings(overrides)) };
 }
 export function usePluginShortcutPage(pathname: string, read: () => PluginPageActionContext | undefined) {

@@ -1,3 +1,4 @@
+import { t } from "./locale.ts";
 import type { PluginFrontendContext, PluginSessionViewInput } from "learnharness-plugin-api";
 
 export interface Reference {
@@ -31,7 +32,7 @@ export function mountReference(root: HTMLElement, ctx: PluginFrontendContext, re
   const slots: HTMLElement[] = [];
   const label = document.createElement("div");
   label.className = "drawing-pad-reference-label";
-  label.textContent = reference.label + (reference.multiple ? " · select all that apply" : "");
+  label.textContent = t(reference.label) + (reference.multiple ? t(" · select all that apply") : "");
   root.append(label);
   const markdown = (parent: HTMLElement, text: string, className: string) => {
     if (!text) return;
@@ -53,7 +54,7 @@ export function mountReference(root: HTMLElement, ctx: PluginFrontendContext, re
   if (reference.extra) {
     const extra = document.createElement("div");
     extra.className = "drawing-pad-reference-option drawing-pad-reference-extra";
-    extra.textContent = reference.extra; root.append(extra);
+    extra.textContent = t(reference.extra); root.append(extra);
   }
   return { slots, dispose() { for (const handle of handles) handle.dispose(); root.replaceChildren(); } };
 }

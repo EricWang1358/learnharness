@@ -1,5 +1,7 @@
 "use client";
 
+import { useUiText, useUiLanguage } from "../ui-language";
+
 import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import type { FrontendPlugin } from "@/components/plugin-manager";
@@ -13,18 +15,23 @@ import { SettingsRow, SettingsSection, Toggle } from "./controls";
 /** Host package management is independent of author registration and activation. */
 export function PluginSettingsPage({ plugin }: { plugin: FrontendPlugin }) {
 	const { info, settings } = plugin;
-	const name = info.manifest?.name ?? info.id;
+	const uiText = useUiText();
+	const name = info.origin === "core" && info.manifest ? uiText(info.manifest.name) : info.manifest?.name ?? info.id;
+	const zh = useUiLanguage() === "zh";
+	const version = info.manifest?.version;
 	return <SettingsSection title={name} testid={`section-plugin-${info.id}`}>
 		<div className="space-y-2" data-testid="plugin-update-settings">
-			<p className="font-prose text-sm text-muted-foreground">{pluginVersionLabel(info.manifest?.version)}</p>
+			<p className="font-prose text-sm text-muted-foreground">{zh ? version ? "版本 " + version : uiText("Version unknown") : pluginVersionLabel(version)}</p>
 			{info.origin === "community" && <CommunityUpdateSettings id={info.id} reportedError={plugin.error} />}
 		</div>
 		{plugin.error && <p role="alert" className="break-words text-xs text-destructive">{plugin.error}</p>}
-		{info.enabled && (plugin.phase === "loading" ? <p role="status" className="text-xs text-muted-foreground">Loading plugin settings…</p>
-			: plugin.phase === "error" ? !plugin.error && <p role="alert" className="text-xs text-destructive">Plugin settings could not be loaded.</p>
-				: !settings ? <p className="text-xs text-muted-foreground">No settings available.</p>
-					: typeof settings === "function" ? <PluginMountPoint pluginId={info.id} mount={settings} label={`${name} settings`} />
-						: <PluginSettingsRows schema={settings} />)}
+		{info.enabled && (plugin.phase === "loading" ? <p role="status" className="text-xs text-muted-foreground">{uiText("Loading plugin settings…")}</p>
+			: plugin.phase === "error" ? !plugin.error && <p role="alert" className="text-xs text-destructive">{uiText("Plugin settings could not be loaded.")}</p>
+				: !settings ? <p className="text-xs text-muted-foreground">{uiText("No settings available.")}</p>
+					: typeof settings === "function" ? <PluginMountPoint pluginId={info.id} mount={settings} label={zh ? name + "设置" : `${name} settings`} />
+						: <PluginSettingsRows schema={info.origin === "core" && zh ? {
+						rows: settings.rows.map(row => ({ ...row, label: uiText(row.label), description: row.description && uiText(row.description) })),
+					} : settings} />)}
 	</SettingsSection>;
 }
 

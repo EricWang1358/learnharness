@@ -101,7 +101,8 @@ async function main() {
 		execFileSync(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=1", ...mainChecks(process.env)], {
 			cwd: root, stdio: "inherit", env: { ...process.env, LH_DSH_SMOKE_SERVER: server, LH_DSH_SMOKE_ELECTRON: exe },
 		});
-		execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", join(root, "scripts/link-dsh-main.ps1"), exe, id],
+		if (process.env.LH_MAIN_STAGE_ONLY !== "1") writeFileSync(join(directory, ".main-managed"), id, { flag: "wx" });
+		if (process.env.LH_MAIN_STAGE_ONLY !== "1") execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", join(root, "scripts/link-dsh-main.ps1"), exe, id],
 			{ windowsHide: true, stdio: "inherit" });
 		console.log("LearnHarness DSH Main ready", exe);
 		return;

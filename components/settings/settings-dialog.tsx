@@ -492,7 +492,7 @@ export function SettingsDialogBody({
 							>
 								{"icon" in s ? <s.icon aria-hidden="true" focusable="false" className="size-3.5 shrink-0" />
 									: <PluginIdentityIcon info={s.plugin} className="size-3.5 shrink-0" />}
-								<span className="min-w-0">{"icon" in s ? uiText(s.label) : s.label}</span>
+								<span className="min-w-0">{"icon" in s || s.plugin.origin === "core" ? uiText(s.label) : s.label}</span>
 							</button>
 							{s.id === "plugins" && <hr className="my-2 border-border" />}
 						</div>

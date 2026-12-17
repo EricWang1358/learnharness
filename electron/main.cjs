@@ -903,6 +903,22 @@ async function main() {
 		}
 		installUpdateNow();
 	});
+	if (dshMain && app.isPackaged) {
+		try {
+			const updater = require("./main-updater.cjs").createMainUpdater({
+				exe: process.execPath, shell,
+				links: [app.getPath("desktop"), path.join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs")]
+					.map(folder => path.join(folder, PRODUCT_NAME + ".lnk")),
+			});
+			void updater.action("clean");
+			ipcMain.handle("lh:main:update", (event, op) => {
+				if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
+				if (!["get", "update", "keep", "discard", "rollback"].includes(op)) throw new Error("Invalid Main operation");
+				if (op !== "get") void updater.action(op);
+				return updater.state();
+			});
+		} catch { log("Main updater unavailable outside a managed installation"); }
+	}
 	ipcMain.handle("lh:update:get", (event) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
 		return updateState;

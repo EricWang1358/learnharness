@@ -1,5 +1,7 @@
 "use client";
 
+import { useUiText, useUiLanguage } from "../ui-language";
+
 import { Settings } from "lucide-react";
 import { usePlugins } from "@/components/plugins";
 import type { FrontendPlugin } from "@/components/plugin-manager";
@@ -9,11 +11,14 @@ import { Toggle } from "./controls";
 export function PluginEnableControls({ plugin, onSettings, settingsWhenDisabled = false }: { plugin: FrontendPlugin; onSettings: () => void; settingsWhenDisabled?: boolean }) {
 	const { manager, snapshot } = usePlugins();
 	const { info } = plugin;
-	const name = info.manifest?.name ?? info.id;
+	const uiText = useUiText();
+	const name = info.origin === "core" && info.manifest ? uiText(info.manifest.name) : info.manifest?.name ?? info.id;
+	const zh = useUiLanguage() === "zh";
+	const settingsLabel = zh ? name + "设置" : `Settings for ${name}`;
 	return <>
-		{(info.enabled || settingsWhenDisabled) && <button type="button" aria-label={`Settings for ${name}`} title={`Settings for ${name}`}
+		{(info.enabled || settingsWhenDisabled) && <button type="button" aria-label={settingsLabel} title={settingsLabel}
 			className="flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 			onClick={onSettings}><Settings className="size-3.5" aria-hidden="true" /></button>}
-		<Toggle label={`Enable ${name}`} checked={info.enabled} disabled={!manager || plugin.busy || snapshot.refreshing || (info.origin === "community" && snapshot.communityChanging) || (info.restartRequired && !info.enabled) || (!info.manifest && !info.enabled)} onChange={enabled => void manager?.setEnabled(info.id, enabled)} />
+		<Toggle label={zh ? "启用" + name : `Enable ${name}`} checked={info.enabled} disabled={!manager || plugin.busy || snapshot.refreshing || (info.origin === "community" && snapshot.communityChanging) || (info.restartRequired && !info.enabled) || (!info.manifest && !info.enabled)} onChange={enabled => void manager?.setEnabled(info.id, enabled)} />
 	</>;
 }
