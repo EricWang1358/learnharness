@@ -1534,7 +1534,13 @@ describe("prompt composition", () => {
 			["teacher", teacher],
 			["prober", prober],
 		] as const) {
-			assert.ok(prompt.includes("asymmetry"), `${name} carries the option craft (moved out of tool descriptions)`);
+			assert.equal(prompt.match(/Avoid asymmetry/g)?.length, 1, name);
+			assert.match(prompt, /decision open in both the lead-in and the question/);
+			assert.match(prompt, /Three good options beat padding to four/);
+			assert.match(prompt, /warm-ups and immediate checks easy/);
+			assert.match(prompt, /retest.*related wrong choice.*thinking.*confident miss/);
+			assert.match(prompt, /One silent glance.*in place and ask/);
+			assert.doesNotMatch(prompt, /regenerate — don't patch/);
 			assert.ok(prompt.includes("TRANSCRIBED SPEECH"), `${name} reads dictated thinking leniently`);
 			assert.ok(prompt.includes("thinkingWhileReading"), `${name} knows the reading channel`);
 		}

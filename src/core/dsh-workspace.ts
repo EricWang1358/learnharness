@@ -82,7 +82,7 @@ export function chooseLane(course: Pick<CoursePrefs, "mode" | "nextLane">, input
 	const text = raw.replace(continueClass, "");
 	if (/先别(?:讲|上课|做题)|暂停(?:一下)?(?:上课|带学|课|讲|教学)|先停(?:一下|课)|切到创造|你来接手|现在专心|先不(?:学|讲|做题)|stop teaching|pause (?:the )?(?:lesson|class)|take over/iu.test(text)) return "create";
 	if (text !== raw || teachRequest.test(text)) return "learn";
-	if (/顺(?:便|手)|另外|同时|后台|不(?:要|用|必)?(?:打断|影响|停课)|我继续|交给助教|while I|in the background|on the side|without (?:pausing|interrupting)/iu.test(text)) return "learn";
+	if (/顺(?:便|手)|另外|同时|后台|不(?:要|用|必)?(?:打断|影响|停课)|我继续|(?:交给|委托|让)助教|\bdelegate\b|while I|in the background|on the side|without (?:pausing|interrupting)/iu.test(text)) return "learn";
 	if (/教我|带我|没(?:懂|理解|学会)|讲解|讲讲|怎么|为什么|练习|出题|考我|解释|复习|学习|help me understand|teach|explain|quiz me|how (?:does|do|can)|why\b/iu.test(text)) return "learn";
 	if (/帮我做完|你来做|一起(?:写|改|做)|直接(?:写|做|生成|修改|实现|完成)|请你(?:写|改|做)|finish (?:this|it)|do it for me/iu.test(text)) return "create";
 	return !inClass && /(?:写|建|生成|制作|修复|改|做|实现|设计|开发|创建|交付)|\b(?:build|create|write|implement|fix|change|generate|design|make)\b/iu.test(text)
@@ -93,7 +93,7 @@ export function chooseLane(course: Pick<CoursePrefs, "mode" | "nextLane">, input
  * Mixed teaching prompts still go to the teacher, who has a delegation tool. */
 export function assistantIntent(input: string): AssistantKind | undefined {
 	const s = input.trim().replace(continueClass, "");
-	if (!s || /不要|不用|别(?:做|记|写|生成|整理)|取消|停止|怎么|如何|为什么|能否解释|\b(?:don't|do not|cancel|why|how to)\b/iu.test(s)) return;
+	if (!s || /不要|不用|别(?:做|记|写|生成|整理)|不必|无需|别再|取消|停止|怎么|如何|为什么|能否解释|\b(?:don't|do not|cancel|why|how to)\b/iu.test(s)) return;
 	if (/(?:将|把)?(?:笔记|错题本|obsidian).{0,12}(?:整理|汇总|合并|改|做|编|制作)成.{0,8}(?:讲义|复习资料|复习提纲)/iu.test(s)) return "handout";
 	if (/(?:记|整理|写|更[新改]|生成|保存|补充|同步|放入|存入|加入|记录|归纳|输出).{0,48}(?:笔记|错题本|obsidian)|(?:笔记|错题本).{0,16}(?:更新|整理|记一下|保存)|(?:记下来|记一下|记一笔)|\b(?:take|write|update|save|make|put)\b.*\b(?:notes?|obsidian)\b/iu.test(s)) return "notes";
 	if (requestsHandout(s)) return "handout";
@@ -111,8 +111,12 @@ export function backgroundRequest(prefs: Pick<CoursePrefs, "mode" | "nextLane"> 
 	if (!prefs || !text || teachRequest.test(text)) return;
 	const kind = assistantIntent(text);
 	if (!kind) return;
+	// Content-only note/handout workers cannot read a source file themselves.
+	if (kind !== "work" && /(?:先读|阅读|读一下|读一读|看一下|查看|查阅).{0,48}(?:文件|资料|课件|讲义|文档|附件|\.[a-z0-9]{1,8}\b)|\bread\b.{0,48}(?:\b(?:file|document|attachment|handout)\b|\.[a-z0-9]{1,8}\b)/iu.test(text)) return;
 	const explicitlyDelegated = /(?:交给|委托|让)助教|后台|in the background|delegate/iu.test(text);
-	if (!explicitlyDelegated && (prefs.mode === "smart" || kind === "work") && chooseLane(prefs, text, true) === "create") return;
+	// Smart corrections and explicit interruptions must win even when
+	// the prompt mentions the background assistant.
+	if ((prefs.mode === "smart" || (!explicitlyDelegated && kind === "work")) && chooseLane(prefs, text, true) === "create") return;
 	return { kind, handout: kind === "notes" && requestsHandout(text) };
 }
 

@@ -6,10 +6,10 @@ import { ModelMenuList } from "../components/settings/model-menu.tsx";
 import type { ModelCatalogEntry } from "../src/core/contracts/models.ts";
 import { deepSeekOffPeak, dshQuote } from "../src/server/dsh-prices.ts";
 
-function model(id: string, provider = "deepseek-official"): ModelCatalogEntry {
+function model(id: string, provider = "deepseek-official", name = id): ModelCatalogEntry {
 	return {
-		id, provider, name: id, input: ["text"], reasoning: true, supportedLevels: ["high"],
-		cost: null, dshQuote: dshQuote(provider, id), deepSeekOffPeak: deepSeekOffPeak(provider, id), contextWindow: 1048576, maxTokens: null,
+		id, provider, name, input: ["text"], reasoning: true, supportedLevels: ["high"],
+		cost: null, dshQuote: dshQuote(provider, id, name), deepSeekOffPeak: deepSeekOffPeak(provider, id), contextWindow: 1048576, maxTokens: null,
 	};
 }
 
@@ -33,6 +33,28 @@ test("DeepSeek list prices do not follow model names into custom providers or su
 	}
 	assert.equal(deepSeekOffPeak("deepseek-official", "unknown"), undefined);
 	assert.deepEqual(model("deepseek-v4-flash").deepSeekOffPeak, model("deepseek-flash").deepSeekOffPeak);
+});
+
+test("routed model IDs and formatting variants show the catalog reference without changing billing", () => {
+	const provider = "magpie-responses";
+	const base = dshQuote(provider, "deepseek-v4.1-flash");
+	assert.equal(base?.source, "reference");
+	const routed = model("tianyuai/deepseek-v4.1-flash", provider, "DeepSeek V4.1 Flash · tianyuai");
+	assert.deepEqual(routed.dshQuote, base);
+	assert.deepEqual(dshQuote(provider, "route/alias", routed.name), base);
+	assert.equal(routed.cost, null);
+	assert.deepEqual(dshQuote("magpie", "route/DeepSeek_V4.1_Flash"), base);
+	assert.deepEqual(dshQuote("proxy", "route/DeepSeek V4-1 Flash", "DeepSeek V4.1 Flash · route"), base);
+	assert.equal(dshQuote(provider, "route/deepseek-v4.1-flash:free")?.source, "free-label");
+	for (const suffix of ["v41-flash", "v4.1-flash-custom", "v4.1-flash-9999"]) {
+		assert.equal(dshQuote(provider, "route/deepseek-" + suffix, routed.name), undefined);
+	}
+	assert.equal(dshQuote("arena", "private/claude-sonnet-5-5"), undefined);
+	const html = renderToStaticMarkup(<LanguageProvider initial="zh">
+		<ModelMenuList models={[routed]} effectiveProvider={undefined} effectiveId={undefined} onPick={() => {}} />
+	</LanguageProvider>);
+	assert.match(html, /参考 \$/);
+	assert.doesNotMatch(html, /价格未知/);
 });
 
 test("imported models distinguish estimates, zero quotes and free labels in both languages", () => {

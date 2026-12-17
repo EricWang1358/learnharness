@@ -423,11 +423,13 @@ async function courseWorkspace(record: ChatRecord, input?: TurnInput) {
 	}
 	const prefs = index.courses[record.id]!;
 	const cwd = prefs.spaceId ? checkedRoot(spaceForCourse(index, record.id).root) : undefined;
-	const mode = input && input.type !== "steers"
-		? courses.route(record.id, input.type === "text" ? input.text : "", record.messages.length > 0 && prefs.lastLane !== "create")
-		: prefs.mode === "smart" ? prefs.lastLane ?? "learn" : prefs.mode;
-	if (input) changed();
-	return { cwd, mode, permission: prefs.permission };
+	const reuse = !input || input.type === "steers" || input.type === "retry" || input.type === "continue" || input.type === "retry-question";
+	const route = courses.prepareRoute(record.id, prefs, reuse ? undefined : input.type === "text" ? input.text : "",
+		record.messages.length > 0 && prefs.lastLane !== "create");
+	return { workspace: { cwd, mode: route.mode, permission: prefs.permission }, commit() {
+		route.commit();
+		if (!reuse) changed();
+	} };
 }
 
 /** A foreground Creator request borrows the existing lesson, preserving its
@@ -498,7 +500,7 @@ export async function dshPickerModels(): Promise<ModelCatalogEntry[]> {
 		return {
 			id, name, provider, input, reasoning: efforts.length > 0,
 			supportedLevels: supportedLevels.length ? supportedLevels : ["off"],
-			contextWindow, maxTokens: null, cost: null, dshQuote: dshQuote(provider, id), deepSeekOffPeak: deepSeekOffPeak(provider, id),
+			contextWindow, maxTokens: null, cost: null, dshQuote: dshQuote(provider, id, name), deepSeekOffPeak: deepSeekOffPeak(provider, id),
 		};
 	});
 }
@@ -893,7 +895,8 @@ async function activate(
 			}
 		}
 		if (isTurnRunning(id) || nativeTurnRunning(id)) return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
-		const workspace = await courseWorkspace(record, input);
+		const prepared = await courseWorkspace(record, input);
+		const workspace = prepared?.workspace;
 		const key = JSON.stringify([model, settings.agent.tools, settings.agent.prompts, workspace]);
 		const runtime = privatePractice && !workspace ? (shared.__lhDshPracticeRuntime ??= createRuntime(directory, true))
 			: (shared.__lhDshRuntime ??= createRuntime(directory));
@@ -903,7 +906,7 @@ async function activate(
 			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 		}
 		const prior = runtime.sessions.get(id);
-		if (prior?.key === key && !dshLegacyGateHeld(id)) return;
+		if (prior?.key === key && !dshLegacyGateHeld(id)) { prepared?.commit(); return; }
 		runtime.opening.add(id);
 		try {
 			if (prior) {
@@ -912,6 +915,8 @@ async function activate(
 			}
 			const release = await bindDshChat(runtime.classroom, id, model, forkFrom, undefined, privatePractice,
 				workspace ? { workspace, tasks: assistantQueue(), imageInput } : undefined);
+			try { prepared?.commit(); }
+			catch (error) { await release(); throw error; }
 			runtime.sessions.set(id, { key, release });
 		} finally {
 			runtime.opening.delete(id);

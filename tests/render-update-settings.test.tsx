@@ -137,6 +137,12 @@ describe("General update rows", () => {
 		assert.equal(q(host, "update-status")!.textContent, "Checking for updates…");
 		await b.push(state({ status: "downloading", version: "0.3.8", revision: 2 }));
 		assert.equal(q(host, "update-status")!.textContent, "Downloading version 0.3.8…");
+		const downloading = state({ status: "downloading", version: "1.0.0", revision: 3,
+			progress: { transferred: 155 * 1048576, total: 369 * 1048576 } });
+		await b.push(downloading);
+		assert.equal(q(host, "update-status")!.textContent, "Downloading version 1.0.0 · 42% (155 / 369 MiB)");
+		assert.equal(updateStatusText(downloading, true), "正在下载 1.0.0 · 42%（155 / 369 MiB）");
+		assert.equal(updateStatusText({ ...downloading, progress: { transferred: 1048576, total: null } }, true), "正在下载 1.0.0 · 1 MiB");
 		assert.equal((q(host, "update-check") as HTMLButtonElement).disabled, true);
 		await b.push(state({ status: "downloaded", version: "0.3.8", revision: 3 }));
 		assert.equal(q(host, "update-check"), null); assert.ok(q(host, "update-status")!.textContent!.includes("quit the app"));

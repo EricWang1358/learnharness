@@ -140,7 +140,7 @@ export const quizExampleBody = {
 
 /** The quiz mechanics every variant shares; `delta` appends the variant's
  *  own fields (its NAME among them — the probe-phase tools self-reference
- *  as probe/recall, owner 2026-10-09). All mechanics, zero doctrine — plus
+ *  as probe/recall, owner 2026-10-09). Keep the shared craft reminder brief, alongside
  *  the one sanctioned example (above). */
 function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types: boolean }): string {
 	const base =
@@ -153,6 +153,7 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
 		"choice so the learner can signal a genuine gap instead of guessing. An always-present optional thinking " +
 		"field lets the learner attach his reasoning to ANY answer; it reaches you only when non-empty. " +
 		"No free-text answers — for non-graded questions use ask_user_question instead. " +
+		"Keep the answer out of the lead-in and stem. Use parallel choices that reflect plausible mistakes. " +
 		optionLetterDescription + " " +
 		(delta.types
 			? "Every call declares `type` — the question's role in the teaching cycle; the field's own description says when each kind fires. "

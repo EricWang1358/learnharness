@@ -33,6 +33,12 @@ Main 默认对打包后的模型适配器及课程请求做隔离测试。构建
 
 在课堂输入简短问候后，老师可能需要先确认学习目标。此时侧栏显示 **Waiting for input**，主区出现问题卡。可以选现有选项、输入自己的想法或跳过。题卡绑定当前课程和本次请求。只要工作进程仍在，刷新页面会重新读取待答卡。旧版本退出时已经中断的提问不会自动重发。
 
+## Alpha 预发布
+
+编号示例为 `1.0.1-alpha.1`，标签为 `dsh-1.0.1-alpha.1`。在 GitHub 勾选 Pre-release，保留原稳定版为 Latest。上传安装器、同名 .blockmap、`learnharness-dsh-win-x64-alpha.yml` 和本次校验文件。稳定更新器拒绝 Alpha 清单。
+
+Alpha 需要手动安装，与正式版共用安装位置、课程和设置，安装前请备份。Main 仍使用独立目录。Alpha 也只自动检查后续更高的稳定版。
+
 ## 构建与验证
 
 在 Windows x64 使用官方 Node.js 26.15.0 压缩包或兼容版本，保留 node.exe 旁的 LICENSE。使用干净的仓库副本，确保磁盘空间足够。PowerShell 命令如下。
@@ -78,3 +84,15 @@ Main 和 Release都要验证首轮加载。新课发送 `hi`，在首个片段�
 更新器请求 [DSH 专用清单](https://github.com/EricWang1358/learnharness/releases/latest/download/learnharness-dsh-win-x64.yml)，只接受版本更高且安装器名称匹配的 Windows x64 稳定版。Latest 缺少该清单时检查会失败，应用不会转到上游 LearnHarness 更新源。
 
 检查版本使用 Latest，安装器和差分文件按确认过的版本从 `releases/download/dsh-<version>/` 获取。新旧两个版本各自的 `.blockmap` 需要保留在对应的 Release 中。更新器优先复用本地安装包能匹配的部分。首次发布前的候选包缺少公开的旧差分文件，或本地缓存已移除时，可能要下载完整安装包。
+
+### 判断更新慢在哪一步
+
+Windows 正式版默认使用 [NSIS 差分下载](https://www.electron.build/docs/api/electron-updater.class.nsisupdater/#disabledifferentialdownload)。在 `%APPDATA%\LearnHarness DSH\logs\main.log` 中查找 `Full:` 和 `To download:`，分别对应完整安装包大小和差分计划下载量。再检查同次更新有无 `fallback to full download`。设置中的进度来自当前下载，不包含退出后的安装时间。
+
+例如，0.9.2 → 1.0.0 的两个公开版本按现有更新器计算，1,088 个变化块合并成 54 个下载区间，共 22,355,014 字节，约占完整包的 5.8%。当前 GitHub 源逐段请求，网络往返、从磁盘复制未变化的数据、校验都会耗时。一次本机记录从差分开始到下载完成约 134 秒。评估提速时分别记录下载和退出安装时间，避免把区间数当成变化块数。
+
+### 缓存与安装空间
+
+- `%LOCALAPPDATA%\learnharness-dsh-updater\installer.exe` 与同目录的 `current.blockmap` 用于下次差分。清空缓存会失去本地基包。
+- 新版在 `pending` 里重建完整安装器，退出后由 NSIS 安装。更新时仍要给重建和解包留足空间。正式版启动后异步核对当前版本的待安装 EXE，仅在它与基包大小和 SHA-512 一致时删除该副本。其他版本、个人下载目录和 Main 构建不受影响。
+- 若要减少退出后的等待，可先试验把变更频繁的前端与服务端资源独立打包，配套签名校验、兼容版本检查、原子切换与启动失败回滚。Electron、原生模块及安装器变更继续走 NSIS。此方案尚未启用。

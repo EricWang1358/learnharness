@@ -357,8 +357,26 @@ test("DSH prices distinguish direct catalog entries, routed references and ambig
 	assert.equal(dshQuote("opencode-go", "beam-contributor")?.quotes[0]?.input, 0);
 	assert.equal(dshQuote("arena", "claude-sonnet-5-5")?.source, "reference");
 	assert.ok(dshQuote("magpie-responses", "auto/deepseek-v4.1-flash")?.quotes.some(q => q.input > 0));
+	assert.deepEqual(dshQuote("magpie-responses", "tianyuai/deepseek-v4.1-flash", "DeepSeek V4.1 Flash · tianyuai"),
+		dshQuote("magpie-responses", "auto/deepseek-v4.1-flash"));
 	assert.equal(dshQuote("arena", "private/claude-sonnet-5-5"), undefined);
 	assert.equal(dshQuote("arena", "not-a-free-trial"), undefined);
+});
+
+test("packaged picker resolves the routed Flash model without changing its ID or billing", { timeout: 60000 }, async t => {
+	const fixture = await tutorFixture(t, () => undefined);
+	const { api } = await desktopFixture(t, fixture);
+	const provider = "magpie-responses", id = "tianyuai/deepseek-v4.1-flash";
+	const route = "/api/dsh-providers";
+	const { revision } = await (await api(route)).json();
+	await api(route, { action: "add", provider, revision, name: "Local", api: "openai-completions",
+		baseURL: fixture.endpoint, key: "fixture-key", models: [id], modelDetails: [{ id, name: "DeepSeek V4.1 Flash · tianyuai" }] });
+	const catalog = await (await api("/api/models")).json();
+	const row = catalog.models.find((m: { provider: string; id: string }) => m.provider === provider && m.id === id);
+	assert.equal(row?.dshQuote?.source, "reference");
+	assert.deepEqual(row.dshQuote, dshQuote(provider, "deepseek-v4.1-flash"));
+	assert.equal(row.cost, null);
+	assert.equal(fixture.requests.length, 0);
 });
 
 test("provider discovery and per-model settings survive a DSH restart", { timeout: 60000 }, async t => {

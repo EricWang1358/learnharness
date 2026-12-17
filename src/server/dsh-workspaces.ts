@@ -147,16 +147,26 @@ export class CourseDirectory {
 			index.active = space.id;
 		});
 	}
-	route(id: string, input: string, inClass: boolean) {
+	/** Consume a one-shot override only after the session was opened successfully. */
+	prepareRoute(id: string, prefs: CoursePrefs, input: string | undefined, inClass: boolean) {
 		requireCourse(validId(id), "课程编号无效。");
-		return this.edit(index => {
-			const course = index.courses[id];
-			requireCourse(course, "课程未初始化。");
-			course.lastLane = chooseLane(course, input, inClass);
-			delete course.lastAssistant;
-			delete course.nextLane;
-			return course.lastLane;
-		});
+		const mode = input === undefined
+			? prefs.mode === "smart" ? prefs.lastLane ?? "learn" : prefs.mode
+			: chooseLane(prefs, input, inClass);
+		return { mode, commit: () => {
+			const current = this.read().courses[id];
+			requireCourse(current && current.mode === prefs.mode && current.spaceId === prefs.spaceId &&
+				current.permission === prefs.permission && current.nextLane === prefs.nextLane &&
+				current.lastLane === prefs.lastLane && current.lastAssistant === prefs.lastAssistant,
+				"课程设置已改变，请重新发送。", 409);
+			if (input === undefined) return;
+			this.edit(index => {
+				const course = index.courses[id]!;
+				course.lastLane = mode;
+				delete course.lastAssistant;
+				delete course.nextLane;
+			});
+		} };
 	}
 	/** Allocate a stable human-readable name lazily after the title is known. */
 	output(id: string, title: string) {

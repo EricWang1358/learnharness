@@ -533,11 +533,11 @@ let autoUpdater = null; // electron-updater's, packaged builds only
 // The revision lets late subscribers reject an older in-flight IPC snapshot.
 let updateState = { status: "idle", version: null, revision: 0 };
 
-function reportUpdateStatus(status, version = null) {
+function reportUpdateStatus(status, version = null, progress = null) {
 	try {
 		// A later check/error must not hide an update already staged for quit.
 		if (updateState.status === "downloaded" && status !== "downloaded") return;
-		updateState = { status, version: typeof version === "string" ? version : null, revision: updateState.revision + 1 };
+		updateState = { status, version: typeof version === "string" ? version : null, revision: updateState.revision + 1, ...(progress ? { progress } : {}) };
 		for (const win of trustedAppWindows) {
 			try {
 				win.webContents.send("lh:update-status", updateState);
@@ -613,6 +613,11 @@ function setupAutoUpdater() {
 		reportUpdateStatus("disabled");
 		return;
 	}
+	if (dshDesktop) {
+		void require("./dsh-windows-updates.cjs").cleanInstalledCopy(app.getVersion())
+			.then(bytes => { if (bytes) log("auto-update: removed duplicate installed setup, bytes: " + bytes); })
+			.catch(error => log("auto-update: cache cleanup skipped: " + error.message));
+	}
 	const feed = !dshDesktop && process.env.LH_UPDATE_FEED;
 	if (feed) {
 		autoUpdater.setFeedURL({ provider: "generic", url: feed });
@@ -630,6 +635,11 @@ function setupAutoUpdater() {
 	};
 	autoUpdater.on("checking-for-update", () => reportUpdateStatus("checking"));
 	autoUpdater.on("update-available", (info) => reportUpdateStatus("downloading", info?.version));
+	autoUpdater.on("download-progress", (info) => {
+		if (updateState.status !== "downloading" || !Number.isFinite(info?.transferred) || info.transferred < 0) return;
+		const total = Number.isFinite(info.total) && info.total > 0 ? info.total : null;
+		reportUpdateStatus("downloading", updateState.version, { transferred: info.transferred, total });
+	});
 	autoUpdater.on("update-not-available", () => reportUpdateStatus("up-to-date"));
 	autoUpdater.on("update-downloaded", (info) => {
 		log(`update downloaded: ${info?.version} — banner shown`);
