@@ -256,6 +256,11 @@ jobs:
             plugins/*/package-lock.json
       - if: env.CI_SCOPE != 'docs'
         run: npm ci
+      - name: Verify Windows DSH installer and staging contracts
+        if: env.CI_SCOPE != 'docs' && matrix.platform == 'windows-x64'
+        run: node --test tests/dsh-windows-installer.test.mjs tests/dsh-windows-staging.test.mjs
+        env:
+          NODE_ENV: test
       - if: env.CI_SCOPE != 'docs'
         run: npm run plugins:setup
       - name: Native renderer tests on this OS
