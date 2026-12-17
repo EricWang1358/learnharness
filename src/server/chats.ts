@@ -46,7 +46,7 @@ const WIND_DOWN_POLL_MS = 50;
 export type ChatDeleteOutcome =
 	| { ok: false; status: 404; code: "not_found"; error: string }
 	| { ok: false; status: 409; code: "turn_in_flight" | "jobs_running"; error: string; jobIds: string[] }
-	| { ok: false; status: 503; code: "extraction_winding_down"; error: string }
+	| { ok: false; status: 503; code: "extraction_winding_down" | "record_not_removed"; error: string }
 	| {
 			ok: true;
 			mode: ChatDeleteMode;
@@ -173,17 +173,26 @@ export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome,
 	return { ok: true };
 }
 
-function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatDeleteOutcome, { ok: true }> {
+function finishChatDeletion(chatId: string, mode: ChatDeleteMode): ChatDeleteOutcome {
 	// THE SYNC BLOCK — no awaits below (see the doc comment). Order:
 	// ledgers → jobs → the chat record.
 	const stats = deleteChatTraces(stores.graphStore, chatId, mode);
-	const jobsRemoved = finishChatRecordDeletion(chatId);
+	const { jobsRemoved, recordRemoved } = finishChatRecordDeletion(chatId);
+	if (!recordRemoved) {
+		return {
+			ok: false,
+			status: 503,
+			code: "record_not_removed",
+			error: "Could not confirm the session was removed. Related cleanup may already have occurred. Please try again.",
+		};
+	}
 	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision() };
 }
 
-function finishChatRecordDeletion(chatId: string): number {
+function finishChatRecordDeletion(chatId: string): { jobsRemoved: number; recordRemoved: boolean } {
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
-	if (stores.chatStore.deleteChat(chatId)) {
+	const recordRemoved = stores.chatStore.deleteChat(chatId);
+	if (recordRemoved) {
 		// Retire only our local runtime/cache. The native CLI history belongs
 		// to the user's account and is never deleted with a LearnHarness chat.
 		void closeLiveAcpSession(chatId);
@@ -192,7 +201,7 @@ function finishChatRecordDeletion(chatId: string): number {
 		clearExtractionError(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
 	}
-	return jobsRemoved;
+	return { jobsRemoved, recordRemoved };
 }
 
 /** One session's coverage read (extraction-UX redesign, owner dispatch
