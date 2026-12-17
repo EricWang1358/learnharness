@@ -1,14 +1,14 @@
-# LearnHarness × DSH · 1.0.0
+# LearnHarness × DSH · 1.0.1
 
 在 DSH 工作区里上课。老师用题卡和复测带你理解一个知识点，助教可以同时把错题整理进工作区里的 Markdown 笔记。你可以接着答题，稍后再用右栏或 Obsidian 打开原件。
 
-[**下载 Windows x64 安装器（EXE）**](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.0/LearnHarness-DSH-1.0.0-x64-Setup.exe)　·　[安装与更新](docs/dsh-windows-installer.md)　·　[第一节课](docs/dsh-desktop-verification.md)　·　[发行说明与校验值](https://github.com/EricWang1358/learnharness/releases/tag/dsh-1.0.0)
+[**下载 Windows x64 安装器（EXE）**](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.1/LearnHarness-DSH-1.0.1-x64-Setup.exe)　·　[安装与更新](docs/dsh-windows-installer.md)　·　[第一节课](docs/dsh-desktop-verification.md)　·　[发行说明与校验值](https://github.com/EricWang1358/learnharness/releases/tag/dsh-1.0.1)
 
 安装器尚未签名。首次安装后可在设置中检查更新。已经装过临时版的同学请手动安装一次。桌面课堂需要配置模型，费用由所选服务决定。
 
 ## 花一分钟试一节课
 
-[下载离线样课（ZIP，约 6 KB）](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.0/try-binary-tree-source.zip)，解压后双击 `try-binary-tree.html`。有浏览器就能试，不用安装应用、注册账号或填写 API 密钥。
+[下载离线样课（ZIP，约 6 KB）](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.1/try-binary-tree-source.zip)，解压后双击 `try-binary-tree.html`。有浏览器就能试，不用安装应用、注册账号或填写 API 密钥。
 
 **A 连着 B 和 C，B 又连着 D。D 也算 A 的子节点吗？**
 
