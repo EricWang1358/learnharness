@@ -300,3 +300,36 @@ it("malformed or proxy-truncated multipart is refused before any file enters the
 	}
 	assert.equal(calls, 0);
 });
+
+it("malformed UTF-8 is refused without affecting valid sibling note imports", async t => {
+	const text = "# café 中文 📚\r\nA deliberate literal \uFFFD.\n";
+	const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(text)]);
+	const received = new Map<string, string>();
+	const registered: string[] = [];
+	t.mock.method(sourceDirectory, "registerImport", (filePath: string) => { registered.push(filePath); });
+	t.mock.method(extraction, "importNotes", async ({ filePath, text }: { filePath: string; text: string }, register?: () => void) => {
+		received.set(filePath, text);
+		register?.();
+		return { nodes: 0, chains: 0 };
+	});
+	const response = await POST(upload([
+		{ name: "unicode.md", bytes: text },
+		{ name: "legacy.md", bytes: new Uint8Array([0x43, 0x61, 0x66, 0xe9]) },
+		{ name: "with-bom.txt", bytes: bom },
+	]));
+	assert.equal(response.status, 200);
+	const { results } = await response.json();
+	assert.equal(results.length, 3);
+	const resultAt = (index: number) => results.find((row: { requestIndex: number }) => row.requestIndex === index);
+	assert.equal(received.get("unicode.md"), text, "literal U+FFFD and CRLF stay exact");
+	assert.equal(received.get("with-bom.txt"), text, "a UTF-8 BOM is accepted and stripped");
+	const invalid = resultAt(1);
+	assert.equal(invalid.filePath, "legacy.md");
+	assert.equal(invalid.outcome, "failed");
+	assert.equal(invalid.ok, false);
+	assert.match(invalid.error, /UTF-8/i);
+	assert.ok(resultAt(0).ok && resultAt(0).outcome === "completed");
+	assert.ok(resultAt(2).ok && resultAt(2).outcome === "completed");
+	assert.deepEqual([...received.entries()].sort(), [["unicode.md", text], ["with-bom.txt", text]]);
+	assert.deepEqual(registered.sort(), ["unicode.md", "with-bom.txt"]);
+});
