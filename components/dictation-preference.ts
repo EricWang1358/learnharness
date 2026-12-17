@@ -13,7 +13,7 @@ const resolve = (section: DictationSettings): DictationRunConfig => ({
 	...(process.env.LH_RELEASE_PREFIX === "dsh-" ? { language: "multi" as const, engine: "sensevoice" as const } : {}),
 	...section,
 });
-const INITIAL = { section: undefined as DictationSettings | undefined, language: undefined as DictationLanguage | undefined, selectedEngine: undefined as DictationEngineId | null | undefined, saving: false, error: null as string | null };
+const INITIAL = { availableEngines: undefined as DictationEngineId[] | undefined, section: undefined as DictationSettings | undefined, language: undefined as DictationLanguage | undefined, selectedEngine: undefined as DictationEngineId | null | undefined, saving: false, error: null as string | null };
 
 /** One confirmed section and one write in flight, shared by every surface. */
 export function createDictationLanguageStore(request: typeof fetch, saved: () => void = () => {}) {
@@ -39,7 +39,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 			try {
 				const res = await request("/api/settings", { cache: "no-store" });
 				if (!res.ok) throw new Error();
-				const body = await res.json() as { settings: UserSettings | null; dictationEngine?: unknown };
+				const body = await res.json() as { settings: UserSettings | null; dictationEngine?: unknown; availableEngines?: unknown };
 				if (!("settings" in body)) throw new Error();
 				const record = sanitizeUserSettings(body.settings);
 				if (body.settings !== null && record === null) throw new Error();
@@ -47,13 +47,15 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				const section = record?.dictation ?? {};
 				needsRead = false;
 				unconfirmedSelection = false;
-				const selectedEngine = isDictationEngineId(body.dictationEngine) || body.dictationEngine === null ? body.dictationEngine : undefined;
-				publish({ section, language: resolve(section).language, selectedEngine, error: preserveSaveError && snapshot.error === "Could not save dictation settings. Try again." ? snapshot.error : null });
+				const requested = isDictationEngineId(body.dictationEngine) || body.dictationEngine === null ? body.dictationEngine : undefined;
+				const availableEngines = Array.isArray(body.availableEngines) ? body.availableEngines.filter(isDictationEngineId) : undefined;
+				const selectedEngine = requested && availableEngines && !availableEngines.includes(requested) ? null : requested;
+				publish({ availableEngines, section, language: resolve(section).language, selectedEngine, error: preserveSaveError && snapshot.error === "Could not save dictation settings. Try again." ? snapshot.error : null });
 				return resolve(section);
 			} catch {
 				if (version !== revision) return getConfig();
 				const message = "Could not load dictation settings. Try again.";
-				publish({ selectedEngine: undefined, error: message });
+				publish({ availableEngines: undefined, selectedEngine: undefined, error: message });
 				throw new Error(message);
 			} finally {
 				if (version === revision) reading = null;
@@ -80,7 +82,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				if (!confirmed || JSON.stringify(sanitizeDictationSettings(confirmed as Record<string, unknown>)) !== JSON.stringify(desired)) throw new Error();
 				needsRead = false;
 				unconfirmedSelection = false;
-				publish({ section: desired, language: resolve(desired).language, selectedEngine: desired.engine ?? snapshot.selectedEngine, error: null });
+				publish({ section: desired, language: resolve(desired).language, selectedEngine: desired.engine && snapshot.availableEngines && !snapshot.availableEngines.includes(desired.engine) ? null : desired.engine ?? snapshot.selectedEngine, error: null });
 				saved();
 				return true;
 			} catch {

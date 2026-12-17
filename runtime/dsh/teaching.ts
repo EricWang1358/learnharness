@@ -30,7 +30,24 @@ function nativeFile(ref: FileAttachmentRef | null | undefined): NativeInputFile 
 	return { name: name.replace(/[\p{Bidi_Control}\p{Cc}\p{Zl}\p{Zp}]/gu, "�"), bytes };
 }
 
-export function teachingTool(tool: TeachingTool): ToolDefinition {
+/** A check follows visible teaching. A model repairing invalid quiz arguments
+ * sometimes assumes its private reasoning already reached the learner. Ask
+ * once for the missing prose, then allow the question without a reading gate. */
+export class LessonExplanation {
+	private spoken = false;
+	private requested = false;
+	start() { this.spoken = this.requested = false; }
+	observe(text: string) { if (text.trim()) this.spoken = true; }
+	beforeQuestion(name: string, input: unknown) {
+		if (this.spoken || this.requested || (name !== "quiz" && name !== "explain") ||
+			(input as { type?: unknown } | null)?.type !== "check") return;
+		this.requested = true;
+		throw new Error("The check has not been shown. No visible lesson text was delivered in this turn. " +
+			"Write a short explanation of the teaching step in your normal response text, then call the same check with all required fields. Do not give away its answer.");
+	}
+}
+
+export function teachingTool(tool: TeachingTool, lesson?: LessonExplanation): ToolDefinition {
 	return {
 		name: tool.name,
 		description: tool.description,
@@ -52,6 +69,7 @@ export function teachingTool(tool: TeachingTool): ToolDefinition {
 		},
 		async execute(input, exec) {
 			const { text, waitForAnswer = false, conclude, detailsJson = "null" } = await tool.execute(exec.callId, input, exec.signal);
+			if (waitForAnswer) lesson?.beforeQuestion(tool.name, input);
 			if (waitForAnswer || conclude) exec.concludeTurn();
 			return { text, waitForAnswer, detailsJson };
 		},

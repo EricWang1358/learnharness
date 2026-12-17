@@ -89,7 +89,8 @@ export class AssistantQueue {
 	}
 	list(): AssistantInfo[] {
 		return this.jobs().map(({ id, course, title, kind, status, stage, permission, created, updated, file, summary }) =>
-			({ id, course, title, kind, status, stage, permission, created, updated, file, summary }));
+			({ id, course, title, kind, status, stage, permission, created, updated, file,
+				summary: summary && summary.length > 4000 ? summary.slice(0, 3999) + "…" : summary }));
 	}
 	taskForSession(session: string) {
 		for (const t of this.tasks.values()) if (t.session === session) return t.id;
@@ -262,7 +263,8 @@ export class AssistantQueue {
 					this.save(t, "failed", "最后一次工具调用未成功，请查看执行过程");
 					return;
 				}
-				t.summary = answer.slice(-4000);
+				// The list preview is bounded. Keep the Markdown header and the full result for detail().
+				t.summary = answer;
 				const files = listResultFiles(space, t.directory);
 				t.file = files.find(file => !directoryBefore.includes(file)) ?? files.find(f => answer.includes(f));
 				if (!t.file) t.file = fileInReply(answer, space);

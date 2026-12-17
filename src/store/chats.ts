@@ -342,7 +342,7 @@ function renameChat(id: string, title: string): ChatRecord {
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.title = title.trim() || "Untitled session";
 	writeChat(record);
-	emit("chats-changed", {});
+	emit("chats-changed", { renamed: { id, title: record.title } });
 	return publicChat(record);
 }
 

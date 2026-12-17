@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import { LEDGER_FILES, POSITIONS_FILE } from "../../config.ts";
-import type { GraphSnapshot } from "../core/contracts.ts";
+import type { GraphNode, GraphSnapshot } from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
 import { graphSnapshot } from "../core/graph.ts";
@@ -11,6 +11,7 @@ import {
 } from "../core/graph-deletion.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
+import { collectEvidence, planTopics } from "./dsh-evidence.ts";
 import { callCost } from "./pricing.ts";
 
 /**
@@ -36,6 +37,47 @@ export function graphView(courseIds?: ReadonlySet<string>): GraphSnapshot {
 		} }, names);
 	}
 	return graphSnapshot(stores, names);
+}
+
+/** Project existing plans at read time, including courses created before
+ * graph support. The extraction ledgers, chain truth and grades stay intact. */
+export function classroomGraph(courseIds?: ReadonlySet<string>): GraphSnapshot {
+	const view = graphView(courseIds);
+	const records = stores.chatStore.listChats().flatMap(({ id }) => {
+		if (courseIds && !courseIds.has(id)) return [];
+		const record = stores.chatStore.getChat(id);
+		return record ? [record] : [];
+	});
+	const topics: GraphNode[] = [];
+	for (const record of records) {
+		const nodes = planTopics(record);
+		if (!nodes.length || !record.tree) continue;
+		const { id, tree } = record;
+		const prefix = "plan:" + id + ":";
+		view.sessions[id] = record.title || id;
+		const members = new Set(nodes.map(n => n.id));
+		for (const n of nodes) view.nodeSessions[n.id] = [id];
+		for (const edge of tree.edges) {
+			const from = prefix + edge.from, to = prefix + edge.to;
+			if (from !== to && members.has(from) && members.has(to)) view.edges.push({ from, to });
+		}
+		const cluster = view.clusters.find(c => c.id === id);
+		if (cluster) cluster.members = [...cluster.members, ...members].sort();
+		else if (members.size >= 3) view.clusters.push({ id, label: view.sessions[id]!, members: [...members].sort() });
+		topics.push(...nodes);
+	}
+	if (topics.length) {
+		view.nodes.push(...topics);
+		const evidence = collectEvidence([...view.propositions, ...topics], records);
+		view.courseTopics = Object.fromEntries(evidence.filter(e => e.id.startsWith("plan:")).map(e => [e.id, e.attempts]));
+	}
+	return view;
+}
+
+export function practicePicker(courseIds?: ReadonlySet<string>) {
+	const { propositions, chains, sessions, fileSources, nodes, courseTopics } = classroomGraph(courseIds);
+	const topics = nodes.filter(n => courseTopics && Object.hasOwn(courseTopics, n.id));
+	return { propositions: [...propositions, ...topics], chains, sessions, fileSources };
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost

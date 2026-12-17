@@ -1,4 +1,5 @@
 "use client";
+import { useUiText } from "./ui-language";
 import { useWorkspace } from "./dsh/workspace";
 import { CourseActions, CourseToolbar } from "./dsh/course-controls";
 
@@ -42,6 +43,7 @@ export function Home({
 	 * changing the setting applies on the next visit home. */
 	rendering?: boolean;
 }) {
+	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
 	const router = useRouter();
 	const pathname = usePathname();
@@ -222,7 +224,7 @@ export function Home({
 			    OVER the graph (no gradient: the graph runs clean under it to the
 			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
 			    px-4) so nothing shifts when a session starts (owner). */}
-			<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5">
+			<div data-graph-dock="" className="pointer-events-none absolute inset-x-0 bottom-0 pb-5">
 				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4">
 					{workspace && <div className="ds-home"><CourseToolbar practice={mode === "practice"} /></div>}
 					{/* The pick bar (owner vision, 2026-10-04): the chain
@@ -250,7 +252,7 @@ export function Home({
 									onClick={() => setSetupOpen(true)}
 									className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 								>
-									{workspace ? "选择主模型" : "Set up your models"}
+									{workspace ? uiText("选择主模型") : uiText("Set up your models")}
 								</button>
 							)
 						)}
@@ -289,8 +291,8 @@ export function Home({
 								void start();
 							}
 						}}
-						placeholder={workspace ? mode === "practice" ? "想练习什么？" : "输入课程主题、问题或任务…" :
-							mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+						placeholder={workspace ? mode === "practice" ? uiText("想练习什么？") : uiText("输入课程主题、问题或任务…") :
+							mode === "practice" ? uiText("What do you want to practice?") : uiText("What do you want to learn?")}
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>
@@ -299,7 +301,7 @@ export function Home({
 					    affordance (owner, subtlety round 2026-09-25). */}
 					<button
 						type="submit"
-						aria-label="Start session"
+						aria-label={uiText("Start session")}
 						disabled={(!topic.trim() && !dictation.active) || busy}
 						className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
 					>
@@ -329,7 +331,7 @@ export function Home({
 										}
 									>
 										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}
-										{workspace ? m === "teach" ? "教学" : "练习" : m === "teach" ? "Teach" : "Practice"}
+										{workspace ? m === "teach" ? uiText("教学") : uiText("练习") : m === "teach" ? uiText("Teach") : uiText("Practice")}
 									</button>
 								))}
 							</div>

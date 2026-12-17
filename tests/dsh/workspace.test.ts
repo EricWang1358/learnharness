@@ -11,7 +11,7 @@ import { browseWorkspace, writeNote, workspaceFile } from "../../src/server/dsh-
 import { CourseDirectory, hashText, relativeName, resolveMember } from "../../src/server/dsh-workspaces.ts";
 import { AssistantQueue } from "../../src/server/dsh-assistants.ts";
 import { buildNote, lessonExcerpt, managedSection } from "../../src/server/dsh-task-context.ts";
-import { collectEvidence } from "../../src/server/dsh-evidence.ts";
+import { collectEvidence, planTopics } from "../../src/server/dsh-evidence.ts";
 
 function fixture(t: TestContext) {
 	const root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), "lh-workspace-")));
@@ -344,4 +344,45 @@ test("assistant sees the submitted option label but never the hidden solution or
 	const body = lessonExcerpt(record);
 	assert.match(body,/斜率为 2/);
 	assert.doesNotMatch(body,/secret|private-value|concealed|hidden|student-draft/);
+});
+
+test("assistant previews retain Markdown headers and expanded detail retains the full answer", async t => {
+	const { dir } = fixture(t);
+	const answer = "| A | B |\n| --- | --- |\n" + "| 1 | 2 |\n".repeat(450) + "Last row";
+	const queue = new AssistantQueue({
+		courses: dir, read: () => graded(), model: async () => ({ provider: "test", model: "test" }),
+		runtime: () => ({ open: async () => ({}), release: async () => {}, cancel: async () => {},
+			prompt: async () => ({ text: answer }) }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0]);
+	const id = queue.add("class1", "work", "summarize");
+	await settled(() => queue.list().find(t => t.id === id)?.status === "completed");
+	const preview = queue.list().find(t => t.id === id)?.summary;
+	assert.ok(preview?.startsWith("| A | B |") && preview.length <= 4000);
+	assert.equal(queue.detail(id).summary, answer);
+	await queue.pause();
+});
+
+test("course topics keep repeated slugs isolated and never turn a plan into a grade", () => {
+	const course = (id: string) => {
+		const record = graded();
+		record.id = id;
+		record.tree = { version: 1, nodes: [{ id: "slope", title: "斜率" }, { id: "limit", title: "极限" }],
+			edges: [{ from: "limit", to: "slope" }] };
+		const message = record.messages[1]!;
+		assert.ok(message.role === "assistant");
+		const quiz = message.content[2]!;
+		assert.ok(quiz.type === "toolCall");
+		quiz.name = "quiz";
+		quiz.arguments = { nodeId: "slope" };
+		return record;
+	};
+	const math = course("math"), ml = course("ml");
+	ml.messages = [];
+	const nodes = [...planTopics(math), ...planTopics(ml)];
+	const evidence = collectEvidence(nodes, [math, ml]);
+	assert.equal(evidence.length, 4);
+	assert.equal(evidence[0]?.id, "plan:math:slope");
+	assert.equal(evidence[0]?.attempts[0]?.confidence, "80%");
+	assert.ok(evidence.slice(1).every(e => !e.attempts.length));
+	assert.equal(planTopics({ ...math, kind: "practice" }).length, 0);
 });

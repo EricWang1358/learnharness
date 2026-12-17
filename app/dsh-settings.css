@@ -1,14 +1,14 @@
 .dsh-frame, .dsh-panel {
 	--surface: #fff; --ink: #202022; --quiet: #66676a; --line: #dcdce0; --selected: #ededf1; --warn: #c43030;
 	background: var(--surface); color: var(--ink);
-	font: 15px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+	font: 14px/1.5 var(--ds-font, "Segoe UI");
 }
 .dark .dsh-frame, .dark .dsh-panel {
 	--surface: #2c2c2e; --ink: #f4f4f5; --quiet: #b8b8bd; --line: #535357; --selected: #434549; --warn: #ff6464;
 }
 .dsh-frame { width: min(960px,95vw); height: min(900px,92vh); border-radius: 18px; border: 1px solid #ffffff12; }
 .dsh-frame > header { border: none; min-height: 60px; gap: 12px; }
-.dsh-frame > header > h2 { font: 600 18px/1.3 "Segoe UI","Microsoft YaHei UI",sans-serif; margin-right: auto; }
+.dsh-frame > header > h2 { font: 600 18px/1.3 var(--ds-font, "Segoe UI"); margin-right: auto; }
 .dsh-frame > header button { margin-left: 0; color: var(--ink); }
 .dsh-frame nav[data-testid=settings-nav] { width: 25%; border: none; gap: 5px; padding: 8px; }
 .dsh-frame nav[data-testid=settings-nav] button { color: var(--ink); border-radius: 11px; font: inherit; padding: 11px 14px; }
@@ -23,7 +23,7 @@
 .dsh-line, .dsh-actions, .dsh-toggle, .dsh-add, .dsh-refresh { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .dsh-line strong { font-weight: 600; overflow-wrap: anywhere; }
 .dsh-primary-model { display: flex; flex: 1 1 230px; min-width: 0; align-items: center; white-space: nowrap; gap: 12px; font-size: 14px; font-weight: 600; }
-.dsh-primary-model select { min-width: 0; flex: 1; max-width: 335px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-weight: 400; text-overflow: ellipsis; }
+.dsh-primary-model .ds-picker-field { min-width: 0; flex: 1; max-width: 335px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-weight: 400; text-overflow: ellipsis; }
 .dsh-line small { border: 1px solid var(--line); border-radius: 6px; font-size: 12px; padding: 1px 6px; color: var(--quiet); }
 .dsh-dot { width: 9px; height: 9px; border-radius: 50%; background: #24c86b; }
 .dsh-actions { margin-left: auto; justify-content: end; }
@@ -48,10 +48,11 @@
 .dsh-error button { text-decoration: underline; cursor: pointer; }
 .dsh-line + .dsh-editor { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
 .dsh-editor label { font-size: 14px; }
-.dsh-editor input:not([type=checkbox]), .dsh-editor textarea, .dsh-editor select {
+.dsh-editor input:not([type=checkbox]), .dsh-editor textarea, .dsh-editor .ds-picker-field {
 	display: block; width: 100%; margin-top: 6px; padding: 8px 12px; border-radius: 9px;
 	background: var(--surface); color: var(--ink); border: 1px solid var(--line);
 }
+.dsh-editor .ds-picker-field { display: flex; }
 .dsh-editor :focus-visible { outline: 2px solid #7195ea; outline-offset: 1px; }
 .dsh-panel summary { cursor: pointer; }
 .dsh-import-row { border-top: 1px solid var(--line); padding: 12px 0; overflow-wrap: anywhere; }
@@ -62,9 +63,72 @@
 .dsh-panel > form { border-radius: 19px; border: 1px solid var(--line); padding: 16px; }
 .dsh-document { background: var(--selected); border-radius: 10px; padding: 13px; font: 14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38vh; overflow-y: auto; }
 .dsh-editor textarea { min-height: 85px; resize: vertical; }
+/* Desktop settings share a type scale independent of lesson prose and zoom. */
+.dsh-frame .lh-settings-section { padding: 16px 2px; border-top: 1px solid var(--line); }
+.dsh-frame .lh-settings-section > h2 { font: 600 16px/24px var(--ds-font); color: var(--ink); }
+.dsh-frame :is(.uppercase, .tracking-widest, .tracking-wider) { text-transform: none; letter-spacing: normal; }
+.dsh-frame .lh-settings-row > span:first-child > span:first-child { font: 500 14px/21px var(--ds-font); color: var(--ink); }
+.dsh-frame .lh-settings-row > span:first-child > span + span { font: 400 13px/20px var(--ds-font); color: var(--quiet); margin-top: 4px; }
+.dsh-frame :is(.ds-flavor, .dsh-panel, .ds-security) { font-family: var(--ds-font); }
+.dsh-frame :is(.ds-flavor > .ds-group, .dsh-card, .dsh-panel > form, [data-testid=section-general] > div > :is(.lh-settings-row, .ds-security, [data-testid=ui-language])) {
+	border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px;
+}
+.dsh-frame :is(.ds-flavor, .dsh-panel) strong, .dsh-setting-label {
+	font: 600 15px/22px var(--ds-font, "Segoe UI"); color: var(--ink);
+}
+.dsh-setting-label { display: inline-flex; align-items: center; gap: 8px; }
+.dsh-setting-label svg { flex: none; }
+.dsh-frame .ds-security { gap: 8px; }
+.dsh-frame [data-testid=section-general] > div { gap: 14px; }
+.dsh-frame :is(.ds-security, .ds-flavor) p { text-wrap: pretty; }
+.dsh-frame .ds-flavor > section > .ds-check { font: 600 15px/22px var(--ds-font); }
+.dsh-frame .ds-flavor > section > .ds-check input { accent-color: var(--ink); }
+.dsh-frame .ds-security :is(p,small), .dsh-frame .ds-flavor p, .dsh-frame .dsh-panel p.text-sm {
+	font: 400 13px/20px var(--ds-font); color: var(--quiet);
+}
+.dsh-frame :is(.ds-security > .ds-row, [data-testid=section-general] .lh-settings-row) { flex-wrap: wrap; gap: 10px; }
+.dsh-frame .ds-security .ds-picker-field { font: 400 13px/20px var(--ds-font); background: var(--surface); border-color: var(--line); }
+.dsh-frame [data-testid=ui-language] [role=group] {
+	display: inline-flex; gap: 2px; border: 1px solid var(--line); padding: 3px; border-radius: 10px; background: var(--surface);
+}
+.dsh-frame [data-testid=ui-language] button {
+	border-radius: 7px; font: 500 13px/20px var(--ds-font); color: var(--quiet); padding: 4px 11px; min-width: 62px;
+}
+.dsh-frame [data-testid=ui-language] button:is([aria-pressed=true],:hover) { color: var(--ink); background: var(--selected); }
+.dsh-frame .dsh-build-id { display: block; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.dsh-frame .ds-flavor .ds-segment { flex-wrap: wrap; }
+.dsh-frame .ds-flavor .ds-row { flex-wrap: wrap; }
+.dsh-frame .ds-flavor .ds-row > .ds-picker-field { flex-basis: 145px; }
+.dsh-frame :is(.dsh-editor, .dsh-primary-model, .ds-security, .ds-flavor) .ds-picker-field:hover:enabled { background: var(--selected); }
 @media (max-width: 680px) {
 	.dsh-frame nav[data-testid=settings-nav] { width: 31%; font-size: 13px; }
 	.dsh-frame nav[data-testid=settings-nav] button { padding: 9px 6px; }
 	.dsh-frame [data-testid=settings-content] { padding-inline: 10px; }
 	.dsh-card { padding: 12px; }
 }
+
+.dsh-typed-key { position: relative; }
+.dsh-editor .dsh-typed-key input:not([type=checkbox]) { padding-right: 42px; }
+.dsh-typed-key > button { position: absolute; right: 4px; bottom: 3px; padding: 8px; }
+.dsh-models, .dsh-model-options, .dsh-discovery { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+.dsh-model-row, .dsh-discovery, .dsh-retry { border-radius: 12px; border: 1px solid var(--line); padding: 9px 12px; }
+.dsh-model-heading { display: flex; align-items: center; gap: 5px; }
+.dsh-editor .dsh-model-heading input:not([type=checkbox]) { margin: 0; padding: 4px; min-width: 0; border: none; font: inherit; }
+.dsh-model-heading button, .dsh-typed-key button { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; cursor: pointer; padding: 7px; color: var(--quiet); border-radius: 7px; }
+.dsh-model-heading button:hover, .dsh-typed-key button:hover:enabled { background: var(--selected); color: var(--ink); }
+.dsh-model-heading button[aria-expanded=true] svg { transform: rotate(180deg); }
+.dsh-model-heading button:last-child:hover { color: var(--warn); }
+.dsh-model-options { padding: 12px 3px 4px; margin-top: 8px; border-top: 1px solid var(--line); }
+.dsh-model-options input { min-width: 0; }
+.dsh-pair, .dsh-efforts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); gap: 10px; }
+.dsh-efforts > div { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.dsh-efforts .dsh-toggle { flex: none; flex-wrap: nowrap; }
+.dsh-editor .dsh-efforts input:not([type=checkbox]) { margin: 0; padding: 4px 6px; }
+.dsh-discovered-list { max-height: 215px; overflow: auto; }
+.dsh-discovered-list label { padding: 6px; overflow-wrap: anywhere; border-radius: 6px; }
+.dsh-discovered-list label:hover { background: var(--selected); }
+.dsh-discovered-list small, .dsh-bulk summary { color: var(--quiet); }
+.dsh-bulk[open] { width: 100%; }
+.dsh-bulk summary, .dsh-retry summary { cursor: pointer; }
+.dsh-retry summary { font-weight: 500; }
+.dsh-editor input[type=checkbox] { accent-color: var(--ink); }

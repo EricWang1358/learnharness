@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiText } from "./ui-language";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
@@ -142,6 +143,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	/** No preference reads, credential warm-up, or global hotkeys. */
 	enabled?: boolean;
 }): Dictation {
+	const uiText = useUiText();
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
 	const { confirmRecordingConfig, selectedEngine } = useDictationLanguage(enabled);
@@ -210,7 +212,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			appendFailureRef.current = deliveryFailure && failed ? failed : null;
 			if (failed) {
 				if (failed.error instanceof DictationSetupError) setSetupRow("dictation");
-				setError(failed.error instanceof Error ? failed.error.message : "Dictation failed");
+				setError(failed.error instanceof Error ? failed.error.message : uiText("Dictation failed"));
 			}
 			if (recordingOwner === owner) {
 				recordingOwner = null; recordingTarget = null; setDictationActive(false);
@@ -268,12 +270,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 			const visibleEngine = selectedRef.current;
 			const config = await confirmRecordingConfig();
 			if (gen !== genRef.current) return;
-			if (!config) throw new DictationSetupError("Choose a dictation engine in Settings.", "dictation");
+			if (!config) throw new DictationSetupError(dshVoice ? uiText("请先安装本机模型或配置语音服务") : "Choose a dictation engine in Settings.", "dictation");
 			if (localTrial && (config.engine !== localTrial || !isLocalDictationEngine(config.engine))) {
-				throw new DictationSetupError("请重新选用本机模型后试录", "dictation");
+				throw new DictationSetupError(uiText("请重新选用本机模型后试录"), "dictation");
 			}
 			if (dshVoice && visibleEngine !== config.engine && !isLocalDictationEngine(config.engine)) {
-				throw new DictationSetupError("语音服务已更改，请确认后重新录音", "dictation");
+				throw new DictationSetupError(uiText("语音服务已更改，请确认后重新录音"), "dictation");
 			}
 			const session = await startDictationSession(config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
@@ -291,7 +293,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			if (gen !== genRef.current) { for (const track of stream.getTracks()) track.stop(); return; }
 			streamRef.current = stream;
 			if (dshVoice) for (const track of stream.getTracks()) track.addEventListener?.("ended", () => {
-				if (gen === genRef.current) cleanup("", { error: new Error("麦克风断开，请重新录音") });
+				if (gen === genRef.current) cleanup("", { error: new Error(uiText("麦克风断开，请重新录音")) });
 			}, { once: true });
 			const { ctx, module } = ensureAudioGraph();
 			await module;
@@ -319,7 +321,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 				return;
 			}
 			const message = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError")
-				? (dshVoice ? "请在系统设置中允许麦克风访问" : "Microphone permission denied") : error instanceof Error ? error.message : "Dictation unavailable";
+				? (dshVoice ? uiText("请在系统设置中允许麦克风访问") : "Microphone permission denied") : error instanceof Error ? error.message : "Dictation unavailable";
 			cleanup("", { error: new Error(message) });
 		}
 	}, [confirmRecordingConfig, cleanup, localTrial, owner, primary, setPhase, stop]);
@@ -368,6 +370,7 @@ export function VoiceDraftButton({ onText, disabled = false }: { onText: (text: 
 export function DictationBar({ dictation, disabled = false, compact = false, beforeSettings }: {
 	dictation: Dictation; disabled?: boolean; compact?: boolean; beforeSettings?: () => void;
 }) {
+	const uiText = useUiText();
 	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	const row = setupRow ?? (error === DICTATION_KEYLESS ? "dictation" : null);
@@ -406,7 +409,7 @@ export function DictationBar({ dictation, disabled = false, compact = false, bef
 	}, [active]);
 	if (!active && dshVoice) {
 		const settings = () => { clearError(); beforeSettings?.(); openSettings("voice"); };
-		const label = error || "语音输入";
+		const label = error || uiText("语音输入");
 		return <div className="inline-flex h-7 min-w-0 items-center justify-center gap-2 text-muted-foreground">
 			<button type="button" title={label} aria-label={label} data-testid="dictation-toggle" data-error={error ? "true" : undefined} disabled={disabled || blocked}
 				onClick={row ? settings : toggle} className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-accent disabled:opacity-50">
@@ -416,23 +419,23 @@ export function DictationBar({ dictation, disabled = false, compact = false, bef
 		</div>;
 	}
 	if (!active) {
-		return <Hint label={error ?? "Dictate"} action={error ? undefined : "toggle-dictation"} side="top">
+		return <Hint label={error ?? uiText("Dictate")} action={error ? undefined : "toggle-dictation"} side="top">
 			<button type="button" onClick={() => {
 				if (row) { clearError(); openSettings("keys", row); } else toggle();
-			}} disabled={disabled || blocked} aria-label={error ? `Dictation failed: ${error}` : "Start dictation"} data-testid="dictation-toggle"
+			}} disabled={disabled || blocked} aria-label={error ? `Dictation failed: ${error}` : uiText("Start dictation")} data-testid="dictation-toggle"
 				className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground">
-				<MicIcon className="size-3.5" /><span className="max-w-full truncate">{error ?? "Dictate"}</span>
+				<MicIcon className="size-3.5" /><span className="max-w-full truncate">{error ?? uiText("Dictate")}</span>
 			</button>
 		</Hint>;
 	}
 	return <div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar">
-		<Hint label={dshVoice ? "停止并插入草稿" : "Stop dictation (Esc)"} side="top">
-			<button type="button" onClick={toggle} disabled={phase === "stopping"} aria-label={dshVoice ? "停止并插入草稿" : "Stop dictation"} data-testid="dictation-toggle"
+		<Hint label={dshVoice ? uiText("停止并插入草稿") : uiText("Stop dictation (Esc)")} side="top">
+			<button type="button" onClick={toggle} disabled={phase === "stopping"} aria-label={dshVoice ? uiText("停止并插入草稿") : uiText("Stop dictation")} data-testid="dictation-toggle"
 				className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20">
-				{phase === "stopping" ? <Loader2Icon className="size-3.5 animate-spin" /> : <MicIcon className="size-3.5" />}{dshVoice ? phase === "stopping" ? "转写中" : phase === "connecting" ? "准备中" : "停止 · " + seconds + "s" : "Stop"}
+				{phase === "stopping" ? <Loader2Icon className="size-3.5 animate-spin" /> : <MicIcon className="size-3.5" />}{dshVoice ? phase === "stopping" ? uiText("转写中") : phase === "connecting" ? uiText("准备中") : uiText("停止 ·") + " " + seconds + "s" : uiText("Stop")}
 			</button>
 		</Hint>
-		{dshVoice && <button type="button" className="shrink-0 text-xs" onClick={dictation.cancel}>取消</button>}
+		{dshVoice && <button type="button" className="shrink-0 text-xs" onClick={dictation.cancel}>{uiText("取消")}</button>}
 		<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
 		<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
 			{levels.slice(-cellCount).map((v, i) => <span key={i} className="min-w-0 flex-1 rounded-full bg-foreground/40" style={{ height: `${2 + Math.round(v * 14)}px` }} />)}

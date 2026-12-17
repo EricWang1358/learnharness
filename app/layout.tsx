@@ -5,6 +5,7 @@ import "katex/dist/katex.min.css";
 import "./globals.css";
 import "./dsh-settings.css";
 import "./dsh-workspace.css";
+import { LanguageProvider } from "@/components/ui-language";
 import { AppShell, SidebarProvider } from "@/components/sidebar";
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
@@ -29,16 +30,17 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	// record and the theme files are per-machine disk state — without it a
 	// prerendered route (settings) would bake the BUILD machine's record.
 	await connection();
-	const { appearance, theme, vars } = readThemeBoot();
+	const { uiLanguage, appearance, theme, vars } = readThemeBoot();
 	const product = privateDshBetaRequested() && process.env.LH_WINDOWS_PRIVATE_DSH_PROFILE === "product-v1";
 	return (
 		<html
-			lang="en"
+			lang={uiLanguage === "zh" ? "zh-CN" : "en"}
 			className={`${theme.mode} ${ui.variable} ${prose.variable}`}
 			style={vars as React.CSSProperties}
 			suppressHydrationWarning
 		>
 			<body className="min-h-dvh antialiased">
+			<LanguageProvider initial={uiLanguage}>
 			{/* The notification channel rides OUTSIDE everything: sidebar, dock,
 				 and pages all subscribe as the polls retire (push S3, 2026-10-02). */}
 			{product ? (
@@ -64,6 +66,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			{/* Auto-update banner (Wave C): fixed card, Electron-only pushes. */}
 			<UpdateBanner />
 			</>}
+			</LanguageProvider>
 		</body>
 		</html>
 	);

@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiText } from "./ui-language";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
@@ -353,6 +354,7 @@ export function PlanDiagram({
 	nodeLink?: (id: string) => { href: string; label: string } | undefined;
 	onNodeClick?: (href: string, event: React.MouseEvent<Element>) => void;
 }) {
+	const uiText = useUiText();
 	// Pad only the full-extent render — the plan window's override viewBox is
 	// a deliberate viewport crop, and the popup keeps its own fit margins.
 	const pad = viewBoxOverride ? 0 : (padUnits ?? 0);
@@ -380,7 +382,7 @@ export function PlanDiagram({
 						: {}),
 			}}
 			role={nodeLink ? "group" : "img"}
-			aria-label="Plan diagram"
+			aria-label={uiText("Plan diagram")}
 		>
 			<defs>
 				<marker
@@ -522,17 +524,18 @@ export function PlanDiagram({
  * future DAG window).
  */
 export function PlanBlock({ data, onOpen }: { data: PlanBlockData; onOpen: () => void }) {
+	const uiText = useUiText();
 	const markerId = useId().replace(/[^a-zA-Z0-9-]/g, "");
 	const statusMap = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.status] as const)), [data]);
 	const statusOf = (id: string): PlanNodeStatus => statusMap.get(id) ?? "upcoming";
 	const plan = usePlanLayout(data);
 	const { appearance } = useAppearance();
 	return (
-		<Hint label="Open the full plan" side="bottom">
+		<Hint label={uiText("Open the full plan")} side="bottom">
 <button
 			type="button"
 			data-testid="plan-block-full"
-			aria-label="Open the full plan"
+			aria-label={uiText("Open the full plan")}
 			onClick={onOpen}
 			className="block w-full text-left"
 		>
@@ -569,7 +572,7 @@ export function latestTree(messages: readonly PopupMessage[]): PlanTree | null {
 		if (!parts) continue;
 		for (let p = parts.length - 1; p >= 0; p--) {
 			const part = parts[p]!;
-			if (!part.type.startsWith("tool-plan_") || part.state !== "output-available") continue;
+			if (part.type !== "data-plan-block" && (!part.type.startsWith("tool-plan_") || part.state !== "output-available")) continue;
 			const output = part.output as { tree?: PlanTree } | undefined;
 			if (output?.tree && Array.isArray(output.tree.nodes)) return output.tree;
 		}
@@ -604,6 +607,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 	nodeLink?: (id: string) => { href: string; label: string } | undefined;
 	onFollowNode?: (href: string) => void;
 }) {
+	const uiText = useUiText();
 	const tree = useMemo(() => latestTree(messages), [messages]);
 	const statuses = useMemo(
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
@@ -753,8 +757,8 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 	return (
 		<InteractionLayerOwner.Provider value={layer.id}>
 		<PageSurfaceFrame ref={rootRef} data-testid="plan-popup" zIndex={layer.zIndex}
-			role="region" aria-label="The full plan"
-			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label="Close" binding="escape" side="left">{button}</Hint> }}>
+			role="region" aria-label={uiText("The full plan")}
+			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label={uiText("Close")} binding="escape" side="left">{button}</Hint> }}>
 			<div
 				ref={viewportRef}
 				data-plan-viewport=""
@@ -802,20 +806,20 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 						<div className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-between gap-2">
 							<span className="min-w-0 text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
 							<div className="ml-auto flex max-w-full flex-wrap justify-end gap-1">
-								<Hint label="Zoom out" side="bottom">
+								<Hint label={uiText("Zoom out")} side="bottom">
 									<button
 										type="button"
-										aria-label="Zoom out"
+										aria-label={uiText("Zoom out")}
 										onClick={() => stepZoom(1 / 1.25)}
 										className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 									>
 										<MinusIcon className="size-3.5" />
 									</button>
 								</Hint>
-								<Hint label="Fit plan to screen" side="bottom">
+								<Hint label={uiText("Fit plan to screen")} side="bottom">
 									<button
 										type="button"
-										aria-label="Fit plan to screen"
+										aria-label={uiText("Fit plan to screen")}
 										onClick={fitView}
 										data-testid="plan-popup-fit"
 										className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
@@ -823,10 +827,10 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 										<MaximizeIcon className="size-3.5" />
 									</button>
 								</Hint>
-								<Hint label="Zoom in" side="bottom">
+								<Hint label={uiText("Zoom in")} side="bottom">
 									<button
 										type="button"
-										aria-label="Zoom in"
+										aria-label={uiText("Zoom in")}
 										onClick={() => stepZoom(1.25)}
 										className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 									>
@@ -838,7 +842,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 					</>
 				) : (
 					<div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-						No plan in this session yet.
+						{uiText("No plan in this session yet.")}
 					</div>
 				)}
 			</div>

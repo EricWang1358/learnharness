@@ -9,9 +9,15 @@ import { tutorFixture } from "./upstream.ts";
 test("packaged DSH · first-run setup, one model, real Creator tool, same-course teaching and written requests",
 	{ timeout: 145000 }, async t => {
 	let creator = 0, teacher = 0, notes = 0, handout = 0;
+	const newTitle = "导数入门与切线方程";
+	let rename = false;
 	const fixture = await tutorFixture(t, n => {
 		const r = fixture.requests[n - 1]!;
 		const prompt = JSON.stringify(r.messages);
+		if (rename) {
+			if (prompt.includes(newTitle)) return "课程名称已更新。";
+			return { name: "rename_course", input: { title: newTitle } };
+		}
 		if (prompt.includes("本课输出目录")) {
 			if (prompt.includes("完整的 Markdown 复习讲义")) { handout++; return "# 切线讲义\n\n练习：用导数求斜率。"; }
 			notes++;
@@ -25,7 +31,7 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		return "一起读一读切线方程，斜率就是四。";
 	});
 	const { home, endpoint, requests } = fixture;
-	const { base, headers, workspace, select } = await desktopFixture(t, fixture);
+	const { base, headers, workspace, select, api } = await desktopFixture(t, fixture);
 	const dir = resolve(home, "我的第一节课");
 	await mkdir(dir);
 	const space = await select(await realpath(dir));
@@ -51,7 +57,7 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		await page.waitForSelector(editor, {visible:true});
 		await page.click(editor);
 		if (draft) { assert.equal(await page.$eval(editor, e => e.textContent?.trim()),""); await page.keyboard.sendCharacter(draft); }
-		await page.waitForSelector(sel("composer") + ' button[aria-label="Send"]:enabled');
+		await page.waitForSelector(sel("composer") + ' button[aria-label="发送"]:enabled');
 		await page.keyboard.press("Enter");
 	};
 	const pressed = (mode:string) => page.waitForSelector(sel("dsh-mode-" + mode) + '[aria-pressed="true"]');
@@ -79,14 +85,21 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		assert.equal(await page.$eval(sel("dsh-course-space"), e => e.textContent),space.name);
 		await shot("start");
 		await checkControls();
-		await page.select(sel("dsh-access"), "workspace-write");
+		await click("dsh-access");
+		await page.waitForSelector(sel("dsh-access-menu"), { visible: true });
+		await shot("access-options");
+		await page.keyboard.press("ArrowDown");
+		await page.keyboard.press("Escape");
+		await page.waitForSelector(sel("dsh-access-menu"), { hidden: true });
+		await click("dsh-access");
+		await click("dsh-access-option-workspace-write");
 		await click("dsh-mode-create");
 		await pressed("create");
 		const opening = "帮我做一个切线网页";
 		await submit(opening);
 		await page.locator(sel("setup-dialog") + " .dsh-add").click();
 		for (const [field,value] of [['input[placeholder="例如 本机模型"]',"本地课堂"],['input[placeholder="例如 local-model"]',"course-lab"],
-			['input[type="url"]',endpoint],["textarea","tutor"],['input[type="password"]',"local-fixture"]] as const) {
+			['input[type="url"]',endpoint],['input[placeholder="model-id"]',"tutor"],['input[type="password"]',"local-fixture"]] as const) {
 			await page.locator(".dsh-editor " + field).fill(value);
 		}
 		await page.locator('.dsh-editor button[type="submit"]').click();
@@ -118,6 +131,19 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		assert.ok(!requests[2]!.tools.some(item => item.function.name === "write"));
 		await click("dsh-mode-smart");
 		await pressed("smart");
+		const lane = sel("dsh-lane");
+		const menu = sel("dsh-lane-menu");
+		await click("dsh-lane");
+		await page.waitForSelector(menu, { visible: true });
+		await page.keyboard.press("Escape");
+		await page.waitForSelector(menu, {hidden: true});
+		assert.equal(await page.$eval(lane, e => e === document.activeElement), true);
+		for (const value of ["learn", ""]) {
+			await click("dsh-lane");
+			await page.locator(menu + ' button[value="' + value + '"]').click();
+			await page.waitForFunction((selector, v) => document.querySelector(selector)?.getAttribute("value") === v, {}, lane, value);
+			assert.equal((await preferences()).nextLane, value || undefined);
+		}
 		await submit("顺便把课堂整理成笔记，再生成一份复习讲义，我继续上课");
 		for (let i = 0; i < 110; i++) {
 			if ((await workspace()).tasks.filter(job => job.status === "completed").length >= 2) break;
@@ -153,6 +179,24 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 			await checkControls();
 			await shot("width-" + width);
 		}
+		await page.setViewport({width:1360,height:900});
+		await click("dsh-mode-learn");
+		await pressed("learn");
+		rename = true;
+		await submit("能直接改本课的标题吗？换个直观的名字。");
+		await see("课程名称已更新。");
+		const renamed = async () => page.waitForFunction(title =>
+			document.querySelector("[data-plugin-chrome-title]")?.textContent === title &&
+			document.querySelector('[data-testid="session-list"]')?.textContent?.includes(title), {}, newTitle);
+		await renamed();
+		const record = await (await api("/api/chats/" + course)).json();
+		assert.equal(record.title, newTitle);
+		assert.equal(record.messages.filter((m: { toolName?: string }) => m.toolName === "rename_course").length, 1);
+		assert.equal((await preferences()).spaceId, space.id);
+		await page.reload();
+		await renamed();
+		assert.equal(new URL(page.url()).pathname, "/chat/" + course);
+		await shot("rename");
 		assert.deepEqual(errors,[]);
 	} catch (error) {
 		t.diagnostic((await page.evaluate(() => document.body.innerText)).slice(-900));

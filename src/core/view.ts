@@ -40,6 +40,7 @@ import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-probl
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
+import type { DshLiveDraft } from "./contracts/dsh-classroom.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
 
 /** One projected transcript part consumed by host renderers and phase/input
@@ -243,6 +244,11 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			// UNDER the message. The view canon owns presentation order:
 			// stable-partition each assistant message, reasoning parts first
 			// (their own order kept), then everything else.
+			// One DSH draft spans several model calls, including a pause for the
+			// learner. Only reorder reasoning within its own call.
+			const draft = assistant.api === "dsh" && assistant.stopReason === "pending" ? (assistant as AssistantMessage & { dshLive?: DshLiveDraft }).dshLive : undefined;
+			const ends = new Set(draft?.ends);
+			const parts: LhViewPart[] = [];
 			const rest: LhViewPart[] = [];
 			const reasoning: LhViewPart[] = [];
 			let textN = 0;
@@ -254,7 +260,16 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			// back to a spinner mid-transcript; live cards belong at the
 			// bottom, and this gate is what puts them there by construction).
 			const streamingMessage = live?.streamingIds.has(m.id) === true;
+			const flushStep = (index: number) => {
+				parts.push(...reasoning, ...rest);
+				reasoning.length = rest.length = 0;
+				if (draft?.plan?.after === index) {
+					const data = draft.plan.data;
+					parts.push({ type: "data-plan-block", id: m.id + "-plan", data, output: { tree: data } });
+				}
+			};
 			for (const [contentIndex, block] of assistant.content.entries()) {
+				if (ends.has(contentIndex) || draft?.plan?.after === contentIndex) flushStep(contentIndex);
 				if (block.type === "text") {
 					rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" });
 				} else if (block.type === "thinking") {
@@ -304,7 +319,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					rest.push(part);
 				}
 			}
-			const parts: LhViewPart[] = [...reasoning, ...rest];
+			flushStep(assistant.content.length);
 			if (parts.length === 0) {
 				// An arrived-but-silent STREAMING message (owner, optimistic
 				// round 3, 2026-10-02): the turn's first applied event can

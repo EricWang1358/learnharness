@@ -66,7 +66,7 @@ for (const kind of ["handout","notes"] as const) test("packaged DSH · read, dis
 		await page.waitForSelector(selector, {visible:true});
 		await page.click(selector);
 		await page.keyboard.sendCharacter(text);
-		await page.waitForSelector('[data-testid="composer"] button[aria-label="Send"]:enabled');
+		await page.waitForSelector('[data-testid="composer"] button[aria-label="发送"]:enabled');
 		await page.keyboard.press("Enter");
 	};
 	const see = (text:string) => page.waitForFunction(s => document.body.innerText.includes(s), {}, text);

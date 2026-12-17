@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { dshQuote } from "../../src/server/dsh-prices.ts";
 import assert from "node:assert/strict";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { resolve } from "node:path";
@@ -84,7 +87,7 @@ for (const protocol of ["OpenAI", "DeepSeek Messages"]) {
 			await see(slot.model.id);
 			await page.click('[data-testid="composer"] [contenteditable=true]');
 			await page.keyboard.type("hi");
-			await page.waitForSelector('[data-testid="composer"] button[aria-label="Send"]:enabled');
+			await page.waitForSelector('[data-testid="composer"] button[aria-label="发送"]:enabled');
 			await page.keyboard.press("Enter");
 			for (let i=0; !service.requests.length && i<120; i++) await wait(100);
 			assert.equal(service.requests.length, 1);
@@ -121,7 +124,7 @@ for (const protocol of ["OpenAI", "DeepSeek Messages"]) {
 			assert.ok(await page.evaluate(s => document.body.innerText.includes(s), both));
 			finish.resolve();
 			await see("正文已开始，已结束。");
-			await page.waitForSelector('[data-testid="composer"] button[aria-label="Send"]');
+			await page.waitForSelector('[data-testid="composer"] button[aria-label="发送"]');
 			await page.reload();
 			await see("正文已开始，已结束。");
 			assert.equal(await page.$$(thinking).then(list => list.length), 1);
@@ -149,7 +152,28 @@ test("Windows DSH settings, live catalog and classroom use the same provider", {
 		await advance[2]!.promise;
 		yield { content: "，测试结束。" };
 	}
-	const fixture = await tutorFixture(t, n => n === 4 ? { stream: reasoning() } : n === 2
+	const grow = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	async function* afterConfirmation() {
+		yield { reasoning_content: "确认后的思考" };
+		await grow.promise;
+		yield { reasoning_content: "\n\n" + "下一步的测试内容。".repeat(150) + "思考末尾" };
+		await resume.promise;
+		yield { content: "Now we can start." };
+	}
+	const check = { type: "check", nodeId: "add", question: "2 + 2?", explanation: "Two pairs.",
+		options: [{ value: "four", label: "4" }, { value: "five", label: "5" }] };
+	const fixture = await tutorFixture(t, n => n === 5
+		? { name: "probe_done", input: { assessment: { strands: [{ strand: "Counting", assessment: "Ready for addition." }] } } }
+		: n === 6 ? { name: "plan_init", input: { mermaid: "graph TD\ncount[Counting] --> add[Addition]" } }
+		: n === 7 ? { name: "ask_user_question", reasoning: "整理第一步", text: "Check the route above.", input: { questions: [{
+			id: "route", header: "Plan", question: "Ready?", options: ["Start", "Revise"].map(label => ({ label, description: label })),
+		}] } }
+		: n === 8 ? { stream: afterConfirmation() }
+		: n === 9 ? { name: "quiz", input: check }
+		: n === 10 ? { name: "quiz", input: { ...check, correctAnswer: "four" } }
+		: n === 11 ? { name: "quiz", text: "A pair is a group of two. Count both pairs.", input: { ...check, correctAnswer: "four" } }
+		: n === 4 ? { stream: reasoning() } : n === 2
 		? { name: "ask_user_question", input: { questions: [{ id: "goal", header: "Goal", question: "What do you want to understand?",
 			options: ["A specific topic in mind", "Something I've been struggling with", "Not sure yet — help me pick"].map(label => ({ label, description: label })) }] } }
 		: n === 1 ? "Local tutor replied." : "Thanks for choosing.");
@@ -210,7 +234,7 @@ test("Windows DSH settings, live catalog and classroom use the same provider", {
 			await page.waitForSelector(editor, { visible: true });
 			await page.click(editor);
 			await page.keyboard.type("hi");
-			await page.waitForSelector('[data-testid="composer"] button[aria-label="Send"]:enabled');
+			await page.waitForSelector('[data-testid="composer"] button[aria-label="发送"]:enabled');
 			await page.keyboard.press("Enter");
 			const card = '[data-testid="dsh-clarification"]';
 			await page.waitForSelector(card, { visible: true });
@@ -227,7 +251,7 @@ test("Windows DSH settings, live catalog and classroom use the same provider", {
 			await page.waitForSelector(card, { hidden: true, timeout: 3500 });
 			await page.click(editor);
 			await page.keyboard.type("live");
-			await page.waitForSelector('[data-testid="composer"] button[aria-label="Send"]:enabled');
+			await page.waitForSelector('[data-testid="composer"] button[aria-label="发送"]:enabled');
 			await page.keyboard.press("Enter");
 			const thinking = '[data-testid="agent-thinking"]';
 			await page.waitForFunction(() => document.body.innerText.includes("live"));
@@ -258,8 +282,131 @@ test("Windows DSH settings, live catalog and classroom use the same provider", {
 			if (await page.$eval(thinking, el => el.getAttribute("aria-expanded") === "false")) await page.click(thinking);
 			await page.waitForFunction(() => document.body.innerText.includes("第一段测试内容，第二段测试内容"));
 			assert.equal(requests.length, 4);
-		} finally { for (const gate of advance) gate.resolve(); await browser.close(); }
+			await page.click(editor);
+			await page.keyboard.type("show plan");
+			await page.keyboard.press("Enter");
+			const map = '[data-testid="plan-block-full"]';
+			const assertPlan = async () => {
+				await page.waitForSelector(map + ' [data-testid="plan-node-add"]', { visible: true });
+				assert.equal(await page.$$eval(map, els => els.length), 1);
+			};
+			await page.waitForSelector(card, { visible: true });
+			await assertPlan();
+			await page.reload();
+			await page.waitForSelector(card, { visible: true });
+			await assertPlan();
+			await page.click(map);
+			await page.waitForSelector('[data-testid="plan-popup"] [data-testid="plan-node-count"]', { visible: true });
+			await page.click('[data-testid="plan-popup-close"]');
+			await page.click(card + ' input[type="radio"]');
+			await page.locator(card + " > div:last-child > button:last-child:enabled").click();
+			await page.waitForFunction(() => document.body.innerText.includes("确认后的思考"));
+			await assertPlan();
+			// The previous response also contained reasoning. Growing the new
+			// trace must never move it ahead of the previous conclusion, even
+			// when reconnecting to the full live draft midway through a step.
+			const assertOrder = async () => {
+				await page.waitForFunction(() => document.body.innerText.includes("思考末尾"));
+				assert.ok(await page.evaluate(() => {
+					const text = document.body.innerText;
+					const start = text.indexOf("Check the route above.");
+					return start >= 0 && text.indexOf("确认后的思考") > start &&
+						text.indexOf("思考末尾") > text.indexOf("确认后的思考");
+				}));
+			};
+			grow.resolve();
+			await assertOrder();
+			await page.reload();
+			await assertOrder();
+			resume.resolve();
+			await page.waitForFunction(() => document.body.innerText.includes("Now we can start."));
+			await page.reload();
+			await assertPlan();
+			await page.locator(editor).click();
+			await page.keyboard.type("teach addition");
+			await page.keyboard.press("Enter");
+			await page.waitForFunction(() => document.body.innerText.includes("A pair is a group of two."));
+			await page.waitForSelector('[data-testid="teach-check-reveal"]', { visible: true });
+			assert.equal(requests.length, 11);
+			assert.match(JSON.stringify(requests[10]?.messages), /No visible lesson text/);
+			assert.equal(await page.$$eval('[data-testid="missing-passage"]', els => els.length), 0);
+			const graph = await (await api("/api/graph")).json();
+			const prefix = "plan:" + id + ":";
+			assert.deepEqual(graph.courseTopics[prefix + "count"], []);
+			assert.ok(graph.edges.some((edge: { from: string; to: string }) => edge.from === prefix + "count" && edge.to === prefix + "add"));
+			assert.ok(!graph.chains.length);
+			await page.goto(base + "/chat/new?mode=practice");
+			await page.locator('[data-testid="practice-props-chip"]').click();
+			const overlay = '[data-testid="chain-table-overlay"]';
+			await page.waitForSelector(overlay, { visible: true });
+			assert.equal(await page.$eval(overlay, el => getComputedStyle(el).backdropFilter), "none");
+			await page.locator('[data-testid="cluster-toggle-' + id + '"]').click();
+			await page.locator('[data-testid="chain-checkbox-plan:' + id + ':add"]').click();
+			await page.locator('[data-testid="chain-practice-done"]').click();
+			await page.waitForFunction(() => document.body.innerText.includes("已选 1 个知识点"));
+		} finally { grow.resolve(); resume.resolve(); for (const gate of advance) gate.resolve(); await browser.close(); }
 	}
 	const removed = await panel({ action: "remove", provider, revision: edited.revision });
 	assert.ok(!removed.rows.some(r => r.id === provider));
+});
+
+test("DSH prices distinguish direct catalog entries, routed references and ambiguous aliases", () => {
+	assert.equal(dshQuote("deepseek-official", "deepseek-flash"), undefined);
+	assert.equal(dshQuote("magpie", "auto/deepseek-v4.1-flash-free")?.source, "free-label");
+	assert.equal(dshQuote("magpie", "auto/hy4-flash-free")?.source, "free-label");
+	assert.equal(dshQuote("opencode-go", "beam-contributor")?.quotes[0]?.input, 0);
+	assert.equal(dshQuote("arena", "claude-sonnet-5-5")?.source, "reference");
+	assert.ok(dshQuote("magpie-responses", "auto/deepseek-v4.1-flash")?.quotes.some(q => q.input > 0));
+	assert.equal(dshQuote("arena", "private/claude-sonnet-5-5"), undefined);
+	assert.equal(dshQuote("arena", "not-a-free-trial"), undefined);
+});
+
+test("provider discovery and per-model settings survive a DSH restart", { timeout: 60000 }, async t => {
+	const { home, env } = await tutorFixture(t, () => undefined);
+	const calls: string[] = [];
+	const server = createServer((req, res) => {
+		calls.push(req.url + " " + req.headers.authorization);
+		res.setHeader("Content-Type", "application/json");
+		res.end(JSON.stringify({ data: [{ id: "example", name: "Example", context_length: 128000, max_tokens: 8000, private: "omit-me" }] }));
+	}).listen(0, "127.0.0.1");
+	t.after(() => { server.close(); });
+	await once(server, "listening");
+	const address = server.address();
+	assert.ok(address && typeof address === "object");
+	const root = resolve(process.env.LH_DSH_SMOKE_SERVER ?? ".next", "dsh");
+	const launch = () => startClassroom({
+		cwd: home, node: resolve(root, "node.exe"), entry: resolve(root, "worker.ts"),
+		env: { ...env, LH_DSH_DESKTOP_PROVIDERS: "1" },
+	});
+	let app = launch();
+	try {
+		const { revision } = await app.providers({ action: "list" });
+		const baseURL = "http://127.0.0.1:" + address.port + "/v1";
+		const route = { provider: "local-demo", api: "openai-completions", baseURL, key: "fixture-key", revision };
+		const draft = await app.providers({ ...route, action: "discover", existing: false });
+		assert.deepEqual(draft.discovered, [{ id: "example", name: "Example", contextWindow: 128000, maxTokens: 8000 }]);
+		const details = [{ ...draft.discovered![0]!, input: ["text" as const, "image" as const], reasoningEfforts: { off: null, high: "high" } },
+			{ id: "example-lite", input: ["text" as const], reasoningEfforts: false as const }];
+		const edit = { ...route, name: "Local", models: details.map(m => m.id), modelDetails: details, vision: true };
+		const saved = await app.providers({ ...edit, action: "add", retryPolicy: { mode: "normal", maxRetries: 2,
+			retryableCodes: ["SERVER"], backoff: { initialDelayMs: 800, maxDelayMs: 6000, jitterRatio: 0.2 } } });
+		assert.doesNotMatch(JSON.stringify(saved), /fixture-key|omit-me/);
+		const discovery = { ...route, action: "discover" as const, existing: true, revision: saved.revision, key: "" };
+		await app.providers(discovery);
+		await assert.rejects(app.providers({ ...discovery, baseURL: baseURL + "/changed" }));
+		assert.deepEqual(calls, ["/v1/models Bearer fixture-key", "/v1/models Bearer fixture-key"]);
+		await app.close();
+		app = launch();
+		const panel = await app.providers({ action: "list" });
+		const row = panel.rows.find(r => r.id === route.provider);
+		assert.deepEqual(row?.modelDetails, details);
+		assert.equal(row?.retryPolicy?.maxRetries, 2);
+		const catalog = (await app.catalog()).filter(m => m.provider === route.provider);
+		assert.ok(catalog.find(m => m.id === "example")?.efforts.includes("high"));
+		assert.deepEqual(catalog.find(m => m.id === "example-lite")?.input, ["text"]);
+		const update = { ...edit, action: "edit" as const, revision: panel.revision, key: "" };
+		await assert.rejects(app.providers({ ...update, modelDetails: [{ ...details[0]!, maxTokens: -1 }, details[1]!] }));
+		const reset = await app.providers({ ...update, retryPolicy: null });
+		assert.equal(reset.rows.find(r => r.id === route.provider)?.retryPolicy, undefined);
+	} finally { await app.close(); }
 });

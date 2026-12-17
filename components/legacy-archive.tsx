@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiText } from "./ui-language";
 import { useEffect, useState, type ReactNode } from "react";
 
 type Selection = { view: "lessons" | "notes" } | { view: "transcript" | "progress"; id: string };
@@ -45,25 +46,26 @@ export function LegacyArchiveContent({
 	previous?: () => void;
 	next?: () => void;
 }) {
-	return <section aria-label="Legacy learning archive" className="space-y-3 border-t border-border pt-4">
-		<h3 className="text-sm font-medium">Legacy learning archive</h3>
+	const uiText = useUiText();
+	return <section aria-label={uiText("Legacy learning archive")} className="space-y-3 border-t border-border pt-4">
+		<h3 className="text-sm font-medium">{uiText("Legacy learning archive")}</h3>
 		{result.state === "missing" ? (
-			<p className="text-xs text-muted-foreground">No archive is available in this profile. This view does not import old data.</p>
+			<p className="text-xs text-muted-foreground">{uiText("No archive is available in this profile. This view does not import old data.")}</p>
 		) : result.state !== "ready" ? (
-			<p role="status" className="text-xs text-muted-foreground">The archive couldn’t be opened. No changes were made.</p>
+			<p role="status" className="text-xs text-muted-foreground">{uiText("The archive couldn’t be opened. No changes were made.")}</p>
 		) : <>
-			<p className="text-xs text-muted-foreground">Read only. Archived lessons don’t continue in DSH.</p>
-			<nav aria-label="Archive views" className="flex flex-wrap gap-2">
-				<Action active={result.view === "lessons"} onClick={() => select({ view: "lessons" })}>Lessons</Action>
-				<Action active={result.view === "notes"} onClick={() => select({ view: "notes" })}>Notes index</Action>
+			<p className="text-xs text-muted-foreground">{uiText("Read only. Archived lessons don’t continue in DSH.")}</p>
+			<nav aria-label={uiText("Archive views")} className="flex flex-wrap gap-2">
+				<Action active={result.view === "lessons"} onClick={() => select({ view: "lessons" })}>{uiText("Lessons")}</Action>
+				<Action active={result.view === "notes"} onClick={() => select({ view: "notes" })}>{uiText("Notes index")}</Action>
 				{"lesson" in result && <>
-					<Action active={result.view === "transcript"} onClick={() => select({ view: "transcript", id: result.lesson.id })}>Transcript</Action>
-					<Action active={result.view === "progress"} onClick={() => select({ view: "progress", id: result.lesson.id })}>Completed progress</Action>
+					<Action active={result.view === "transcript"} onClick={() => select({ view: "transcript", id: result.lesson.id })}>{uiText("Transcript")}</Action>
+					<Action active={result.view === "progress"} onClick={() => select({ view: "progress", id: result.lesson.id })}>{uiText("Completed progress")}</Action>
 				</>}
 			</nav>
 			{"lesson" in result && <h4 className="break-words text-sm font-medium">{result.lesson.title}</h4>}
-			{result.view === "notes" && <p className="text-xs text-muted-foreground">The old app kept note names and import dates, not the original text. Note bodies aren’t included.</p>}
-			{result.rows.length === 0 && <p className="text-xs text-muted-foreground">No entries in this view.</p>}
+			{result.view === "notes" && <p className="text-xs text-muted-foreground">{uiText("The old app kept note names and import dates, not the original text. Note bodies aren’t included.")}</p>}
+			{result.rows.length === 0 && <p className="text-xs text-muted-foreground">{uiText("No entries in this view.")}</p>}
 			{result.view === "lessons" && <ul className="space-y-2">{result.rows.map(row => <li key={row.id}>
 				<Action onClick={() => select({ view: "transcript", id: row.id })}><span className="break-words">{row.title}</span></Action>
 			</li>)}</ul>}
@@ -72,22 +74,23 @@ export function LegacyArchiveContent({
 			</li>)}</ul>}
 			{result.view === "transcript" && <ol className="space-y-2">{result.rows.map(row => (
 				<li key={`${row.messageId}:${row.partId}:${row.start}`} className="rounded-sm border border-border p-2">
-					<p className="text-xs text-muted-foreground">{row.role === "user" ? "Learner" : "Tutor"}{row.start > 0 ? " (continued)" : ""}</p>
+					<p className="text-xs text-muted-foreground">{row.role === "user" ? uiText("Learner") : uiText("Tutor")}{row.start > 0 ? " " + uiText("(continued)") : ""}</p>
 					<p dir="auto" className="whitespace-pre-wrap break-words text-sm">{row.text}</p>
 				</li>
 			))}</ol>}
 			{result.view === "progress" && <ul className="space-y-2 text-sm">{result.rows.map(row => (
 				<li key={`${row.messageId}:${row.contentIndex}`}>{progressLabel(row)}</li>
 			))}</ul>}
-			{(previous || next) && <nav aria-label="Archive pages" className="flex gap-2">
-				{previous && <Action onClick={previous}>Previous page</Action>}
-				{next && <Action onClick={next}>Next page</Action>}
+			{(previous || next) && <nav aria-label={uiText("Archive pages")} className="flex gap-2">
+				{previous && <Action onClick={previous}>{uiText("Previous page")}</Action>}
+				{next && <Action onClick={next}>{uiText("Next page")}</Action>}
 			</nav>}
 		</>}
 	</section>;
 }
 
 export function LegacyArchive() {
+	const uiText = useUiText();
 	const [selection, setSelection] = useState<Selection>({ view: "lessons" });
 	const [pages, setPages] = useState([0]);
 	const [loaded, setLoaded] = useState<{ key: string; result: LegacyArchiveResponse | null }>();
@@ -113,7 +116,7 @@ export function LegacyArchive() {
 		return () => abort.abort();
 	}, [key]);
 
-	if (loaded?.key !== key) return loaded?.result ? <p role="status" className="text-xs text-muted-foreground">Loading archive…</p> : null;
+	if (loaded?.key !== key) return loaded?.result ? <p role="status" className="text-xs text-muted-foreground">{uiText("Loading archive…")}</p> : null;
 	const result = loaded.result;
 	if (!result) return null;
 	const nextOffset = result.state === "ready" ? result.next : null;

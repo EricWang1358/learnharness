@@ -204,6 +204,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	}
 	return {
 		general: {
+			uiLanguage: record?.general?.uiLanguage ?? FACTORY_SETTINGS.general.uiLanguage,
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
 		},
 		dictation: { ...FACTORY_SETTINGS.dictation, ...record?.dictation },

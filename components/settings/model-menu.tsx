@@ -19,21 +19,63 @@
  * button; ↑ or activation returns focus to search.
  */
 
+import { useUiLanguage, useUiText } from "../ui-language";
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import type { ModelCatalogEntry } from "@/src/core";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
-import { THINKING_LABEL } from "@/components/thinking-default";
 import { CATALOG_REFRESH_MESSAGES, refreshRemoteModelCatalog } from "@/components/model-catalog";
 import { SearchMenuList } from "./search-menu-list";
 
 const dsh = process.env.LH_RELEASE_PREFIX === "dsh-";
 
-function priceLabel(cost: ModelCatalogEntry["cost"]): string {
-	if (!cost) return dsh ? "价格未知" : "Unpriced";
+function modelPrice(model: ModelCatalogEntry, zh: boolean, text: (label: string) => string) {
+	const { provider, id, cost, deepSeekOffPeak } = model;
+	if (provider === CLAUDE_CODE_PROVIDER || provider === ANTIGRAVITY_PROVIDER) {
+		return { label: text("CLI billing"), title: text("Billing is determined by your external CLI configuration; LearnHarness does not estimate it.") };
+	}
+	const subscription = subscriptionLabel(`${provider}:${id}`);
+	if (subscription) return { label: subscription, title: text("Subscription connection") };
+	if (deepSeekOffPeak) {
+		const { input, output, cacheRead } = deepSeekOffPeak[zh ? "CNY" : "USD"];
+		const range = (n: number) => `${zh ? "¥" : "$"}${n}–${n * 2}`;
+		const title = zh ? [
+			"DeepSeek 官方参考价 · 每百万 tokens · 空闲至高峰",
+			`输入（未命中）${range(input)}　缓存命中 ${range(cacheRead)}　输出 ${range(output)}`,
+			"高峰为北京时间周一至周五 09:00–12:00、14:00–18:00，中国法定节假日除外。",
+		] : [
+			"DeepSeek list prices · USD per 1M tokens · off-peak to peak",
+			`Input (miss) ${range(input)} · Cache hit ${range(cacheRead)} · Output ${range(output)}`,
+			"Peak hours are 01:00–04:00 and 06:00–10:00 UTC on weekdays, excluding Chinese public holidays.",
+		];
+		return { label: `${range(input)} / ${range(output)}`, title: title.join("\n") };
+	}
+	if (model.dshQuote) {
+		const { source, quotes } = model.dshQuote;
+		if (source === "free-label") return {
+			label: zh ? "标注免费" : "Free label",
+			title: zh ? "模型 ID 标注免费，额度与限制以提供商为准" : "Marked free in the model ID. Provider limits apply.",
+		};
+		const fmt = (n: number) => "$" + Number(n.toPrecision(5));
+		const range = (field: "input" | "output") => {
+			const values = quotes.map(q => q[field]);
+			const lo = Math.min(...values), hi = Math.max(...values);
+			return lo === hi ? fmt(lo) : fmt(lo) + "–" + hi;
+		};
+		const reference = source === "reference";
+		const prefix = reference ? (zh ? "参考 " : "Ref ") : "";
+		const title = [
+			zh ? "DSH 内置目录 · 每百万 tokens 输入 / 输出（美元）" : "DSH catalog · USD per 1M input / output tokens",
+			...quotes.map(q => q.provider + " · " + fmt(q.input) + " / " + fmt(q.output)),
+			zh ? "实际费用以当前提供商和套餐为准" : "Actual charges depend on your provider and plan.",
+		].join("\n");
+		const label = quotes.every(q => !q.input && !q.output) ? (zh ? "目录 $0" : "$0 listed") : prefix + range("input") + " / " + range("output");
+		return { label, title };
+	}
+	if (!cost) return { label: dsh ? text("价格未知") : "Unpriced", title: text("Price unavailable") };
 	const fmt = (n: number) => `$${n < 1 ? n.toFixed(2).replace(/0$/, "") : n.toFixed(2)}`;
-	return `${fmt(cost.input)}/${fmt(cost.output)}`;
+	return { label: `${fmt(cost.input)}/${fmt(cost.output)}`, title: text("USD per 1M tokens in/out") };
 }
 
 /** The model dropdown body — fuzzy search + ranked list. `models ===
@@ -65,6 +107,8 @@ export function ModelMenuList({
 	 *  Image-capable ones float to the top. */
 	vision?: boolean;
 }) {
+	const uiText = useUiText();
+	const zh = useUiLanguage() === "zh";
 	// No-match escape hatch (#1041): use the same explicit POST as Agent
 	// settings. Keep the pending state for the open menu, even if the user
 	// changes the query to one with matches while the check is in flight.
@@ -95,11 +139,11 @@ export function ModelMenuList({
 				searchTestid="model-search"
 				listTestid="model-list"
 				optionTestid={(m) => `model-option-${m.id.replace(/[^a-z0-9-]/gi, "_")}`}
-				placeholder={dsh ? "搜索模型…" : "Search models…"}
-				loading={dsh ? "正在加载模型…" : "Loading models…"}
-				empty={dsh ? "没有匹配的模型" : "No models match."}
+				placeholder={dsh ? uiText("搜索模型…") : uiText("Search models…")}
+				loading={dsh ? uiText("正在加载模型…") : "Loading models…"}
+				empty={dsh ? uiText("没有匹配的模型") : uiText("No models match.")}
 				emptyAction={(buttonRef, focusSearch) => <div className="mt-2 flex flex-col items-center gap-1">
-					<button ref={buttonRef} type="button" data-testid="model-catalog-refresh" aria-label="Refresh model catalog" title="Refresh model catalog" aria-busy={pending} disabled={pending}
+					<button ref={buttonRef} type="button" data-testid="model-catalog-refresh" aria-label={uiText("Refresh model catalog")} title={uiText("Refresh model catalog")} aria-busy={pending} disabled={pending}
 						onClick={() => { focusSearch(); void refresh(); }}
 						onKeyDown={(event) => {
 							if (event.key !== "ArrowUp") return;
@@ -109,22 +153,25 @@ export function ModelMenuList({
 						}}
 						className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent focus-visible:bg-accent disabled:opacity-60">
 						<RefreshCw aria-hidden="true" className={`size-3 ${pending ? "animate-spin" : ""}`} />
-						{dsh ? "刷新" : "Refresh"}
+						{dsh ? uiText("刷新") : uiText("Refresh")}
 					</button>
 					{refreshState && <span role="status" className={`text-xs ${refreshState === "failed" ? "text-destructive" : ""}`}>{CATALOG_REFRESH_MESSAGES[refreshState]}</span>}
 				</div>}
-				renderItem={(m) => <>
-					<span className="flex items-center justify-between gap-2">
-						<span className="truncate text-card-foreground">{m.name}</span>
-						<span className="shrink-0 tabular-nums text-muted-foreground" title={m.provider === CLAUDE_CODE_PROVIDER || m.provider === ANTIGRAVITY_PROVIDER ? "Billing is determined by your external CLI configuration; LearnHarness does not estimate it." : subscriptionLabel(`${m.provider}:${m.id}`) ? "Subscription connection" : m.cost ? "USD per 1M tokens in/out" : "Price unavailable"}>
-							{m.provider === CLAUDE_CODE_PROVIDER || m.provider === ANTIGRAVITY_PROVIDER ? "CLI billing" : subscriptionLabel(`${m.provider}:${m.id}`) ?? priceLabel(m.cost)}
+				renderItem={(m) => {
+					const price = modelPrice(m, zh, uiText);
+					return <>
+						<span className="flex items-center justify-between gap-2">
+							<span className="truncate text-card-foreground">{m.name}</span>
+							<span className="shrink-0 tabular-nums text-muted-foreground" title={price.title}>
+								{price.label}
+							</span>
 						</span>
-					</span>
-					<span className="flex items-center justify-between gap-2 text-muted-foreground">
-						<span className="truncate">{subscriptionLabel(`${m.provider}:${m.id}`) ? `${subscriptionLabel(`${m.provider}:${m.id}`)} (subscription)` : m.provider} · {m.id}</span>
-						<span className="shrink-0 tabular-nums">{m.contextWindow === null ? "—" : formatTokens(m.contextWindow)}</span>
-					</span>
-				</>}
+						<span className="flex items-center justify-between gap-2 text-muted-foreground">
+							<span className="truncate">{subscriptionLabel(`${m.provider}:${m.id}`) ? `${subscriptionLabel(`${m.provider}:${m.id}`)} (subscription)` : m.provider} · {m.id}</span>
+							<span className="shrink-0 tabular-nums">{m.contextWindow === null ? "—" : formatTokens(m.contextWindow)}</span>
+						</span>
+					</>;
+				}}
 			/>
 			{footer && (
 				<div className="mt-1 border-t px-2 pt-1.5 text-xs text-muted-foreground">{footer}</div>
@@ -149,10 +196,11 @@ export function ThinkingMenuList({
 	empty?: string;
 	footer?: string;
 }) {
+	const uiText = useUiText();
 	return (
 		<>
 			{levels.length === 0 ? (
-				<div className="px-2 py-3 text-center text-muted-foreground">{empty ?? "No thinking levels."}</div>
+				<div className="px-2 py-3 text-center text-muted-foreground">{empty ?? uiText("No thinking levels.")}</div>
 			) : (
 				levels.map((level) => (
 					<button
@@ -165,7 +213,7 @@ export function ThinkingMenuList({
 							level === effectiveLevel ? "bg-muted/60 text-card-foreground" : "text-card-foreground"
 						}`}
 					>
-						<span>{dsh ? THINKING_LABEL[level] ?? level : level}</span>
+						<span>{uiText(level)}</span>
 						{level === effectiveLevel && <span aria-hidden>✓</span>}
 					</button>
 				))
@@ -189,6 +237,7 @@ export function ProviderMenuList({
 	providers: { id: string; envVar: string; label: string }[];
 	onPick: (provider: { id: string; envVar: string; label: string }) => void;
 }) {
+	const uiText = useUiText();
 	const [query, setQuery] = useState("");
 	const [menuIdx, setMenuIdx] = useState<number | null>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -238,11 +287,11 @@ export function ProviderMenuList({
 						}
 					}
 				}}
-				placeholder="Search providers…"
+				placeholder={uiText("Search providers…")}
 				className="lh-input mb-1.5 w-full rounded-lg border bg-background px-2 py-1.5 text-foreground outline-none focus:ring-1 focus:ring-ring"
 			/>
 			{results.length === 0 && (
-				<div className="px-2 py-3 text-center text-muted-foreground">No providers match.</div>
+				<div className="px-2 py-3 text-center text-muted-foreground">{uiText("No providers match.")}</div>
 			)}
 			<ul ref={listRef} data-testid="provider-list" className="flex max-h-72 flex-col overflow-y-auto px-1">
 				{results.map((p, i) => (
@@ -319,6 +368,7 @@ export function FontMenuList({
 	/** Quiet footer note under the list. */
 	footer?: string;
 }) {
+	const uiText = useUiText();
 	const [query, setQuery] = useState("");
 	const [menuIdx, setMenuIdx] = useState<number | null>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -368,10 +418,10 @@ export function FontMenuList({
 						}
 					}
 				}}
-				placeholder="Search fonts…"
+				placeholder={uiText("Search fonts…")}
 				className="lh-input mb-1.5 w-full rounded-lg border bg-background px-2 py-1.5 text-foreground outline-none focus:ring-1 focus:ring-ring"
 			/>
-			{!families && <div className="px-2 py-3 text-center text-muted-foreground">Loading fonts…</div>}
+			{!families && <div className="px-2 py-3 text-center text-muted-foreground">{uiText("Loading fonts…")}</div>}
 			<ul ref={listRef} data-testid="font-list" className="flex max-h-72 flex-col overflow-y-auto px-1">
 				{families &&
 					results.map((family, i) => {
@@ -389,7 +439,7 @@ export function FontMenuList({
 									}${effective && i !== menuIdx ? " bg-muted/60" : ""}`}
 								>
 									<span className="truncate text-card-foreground">{family ?? "Source Sans 3"}</span>
-									<span className="shrink-0 text-muted-foreground">{isDefault ? "default" : effective && <span aria-hidden>✓</span>}</span>
+									<span className="shrink-0 text-muted-foreground">{isDefault ? uiText("default") : effective && <span aria-hidden>✓</span>}</span>
 								</button>
 							</li>
 						);
@@ -405,8 +455,8 @@ export function FontMenuList({
 								menuIdx === 0 ? "bg-accent/40 ring-1 ring-inset ring-border" : ""
 							}`}
 						>
-							<span className="truncate text-card-foreground">Use “{customFamily}”</span>
-							<span className="shrink-0 text-muted-foreground">custom</span>
+							<span className="truncate text-card-foreground">{uiText("Use “")}{customFamily}”</span>
+							<span className="shrink-0 text-muted-foreground">{uiText("custom")}</span>
 						</button>
 					</li>
 				)}

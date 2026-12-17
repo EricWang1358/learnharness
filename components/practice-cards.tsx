@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiText } from "./ui-language";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { ArtifactPartProps } from "@/src/core";
@@ -62,6 +63,7 @@ export interface PracticeThinkingData {
 }
 
 export function ProblemCard({ part }: ArtifactPartProps) {
+	const uiText = useUiText();
 	// Always open, no chevron (owner round, 2026-10-05): the record IS the
 	// statement — same container + eyebrow discipline as the answered card
 	// and the dock (which mirrors this in Slice D). The commitment never
@@ -70,7 +72,7 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 	const statement = typeof input.statement === "string" ? input.statement : "";
 	return (
 		<div data-testid="problem-card" className="lh-card-enter my-1 rounded-xl border bg-card p-4">
-			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? "练习题" : "Problem"}</div>
+			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? uiText("练习题") : uiText("Problem")}</div>
 			<div className="lh-prose text-[15px]">
 				<ToolContentResponse>{statement}</ToolContentResponse>
 			</div>
@@ -98,6 +100,7 @@ const OUTCOME_COLOR: Record<string, string | undefined> = {
 };
 
 export function ConcludeCard({ part }: ArtifactPartProps) {
+	const uiText = useUiText();
 	// The conclusion redesigned (owner round, 2026-10-05): the SOLUTION is
 	// the hero — the modelSolution committed at pose time (part.reveal, the
 	// view-seam join), shown verbatim, never re-authored. The verdict sits
@@ -115,7 +118,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 	if (outcome === "dismissed") {
 		return (
 			<div data-testid="conclude-card" className="my-1 px-1 text-sm text-muted-foreground/70">
-				{dshPractice ? "已跳过本题。" : "Problem dismissed."}
+				{dshPractice ? uiText("已跳过本题。") : uiText("Problem dismissed.")}
 			</div>
 		);
 	}
@@ -126,7 +129,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 			    eyebrow + the outcome in the quiz cards' EXACT chip register —
 			    no more two same-weight headings stacked. */}
 			<div className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				{dshPractice ? "练习结果" : "Concluded"}
+				{dshPractice ? uiText("练习结果") : uiText("Concluded")}
 				{(OUTCOME_LABEL[outcome] ?? "") !== "" && outcome !== "dismissed" && (
 					<StatusBadge text={OUTCOME_LABEL[outcome] ?? ""} color={OUTCOME_COLOR[outcome]} />
 				)}
@@ -144,7 +147,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 				<>
 					<div className="my-3 border-t" />
 					<div>
-						<div className="mb-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? "参考解答" : "Model solution"}</div>
+						<div className="mb-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? uiText("参考解答") : uiText("Model solution")}</div>
 						<div className="lh-prose text-[15px]">
 							<ToolContentResponse>{reveal}</ToolContentResponse>
 						</div>
@@ -179,6 +182,7 @@ function MetadataPopover({
 	concludeInput: { outcome?: string; rung?: unknown; missClass?: unknown; retest?: unknown };
 	problemInput: { mode?: unknown; target?: unknown };
 }) {
+	const uiText = useUiText();
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement | null>(null);
 	const rootRef = useRef<HTMLDivElement | null>(null);
@@ -243,7 +247,7 @@ function MetadataPopover({
 				aria-expanded={open}
 				className="flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
 			>
-				{dshPractice ? "练习详情" : "Metadata"}
+				{dshPractice ? uiText("练习详情") : uiText("Metadata")}
 			</button>
 			{open &&
 				anchor &&
@@ -261,12 +265,12 @@ function MetadataPopover({
 						className="w-80 max-w-[calc(100vw-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
 					>
 				<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-						<dt className="text-muted-foreground">{dshPractice ? "练习方式" : "Mode"}</dt>
+						<dt className="text-muted-foreground">{dshPractice ? uiText("练习方式") : uiText("Mode")}</dt>
 						<dd className="font-mono">{mode || "—"}</dd>
-						<dt className="text-muted-foreground">{dshPractice ? "知识点" : "Targets"}</dt>
+						<dt className="text-muted-foreground">{dshPractice ? uiText("知识点") : uiText("Targets")}</dt>
 						<dd className="font-mono">
 							{targets.length === 0 ? (
-								dshPractice ? "未关联" : "untagged"
+								dshPractice ? uiText("未关联") : uiText("untagged")
 							) : (
 								<span>
 									{targets.map((t, i) => (
@@ -278,14 +282,14 @@ function MetadataPopover({
 								</span>
 							)}
 						</dd>
-						<dt className="text-muted-foreground">{dshPractice ? "结果" : "Outcome"}</dt>
+						<dt className="text-muted-foreground">{dshPractice ? uiText("结果") : uiText("Outcome")}</dt>
 						<dd className="font-mono">{(dshPractice ? OUTCOME_LABEL[outcome] : outcome) || "—"}</dd>
-						<dt className="text-muted-foreground">{dshPractice ? "提示等级" : "Hint rung"}</dt>
-						<dd className="font-mono">{rung || (dshPractice ? "无" : "none")}</dd>
-						<dt className="text-muted-foreground">{dshPractice ? "错因" : "Miss class"}</dt>
-						<dd className="font-mono">{miss || (dshPractice ? "无" : "none")}</dd>
-						<dt className="text-muted-foreground">{dshPractice ? "复测" : "Retest"}</dt>
-						<dd className="font-mono">{retest === undefined ? "—" : dshPractice ? (retest ? "是" : "否") : retest ? "yes" : "no"}</dd>
+						<dt className="text-muted-foreground">{dshPractice ? uiText("提示等级") : uiText("Hint rung")}</dt>
+						<dd className="font-mono">{rung || (dshPractice ? uiText("无") : uiText("none"))}</dd>
+						<dt className="text-muted-foreground">{dshPractice ? uiText("错因") : uiText("Miss class")}</dt>
+						<dd className="font-mono">{miss || (dshPractice ? uiText("无") : uiText("none"))}</dd>
+						<dt className="text-muted-foreground">{dshPractice ? uiText("复测") : uiText("Retest")}</dt>
+						<dd className="font-mono">{retest === undefined ? "—" : dshPractice ? (retest ? uiText("是") : uiText("否")) : retest ? uiText("yes") : uiText("no")}</dd>
 					</dl>
 					</div>,
 					interactions.getPortalContainer(triggerRef.current)!,
@@ -295,9 +299,10 @@ function MetadataPopover({
 }
 
 export function ThinkingCard({ data }: { data: PracticeThinkingData }) {
+	const uiText = useUiText();
 	// The unified row (owner rounds, 2026-10-05): one style, one label —
 	// 50%-italic quote block on expand. Legacy records' commit flag is
 	// deliberately unread (one lane now). A TRANSCRIPT row (owner round,
 	// 2026-10-07): full-width band + rail.
-	return <ThinkingBlock testId="thinking-card" label={dshPractice ? "你的思路" : "YOUR THINKING"} text={data.text} images={data.images} />;
+	return <ThinkingBlock testId="thinking-card" label={dshPractice ? uiText("你的思路") : uiText("YOUR THINKING")} text={data.text} images={data.images} />;
 }

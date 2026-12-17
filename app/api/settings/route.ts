@@ -16,7 +16,7 @@
  * with live legacy Deepgram key presence.
  */
 
-import { readSettingsSnapshot, fileAccessConfigurationError, keyValue } from "@/src/server";
+import { availableDictationEngines, readSettingsSnapshot, fileAccessConfigurationError, keyValue } from "@/src/server";
 import { selectedDictationEngine } from "@/src/core";
 
 export const dynamic = "force-dynamic";
@@ -30,5 +30,7 @@ export async function GET() {
 			? settings?.dictation?.engine ?? "sensevoice"
 			: selectedDictationEngine(settings?.dictation?.engine, Boolean(keyValue("DEEPGRAM_API_KEY")?.trim()))
 		: undefined;
-	return Response.json({ settings, dictationEngine, ...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
+	const voice = process.env.LH_DSH_DESKTOP_PROVIDERS === "1"
+		? { availableEngines: availableDictationEngines(settings?.dictation) } : {};
+	return Response.json({ settings, dictationEngine, ...voice, ...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
 }

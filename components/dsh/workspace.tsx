@@ -1,4 +1,5 @@
 "use client";
+import { useUiText } from "../ui-language";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
@@ -45,6 +46,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 	return isDsh ? <Desktop>{children}</Desktop> : children;
 }
 function Desktop({ children }: { children: ReactNode }) {
+	const uiText = useUiText();
 	const pathname = usePathname();
 	const current = /^\/chat\/(?!new$)([a-zA-Z0-9_-]+)$/u.exec(pathname)?.[1];
 	const [state, setState] = useState<WorkspaceView>();
@@ -126,7 +128,7 @@ function Desktop({ children }: { children: ReactNode }) {
 	}, [current, state, act]);
 	const pick = useCallback(async () => {
 		try {
-			if (!window.lh?.selectWorkspace) throw new Error("请从桌面版选择文件夹。");
+			if (!window.lh?.selectWorkspace) throw new Error(uiText("请从桌面版选择文件夹。"));
 			const id = await window.lh.selectWorkspace();
 			if (!id) return;
 			await reload();
@@ -134,17 +136,17 @@ function Desktop({ children }: { children: ReactNode }) {
 		} catch (e) { notice(errorText(e), true); }
 	}, [notice, reload]);
 	const openFolder = useCallback((space: string, at = "") => {
-		if (!window.lh?.openWorkspaceFolder) { notice("请从桌面版打开文件夹。", true); return; }
+		if (!window.lh?.openWorkspaceFolder) { notice(uiText("请从桌面版打开文件夹。"), true); return; }
 		void window.lh.openWorkspaceFolder(space, at).catch(e => notice(errorText(e), true));
 	}, [notice]);
 	const closeNative = useCallback(() => { setNative(undefined); schedule(); }, [schedule]);
 	const nativeFailed = useCallback(() => {
 		closeNative();
-		notice("无法打开 DSH 工作区，请检查所选文件夹和运行时。", true);
+		notice(uiText("无法打开 DSH 工作区，请检查所选文件夹和运行时。"), true);
 	}, [closeNative, notice]);
 	const reference = (course: string, path: string) => {
 		if (current !== course || composer.current?.owner !== course || !composer.current.append(path)) {
-			notice("当前是答题或追问状态，请在对话输入框可用时引用文件。", true);
+			notice(uiText("当前是答题或追问状态，请在对话输入框可用时引用文件。"), true);
 		}
 	};
 	const permissionCommand = (text: string, course?: string) => {
@@ -152,13 +154,13 @@ function Desktop({ children }: { children: ReactNode }) {
 		if (!match) return false;
 		const asked = match[1]?.trim();
 		const requested = isAccess(asked) ? asked : (Object.keys(ACCESS_NAMES) as AccessLevel[]).find(key => ACCESS_NAMES[key] === asked);
-		if (asked && !requested) notice("可用权限为仅查看、工作区内修改、完全权限。", true);
-		else if (!state) notice("正在加载 DSH 权限，请稍后重试。", true);
+		if (asked && !requested) notice(uiText("可用权限为仅查看、工作区内修改、完全权限。"), true);
+		else if (!state) notice(uiText("正在加载 DSH 权限，请稍后重试。"), true);
 		else setAccess({ course, requested });
 		return true;
 	};
 	const openNative = () => {
-		if (!window.lh?.openDshNative) { notice("请从桌面版打开 DSH 工作区。", true); return; }
+		if (!window.lh?.openDshNative) { notice(uiText("请从桌面版打开 DSH 工作区。"), true); return; }
 		setNative({ space: state?.active });
 	};
 	return <Context.Provider value={{
@@ -171,14 +173,15 @@ function Desktop({ children }: { children: ReactNode }) {
 		{access && state && <Permissions {...access} state={state} close={() => setAccess(undefined)} />}
 		{(feedback || loadError) && <div className="ds ds-feedback" role={feedback?.error || loadError ? "alert" : "status"}>
 			{feedback?.text || loadError}
-			{loadError && <button onClick={() => void reload()}>重试</button>}
-			{feedback && <button aria-label="关闭提示" onClick={() => setFeedback(undefined)}>×</button>}
+			{loadError && <button onClick={() => void reload()}>{uiText("重试")}</button>}
+			{feedback && <button aria-label={uiText("关闭提示")} onClick={() => setFeedback(undefined)}>×</button>}
 		</div>}
 	</Context.Provider>;
 }
 function Permissions({ course, requested, state, close }: {
 	course?: string; requested?: AccessLevel; state: WorkspaceView; close: () => void;
 }) {
+	const uiText = useUiText();
 	const w = useWorkspace()!;
 	const current = (course ? state.courses[course]?.permission : w.draft.permission) ?? state.defaultPermission;
 	const [level, choose] = useState(requested ?? current);
@@ -191,22 +194,22 @@ function Permissions({ course, requested, state, close }: {
 		const value = { permission: level, confirmed: level === "danger-full-access" };
 		if (!course) { w.setDraft({ ...w.draft, ...value }); close(); return; }
 		pending(true);
-		if (await w.act({ action: "course", course, ...value }, "本课权限已更新")) close();
+		if (await w.act({ action: "course", course, ...value }, uiText("本课权限已更新"))) close();
 		pending(false);
 	};
-	return <HostDialog open aria-label="本课权限" onClose={close}
+	return <HostDialog open aria-label={uiText("本课权限")} onClose={close}
 		backdropProps={{ className: "ds-access-backdrop" }} frame={<div className="ds ds-permissions" data-testid="dsh-permissions" />}>
-		<h2>本课权限</h2>
-		<p>只影响这节课接下来的操作。已派发的助教任务仍使用原权限。</p>
+		<h2>{uiText("本课权限")}</h2>
+		<p>{uiText("只影响这节课接下来的操作。已派发的助教任务仍使用原权限。")}</p>
 		{choices.map(o => <label key={o.value} data-selected={level === o.value}>
 			<input type="radio" name="permission" value={o.value} checked={level === o.value} onChange={() => choose(o.value as AccessLevel)} />
-			<span><strong>{ACCESS_NAMES[o.value as AccessLevel]}</strong>{current === o.value && <small>当前</small>}
+			<span><strong>{uiText(ACCESS_NAMES[o.value as AccessLevel])}</strong>{current === o.value && <small>{uiText("当前")}</small>}
 				{o.description && <p>{o.description}</p>}
-				<small>沙箱 {o.sandbox} · 审批 {o.approval}</small>
+				<small>{uiText("沙箱")} {o.sandbox} {uiText("· 审批")} {o.approval}</small>
 			</span>
 		</label>)}
-		<div className="ds-row"><button className="ds-button" disabled={saving} onClick={close}>取消</button>
-			<button className="ds-button primary" disabled={saving || !choices.some(o => o.value === level)} onClick={() => void save()}>确定</button></div>
+		<div className="ds-row"><button className="ds-button" disabled={saving} onClick={close}>{uiText("取消")}</button>
+			<button className="ds-button primary" disabled={saving || !choices.some(o => o.value === level)} onClick={() => void save()}>{uiText("确定")}</button></div>
 	</HostDialog>;
 }
 
@@ -217,6 +220,7 @@ export function NativeWorkspaceLayer() {
 }
 
 function NativeWorkspace({ space, close, failed }: NonNullable<Workspace["native"]>) {
+	const uiText = useUiText();
 	const [loading, setLoading] = useState(true);
 	useEffect(() => {
 		let active = true;
@@ -233,13 +237,13 @@ function NativeWorkspace({ space, close, failed }: NonNullable<Workspace["native
 			void bridge.hideDshNative?.().catch(() => {});
 		};
 	}, [close, failed, space]);
-	return <HostDialog open aria-label="DSH 工作区" onClose={close} frame={<div className="ds ds-native" />}>
+	return <HostDialog open aria-label={uiText("DSH 工作区")} onClose={close} frame={<div className="ds ds-native" />}>
 		<header>
-			<button data-testid="dsh-back" onClick={close}><ArrowLeft size={17} />返回课堂</button>
-			<strong>DSH 工作区</strong><span>原生对话单独保存</span>
+			<button data-testid="dsh-back" onClick={close}><ArrowLeft size={17} />{uiText("返回课堂")}</button>
+			<strong>{uiText("DSH 工作区")}</strong><span>{uiText("原生对话单独保存")}</span>
 			{!loading && <NativeDictation close={close} />}
 		</header>
-		{loading && <div role="status"><LoaderCircle className="animate-spin" size={19} />正在启动 DSH…</div>}
+		{loading && <div role="status"><LoaderCircle className="animate-spin" size={19} />{uiText("正在启动 DSH…")}</div>}
 	</HostDialog>;
 }
 

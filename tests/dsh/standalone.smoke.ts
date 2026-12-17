@@ -144,7 +144,7 @@ test("H21: standalone Next server routes a new course to the isolated DSH runtim
 			await page.waitForSelector(editor, { visible: true });
 			await page.click(editor);
 			await page.keyboard.type("Quiz me");
-			await page.waitForSelector('[data-testid="composer"] button[aria-label="Send"]:enabled');
+			await page.waitForSelector('[data-testid="composer"] button[aria-label="发送"]:enabled');
 			const [sent] = await Promise.all([
 				page.waitForResponse(r => r.url() === base + "/api/chat" && r.request().method() === "POST"),
 				page.keyboard.press("Enter"),

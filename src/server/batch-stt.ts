@@ -1,5 +1,5 @@
 import {
-	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, batchDictationLanguageHint, dictationKey, isDictationEngineId, isDictationLanguage, isGroqDictationModel, isLocalDictationEngine,
+	DICTATION_ENGINES, DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, batchDictationLanguageHint, dictationKey, isDictationEngineId, isDictationLanguage, isGroqDictationModel, isLocalDictationEngine,
 } from "../core/dictation.ts";
 import { normalizeBaseUrl, type DictationSettings } from "../core/settings.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
@@ -8,6 +8,24 @@ import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
 import { keyValue } from "./keys.ts";
 import { transcribeParakeet, localSttDeps } from "./local-stt/http.ts";
+
+/** Only public engine ids cross the settings boundary. Never probe a cloud endpoint. */
+export function availableDictationEngines(settings?: DictationSettings) {
+	return DICTATION_ENGINES.map(e => e.id).filter(id => {
+		try {
+			if (isLocalDictationEngine(id)) {
+				const deps = localSttDeps(id);
+				return !deps.removal && deps.model.status().state === "ready";
+			}
+			if (id === "custom") {
+				const url = settings?.customBaseUrl;
+				return !!(url && settings.customModel?.trim() && customSttKey(url)?.trim());
+			}
+			const key = dictationKey(id);
+			return !!key && !!keyValue(key)?.trim();
+		} catch { return false; }
+	});
+}
 
 type Config = Required<DictationSettings>;
 const HEADER_LIMIT = 8192;

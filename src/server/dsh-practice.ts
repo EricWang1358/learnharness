@@ -97,7 +97,7 @@ export function createPracticeLane(graphNodes: NonNullable<PracticeToolContext["
 
 export function practiceToolResults(tools: CompletedTool[]): CompletedTool[] {
 	return tools.map(tool => {
-		if (classroomDesktop() && tool.name === "delegate_to_assistant") return tool;
+		if (classroomDesktop() && (tool.name === "delegate_to_assistant" || tool.name === "rename_course")) return tool;
 		const args = (tool.details as { practiceArgs?: unknown } | null)?.practiceArgs;
 		if ((tool.name !== "problem" && tool.name !== "conclude") || !args || typeof args !== "object" || Array.isArray(args)) {
 			throw new Error("Unrecognized practice tool receipt");

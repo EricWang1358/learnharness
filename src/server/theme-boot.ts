@@ -13,6 +13,7 @@ import { readSettings } from "../store/settings.ts";
 
 /** Everything the layout needs for a flash-free first paint. */
 export interface ThemeBoot {
+	uiLanguage: "zh" | "en";
 	appearance: AppearanceSettings | undefined;
 	theme: Theme;
 	/** The CSS variables for <html style>. */
@@ -21,9 +22,11 @@ export interface ThemeBoot {
 
 /** Read the record and selected custom file; resolve the active theme and its vars. */
 export function readThemeBoot(): ThemeBoot {
-	const appearance = readSettings()?.appearance;
+	const settings = readSettings();
+	const appearance = settings?.appearance;
+	const uiLanguage = settings?.general?.uiLanguage ?? "zh";
 	const id = appearance?.theme;
 	const custom = id && !isBuiltinThemeId(id) ? themeStore.readTheme(id) : null;
 	const theme = resolveTheme(id, custom ? [custom] : []);
-	return { appearance, theme, vars: themeVars(effectiveColors(theme, appearance), theme.mode) };
+	return { uiLanguage, appearance, theme, vars: themeVars(effectiveColors(theme, appearance), theme.mode) };
 }

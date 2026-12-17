@@ -1,5 +1,7 @@
 "use client";
-import { ChevronDown, Settings2 } from "lucide-react";
+import { useUiText } from "../ui-language";
+import { DshPicker } from "../dsh/picker";
+import { Settings2 } from "lucide-react";
 import { LOCAL_DICTATION_ENGINES, isDictationEngineId, isLocalDictationEngine, type DictationEngineId } from "@/src/core";
 import { useDictationActive } from "@/components/dictation-state";
 import { useDictationLanguage } from "@/components/dictation-preference";
@@ -22,24 +24,26 @@ export function selectedMic() {
 }
 
 export function VoiceSourcePicker({ openSettings, compact = false }: { openSettings?: () => void; compact?: boolean }) {
-	const { selectedEngine, savePatch, saving, error } = useDictationLanguage();
+	const uiText = useUiText();
+	const { selectedEngine, availableEngines = [], savePatch, saving, error } = useDictationLanguage();
 	const active = useDictationActive();
-	const selected = selectedEngine && sources[selectedEngine];
+	const local = LOCAL_DICTATION_ENGINES.filter(id => availableEngines.includes(id));
+	const cloud = CLOUD.filter(id => availableEngines.includes(id));
+	const selected = selectedEngine && availableEngines.includes(selectedEngine) ? sources[selectedEngine] : null;
 	return <span className="inline-flex min-w-0 items-center gap-1">
-		<label className="relative flex min-w-0 cursor-pointer items-center gap-1 text-xs" title={selected ? selected.label + " · " + selected.hint : "选择语音服务"}>
-			<span className="truncate">{selectedEngine ? (isLocalDictationEngine(selectedEngine) ? "本机" : "上传") : "语音"}
-				{!compact && selected && <span className="ds-voice-model"> · {selected.label}</span>}</span>
-			<ChevronDown size={12}/>
-			<select className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="选择语音识别服务" value={selectedEngine ?? ""}
-				disabled={!selectedEngine || active || saving} onChange={e => {
-					const engine = e.target.value;
-					if (isDictationEngineId(engine)) void savePatch({ engine });
-				}}>
-				<optgroup label="本机识别 · 不上传">{LOCAL_DICTATION_ENGINES.map(id => <option key={id} value={id}>{sources[id].label}</option>)}</optgroup>
-				<optgroup label="手动上传录音 · 可能产生费用">{CLOUD.map(id => <option key={id} value={id}>{sources[id].label} · {sources[id].hint}</option>)}</optgroup>
-			</select>
-		</label>
-		{openSettings && <button type="button" className="rounded p-1 hover:bg-accent" aria-label="语音输入设置" title="语音输入设置" onClick={openSettings}><Settings2 size={14}/></button>}
-		{error && <small role="alert">请检查语音设置</small>}
+		{!local.length && !cloud.length ? <button type="button" className="text-xs" disabled={!openSettings} onClick={openSettings}>{uiText("配置语音输入")}</button> :
+		<DshPicker variant="compact" className="text-xs" side="up" testId="dsh-voice-picker" label={uiText("选择语音识别服务")}
+			title={selected ? uiText(selected.label) + " · " + uiText(selected.hint) : uiText("选择语音服务")}
+			value={selected && selectedEngine ? selectedEngine : ""} disabled={active || saving} onChange={engine => {
+				if (isDictationEngineId(engine) && availableEngines.includes(engine)) void savePatch({ engine });
+			}} options={[
+				...local.map(value => ({ value, group: uiText("本机识别 · 不上传"), label: uiText(sources[value].label) })),
+				...cloud.map(value => ({ value, group: uiText("手动上传录音 · 可能产生费用"), label: uiText(sources[value].label), hint: uiText(sources[value].hint) })),
+			]}>
+			<span className="truncate">{selected && selectedEngine ? (isLocalDictationEngine(selectedEngine) ? uiText("本机") : uiText("上传")) : uiText("语音")}
+				{!compact && selected && <span className="ds-voice-model"> · {uiText(selected.label)}</span>}</span>
+		</DshPicker>}
+		{openSettings && <button type="button" className="rounded p-1 hover:bg-accent" aria-label={uiText("语音输入设置")} title={uiText("语音输入设置")} onClick={openSettings}><Settings2 size={14}/></button>}
+		{error && <small role="alert">{uiText("请检查语音设置")}</small>}
 	</span>;
 }

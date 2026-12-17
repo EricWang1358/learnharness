@@ -21,6 +21,11 @@ export interface ModelCatalogEntry {
 	supportedLevels: ThinkingLevel[];
 	/** Null when LearnHarness cannot estimate prices for this connection. */
 	cost: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
+	/** Display-only list prices per million tokens. DeepSeek peak rates are
+	 * double these rates. Never feed them to the single-rate USD calculator. */
+	/** Display-only. Routed models can have several same-ID catalog quotes. */
+	dshQuote?: { source: "catalog" | "reference" | "free-label"; quotes: { provider: string; input: number; output: number }[] };
+	deepSeekOffPeak?: Record<"CNY" | "USD", { input: number; cacheRead: number; output: number }>;
 	/** Null for native CLI aliases whose effective limits are session-specific. */
 	contextWindow: number | null;
 	maxTokens: number | null;

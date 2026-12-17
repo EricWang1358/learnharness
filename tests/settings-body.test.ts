@@ -21,6 +21,14 @@ import {
 } from "../src/server/settings-body.ts";
 
 describe("parseGeneralSettingsBody", () => {
+	it("validates the interface language independently of update and dictation options", () => {
+		for (const uiLanguage of ["zh", "en"]) {
+			const result = parseGeneralSettingsBody({ uiLanguage, autoUpdate: false });
+			assert.ok(result.ok);
+			assert.deepEqual(result.settings, { uiLanguage, autoUpdate: false });
+		}
+		for (const uiLanguage of ["auto", 1, null, {}]) assert.equal(parseGeneralSettingsBody({ uiLanguage }).ok, false);
+	});
 	it("parses {} and {autoUpdate} replace-whole", () => {
 		const empty = parseGeneralSettingsBody({});
 		assert.ok(empty.ok);

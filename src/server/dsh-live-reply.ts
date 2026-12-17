@@ -9,6 +9,11 @@ export class DshLiveReply {
 	private completed: Part[] = [];
 	private current = new Map<number, Part>();
 	private attempt?: string;
+	private ends: number[] = [];
+
+	snapshot(content = [...this.completed, ...this.current.values()]) {
+		return { content, ends: [...this.ends] };
+	}
 
 	apply(event: Exclude<StreamUpdate, { type: "retry" }>): Part[] | undefined {
 		if (event.type === "start") {
@@ -17,7 +22,10 @@ export class DshLiveReply {
 		} else if (this.attempt !== event.attempt) {
 			return;
 		} else if (event.type === "end") {
-			if (event.committed) this.completed.push(...this.current.values());
+			if (event.committed && this.current.size) {
+				this.completed.push(...this.current.values());
+				this.ends.push(this.completed.length);
+			}
 			this.current.clear();
 			this.attempt = undefined;
 		} else {

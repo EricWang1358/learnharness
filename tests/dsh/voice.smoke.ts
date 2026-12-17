@@ -107,6 +107,8 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		await page.waitForFunction(() => document.body.innerText.includes("Voice classroom is ready."));
 		await page.waitForSelector(editor, { visible: true });
 		await page.waitForNetworkIdle({ idleTime: 600, concurrency: 3 });
+		const picker = '[data-testid="dsh-voice-picker"]';
+		assert.equal(await page.$(picker), null, "no unconfigured services");
 		// Starting with no weights must take the user directly to local
 		// setup. Installing the model must leave the microphone off.
 		await page.locator(mic).click();
@@ -122,6 +124,13 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		await page.$eval(config, panel => Array.from(panel.querySelectorAll("button")).find(b => b.textContent === "校验文件")!.click());
 		await page.waitForFunction(s => document.querySelector(s)?.textContent?.includes("校验通过"), {}, config);
 		assert.equal((await (await api(statusPath)).json()).model.state, "ready");
+		await page.waitForSelector(picker);
+		await page.locator('[data-testid="voice-settings"] ' + picker).click();
+		const menu = '[data-testid="dsh-voice-picker-menu"]';
+		await page.waitForSelector(menu, { visible: true });
+		assert.deepEqual(await page.$$eval(menu + ' [role="menuitemradio"]', buttons => buttons.map(b => b.getAttribute("value"))), ["sensevoice"]);
+		await page.keyboard.press("Escape");
+		await page.waitForSelector(menu, { hidden: true });
 		const preview = '[data-testid="voice-trial-toggle"]';
 		await page.locator(preview).click();
 		await page.waitForSelector(preview + '[aria-pressed="true"]');
@@ -178,6 +187,7 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		assert.deepEqual(uploads, ["/api/stt/transcribe/sensevoice", "/api/stt/transcribe/sensevoice"]);
 		assert.equal(requests.length, 1, "recording and stopping must never submit an answer or ask the tutor");
 		await api(modelPath, undefined, "DELETE");
+		assert.deepEqual((await (await api("/api/settings")).json()).availableEngines, []);
 		assert.equal((await (await api(statusPath)).json()).model.state, "missing");
 	} finally { await browser.close(); }
 });
