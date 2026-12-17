@@ -11,6 +11,7 @@ import { readFile } from "node:fs/promises";
 import { PluginFrontendManager, pluginAssetUrl, pluginViewPath, type PluginHost } from "../components/plugin-manager.ts";
 import { createPluginWindowOwner, importPluginModule, PluginsProvider, PluginWidgets } from "../components/plugins.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
+import { LanguageProvider } from "../components/ui-language.tsx";
 import { PluginsSection } from "../components/settings/plugins-section.tsx";
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
 import type { PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo, ServerEvent } from "../src/core/index.ts";
@@ -789,6 +790,15 @@ describe("plugin frontend surface and native importer", () => {
 	});
 	it("widgets safely render empty without a provider", () => {
 		assert.equal(renderToStaticMarkup(<PluginWidgets />), "");
+	});
+	it("Chinese plugin settings explain the trust boundary with developer tools collapsed", () => {
+		const html = renderToStaticMarkup(<LanguageProvider initial="zh"><PluginsSection /></LanguageProvider>);
+		const doc = parseHTML(html).document;
+		for (const text of ["退出限制模式", "核心插件不受影响", "未经审核", "不受沙箱保护", "聊天记录和凭据", "网络请求", "恢复运行"]) assert.ok(html.includes(text), text);
+		const help = doc.querySelector('[data-testid="download-plugin-authoring"]')!.closest("details")!;
+		assert.equal(help.hasAttribute("open"), false);
+		assert.equal(help.querySelector("summary")?.textContent?.trim(), "插件开发");
+		assert.doesNotMatch(html, /Restricted mode|Authoring skill|Community plugins/);
 	});
 	it("Community settings are off before opt-in and explain the access and preserved choices; Core has no gate", () => {
 		const html = renderToStaticMarkup(<PluginsSection />);

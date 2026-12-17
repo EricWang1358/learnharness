@@ -23,7 +23,7 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 	const modeBusy = snapshot.loading || snapshot.communityChanging || (!allowed && (snapshot.refreshing || snapshot.plugins.some(plugin => plugin.busy)));
 	const plugins = snapshot.plugins.filter(plugin => plugin.info.origin === origin);
 	const installed = snapshot.loading ? <p role="status" className="text-xs text-muted-foreground">{uiText("Loading plugins…")}</p>
-		: plugins.length === 0 ? <p className="text-xs text-muted-foreground">{core ? uiText("No Core plugins available.") : "No community plugins installed."}</p>
+		: plugins.length === 0 ? <p className="text-xs text-muted-foreground">{core ? uiText("No Core plugins available.") : uiText("No community plugins installed.")}</p>
 			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} />);
 	return <SettingsSection title={uiText(core ? "Core plugins" : "Community plugins")} testid={core ? "section-core-plugins" : "section-plugins"}>
 		{snapshot.error && snapshot.error !== snapshot.communityModeError && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
@@ -31,28 +31,32 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 			<div>
 				<div className={allowed ? undefined : "rounded-lg border border-border bg-muted/25 p-4"}>
 					<PluginSettingsAction
-						label={<span className="flex items-center gap-2">{!allowed && <Shield aria-hidden="true" className="size-4 text-muted-foreground" />}Restricted mode</span>}
-						hint={allowed ? "Turn off community plugins without changing your saved choices." : "Community plugins are off."}>
+						label={<span className="flex items-center gap-2">{!allowed && <Shield aria-hidden="true" className="size-4 text-muted-foreground" />}{uiText("Restricted mode")}</span>}
+						hint={uiText(allowed ? "Turn off community plugins without changing your saved choices." : "Community plugins are off.")}>
 						<Button variant={allowed ? "outline" : "default"} type="button" disabled={!manager || modeBusy} onClick={() => void manager?.setCommunityEnabled(!allowed)}>
-							{allowed ? "Turn on restricted mode" : "Exit restricted mode"}
+							{uiText(allowed ? "Turn on restricted mode" : "Exit restricted mode")}
 						</Button>
 					</PluginSettingsAction>
 					{!allowed && <div className="mt-3 space-y-1 border-t border-border/60 pt-3 font-prose text-sm leading-relaxed text-muted-foreground">
-						<p>{PLUGIN_TRUST_WARNING}</p>
-						<p>Exiting restricted mode resumes any plugins you previously enabled.</p>
+						<p>{uiText(PLUGIN_TRUST_WARNING)}</p>
+						<p>{uiText("Exiting restricted mode resumes any plugins you previously enabled.")}</p>
 					</div>}
 				</div>
-				{snapshot.communityModeError && <div role="alert" className="mt-2 space-y-2 text-xs text-destructive"><p>{snapshot.communityModeError}</p><Button variant="outline" size="sm" disabled={!manager || snapshot.communityChanging} onClick={() => void manager?.setCommunityEnabled(false)}>Retry saving Restricted mode</Button></div>}
+				{snapshot.communityModeError && <div role="alert" className="mt-2 space-y-2 text-xs text-destructive"><p>{snapshot.communityModeError}</p><Button variant="outline" size="sm" disabled={!manager || snapshot.communityChanging} onClick={() => void manager?.setCommunityEnabled(false)}>{uiText("Retry saving Restricted mode")}</Button></div>}
 				{(!allowed || snapshot.communityChanging) && snapshot.catalogOperation?.phase !== "success" && <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 			</div>
 			{allowed && !snapshot.communityChanging && <BrowseControl onOpenSettings={onOpenSettings} />}
 			<div className="space-y-3" data-testid="plugin-authoring-help">
-				<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Build a plugin</h3>
-				<PluginSettingsAction label="Authoring skill" hint="Download the authoring skill for your coding agent.">
-					<Button variant="outline" size="sm" asChild><a href="/plugin-authoring/learnharness-plugins.zip" download={`learnharness-plugins-${process.env.LH_VERSION ?? "authoring"}.zip`} data-testid="download-plugin-authoring">Download authoring skill</a></Button>
-				</PluginSettingsAction>
+				<details className="group space-y-3">
+					<summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+						<ChevronRight aria-hidden="true" className="size-3.5 motion-safe:transition-transform group-open:rotate-90" />{uiText("Build a plugin")}
+					</summary>
+					<PluginSettingsAction label={uiText("Authoring skill")} hint={uiText("Download the authoring skill for your coding agent.")}>
+						<Button variant="outline" size="sm" asChild><a href="/plugin-authoring/learnharness-plugins.zip" download={`learnharness-plugins-${process.env.LH_VERSION ?? "authoring"}.zip`} data-testid="download-plugin-authoring">{uiText("Download authoring skill")}</a></Button>
+					</PluginSettingsAction>
+				</details>
 				{allowed && <details data-testid="plugin-install-help" className="group font-prose text-sm text-muted-foreground">
-					<summary className="flex w-fit cursor-pointer list-none items-center gap-1 hover:text-foreground [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-3 transition-transform group-open:rotate-90" /> Manual installation</summary>
+					<summary className="flex w-fit cursor-pointer list-none items-center gap-1 hover:text-foreground [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-3 transition-transform group-open:rotate-90" /> {uiText("Manual installation")}</summary>
 					<ol className="mt-2 list-decimal space-y-2 pl-5">
 						<li>Use the folder button next to Installed plugins on desktop, or find <code>plugins/</code> inside your LearnHarness data folder.</li>
 						<li>Copy or clone the plugin into a folder named for its plugin ID. A prebuilt plugin contains <code>dist/manifest.json</code>; follow the project’s build instructions if it doesn’t.</li>
@@ -77,24 +81,25 @@ function PluginSettingsAction({ label, hint, children }: { label: React.ReactNod
 }
 
 function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) {
+	const uiText = useUiText();
 	const { manager, snapshot } = usePlugins();
 	const openFolder = window.lh?.openPluginsFolder;
 	const [folderError, setFolderError] = useState(false);
 	return <div className="space-y-3" data-testid="group-installed-plugins">
 		<div className="flex items-center justify-between gap-2">
-			<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Installed plugins</h3>
+			<h3 className="text-xs uppercase tracking-widest text-muted-foreground">{uiText("Installed plugins")}</h3>
 			<div className="flex items-center gap-1">
-				<Button variant="ghost" size="icon-sm" aria-label="Refresh plugins" title="Refresh plugins" aria-busy={snapshot.refreshing}
+				<Button variant="ghost" size="icon-sm" aria-label={uiText("Refresh plugins")} title={uiText("Refresh plugins")} aria-busy={snapshot.refreshing}
 					disabled={!manager || snapshot.refreshing || snapshot.plugins.some(plugin => plugin.busy)} onClick={() => void manager?.refresh()}>
 					<RefreshCw aria-hidden="true" className={snapshot.refreshing ? "animate-spin" : undefined} />
 				</Button>
-				{openFolder && <Button variant="ghost" size="icon-sm" aria-label="Open plugins folder" title="Open plugins folder" onClick={() => {
+				{openFolder && <Button variant="ghost" size="icon-sm" aria-label={uiText("Open plugins folder")} title={uiText("Open plugins folder")} onClick={() => {
 					setFolderError(false);
 					void openFolder().catch(() => setFolderError(true));
 				}}><FolderOpen aria-hidden="true" /></Button>}
 			</div>
 		</div>
-		{folderError && <p role="alert" className="font-prose text-sm text-destructive">Could not open the plugins folder.</p>}
+		{folderError && <p role="alert" className="font-prose text-sm text-destructive">{uiText("Could not open the plugins folder.")}</p>}
 		{snapshot.conflicts.map(conflict => <p role="alert" key={conflict.id} className="break-words font-prose text-sm text-destructive">{conflict.error}</p>)}
 		{children}
 	</div>;
@@ -103,11 +108,12 @@ function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) 
 // Off removes this subtree, including the open intent, even when the change
 // originated in another window. Operation status lives in the window manager.
 function BrowseControl({ onOpenSettings }: { onOpenSettings?: (pluginId: string) => void }) {
+	const uiText = useUiText();
 	const { manager, snapshot } = usePlugins();
 	const [open, setOpen] = useState(false);
 	return <div className="space-y-3">
-		<PluginSettingsAction label="Community catalog" hint="Find and install plugins made by the community.">
-			<Button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Browse</Button>
+		<PluginSettingsAction label={uiText("Community catalog")} hint={uiText("Find and install plugins made by the community.")}>
+			<Button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>{uiText("Browse")}</Button>
 		</PluginSettingsAction>
 		{open ? <CommunityPluginBrowser onClose={() => setOpen(false)} operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)} onUninstall={plugin => void manager?.uninstallFromCatalog(plugin.info)} onOpenSettings={id => { setOpen(false); onOpenSettings?.(id); }} />
 			: <CatalogOperationStatus operation={snapshot.catalogOperation} />}

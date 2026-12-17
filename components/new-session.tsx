@@ -200,6 +200,15 @@ function DraftSurface({
 			if (isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
 	}, [dictation?.active, controller]);
+	const desktopDraft = !managedDshBeta && process.env.LH_RELEASE_PREFIX === "dsh-";
+	const intro = process.env.LH_RELEASE_PREFIX === "dsh-" ? <DraftIntro practice={mode === "practice"} /> : (
+		<ConversationEmptyState
+			title={mode === "practice" ? uiText("New practice session") : uiText("New session")}
+			description={mode === "practice"
+				? uiText("Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem.")
+				: uiText("The teacher will open by probing what you already know.")}
+		/>
+	);
 	return (
 		/* CHROME-LESS CREATION SURFACE (owner round 11, 2026-10-05): the
 		 * drafts join home's register — no TopBar, no title (the serif title
@@ -217,24 +226,14 @@ function DraftSurface({
 			<div className="flex min-w-0 flex-1 flex-col">
 				{!managedDshBeta && <CourseToolbar practice={mode === "practice"} />}
 				<div ref={bodyRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
-					{/* The pointer-events pattern (953b22b): the sticky wrapper is
-					    pointer-events-none so nothing here blocks the empty-state
-					    area; the blob and the stats row re-enable it themselves. */}
-					<div className="pointer-events-none sticky bottom-0 mt-auto min-w-0 flex-1">
-						<Conversation className="h-full min-w-0 flex-1" initial="instant">
-							<ConversationContent className="min-h-full gap-0 p-0">
-								{process.env.LH_RELEASE_PREFIX === "dsh-" ? <DraftIntro practice={mode === "practice"} /> : <ConversationEmptyState
-									title={mode === "practice" ? uiText("New practice session") : uiText("New session")}
-									description={
-										mode === "practice"
-											? uiText("Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem.")
-											: uiText("The teacher will open by probing what you already know.")
-									}
-								/>}
-							</ConversationContent>
-						</Conversation>
-						<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
-						<div className="bg-background pb-4">
+					<div className={desktopDraft ? "ds-draft-stage" : "pointer-events-none sticky bottom-0 mt-auto min-w-0 flex-1"}>
+						{desktopDraft ? intro : <>
+							<Conversation className="h-full min-w-0 flex-1" initial="instant">
+								<ConversationContent className="min-h-full gap-0 p-0">{intro}</ConversationContent>
+							</Conversation>
+							<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
+						</>}
+						<div className={desktopDraft ? "ds-draft-input" : "bg-background pb-4"}>
 							<div className={DOCK}>
 								<ComposerActions
 									picker={(picks.length > 0 || mode === "practice") && (

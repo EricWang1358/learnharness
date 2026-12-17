@@ -143,7 +143,32 @@ test("packaged classroom · workspace, quiz, background writer, merge, Creator, 
 		if (voice) {
 			await click("dictation-toggle");
 			await page.waitForFunction(() => document.querySelector('[data-testid="dictation-bar"]')?.textContent?.includes("停止"));
-			await wait(5400);
+			const started = Date.now();
+			// Reproduce a routed model id and a long recording in the question dock.
+			const stress = await page.addStyleTag({ content:
+				'[data-testid=stats-model] > span:first-child::before { content: "deepseek-v4.1-flash-free-long-name-" }' +
+				'[data-testid=dictation-bar] [data-testid=dictation-toggle]::after { content: "999s" }' });
+			for (const width of [1520, 880, 640]) {
+				await page.setViewport({ width, height: 990 });
+				await wait(300);
+				const failures = await page.evaluate(() => {
+					const row = document.querySelector('[data-testid="stats-bar"]')!;
+					const bounds = row.getBoundingClientRect();
+					const boxes: DOMRect[] = [];
+					return ["dsh-access", "dictation-toggle", "dictation-cancel", "dictation-meter", "stats-model", "stats-thinking"].filter(name => {
+						const el = row.querySelector('[data-testid="' + name + '"]')!;
+						const r = el.getBoundingClientRect();
+						const overlaps = boxes.some(b => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top);
+						boxes.push(r);
+						return overlaps || r.width < 12 || r.left < bounds.left - 1 || r.right > bounds.right + 1 ||
+							!el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+					});
+				});
+				assert.deepEqual(failures, [], "Recording controls at width " + width);
+			}
+			await stress.evaluate(el => el.remove());
+			await page.setViewport({ width: 1520, height: 990 });
+			await wait(Math.max(300, 5400 - (Date.now() - started)));
 			const [res] = await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/stt/transcribe/sensevoice")),click("dictation-toggle")]);
 			assert.equal(res.status(),200);
 			const transcript = (await res.json()).text;

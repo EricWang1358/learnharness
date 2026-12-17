@@ -435,7 +435,7 @@ export function DictationBar({ dictation, disabled = false, compact = false, bef
 				{phase === "stopping" ? <Loader2Icon className="size-3.5 animate-spin" /> : <MicIcon className="size-3.5" />}{dshVoice ? phase === "stopping" ? uiText("转写中") : phase === "connecting" ? uiText("准备中") : uiText("停止 ·") + " " + seconds + "s" : uiText("Stop")}
 			</button>
 		</Hint>
-		{dshVoice && <button type="button" className="shrink-0 text-xs" onClick={dictation.cancel}>{uiText("取消")}</button>}
+		{dshVoice && <button type="button" data-testid="dictation-cancel" className="shrink-0 text-xs" onClick={dictation.cancel}>{uiText("取消")}</button>}
 		<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
 		<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
 			{levels.slice(-cellCount).map((v, i) => <span key={i} className="min-w-0 flex-1 rounded-full bg-foreground/40" style={{ height: `${2 + Math.round(v * 14)}px` }} />)}

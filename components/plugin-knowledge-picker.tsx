@@ -168,7 +168,8 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		pending.current = request;
 		void (async () => {
 			try {
-				const response = await fetch("/api/graph", { signal: request.signal });
+				const url = process.env.LH_RELEASE_PREFIX === "dsh-" ? "/api/graph?practice=1" : "/api/graph";
+				const response = await fetch(url, { signal: request.signal });
 				if (!response.ok) throw new Error("Could not read knowledge graph.");
 				const graph = await response.json() as GraphSnapshot;
 				if (!alive.current || signal.aborted || request.signal.aborted || pending.current !== request || latest.current.disabled || !owner.owns()) return;
