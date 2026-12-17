@@ -1,5 +1,7 @@
 "use client";
 
+import { Package, RefreshCw } from "lucide-react";
+import { useUiText } from "../ui-language";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { BrailleSpinner } from "@/components/braille-spinner";
@@ -68,6 +70,7 @@ export function UpdateSettings({
 	version?: string;
 	homepage?: string;
 }) {
+	const uiText = useUiText();
 	const { state, failed } = useUpdateState();
 	const [checkFailed, setCheckFailed] = useState(false);
 	useEffect(() => setCheckFailed(false), [state]);
@@ -76,6 +79,7 @@ export function UpdateSettings({
 	const status = state?.status === "downloaded" ? updateStatusText(state)
 		: failed || checkFailed ? UPDATE_ERROR : updateStatusText(state);
 	const mainBuild = process.env.LH_DSH_MAIN_BUILD;
+	const desktop = process.env.LH_RELEASE_PREFIX === "dsh-";
 	const releaseNotes = !mainBuild && version && homepage ? `${homepage}/releases/tag/${process.env.LH_RELEASE_PREFIX ?? "v"}${version}` : null;
 	const check = () => {
 		setCheckFailed(false);
@@ -85,29 +89,31 @@ export function UpdateSettings({
 	return (
 		<>
 			<SettingsRow
-				label={mainBuild ? `Main · ${version} · ${mainBuild}` : `Version ${version || "unknown"}`}
+				label={desktop ? <span className="dsh-setting-label"><Package size={17} aria-hidden />{uiText("Version")} · {mainBuild ? "Main" : "Release"} {version}</span>
+					: `${uiText("Version")} ${version || "unknown"}`}
 				testid="row-version"
 				hint={
 					<>
-						{status && <span className="block" role="status" data-testid="update-status">{status}</span>}
-						{mainBuild && <span className="block">跟随本机 main 最新成功构建，独立于 Release 更新。</span>}
-						{active && <span className="block">{MANUAL_UPDATE_HINT}</span>}
-						{releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">Release notes</a>}
+						{status && <span className="block" role="status" data-testid="update-status">{uiText(status)}</span>}
+						{mainBuild && <span className="dsh-build-id">{mainBuild}</span>}
+						{mainBuild && <span className="block">{uiText("跟随本机 main 最新成功构建，独立于 Release 更新。")}</span>}
+						{active && <span className="block">{uiText(MANUAL_UPDATE_HINT)}</span>}
+						{releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">{uiText("Release notes")}</a>}
 					</>
 				}
 			>
 				{active && (state.status === "downloaded" ? (
-					<Button type="button" size="xs" className="cursor-pointer" data-testid="update-restart" onClick={() => window.lh?.installUpdate?.()}>Restart</Button>
+					<Button type="button" size="xs" className="cursor-pointer" data-testid="update-restart" onClick={() => window.lh?.installUpdate?.()}>{uiText("Restart")}</Button>
 				) : (
 					<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" data-testid="update-check" disabled={busy} aria-busy={busy} onClick={check}>
-						{busy && <BrailleSpinner label={state.status === "downloading" ? "Downloading update" : "Checking for updates"} />}
-						Check for updates
+						{busy && <BrailleSpinner label={state.status === "downloading" ? uiText("Downloading update") : uiText("Checking for updates")} />}
+						{uiText("Check for updates")}
 					</Button>
 				))}
 			</SettingsRow>
 			{active && (
-				<SettingsRow label="Automatic updates" hint={AUTO_UPDATE_HINT} testid="row-auto-update">
-					<Toggle checked={autoUpdate} label="auto update" onChange={onAutoUpdateChange} />
+				<SettingsRow label={desktop ? <span className="dsh-setting-label"><RefreshCw size={17} aria-hidden />{uiText("Automatic updates")}</span> : uiText("Automatic updates")} hint={uiText(AUTO_UPDATE_HINT)} testid="row-auto-update">
+					<Toggle checked={autoUpdate} label={uiText("auto update")} onChange={onAutoUpdateChange} />
 				</SettingsRow>
 			)}
 		</>

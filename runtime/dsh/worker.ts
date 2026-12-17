@@ -256,6 +256,13 @@ async function receive(message: FromApplication) {
 	}
 	if (type === "desktop-entry") {
 		if (workspaceBridge || courseTools === "1") throw new Error("Native DSH entry unavailable");
+		if (process.env.LH_DSH_NATIVE_WORKSPACE === "1" && !privateBeta && !privatePractice &&
+			(message.uiLanguage === "zh" || message.uiLanguage === "en")) {
+			const locale = ctx.settingsController.describe().namespaces.find(item => item.ns === "locale");
+			if (locale) await ctx.settingsController.mutate("locale", [
+				{ op: "set", path: ["preference"], value: message.uiLanguage },
+			], locale.revision);
+		}
 		// Register a folder already selected through the app's trusted picker.
 		// Native sessions keep their own registry, prompt and lifecycle.
 		if (message.workspaceRoot && process.env.LH_DSH_NATIVE_WORKSPACE === "1" && !privateBeta && !privatePractice) {

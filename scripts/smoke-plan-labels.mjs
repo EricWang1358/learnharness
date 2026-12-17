@@ -134,6 +134,8 @@ function seedData() {
 }
 
 async function startServer(data) {
+	// This fixture exercises English accessible names at multiple font sizes.
+	fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ version: 1, general: { uiLanguage: "en" } }));
 	if (!fs.existsSync(path.join(root, ".next", "BUILD_ID"))) throw new Error("No production build: run `npm run build` first.");
 	const port = await freePort();
 	const env = { ...process.env, NODE_ENV: "production", LH_DATA_DIR: data, LH_AUTH_FILE: path.join(home, "auth.json"), LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };

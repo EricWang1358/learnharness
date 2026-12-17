@@ -14,7 +14,7 @@ import type {} from "@deepseek-ai/dsh-session-query";
 import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
 import type { Answer, DshMarkdownLookup, LegacyLessonReservation, LessonOpenMode, LessonPart, LessonPrompt, LessonResult, PracticeImageInput, StreamUpdate, TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
-import { childNotice, pendingMarker, QuestionLog, teachingTool, type TeachingTool } from "./teaching.ts";
+import { childNotice, pendingMarker, QuestionLog, LessonExplanation, teachingTool, type TeachingTool } from "./teaching.ts";
 import { streamPluginInference } from "./plugin-inference.ts";
 import { runManagedAgent, type ManagedRun } from "./managed-agent.ts";
 import { captureMarkdownWorkspace, managedMarkdownOutput, markdownOutput } from "./markdown-artifact.ts";
@@ -437,10 +437,18 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 				text: workspace ? workspace.instructions + "\n\n" + lesson.instructions : lesson.instructions,
 				interpolate: false,
 			});
+			const explanation = lesson.workspace && !background && names.includes("plan_init") ? new LessonExplanation() : undefined;
+			if (explanation) scope.on("session/event", (session, event) => {
+				if (session !== agent.session) return;
+				if (event.type === "turn/start") explanation.start();
+				if (event.type === "assistant/message") {
+					for (const block of event.data.message.content) if (block.type === "text") explanation.observe(block.text);
+				}
+			});
 			for (const tool of lesson.tools ?? []) {
 				if (scope.tools.get(tool.name, privatePractice || ownedScope || workspace ? agent : undefined)) throw new Error(`Tool already registered: ${tool.name}`);
-				const entry = teachingTool(tool);
-				if (!creator || tool.name === "delegate_to_assistant") {
+				const entry = teachingTool(tool, explanation);
+				if (!creator || tool.name === "delegate_to_assistant" || tool.name === "rename_course") {
 					scope.tools.register(entry);
 				} else {
 					// Hide the classroom definitions at both declaration and dispatch.

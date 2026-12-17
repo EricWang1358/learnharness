@@ -72,6 +72,15 @@ export default defineConfig([
 		},
 	},
 	{
+		files: ["components/dsh/**/*.tsx", "components/settings/dsh*.tsx"],
+		rules: {
+			"no-restricted-syntax": ["error", {
+				selector: "JSXOpeningElement[name.name='select']",
+				message: "Use DshPicker or a shared MenuShell picker so DSH menus follow the desktop theme and keyboard controls.",
+			}],
+		},
+	},
+	{
 		// Loading the normal server barrel here initializes live stores. The
 		// read-only archive endpoint can see only its small HTTP boundary.
 		files: ["app/api/legacy-archive/route.ts"],

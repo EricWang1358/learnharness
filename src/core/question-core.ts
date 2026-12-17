@@ -825,7 +825,9 @@ export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, un
 	if (Array.isArray(ad.answers) && ad.answers.length > 0)
 		out.answers = ad.answers.map((a) => {
 			const letter = displayedOptionLetter(ad.optionOrder, a.index);
-			return { index: a.index, label: a.label, ...(letter ? { letter } : {}) };
+			// index stays display-relative. Resolve the authored identity too, so
+			// a shuffled B is never inferred to mean the option whose value is "b".
+			return { index: a.index, label: a.label, ...(letter ? { letter, originalIndex: ad.optionOrder?.[letter], value: a.value } : {}) };
 		});
 	if (ad.text) out.text = expandCitationsForModel(ad.text);
 	if (ad.other) out.other = expandCitationsForModel(ad.other);

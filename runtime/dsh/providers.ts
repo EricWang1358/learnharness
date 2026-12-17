@@ -1,3 +1,4 @@
+import { resolveRetryPolicy, type RetryPolicyConfig } from "@deepseek-ai/dsh-llm";
 import type { Context } from "@deepseek-ai/cordis";
 import type {} from "@deepseek-ai/dsh-api-settings-controller";
 import type {} from "@deepseek-ai/dsh-deepseek-account";
@@ -5,7 +6,7 @@ import type {} from "@deepseek-ai/dsh-agent-preset-registry";
 import type {} from "@deepseek-ai/dsh-skill";
 import type { SettingsPathOpView } from "@deepseek-ai/dsh-settings/types";
 import type { JsonValue } from "@deepseek-ai/dsh-util-values";
-import type { DshAdminEdit, DshPanel, DshProviderEdit, DshProviderRow } from "../../src/core/contracts/dsh-classroom.ts";
+import type { DshAdminEdit, DshPanel, DshProviderEdit, DshProviderModel, DshRetryPolicy, DshProviderRow } from "../../src/core/contracts/dsh-classroom.ts";
 import { desktopLibrary, libraryAction } from "./desktop-library.ts";
 import { importDesktop } from "./desktop-import.ts";
 
@@ -15,6 +16,51 @@ const account = "deepseek-account";
 const ownRef = (id: string) => "LH_DSH_" + Buffer.from(id).toString("hex").toUpperCase() + "_API_KEY";
 const activeWrites = new WeakSet<Context>();
 type NativeModel = { id: string; input?: string[] } & Record<string, JsonValue>;
+
+const protocols = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"];
+const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const validId = (value: unknown): value is string => typeof value === "string" && /^[^\s\x00-\x1f]{1,160}$/.test(value);
+const capacity = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+function publicModel(model: DshProviderModel): DshProviderModel {
+	const { id, name, contextWindow, maxTokens, input, reasoningEfforts } = model;
+	const result: DshProviderModel = { id };
+	if (typeof name === "string" && name) result.name = name;
+	if (capacity(contextWindow)) result.contextWindow = contextWindow;
+	if (capacity(maxTokens)) result.maxTokens = maxTokens;
+	if (Array.isArray(input) && input.length) result.input = input.filter(m => m === "text" || m === "image");
+	if (reasoningEfforts === false) result.reasoningEfforts = false;
+	else if (reasoningEfforts) result.reasoningEfforts = Object.fromEntries(Object.entries(reasoningEfforts)
+		.filter(([level, value]) => levels.includes(level) && (typeof value === "string" || value === null)));
+	return result;
+}
+
+function checkedModel(model: DshProviderModel, api: string, previous?: NativeModel) {
+	const { name, contextWindow, maxTokens, input, reasoningEfforts } = model;
+	if (name !== undefined && (typeof name !== "string" || name.length > 256)) throw new Error();
+	for (const n of [contextWindow, maxTokens]) if (n !== undefined && !capacity(n)) throw new Error();
+	if (input !== undefined && (!Array.isArray(input) || input.length > 2 ||
+		input.some(m => m !== "text" && m !== "image") || new Set(input).size !== input.length)) throw new Error();
+	if (reasoningEfforts !== undefined && reasoningEfforts !== false) {
+		if (!reasoningEfforts || typeof reasoningEfforts !== "object" || Array.isArray(reasoningEfforts) ||
+			!Object.keys(reasoningEfforts).some(level => level !== "off")) throw new Error();
+		for (const [level, value] of Object.entries(reasoningEfforts)) {
+			if (!levels.includes(level) || (api === "google-generative-ai" && (level === "off" || level === "max" || value !== level)) ||
+				!(level === "off" && value === null || typeof value === "string" && value.trim() && value.length <= 100)) throw new Error();
+		}
+	}
+	// Fields outside this form (e.g. compat) stay local and survive edits.
+	const merged: Record<string, JsonValue> = { ...previous };
+	for (const field of ["name", "contextWindow", "maxTokens", "input", "reasoningEfforts"]) delete merged[field];
+	return { ...merged, ...publicModel(model) };
+}
+
+function checkedRetry(policy: DshRetryPolicy) {
+	resolveRetryPolicy(policy as RetryPolicyConfig, "retryPolicy");
+	const { mode, maxRetries, retryableCodes, backoff } = policy;
+	return { mode, ...mode === "normal" && { ...maxRetries !== undefined && { maxRetries }, ...retryableCodes && { retryableCodes } },
+		...backoff && { backoff: { ...backoff } } };
+}
 
 async function directory(ctx: Context) {
 	const settings = ctx.settingsController.describe().namespaces;
@@ -42,6 +88,8 @@ async function directory(ctx: Context) {
 			try { row.baseURL = endpoint(String(profile.baseURL)); } catch { row.custom = false; }
 			row.api = String(profile.api);
 			row.models = models.map(m => m.id);
+			row.modelDetails = models.map(m => publicModel(m as DshProviderModel));
+			if (profile.retryPolicy) row.retryPolicy = checkedRetry(profile.retryPolicy as DshRetryPolicy);
 			row.vision = models.some(m => m.input?.includes("image"));
 		}
 		rows.push({ row, ref, namespace: ns.ns, models });
@@ -87,6 +135,25 @@ async function panel(ctx: Context, action: DshProviderEdit["action"]): Promise<D
 
 export async function providerSettings(ctx: Context, edit: DshProviderEdit): Promise<DshPanel> {
 	if (!("provider" in edit) && ["list", "open", "signin", "signout", "balance", "cancel"].includes(edit.action)) return panel(ctx, edit.action);
+	if (edit.action === "discover") {
+		if (!protocols.includes(edit.api) || typeof edit.key !== "string" || edit.key.length > 4096 || /[\r\n\0]/.test(edit.key)) throw new Error();
+		const baseURL = endpoint(edit.baseURL);
+		const key = edit.key.trim();
+		const current = edit.existing ? (await directory(ctx)).find(p => p.row.id === edit.provider)?.row : undefined;
+		if (edit.existing && (!current?.custom || current.revision !== edit.revision)) throw new Error();
+		// A draft (including a changed URL) must never resolve an existing
+		// profile by ID. The adapter would attach that route's stored headers.
+		const same = current?.baseURL === baseURL;
+		if (!key && !same && current?.configured) throw new Error();
+		if (!key && edit.api === "google-generative-ai" && !current?.configured) throw new Error();
+		const list = await ctx.llm.discoverModels(pi, { api: edit.api, baseURL,
+			...same && { provider: current.id }, ...key && { apiKey: key } }, AbortSignal.timeout(15000));
+		const discovered = list.filter(m => validId(m.id)).slice(0, 4096).map(m => publicModel({
+			id: m.id, name: m.name?.slice(0, 256), contextWindow: m.contextWindow, maxTokens: m.maxTokens,
+			input: m.inputModalities?.filter(v => v === "image" || v === "text"),
+		}));
+		return { ...await panel(ctx, "list"), discovered };
+	}
 	if (activeWrites.has(ctx)) throw new Error("Provider edit in progress");
 	activeWrites.add(ctx);
 	try {
@@ -115,14 +182,20 @@ export async function providerSettings(ctx: Context, edit: DshProviderEdit): Pro
 			if (!key && edit.action === "save") throw new Error();
 			if (edit.action === "add" || edit.action === "edit") {
 				if (edit.action === "add" ? found || ctx.llm.listProviders().some(p => p.id === id) : !found?.row.custom) throw new Error();
-				if (!["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"].includes(edit.api) ||
+				if (!protocols.includes(edit.api) ||
 					typeof edit.name !== "string" || edit.name.length > 100 || !Array.isArray(edit.models) ||
-					!edit.models.length || edit.models.length > 64 || edit.models.some(m => typeof m !== "string" || !/^[^\s\x00-\x1f]{1,160}$/.test(m))) throw new Error();
+					!edit.models.length || edit.models.length > 1024 || edit.models.some(m => !validId(m))) throw new Error();
 				const baseURL = endpoint(edit.baseURL);
 				if (found?.row.configured && found.row.baseURL !== baseURL && !key) throw new Error();
 				const sameEndpoint = found?.row.baseURL === baseURL;
 				const displayName = edit.name.trim() || id;
 				const ids = [...new Set(edit.models)];
+				if (edit.api === "google-generative-ai" && !key && !found?.row.configured) throw new Error();
+				if (edit.modelDetails !== undefined && (!Array.isArray(edit.modelDetails) || ids.length !== edit.models.length ||
+					edit.modelDetails.length !== ids.length || edit.modelDetails.some((m, i) => m.id !== ids[i]))) throw new Error();
+				const old = new Map(sameEndpoint && found ? found.models.map(m => [m.id, m]) : []);
+				const details = edit.modelDetails?.map(m => checkedModel(m, edit.api, old.get(m.id)));
+				const retry = edit.retryPolicy == null ? edit.retryPolicy : checkedRetry(edit.retryPolicy);
 				const input = edit.vision ? ["text", "image"] : ["text"];
 				const path = ["providers", id];
 				// Native DSH can specify per-model limits, reasoning, input and
@@ -135,8 +208,10 @@ export async function providerSettings(ctx: Context, edit: DshProviderEdit): Pro
 					if (displayName !== found.row.name) ops.push({ op: "set", path: [...path, "displayName"], value: displayName });
 					if (edit.api !== found.row.api) ops.push({ op: "set", path: [...path, "api"], value: edit.api });
 					if (key && !ref) ops.push({ op: "set", path: [...path, "apiKeyEnv"], value: ownRef(id) });
-					if (edit.vision !== found.row.vision || ids.length !== found.models.length || ids.some((v, i) => v !== found.models[i]?.id)) {
-						const old = new Map(found.models.map(m => [m.id, m]));
+					if (retry === null && found.row.retryPolicy) ops.push({ op: "unset", path: [...path, "retryPolicy"] });
+					else if (retry) ops.push({ op: "set", path: [...path, "retryPolicy"], value: retry });
+					if (details) ops.push({ op: "set", path: [...path, "models"], value: details });
+					else if (edit.vision !== found.row.vision || ids.length !== found.models.length || ids.some((v, i) => v !== found.models[i]?.id)) {
 						const models = ids.map(id => {
 							const model = old.get(id);
 							return model && edit.vision === found.row.vision ? model : { ...model, id, input };
@@ -149,7 +224,7 @@ export async function providerSettings(ctx: Context, edit: DshProviderEdit): Pro
 					// provider's custom headers or other endpoint-specific settings.
 					if (ref && ref !== ownRef(id)) throw new Error();
 					const profile = { api: edit.api, displayName, baseURL, ...(key && { apiKeyEnv: ownRef(id) }),
-						models: ids.map(id => ({ id, input })) };
+						...retry && { retryPolicy: retry }, models: details ?? ids.map(id => ({ id, input })) };
 					await ctx.settingsController.mutate(pi, [{ op: "set", path, value: profile }], edit.revision);
 				}
 			} else if (edit.action === "save" && found) {

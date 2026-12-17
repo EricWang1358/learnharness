@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiText } from "./ui-language";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { ManagedMarkdownSelection } from "./session-core";
@@ -71,6 +72,7 @@ export function ClassroomMarkdownOutput({ chatId, replyId, managedDshBeta, manag
 }
 
 function ManagedOutputForTurn({ chatId, outputId, name }: { chatId: string; outputId: string; name: string }) {
+	const uiText = useUiText();
 	const endpoint = "/api/chats/" + encodeURIComponent(chatId) + "?view=markdown&output=" + outputId;
 	const lifetime = useRef<AbortController | undefined>(undefined);
 	const opening = useRef<AbortController | undefined>(undefined);
@@ -126,7 +128,7 @@ function ManagedOutputForTurn({ chatId, outputId, name }: { chatId: string; outp
 
 	const label = preview.kind === "shown" ? "Hide Markdown" : preview.kind === "reading" ? "Cancel preview" : "View Markdown";
 	return (
-		<section aria-label="DSH Markdown output" className="rounded-lg border bg-card px-3 py-2 text-sm">
+		<section aria-label={uiText("DSH Markdown output")} className="rounded-lg border bg-card px-3 py-2 text-sm">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<span className="min-w-0 break-all font-medium">{name}</span>
 				<Button type="button" size="xs" variant="outline" aria-expanded={preview.kind === "shown"} onClick={() => void toggle()}>
@@ -135,18 +137,19 @@ function ManagedOutputForTurn({ chatId, outputId, name }: { chatId: string; outp
 			</div>
 			{preview.kind === "shown" && <>
 				<p className="mt-1 text-xs text-muted-foreground">{preview.original
-					? "Read from the original file. Copy it before continuing or closing this lesson."
-					: "Saved when DSH wrote the note. This is not a live file."}</p>
-				<pre aria-label="Saved Markdown preview" className="mt-2 max-h-72 select-text overflow-auto whitespace-pre-wrap break-words rounded bg-muted/50 p-3 text-sm leading-relaxed">{preview.text}</pre>
-				<Button className="mt-2" type="button" size="xs" variant="outline" onClick={() => void copy()}>Copy Markdown</Button>
+					? uiText("Read from the original file. Copy it before continuing or closing this lesson.")
+					: uiText("Saved when DSH wrote the note. This is not a live file.")}</p>
+				<pre aria-label={uiText("Saved Markdown preview")} className="mt-2 max-h-72 select-text overflow-auto whitespace-pre-wrap break-words rounded bg-muted/50 p-3 text-sm leading-relaxed">{preview.text}</pre>
+				<Button className="mt-2" type="button" size="xs" variant="outline" onClick={() => void copy()}>{uiText("Copy Markdown")}</Button>
 				{copyStatus && <span className="ml-2 text-xs text-muted-foreground" role="status">{copyStatus}</span>}
 			</>}
-			{preview.kind === "failed" && <p role="status" className="mt-2 text-xs text-muted-foreground">This saved Markdown is no longer available.</p>}
+			{preview.kind === "failed" && <p role="status" className="mt-2 text-xs text-muted-foreground">{uiText("This saved Markdown is no longer available.")}</p>}
 		</section>
 	);
 }
 
 function OutputForTurn({ chatId }: { chatId: string }) {
+	const uiText = useUiText();
 	const endpoint = "/api/chats/" + encodeURIComponent(chatId) + "/dsh-markdown";
 	const listLifetime = useRef<AbortController | undefined>(undefined);
 	const opening = useRef<AbortController | undefined>(undefined);
@@ -196,7 +199,7 @@ function OutputForTurn({ chatId }: { chatId: string }) {
 	if (!receipt) return null;
 	const label = preview.kind === "shown" ? "Hide Markdown" : preview.kind === "reading" ? "Cancel preview" : "View Markdown";
 	return (
-		<section aria-label="DSH Markdown output" className="rounded-lg border bg-card px-3 py-2 text-sm">
+		<section aria-label={uiText("DSH Markdown output")} className="rounded-lg border bg-card px-3 py-2 text-sm">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<span className="min-w-0 break-all font-medium">{receipt.name}</span>
 				<Button type="button" size="xs" variant="outline" aria-expanded={preview.kind === "shown"} onClick={() => void toggle()}>
@@ -204,9 +207,9 @@ function OutputForTurn({ chatId }: { chatId: string }) {
 				</Button>
 			</div>
 			{preview.kind === "shown" && (
-				<pre aria-label="Markdown preview" className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/50 p-2 text-xs">{preview.text}</pre>
+				<pre aria-label={uiText("Markdown preview")} className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/50 p-2 text-xs">{preview.text}</pre>
 			)}
-			{preview.kind === "failed" && <p role="status" className="mt-2 text-xs text-muted-foreground">This Markdown file is no longer available.</p>}
+			{preview.kind === "failed" && <p role="status" className="mt-2 text-xs text-muted-foreground">{uiText("This Markdown file is no longer available.")}</p>}
 		</section>
 	);
 }

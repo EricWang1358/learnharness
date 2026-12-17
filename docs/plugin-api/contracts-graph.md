@@ -358,6 +358,7 @@ layout and provenance data. Derived arrows/junctions are not stored arguments.
 
 ```ts
 export interface GraphSnapshot {
+    courseTopics?: Record<string, import("../dsh-workspace.ts").MasteryEntry["attempts"]>;
     nodes: GraphNode[];
     propositions: GraphNode[];
     edges: GraphEdge[];
@@ -376,10 +377,11 @@ export interface GraphSnapshot {
 }
 ```
 
-**Related types:** [Cluster](contracts-graph.md#cluster), [GraphChain](contracts-graph.md#graphchain), [GraphEdge](contracts-graph.md#graphedge), [GraphNode](contracts-graph.md#graphnode), [Position](contracts-graph.md#position).
+**Related types:** [Cluster](contracts-graph.md#cluster), [GraphChain](contracts-graph.md#graphchain), [GraphEdge](contracts-graph.md#graphedge), [GraphNode](contracts-graph.md#graphnode), [MasteryEntry](dsh-workspace.md#masteryentry), [Position](contracts-graph.md#position).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [courseTopics](#graphsnapshot-coursetopics)
 - [nodes](#graphsnapshot-nodes)
 - [propositions](#graphsnapshot-propositions)
 - [edges](#graphsnapshot-edges)
@@ -391,6 +393,14 @@ export interface GraphSnapshot {
 - [nodeSessions](#graphsnapshot-nodesessions)
 - [clusters](#graphsnapshot-clusters)
 - [positions](#graphsnapshot-positions)
+
+### GraphSnapshot courseTopics
+
+Read-only classroom overlays. Course prerequisites never become logical implications.
+
+```ts
+courseTopics?: Record<string, import("../dsh-workspace.ts").MasteryEntry["attempts"]>;
+```
 
 ### GraphSnapshot nodes
 

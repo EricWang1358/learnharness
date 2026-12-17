@@ -1,5 +1,7 @@
 "use client";
 
+import { useUiLanguage, useUiText } from "./ui-language";
+
 /**
  * THE CHAIN TABLE (chains overlay; owner refinements round 2, 2026-09-29):
  * every reasoning chain of the graph in one FULL-BLEED surface — the blur
@@ -168,6 +170,8 @@ export function ChainTableBody({
 	selectMode?: boolean;
 	onSelect?: () => void;
 }) {
+	const uiText = useUiText();
+	const zh = useUiLanguage() === "zh";
 	const [creatingFolder, setCreatingFolder] = useState(false);
 	const tableRef = useRef<HTMLDivElement>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -265,7 +269,7 @@ export function ChainTableBody({
 			}
 		}
 		const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
-		const list = [...map.values()];
+		const list = [...map.values()].filter(group => !selectMode || pickerChrome || group.nodeIds.length > 0);
 		// Existing graph groups retain their newest-member date. Inventory-only
 		// rows fall back to record dates; a re-import must not redraft old dates.
 		for (const group of list) if (!group.newestCreatedAt && group.birth) group.newestCreatedAt = sourceRecords.get(group.birth)?.createdAt ?? "";
@@ -296,7 +300,7 @@ export function ChainTableBody({
 			);
 		}
 		return list;
-	}, [visibleChains, byId, sessions, fileSources, sort, directory, sourceRecords, searching, matchesSource, sourceInventoryPending]);
+	}, [visibleChains, byId, sessions, fileSources, sort, directory, sourceRecords, searching, matchesSource, sourceInventoryPending, selectMode, pickerChrome]);
 
 	// The derived shape under the floating bar (the agents' ACTUAL input).
 	const derived = useMemo(() => {
@@ -321,9 +325,9 @@ export function ChainTableBody({
 			    law: later in the DOM). */}
 			<TopBar sidebarToggle={!pickerChrome}>
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-					{chains.length} {chains.length === 1 ? "chain" : "chains"} · {nodes.length} {nodes.length === 1 ? "node" : "nodes"}
+					{chains.length} {chains.length === 1 ? uiText("chain") : uiText("chains")} · {nodes.length} {nodes.length === 1 ? uiText("node") : uiText("nodes")}
 				</span>
-				{onOrganizationChange && <button type="button" aria-label="Add folder" data-testid="add-source-folder"
+				{onOrganizationChange && <button type="button" aria-label={uiText("Add folder")} data-testid="add-source-folder"
 					onClick={() => setCreatingFolder(true)} className="lh-no-drag rounded-lg p-2 text-muted-foreground hover:bg-accent"><FolderPlusIcon className="size-4" /></button>}
 				<div className="relative shrink-0">
 					<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -332,13 +336,13 @@ export function ChainTableBody({
 						value={query}
 						data-testid="chain-table-search"
 						onChange={(e) => onQuery(e.target.value)}
-						placeholder="Search nodes…"
-						aria-label="Search nodes"
+						placeholder={uiText("Search nodes…")}
+						aria-label={uiText("Search nodes")}
 						spellCheck={false}
 						className="lh-no-drag h-8 w-56 rounded-lg border bg-background pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 					/>
 				</div>
-				<HostCloseButton data-testid="chain-table-close" aria-label="Close chains" title="Close chains" onClick={onClose} />
+				<HostCloseButton data-testid="chain-table-close" aria-label={uiText("Close chains")} title={uiText("Close chains")} onClick={onClose} />
 			</TopBar>
 
 			{/* The list: NO per-row lines (owner ruling) — the ONLY horizontal
@@ -358,7 +362,7 @@ export function ChainTableBody({
 						aria-sort={sort.col === "name" ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
 						{...treeColumnLayout({ grow: true, align: "left", className: "flex items-center gap-1 transition-colors hover:text-foreground" })}
 					>
-						Name {dirIcon("name")}
+						{uiText("Name")} {dirIcon("name")}
 					</button>
 					<button
 						type="button"
@@ -367,7 +371,7 @@ export function ChainTableBody({
 						aria-sort={sort.col === "props" ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
 						{...treeColumnLayout({ widthClassName: "w-14", align: "right", className: "flex items-center justify-end gap-1 transition-colors hover:text-foreground" })}
 					>
-						Props {dirIcon("props")}
+						{uiText("Props")} {dirIcon("props")}
 					</button>
 					<button
 						type="button"
@@ -376,7 +380,7 @@ export function ChainTableBody({
 						aria-sort={sort.col === "created" ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
 						{...treeColumnLayout({ widthClassName: "w-20", align: "right", className: "flex items-center justify-end gap-1 transition-colors hover:text-foreground" })}
 					>
-						Created {dirIcon("created")}
+						{uiText("Created")} {dirIcon("created")}
 					</button>
 				</TreeHeader>
 
@@ -387,9 +391,17 @@ export function ChainTableBody({
 						onQuery(""); if (id) navigation.focusRow(["folder", id]); setCreatingFolder(false);
 					}} />
 				</div>}
-				{groups.length === 0 && (directory?.organization.folders.length ?? 0) === 0 && (
+				{sourceInventoryPending ? (
+					<p role="status" className="px-4 py-3 text-sm text-muted-foreground">{uiText("Loading topics…")}</p>
+				) : selectMode && !pickerChrome && !searching && groups.length === 0 ? (
+					<div className="m-auto max-w-sm space-y-3 px-5 text-center" data-testid="practice-picker-empty">
+						<h3 className="font-medium">{uiText("No topics to pick yet")}</h3>
+						<p className="text-sm text-muted-foreground">{uiText("Start a lesson to build a plan, or return to practice and enter a topic directly.")}</p>
+						<button type="button" onClick={onClose} className="rounded-lg border px-3 py-2 text-sm hover:bg-accent">{uiText("Back to practice")}</button>
+					</div>
+				) : groups.length === 0 && (selectMode || !directory?.organization.folders.length) && (
 					<div data-testid="chain-table-nomatch" className="px-4 pt-3 text-xs text-muted-foreground">
-						No matching chains.
+						{uiText("No matching chains.")}
 					</div>
 				)}
 
@@ -444,8 +456,9 @@ export function ChainTableBody({
 								</button>
 								{onOrganizationChange && group.birth && group.kind !== null
 									? <EditableSourceName name={group.label ?? ""} muted={empty} onSave={(name) => onOrganizationChange({ action: "rename-source", id: group.birth!, name })} />
-									: <span className={`min-w-0 flex-1 truncate text-sm font-medium${empty ? " text-muted-foreground/60" : ""}`}>{group.label ?? <span className="text-muted-foreground/60">unlabeled</span>}</span>}
-								{group.kind === "notes" && <span className="text-[11px] uppercase tracking-widest text-muted-foreground/60">notes</span>}
+									: <span className={`min-w-0 flex-1 truncate text-sm font-medium${empty ? " text-muted-foreground/60" : ""}`}>{group.label ?? <span className="text-muted-foreground/60">{uiText("unlabeled")}</span>}</span>}
+								{selectMode && group.nodeIds.some(id => id.startsWith("plan:")) && <span className="shrink-0 rounded border px-1.5 text-xs text-muted-foreground">{uiText("Lesson plan")}</span>}
+								{group.kind === "notes" && <span className="text-[11px] uppercase tracking-widest text-muted-foreground/60">{uiText("notes")}</span>}
 								<TreeCell widthClassName="w-14" align="right" className="text-xs tabular-nums text-muted-foreground">
 									{group.nodeIds.length}
 								</TreeCell>
@@ -516,7 +529,7 @@ export function ChainTableBody({
 																))}
 																<span
 																	data-testid={`prop-chip-${id}`}
-																	className="rounded border border-border/70 bg-muted/30 px-1.5 py-0.5"
+																	className="rounded border border-border/70 bg-muted/30 px-1.5 py-0.5 [overflow-wrap:anywhere]"
 																>
 																	{nameOf(id)}
 																</span>
@@ -585,8 +598,8 @@ export function ChainTableBody({
 						className="pointer-events-auto flex items-center gap-3 rounded-full border bg-card py-2 pl-4 pr-2 shadow-lg"
 					>
 						<span data-testid="chain-selected-summary" className="text-xs font-medium">
-							{selectMode ? <>{selection.size} {selection.size === 1 ? "node" : "nodes"} → {derived.length} {derived.length === 1 ? "chain" : "chains"}</>
-								: <>{selectedSources.size} {selectedSources.size === 1 ? "source" : "sources"}{fullySelectedFolders.size > 0 && ` · ${fullySelectedFolders.size} ${fullySelectedFolders.size === 1 ? "folder" : "folders"}`}</>}
+							{selectMode ? <>{selection.size} {selection.size === 1 ? uiText("node") : uiText("nodes")} → {derived.length} {derived.length === 1 ? uiText("chain") : uiText("chains")}</>
+								: <>{selectedSources.size} {selectedSources.size === 1 ? uiText("source") : uiText("sources")}{fullySelectedFolders.size > 0 && ` · ${fullySelectedFolders.size} ${fullySelectedFolders.size === 1 ? uiText("folder") : uiText("folders")}`}</>}
 						</span>
 						<button
 							type="button"
@@ -594,17 +607,17 @@ export function ChainTableBody({
 							onClick={onClear}
 							className="rounded-full px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
-							Clear
+							{uiText("Clear")}
 						</button>
 						{selectMode ? (
 							<button
 								type="button"
 								data-testid="chain-practice-done"
 								onClick={onSelect}
-								aria-label={`Done picking — ${selection.size} ${selection.size === 1 ? "proposition" : "propositions"} selected`}
+								aria-label={zh ? "完成选择，已选 " + selection.size + " 个知识点" : `Done picking — ${selection.size} ${selection.size === 1 ? "proposition" : "propositions"} selected`}
 								className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80"
 							>
-								Done
+								{uiText("Done")}
 							</button>
 						) : (
 							<>
@@ -617,11 +630,11 @@ export function ChainTableBody({
 								type="button"
 								data-testid="chain-delete"
 								onClick={onDelete}
-								aria-label="Delete selected sources and folders"
+								aria-label={uiText("Delete selected sources and folders")}
 								className="flex items-center gap-1.5 rounded-full border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
 							>
 								<Trash2Icon aria-hidden="true" className="size-3.5" />
-								Delete
+								{uiText("Delete")}
 							</button>
 							</>
 						)}
@@ -684,9 +697,13 @@ export function ChainTableOverlay({
 	onSelectionChange,
 	keyboardActive = true,
 	registerInteraction = true,
+	loadingTopics = false,
+	retryTopics,
 	pickerChrome = false,
 }: {
 	open: boolean;
+	loadingTopics?: boolean;
+	retryTopics?: () => void;
 	/** Host knowledge picker has clearance, but no sidebar-reopen action. */
 	pickerChrome?: boolean;
 	/** A host knowledge picker registers once through its pane or modal shell. */
@@ -704,6 +721,7 @@ export function ChainTableOverlay({
 }) {
 	const [query, setQuery] = useState("");
 	const [sort, setSort] = useState<ChainSort>({ col: "name", dir: 1 });
+	const uiText = useUiText();
 	const [internalSelection, setInternalSelection] = useState<ReadonlySet<string>>(() => new Set());
 	const [expandedClusters, setExpandedClusters] = useState<ReadonlySet<string>>(() => new Set());
 	const [expandedChains, setExpandedChains] = useState<ReadonlySet<string>>(() => new Set());
@@ -815,19 +833,22 @@ export function ChainTableOverlay({
 
 	return (
 		<InteractionLayerOwner.Provider value={registerInteraction && keyboardActive ? layer.id : inheritedOwner}>
-			<PageSurfaceFrame ref={rootRef} data-testid="chain-table-overlay"
+			<PageSurfaceFrame ref={rootRef} data-testid="chain-table-overlay" background={selectMode ? "opaque" : "dimmed"}
 				zIndex={registerInteraction ? layer.zIndex : undefined}>
-				{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{directoryFailure}</p>}
+				{retryTopics && <p role="alert" className="flex items-center gap-2 p-3 text-sm">
+					{uiText("Couldn't load topics.")}<button type="button" className="rounded border px-2 py-1" onClick={retryTopics}>{uiText("Retry")}</button>
+				</p>}
+				{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{uiText(directoryFailure)}</p>}
 				<ChainTableBody
 					pickerChrome={pickerChrome}
 					keyboardActive={keyboardActive && !deleteOpen}
 					directory={directory}
-					onOrganizationChange={directory ? changeOrganization : undefined}
+					onOrganizationChange={directory && (!selectMode || pickerChrome) ? changeOrganization : undefined}
 					selectedFolders={selectedFolders}
 					selectedSources={selectedSources}
 					onToggleSource={(id, next) => toggleEntries("source", id, next)}
 					onToggleFolder={(id, next) => toggleEntries("folder", id, next)}
-					sourceInventoryPending={directoryPending}
+					sourceInventoryPending={loadingTopics || (directoryPending && !directoryFailure)}
 					nodes={nodes}
 					chains={storedChains}
 					sessions={sessions}

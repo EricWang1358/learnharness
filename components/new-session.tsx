@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiText } from "./ui-language";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ProductDshModelNotice } from "./dsh-product-model";
@@ -152,6 +153,7 @@ function DraftSurface({
 	overlay,
 	dictation,
 }: DraftShellProps & { dictation?: Dictation }) {
+	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -222,11 +224,11 @@ function DraftSurface({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								{process.env.LH_RELEASE_PREFIX === "dsh-" ? <DraftIntro practice={mode === "practice"} /> : <ConversationEmptyState
-									title={mode === "practice" ? "New practice session" : "New session"}
+									title={mode === "practice" ? uiText("New practice session") : uiText("New session")}
 									description={
 										mode === "practice"
-											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-											: "The teacher will open by probing what you already know."
+											? uiText("Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem.")
+											: uiText("The teacher will open by probing what you already know.")
 									}
 								/>}
 							</ConversationContent>
@@ -243,7 +245,7 @@ function DraftSurface({
 								{managedDshBeta && ownedProductDshProfile && <ProductDshModelNotice
 									disabled={busy} required={nativeSettingsRequired} onSaved={onModelSaved} />}
 								{existingLesson && <p role="alert" className="pointer-events-auto mb-2 text-sm text-muted-foreground">
-									This private beta supports one lesson. Open it from the sidebar. Your draft is still here.
+									{uiText("This private beta supports one lesson. Open it from the sidebar. Your draft is still here.")}
 								</p>}
 								{managedDshBeta && !ownedProductDshProfile && nativeSettingsRequired && <p role="alert" data-testid="dsh-native-settings-required" className="pointer-events-auto mb-2 text-sm text-destructive">{DSH_NATIVE_SETTINGS_REQUIRED}</p>}
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
@@ -265,7 +267,7 @@ function DraftSurface({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={process.env.LH_RELEASE_PREFIX === "dsh-" ? mode === "practice" ? "想练习什么？" : "输入课程主题、问题或任务…" : mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={process.env.LH_RELEASE_PREFIX === "dsh-" ? mode === "practice" ? uiText("想练习什么？") : uiText("输入课程主题、问题或任务…") : mode === "practice" ? uiText("What do you want to practice?") : uiText("What do you want to learn?")}
 									/>
 								</div>
 								{dictation && <StatsBar dictationSlot={<><CourseActions /><DictationBar dictation={dictation} /></>} turns={[]} />}
@@ -296,6 +298,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 	managedDshBeta?: boolean;
 	ownedProductDshProfile?: boolean;
 }) {
+	const uiText = useUiText();
 	const router = useRouter();
 	const practice = !managedDshBeta && mode === "practice";
 	const [text, setText] = useState("");
@@ -314,7 +317,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 	const [startError, setStartError] = useState<"start" | "dsh-settings" | "existing" | null>(null);
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
 	// snapshot the standalone chain-table picker reads. Lazy — the graph
-	// is fetched on FIRST open only, then reused.
+	// is fetched on every opening so a newly saved lesson plan appears.
 	const [picks, setPicks] = useState<DraftPick[]>([]);
 	const picksRef = useRef<DraftPick[]>([]);
 	const applyPicks = (next: DraftPick[]) => {
@@ -322,23 +325,28 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 		setPicks(next);
 	};
 	const [pickerOpen, setPickerOpen] = useState(false);
-	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
+	const [snapshot, setSnapshot] = useState<Pick<GraphSnapshot, "propositions" | "chains" | "sessions" | "fileSources"> | null>(null);
+	const [pickerError, setPickerError] = useState(false);
+	const [pickerAttempt, setPickerAttempt] = useState(0);
 	const openPicker = () => {
 		if (managedDshBeta) return;
-		if (snapshot) {
-			setPickerOpen(true);
-			return;
-		}
-		void fetch("/api/graph")
-			.then((r) => r.json() as Promise<GraphSnapshot>)
-			.then((snap) => {
-				setSnapshot(snap);
-				setPickerOpen(true);
-			})
-			.catch(() => {
-				/* an unreachable graph leaves the draft usable — pickless */
-			});
+		setSnapshot(null);
+		setPickerError(false);
+		setPickerOpen(true);
 	};
+	useEffect(() => {
+		if (!pickerOpen) return;
+		const controller = new AbortController();
+		void fetch(process.env.LH_RELEASE_PREFIX === "dsh-" ? "/api/graph?practice=1" : "/api/graph",
+			{ cache: "no-store", signal: controller.signal })
+			.then(async response => {
+				if (!response.ok) throw new Error();
+				const next = await response.json();
+				if (!controller.signal.aborted) setSnapshot(next);
+			})
+			.catch(() => { if (!controller.signal.aborted) setPickerError(true); });
+		return () => controller.abort();
+	}, [pickerOpen, pickerAttempt]);
 
 	// First-run gate (model-slots wave, owner 2026-09-20): the send
 	// INTERCEPTS into the setup flow while unconfigured — no defaults for
@@ -410,6 +418,8 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 					// never over the sidebar or the traffic lights.
 					<ChainTableOverlay
 						open={pickerOpen}
+						loadingTopics={!snapshot}
+						retryTopics={pickerError ? () => { setPickerError(false); setPickerAttempt(n => n + 1); } : undefined}
 						nodes={snapshot?.propositions ?? []}
 						chains={snapshot?.chains ?? []}
 						sessions={snapshot?.sessions ?? {}}
@@ -439,7 +449,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 								onClick={() => setSetupOpen(true)}
 								className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 							>
-								{workspace ? "选择主模型" : "Set up your models"}
+								{workspace ? uiText("选择主模型") : uiText("Set up your models")}
 							</button>
 						)
 					))

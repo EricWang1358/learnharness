@@ -80,6 +80,10 @@ export function collectEvidence(nodes: GraphNode[], records: Iterable<ChatRecord
 			const ids = new Set([m.id, q.message, m.toolCallId].flatMap(v => [...(anchors.get(record.id + "/" + v) ?? [])]));
 			const plan = record.tree?.nodes.find(n => n.id === q.topic);
 			if (q.topic && entries.get(q.topic)?.sources.includes(record.id)) ids.add(q.topic);
+			if (plan) {
+				const topic = "plan:" + record.id + ":" + plan.id;
+				if (visible.has(topic)) ids.add(topic);
+			}
 			if (!ids.size) {
 				const name = plan?.title || record.title || "课堂练习";
 				ids.add(ensure("course/" + record.id + "/" + (plan?.id ?? "quiz"), name, record.id).id);
@@ -100,13 +104,23 @@ function* readRecords(ids: Iterable<string>, current?: ChatRecord) {
 		if (record) yield record;
 	}
 }
+export function planTopics(course: ChatRecord): GraphNode[] {
+	if (course.kind === "practice") return [];
+	return course.tree?.nodes.map(node => ({
+		id: "plan:" + course.id + ":" + node.id, name: node.title, statement: node.summary || node.title,
+		createdAt: course.createdAt, aliases: [], provenance: [{ chatId: course.id, messageId: "" }],
+	})) ?? [];
+}
+
 export function mastery(spaceId?: string) {
 	const index = courses.read();
 	if (spaceId) spaceById(index, spaceId);
 	const allowed = (id: string) => !spaceId || index.courses[id]?.spaceId === spaceId;
 	const catalog = getGraph(stores.graphStore).nodes;
 	const nodes = catalog.map(n => ({ ...n, provenance: n.provenance.filter(p => allowed(p.chatId)) }));
-	return collectEvidence(nodes, readRecords(stores.chatStore.listChats().map(c => c.id).filter(allowed)), catalog);
+	const records = [...readRecords(stores.chatStore.listChats().map(c => c.id).filter(allowed))];
+	const topics = records.flatMap(planTopics);
+	return collectEvidence([...nodes, ...topics], records, [...catalog, ...topics]);
 }
 
 /** Share only outcomes for an established graph concept, never a foreign

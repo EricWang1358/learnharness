@@ -178,14 +178,26 @@ test("packaged classroom · workspace, quiz, background writer, merge, Creator, 
 		await submit("斜率是 2");
 		await title("再试一次");
 		assert.equal(teacher,2);
-		await page.select(selector("dsh-panel") + " " + selector("dsh-access"), "workspace-write");
+		await page.locator(selector("dsh-panel") + " " + selector("dsh-access")).click();
+		await click("dsh-access-option-workspace-write");
 		await until(async () => notes === 1, "First note never started");
 		await page.waitForSelector(draft,{visible:true});
 		await page.click(draft);
 		await page.keyboard.type("求导以后是 2x，我再代入 2。");
 		await click("dsh-mode-smart");
 		await until(async () => (await info()).mode === "smart", "Smart mode");
-		await click("dsh-park");
+		await click("dsh-lane");
+		const laneMenu = selector("dsh-lane-menu");
+		await page.waitForSelector(laneMenu, { visible: true });
+		assert.deepEqual(await page.$$eval(laneMenu + ' [role="menuitemradio"]', items => items.map(i => i.getAttribute("value"))), ["","learn","create"]);
+		if (shots) {
+			const b = await page.$eval(laneMenu, el => el.getBoundingClientRect().toJSON());
+			await page.screenshot({ path: resolve(shots, "smart-lane.png") as `${string}.png`,
+				clip: { x: Math.max(0, b.x - 350), y: Math.max(0, b.y - 62), width: b.width + 400, height: b.height + 90 } });
+		}
+		await page.keyboard.press("End");
+		await page.keyboard.press("Enter");
+		await until(async () => (await info()).nextLane === "create", "Creator override was not saved");
 		await page.locator(selector("dsh-creator-input")).fill("暂停讲课，一起改网页");
 		await click("dsh-creator-send");
 		await title("切线.html 已完成");
@@ -193,6 +205,7 @@ test("packaged classroom · workspace, quiz, background writer, merge, Creator, 
 		await check("求导以后是 2x，我再代入 2。");
 		await shot("classroom-create");
 		assert.equal((await info()).lastLane, "create");
+		assert.equal((await info()).nextLane, undefined);
 		gates[0]!.resolve();
 		await state("completed");
 		await until(async () => existsSync(noteFile), "Missing course note");

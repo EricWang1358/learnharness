@@ -85,11 +85,15 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean } */
+/** general: app preferences, independent of model and speech languages */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const settings: GeneralSettings = {};
+	if (raw.uiLanguage !== undefined) {
+		if (raw.uiLanguage !== "zh" && raw.uiLanguage !== "en") return { ok: false, error: "Unknown interface language" };
+		settings.uiLanguage = raw.uiLanguage;
+	}
 	if (raw.autoUpdate !== undefined) {
 		if (typeof raw.autoUpdate !== "boolean") {
 			return { ok: false, error: "autoUpdate must be a boolean" };

@@ -102,6 +102,7 @@ async function verify() {
 	assert.equal(await nativeRun("typeof require"), "undefined");
 	await until(() => nativeRun('document.body.innerText.length > 20'), "native content");
 	await wait(600);
+	await until(() => nativeRun('document.documentElement.lang === "zh-CN"'), "native defaults to Chinese");
 	report("native page loaded");
 	await shot(native, "classroom-native");
 	const openList = async () => {
@@ -263,11 +264,21 @@ async function verify() {
 	await click("dsh-back");
 	await until(() => !dock(), "detach");
 	assert.equal(await run('window.lh.appendDshDictation(' + JSON.stringify(pendingVoice) + ', "已返回课堂")'), false);
+	assert.equal(await run("document.documentElement.lang"), "zh-CN");
+	await click("settings-entry");
+	await until(() => visible("settings-nav-general"), "settings dialog");
+	await click("settings-nav-general");
+	await until(() => visible("ui-language-en"), "language picker");
+	await click("ui-language-en");
+	await until(() => run('document.documentElement.lang === "en" && document.body.innerText.includes("Interface language")'), "English UI");
+	await click("settings-close");
+	await until(async () => !await visible("settings-dialog"), "settings closed");
 	await click("dsh-add-space");
 	await until(() => run('document.querySelector(".ds-path")?.innerText?.includes("物理测试")'), "second folder");
 	await click("dsh-native");
 	await until(() => !!dock(), "second native view");
 	assert.equal(dock().webContents.id, native.id);
+	await until(() => nativeRun('document.documentElement.lang === "en"'), "native uses English");
 	await openList();
 	await until(() => nativeRun('document.body.innerText.includes("物理测试")'), "second native workspace", 50);
 	await click("dsh-back");

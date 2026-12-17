@@ -136,6 +136,8 @@ export interface CanvasColors {
 }
 
 export interface CanvasData {
+	/** Usable vertical band between the classroom toolbar and composer. */
+	courseBand?: () => { top: number; bottom: number };
 	nodes: CanvasNode[];
 	edges: CanvasEdge[];
 	/** The LOGICAL arrows (proposition→conclusion, imp contracted) the
@@ -903,13 +905,25 @@ export class GraphCanvasRenderer {
 		const w = this.canvas.clientWidth;
 		const h = this.canvas.clientHeight;
 		if (w < 10 || h < 10) return; // layout not ready yet; the ResizeObserver retries
-		const t = fitTransform(this.worldBBox, w, h, 40);
+		const t = this.frame(w, h);
 		this.kFit = t.k;
 		this.hasFit = true;
 		select(this.canvas).call(
 			this.zoomBehavior.transform,
 			zoomIdentity.translate(t.x, t.y).scale(t.k),
 		);
+	}
+
+	private frame(w: number, h: number) {
+		const band = this.data?.courseBand?.();
+		const box = this.worldBBox!;
+		if (!band) return fitTransform(box, w, h, 40);
+		const top = Math.min(h * 0.25, band.top + 20);
+		const bottom = Math.max(top + 60, h - Math.min(h * 0.48, band.bottom + 65));
+		const spanX = Math.max(1, box.maxX - box.minX);
+		const spanY = Math.max(1, box.maxY - box.minY);
+		const k = Math.min(5, Math.max(0.02, Math.min((w - Math.min(210, w * 0.32)) / spanX, (bottom - top) / spanY)));
+		return { k, x: (w - (box.minX + box.maxX) * k) / 2, y: (top + bottom - (box.minY + box.maxY) * k) / 2 };
 	}
 
 	/** Refresh the label-gate's "1×" reference from the current bbox +
@@ -919,7 +933,7 @@ export class GraphCanvasRenderer {
 		if (!this.worldBBox) return;
 		const w = this.canvas.clientWidth;
 		const h = this.canvas.clientHeight;
-		if (w >= 10 && h >= 10) this.kFit = fitTransform(this.worldBBox, w, h, 40).k;
+		if (w >= 10 && h >= 10) this.kFit = this.frame(w, h).k;
 	}
 
 	destroy(): void {
@@ -1255,12 +1269,16 @@ export class GraphCanvasRenderer {
 		if (!data || !settings) return;
 
 		const nodeR = settings.nodeSize;
-		this.worldLabelFont = `${LABEL_WEIGHT} ${settings.labelSize}px ${data.fontFamily}`;
+		// Keep small lesson maps legible at fit. Compute once per build
+		// so wheel zoom never reflows labels.
+		const overview = data.courseBand && data.nodes.length <= 24;
+		const labelSize = overview ? (settings.labelSize / 3) * 13 / this.kFit : settings.labelSize;
+		this.worldLabelFont = `${LABEL_WEIGHT} ${labelSize}px ${data.fontFamily}`;
 		this.world = {
 			nodeR,
 			glowOuter: nodeR * GLOW_SCALE,
-			labelSize: settings.labelSize,
-			labelGap: LABEL_GAP,
+			labelSize,
+			labelGap: overview ? 5 / this.kFit : LABEL_GAP,
 		};
 		const visible = this.visible;
 		const isVisible = (id: string) => !visible || visible.has(id);
@@ -1322,7 +1340,7 @@ export class GraphCanvasRenderer {
 		const ctx = this.ctx;
 		const prevFont = ctx.font;
 		ctx.font = this.worldLabelFont;
-		const maxW = LABEL_MAX_WIDTH * (settings.labelSize / LABEL_SIZE);
+		const maxW = LABEL_MAX_WIDTH * (labelSize / LABEL_SIZE);
 		for (const n of data.nodes) {
 			if (isVisible(n.id) && !isImpNodeId(n.id)) this.labelLines.set(n.id, wrapLabel(ctx, n.label, maxW));
 		}
@@ -1661,7 +1679,8 @@ export class GraphCanvasRenderer {
 		ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * tx, dpr * ty);
 
 		const ratio = zoomRatioOf(this.kFit, k);
-		const nodeAlpha = labelAlpha(ratio, settings.labelZoom);
+		const overview = data.courseBand && data.nodes.length <= 24;
+		const nodeAlpha = labelAlpha(ratio, overview && settings.labelZoom === 0.5 ? 1 : settings.labelZoom);
 		const regionAlpha = 1 - nodeAlpha;
 		const { nodeR, glowOuter } = this.world;
 
@@ -1703,7 +1722,7 @@ export class GraphCanvasRenderer {
 			for (const [id, lines] of this.labelLines) {
 				const n = this.nodeById.get(id);
 				if (!n) continue;
-				drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label);
+				drawNameLines(ctx, n.x, n.y, lines, this.world, overview ? data.colors.hoverText : data.colors.label);
 			}
 			ctx.restore();
 		}

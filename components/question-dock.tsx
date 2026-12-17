@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiText } from "./ui-language";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
@@ -245,6 +246,7 @@ export function QuestionDock({
 	layoutRequest,
 	onLayout,
 }: QuestionDockProps) {
+	const uiText = useUiText();
 	// The server cannot see a window's saved answer. Hydrate the empty form
 	// first, without letting its mount overwrite the local draft. A regular
 	// client-side navigation uses the restored form immediately.
@@ -286,7 +288,7 @@ export function QuestionDock({
 					label={
 						(canonical === "quiz" || canonical === "explain") &&
 						normalizeQuizType((parsed as { type?: unknown }).type) === "predict"
-							? "Prediction"
+							? uiText("Prediction")
 							: undefined
 					}
 				/>
@@ -343,6 +345,7 @@ export function QuestionDockBar({
 	 *  label Probe/Recall — the phase boundary visible in the composer. */
 	toolLabel?: string;
 }) {
+	const uiText = useUiText();
 	if (variant === "reveal") {
 		return (
 			<button
@@ -355,13 +358,13 @@ export function QuestionDockBar({
 					<PlayIcon className="size-3.5" />
 				</span>
 				<span className="min-w-0 flex-1">
-					<span className="block text-sm font-medium">{dshCourse ? "检验一下掌握情况" : "Check your understanding"}</span>
+					<span className="block text-sm font-medium">{dshCourse ? uiText("检验一下掌握情况") : uiText("Check your understanding")}</span>
 					<span className="block text-xs text-muted-foreground">
 						<QuestionPreview>{question}</QuestionPreview>
 					</span>
 				</span>
 				<span className="flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
-					Open <ChevronRightIcon className="size-3.5" />
+					{uiText("Open")} <ChevronRightIcon className="size-3.5" />
 				</span>
 			</button>
 		);
@@ -376,13 +379,13 @@ export function QuestionDockBar({
 			<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 				{label ??
 							toolLabel ??
-							(toolName === "quiz" ? "Check" : toolName === "explain" ? "Explain" : "Question")}
+							(toolName === "quiz" ? uiText("Check") : toolName === "explain" ? uiText("Explain") : uiText("Question"))}
 			</span>
 			<span className="min-w-0 flex-1 text-muted-foreground">
 				<QuestionPreview>{question}</QuestionPreview>
 			</span>
 			<span className="flex shrink-0 items-center gap-1 text-xs font-medium">
-				Answer <ArrowDownIcon className="size-3.5" />
+				{uiText("Answer")} <ArrowDownIcon className="size-3.5" />
 			</span>
 		</button>
 	);
@@ -410,6 +413,7 @@ function QuestionDockForm({
 	layoutRequest,
 	onLayout,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
+	const uiText = useUiText();
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(active && onPrepareSubmission), imageDraft);
@@ -876,8 +880,8 @@ function QuestionDockForm({
 		column's scroller (owner: the same in both arrangements). */
 	const confidenceRow = kind === "quiz" ? (
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
-				<ConfidenceControl label={dshCourse ? "把握度" : "Confidence"} ariaLabel={dshCourse ? "你有多大把握选对了" : "Confidence — the probability your selected answer is correct"}
-					title="The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→."
+				<ConfidenceControl label={dshCourse ? uiText("把握度") : uiText("Confidence")} ariaLabel={dshCourse ? uiText("你有多大把握选对了") : "Confidence — the probability your selected answer is correct"}
+					title={uiText("The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→.")}
 					value={CONFIDENCE_STOPS[confIdx]!} disabled={sel.dontKnow}
 					onChange={value => setConfIdx(CONFIDENCE_STOPS.indexOf(value))} />
 			</div>
@@ -888,8 +892,8 @@ function QuestionDockForm({
 	const questionPart = (
 		<div ref={questionPartRef} data-question-part="">
 			<div className={QC_LABEL}>
-				{questionCardLabel(toolName, kind, qd.questionType)}
-				{qd.mode === "multi-select" && " · select all that apply"}
+				{uiText(questionCardLabel(toolName, kind, qd.questionType))}
+				{qd.mode === "multi-select" && " · " + uiText("select all that apply")}
 			</div>
 			<div className={QC_QUESTION}>
 				<ToolContentResponse>{qd.question}</ToolContentResponse>
@@ -944,7 +948,7 @@ function QuestionDockForm({
 						)}
 					>
 						<QuestionOptionMark multiple={false} selected={sel.dontKnow} />
-						<span>{dshCourse ? "我还不会" : "I don't know"}</span>
+						<span>{dshCourse ? uiText("我还不会") : uiText("I don't know")}</span>
 					</button>
 				)}
 
@@ -1066,7 +1070,7 @@ function QuestionDockForm({
 					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						{dshCourse ? qd.mode === "text" ? "你的回答" : "你的思路" : qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
+						{dshCourse ? qd.mode === "text" ? uiText("你的回答") : uiText("你的思路") : qd.mode === "text" ? uiText("Your answer") : uiText("YOUR THINKING")}
 					</div>
 					<LearnerImageStrip clipboard={clipboard} />
 					{qd.mode === "text" ? (
@@ -1096,7 +1100,7 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
-							placeholder={dshCourse ? "输入你的答案…" : "Type your answer…"}
+							placeholder={dshCourse ? uiText("输入你的答案…") : uiText("Type your answer…")}
 							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 						/>
 					) : (
@@ -1128,7 +1132,7 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
-							placeholder={dshCourse ? "你是怎么想的？可以打字，也可以用语音。" : "Why this answer? Whatever comes to mind."}
+							placeholder={dshCourse ? uiText("你是怎么想的？可以打字，也可以用语音。") : uiText("Why this answer? Whatever comes to mind.")}
 							className={cn(
 								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
 								// Phase-scaled prominence: teaching invites depth,
@@ -1139,14 +1143,14 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-								{dshCourse ? compactionRunning ? "整理上下文…" : "↵ 提交 · ⇧↵ 换行" : compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+								{dshCourse ? compactionRunning ? uiText("整理上下文…") : uiText("↵ 提交 · ⇧↵ 换行") : compactionRunning ? uiText("compacting session…") : uiText("↵ submits · ⇧↵ newline")}
 						</span>
 						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}
 							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 						>
-							{dshCourse ? "提交答案" : "Submit answer"}
+							{dshCourse ? uiText("提交答案") : uiText("Submit answer")}
 						</Button>
 					</div>
 				</div>

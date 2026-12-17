@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiText } from "./ui-language";
 import { cloneElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { PaperclipIcon, PlusIcon } from "lucide-react";
@@ -82,11 +83,12 @@ function AttachmentPopup({ anchorRef, rootRef, open, close, children }: {
  * aria-disabled, not disabled, so the tooltip still shows.
  */
 export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HTMLDivElement | null> }) {
+	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
 	const pickerRef = useRef<HTMLInputElement>(null);
 	const desktop = useDesktopPaths();
 	const dsh = process.env.LH_RELEASE_PREFIX === "dsh-";
-	const hint = dsh ? "添加文件或文件夹" : "Attach files or a folder";
+	const hint = dsh ? uiText("添加文件或文件夹") : "Attach files or a folder";
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const popupRef = useRef<HTMLDivElement>(null);
 	const choosingFolder = useRef(false);
@@ -139,7 +141,7 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 			if (chosen === null) return; // Native cancellation leaves the draft intact.
 			const path = directoryReferencePath(chosen);
 			if (editor?.isConnected && editor === editorRef.current) editor.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: [path] }));
-		} catch { setNotice(dsh ? "无法选择文件夹，请重试。" : "Could not choose a folder. Try again."); }
+		} catch { setNotice(dsh ? uiText("无法选择文件夹，请重试。") : uiText("Could not choose a folder. Try again.")); }
 		finally { choosingFolder.current = false; }
 	};
 	return (
@@ -162,7 +164,7 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 				<button
 					ref={buttonRef}
 					type="button"
-					aria-label="Attach files"
+					aria-label={uiText("Attach files")}
 					aria-disabled={!desktop}
 					aria-haspopup="menu"
 					aria-expanded={open}
@@ -186,9 +188,9 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 				}}>
 				{open ? <>
 					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
-						onClick={() => { setOpen(false); pickerRef.current?.click(); }}>{dsh ? "文件" : "Files"}</button>
+						onClick={() => { setOpen(false); pickerRef.current?.click(); }}>{dsh ? uiText("文件") : uiText("Files")}</button>
 					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
-						onClick={() => { void chooseFolder(); }}>{dsh ? "文件夹" : "Folder"}</button>
+						onClick={() => { void chooseFolder(); }}>{dsh ? uiText("文件夹") : uiText("Folder")}</button>
 				</> : notice}
 			</div></AttachmentPopup>}
 		</div>

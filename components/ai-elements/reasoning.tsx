@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiText } from "../ui-language";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { kindOpen, useDisclosure } from "@/components/disclosure-store";
 import { useAppearance } from "@/components/settings/appearance";
@@ -141,21 +142,22 @@ export type ReasoningTriggerProps = ComponentProps<
    for a few seconds"), bookkeeping for information we knowingly lose. The
    label pairs with the user's collapsed "Your thinking" rows — one
    language; motion (spinner + shimmer) stays the working signal. */
-const defaultGetThinkingMessage = (isStreaming: boolean) => {
+const defaultGetThinkingMessage = (isStreaming: boolean, uiText: (s: string) => string) => {
   if (isStreaming) {
-    return <Shimmer duration={1}>{process.env.LH_RELEASE_PREFIX === "dsh-" ? "思考中…" : "Thinking..."}</Shimmer>;
+    return <Shimmer duration={1}>{uiText(process.env.LH_RELEASE_PREFIX === "dsh-" ? "思考中…" : "Thinking...")}</Shimmer>;
   }
-  return <p>{process.env.LH_RELEASE_PREFIX === "dsh-" ? "思考过程" : "AGENT’S THINKING"}</p>;
+  return <p>{uiText(process.env.LH_RELEASE_PREFIX === "dsh-" ? "思考过程" : "AGENT’S THINKING")}</p>;
 };
 
 export const ReasoningTrigger = memo(
   ({
     className,
     children,
-    getThinkingMessage = defaultGetThinkingMessage,
+    getThinkingMessage,
     ...props
   }: ReasoningTriggerProps) => {
     const { isStreaming, isOpen } = useReasoning();
+    const uiText = useUiText();
 
     return (
       <CollapsibleTrigger
@@ -182,8 +184,8 @@ export const ReasoningTrigger = memo(
                 the component default (h-3) — IDENTICAL to the placeholder
                 spinner (owner, 2026-10-02): the handoff between the two
                 states must be visually seamless, one size everywhere. */}
-            {isStreaming && <BrailleSpinner label="Thinking" />}
-            {getThinkingMessage(isStreaming)}
+            {isStreaming && <BrailleSpinner label={uiText("Thinking")} />}
+            {getThinkingMessage ? getThinkingMessage(isStreaming) : defaultGetThinkingMessage(isStreaming, uiText)}
             <ChevronDownIcon
               className={cn(
                 "size-4 transition-transform",

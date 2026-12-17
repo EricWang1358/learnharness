@@ -29,6 +29,8 @@ const never = async () => { assert.fail("Unexpected request"); };
 test("DSH defaults to local SenseVoice even with existing cloud keys", async () => {
 	const result = await (await GET()).json();
 	assert.equal(result.dictationEngine, "sensevoice");
+	assert.deepEqual(new Set(result.availableEngines), new Set(["deepgram", "groq", "siliconflow", "gemini-asr"]));
+	assert.doesNotMatch(JSON.stringify(result), /mock-silicon|mock-google/);
 	const reply = await batchTranscriptionPost(recording("sensevoice"), "sensevoice", {
 		fetchFn: never, local: async (_pcm, _signal, deps) => {
 			assert.equal(deps?.model.spec.id, "sensevoice");

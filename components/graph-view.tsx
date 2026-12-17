@@ -1,5 +1,7 @@
 "use client";
+import { useUiText } from "./ui-language";
 import { isDsh, useWorkspace } from "./dsh/workspace";
+import { PRACTICE_RESULTS } from "@/src/core";
 import { GraphScope } from "./dsh/course-controls";
 
 /**
@@ -325,6 +327,7 @@ export function displayCostTotals(costs: Pick<GraphCostSummary, "stages">): {
 /** Exported for the chains home (graph rendering off, owner
  * 2026-10-06): the same bare cumulative-dollars pill + panel. */
 export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
+	const uiText = useUiText();
 	const [open, setOpen] = useState(false);
 	// Click anywhere outside (or Escape) closes the panel — the root
 	// wraps button + panel, so the toggle itself keeps working.
@@ -335,7 +338,7 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
 		<div ref={rootRef} className="relative">
 			<Hint
 				// Trimmed (owner, subtlety round 2026-09-25).
-				label="Graph costs — click for details"
+				label={uiText("Graph costs — click for details")}
 				side="bottom"
 			>
 				<button
@@ -369,6 +372,7 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
  * naming-kind runs never reach the list.
  */
 function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
+	const uiText = useUiText();
 	const stageRows: [string, GraphCostSummary["stages"]["extraction"]][] = [
 		["Extraction", costs.stages.extraction],
 		["Audit", costs.stages.audit],
@@ -380,12 +384,12 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border bg-card/95 p-3 text-xs shadow-lg backdrop-blur">
 			<div className="mb-2 flex items-baseline justify-between">
 				<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-					Graph pipeline costs
+					{uiText("Graph pipeline costs")}
 				</span>
 				<span className="text-foreground tabular-nums">
 					{graphUsageLabel(costs)}
 					{unpricedRuns > 0 && (
-						<span className="text-muted-foreground"> · {unpricedRuns} unpriced</span>
+						<span className="text-muted-foreground"> · {unpricedRuns} {uiText("unpriced")}</span>
 					)}
 				</span>
 			</div>
@@ -396,11 +400,11 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 						<span className="min-w-0 text-right tabular-nums">
 							{fmtRunCost(stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) <= 0 ? null : stage.dollars, graphProviders(stage))}
 							{stage.unpricedRuns > 0 && (stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) > 0 || (stage.subscriptionRuns ?? 0) > 0) && (
-								<span className="text-muted-foreground"> +{stage.unpricedRuns} unpriced</span>
+								<span className="text-muted-foreground"> +{stage.unpricedRuns} {uiText("unpriced")}</span>
 							)}
 							<span className="text-muted-foreground">
 								{" "}
-								· {fmtTokens(stage.tokens.inputTokens)} in / {fmtTokens(stage.tokens.outputTokens)} out
+								· {fmtTokens(stage.tokens.inputTokens)} {uiText("in /")} {fmtTokens(stage.tokens.outputTokens)} {uiText("out")}
 							</span>
 						</span>
 					</div>
@@ -419,7 +423,7 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 									</span>
 								)}
 							</span>
-							<span className="shrink-0 tabular-nums">{fmtRunCost(run.dollars, graphProviders(run))}{run.dollars === null && run.subscriptionRuns === 1 ? " +1 unpriced" : ""}</span>
+							<span className="shrink-0 tabular-nums">{fmtRunCost(run.dollars, graphProviders(run))}{run.dollars === null && run.subscriptionRuns === 1 ? " " + uiText("+1 unpriced") : ""}</span>
 						</div>
 					))}
 			</div>
@@ -440,6 +444,7 @@ function GraphSettingsControl({
 	settings: GraphRenderSettings;
 	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
 }) {
+	const uiText = useUiText();
 	const [open, setOpen] = useState(false);
 	// Click anywhere outside (or Escape) closes the panel (2026-09-17) —
 	// the root wraps button + panel, so the toggle itself keeps working.
@@ -452,7 +457,7 @@ function GraphSettingsControl({
 		<div ref={rootRef} className="relative">
 			<Hint
 				// User language (tooltip wave) — "rendering" is internal.
-				label="Graph display settings"
+				label={uiText("Graph display settings")}
 				side="bottom"
 			>
 				<button
@@ -485,7 +490,7 @@ function GraphSettingsControl({
 							    number — src/core/render-settings.ts). Physics keeps the
 							    fine-grained log sliders (step 5). */}
 							<SettingSlider
-								label="Node size"
+								label={uiText("Node size")}
 								min={0}
 								max={100}
 								step={10}
@@ -495,7 +500,7 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({ ...cur, nodeSize: fromLadderPosition(p, NODE_SIZE_LADDER) }))}
 							/>
 							<SettingSlider
-								label="Edge width"
+								label={uiText("Edge width")}
 								min={0}
 								max={100}
 								step={10}
@@ -505,7 +510,7 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({ ...cur, edgeWidth: fromLadderPosition(p, EDGE_WIDTH_LADDER) }))}
 							/>
 							<SettingSlider
-								label="Arrowhead size"
+								label={uiText("Arrowhead size")}
 								min={0}
 								max={100}
 								step={10}
@@ -515,7 +520,7 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({ ...cur, arrowLength: fromLadderPosition(p, ARROW_LENGTH_LADDER) }))}
 							/>
 							<SettingSlider
-								label="Label size"
+								label={uiText("Label size")}
 								min={0}
 								max={100}
 								step={10}
@@ -526,7 +531,7 @@ function GraphSettingsControl({
 							/>
 							{/* Display is absolute (ratio / 0.5): "1×" is the default, dead-center (owner, 2026-10-07). */}
 							<SettingSlider
-								label="Labels until zoom"
+								label={uiText("Labels until zoom")}
 								min={0}
 								max={100}
 								step={10}
@@ -544,10 +549,10 @@ function GraphSettingsControl({
 						    the paint. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
 							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-								Regions
+								{uiText("Regions")}
 							</span>
 							<label className="flex cursor-pointer items-center justify-between text-[11px] text-muted-foreground">
-								<span>Background colors</span>
+								<span>{uiText("Background colors")}</span>
 								<input
 									type="checkbox"
 									checked={settings.regions.enabled}
@@ -560,7 +565,7 @@ function GraphSettingsControl({
 								/>
 							</label>
 							<SettingSlider
-								label="Dilation"
+								label={uiText("Dilation")}
 								disabled={!regionTuning.enabled}
 								min={0}
 								max={100}
@@ -574,7 +579,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Blur"
+								label={uiText("Blur")}
 								disabled={!regionTuning.enabled}
 								min={0}
 								max={100}
@@ -589,7 +594,7 @@ function GraphSettingsControl({
 								}
 							/>
 							<SettingSlider
-								label="Edge alpha"
+								label={uiText("Edge alpha")}
 								disabled={!regionTuning.enabled}
 								min={0}
 								max={100}
@@ -603,7 +608,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<div className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}>
-								<span>Bitmap resolution</span>
+								<span>{uiText("Bitmap resolution")}</span>
 								<ThinSelect ariaLabel="Bitmap resolution" disabled={!regionTuning.enabled} value={String(regionTuning.bitmap)}
 									options={REGION_BITMAP_OPTIONS.map(o => ({ value: String(o), label: String(o) }))}
 									onChange={value => changeSettings(cur => ({ ...cur, regions: { ...cur.regions, bitmap: Number(value) } }))} />
@@ -614,7 +619,7 @@ function GraphSettingsControl({
 							    their own clusterLabels toggle. Size is screen px
 							    (constant at any zoom, unlike node labels). */}
 							<label className="flex cursor-pointer items-center justify-between text-[11px] text-muted-foreground">
-								<span>Cluster labels</span>
+								<span>{uiText("Cluster labels")}</span>
 								<input
 									type="checkbox"
 									checked={settings.clusterLabels}
@@ -623,7 +628,7 @@ function GraphSettingsControl({
 								/>
 							</label>
 							<SettingSlider
-								label="Cluster label size"
+								label={uiText("Cluster label size")}
 								disabled={!settings.clusterLabels}
 								min={0}
 								max={100}
@@ -649,10 +654,10 @@ function GraphSettingsControl({
 						    anchor + its gray-out-able controls last. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
 							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-								Physics
+								{uiText("Physics")}
 							</span>
 							<SettingSlider
-								label="Node repulsion"
+								label={uiText("Node repulsion")}
 								min={0}
 								max={100}
 								step={5}
@@ -665,7 +670,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Edge attraction"
+								label={uiText("Edge attraction")}
 								min={0}
 								max={100}
 								step={5}
@@ -678,7 +683,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Edge length"
+								label={uiText("Edge length")}
 								min={0}
 								max={100}
 								step={5}
@@ -691,7 +696,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Central pull"
+								label={uiText("Central pull")}
 								min={0}
 								max={100}
 								step={5}
@@ -704,7 +709,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Cluster pull"
+								label={uiText("Cluster pull")}
 								min={0}
 								max={100}
 								step={5}
@@ -717,7 +722,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Friction"
+								label={uiText("Friction")}
 								min={0}
 								max={100}
 								step={5}
@@ -734,13 +739,13 @@ function GraphSettingsControl({
 							    controls at the very bottom — the grayed group reads
 							    as a self-contained sub-section. */}
 							<div className="flex items-center justify-between gap-2 text-xs">
-								Depth anchor
+								{uiText("Depth anchor")}
 								<ThinSelect ariaLabel="Depth anchor" value={physicsTuning.depthMode}
 									options={[{ value: "off", label: "Off" }, { value: "vertical", label: "Vertical (up)" }, { value: "radial", label: "Radial (outward)" }]}
 									onChange={depthMode => changeSettings(cur => ({ ...cur, physics: { ...cur.physics, depthMode } }))} />
 							</div>
 							<SettingSlider
-								label="Depth strength"
+								label={uiText("Depth strength")}
 								disabled={physicsTuning.depthMode === "off"}
 								min={0}
 								max={100}
@@ -754,7 +759,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Depth spacing"
+								label={uiText("Depth spacing")}
 								disabled={physicsTuning.depthMode === "off"}
 								min={0}
 								max={100}
@@ -768,7 +773,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Base ring radius"
+								label={uiText("Base ring radius")}
 								disabled={physicsTuning.depthMode !== "radial"}
 								min={0}
 								max={100}
@@ -808,7 +813,9 @@ export function GraphChromeRow({
 	settings,
 	changeSettings,
 	onOpenChains,
+	showChains = true,
 }: {
+	showChains?: boolean;
 	isEmpty: boolean;
 	query: string;
 	onQuery: (v: string) => void;
@@ -824,13 +831,14 @@ export function GraphChromeRow({
 	 *  2026-09-29). */
 	onOpenChains: () => void;
 }) {
+	const uiText = useUiText();
 	return (
 		<>
 			{!isEmpty && (
 				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
-						label={isDsh ? "搜索知识点" : "Search nodes"}
+						label={isDsh ? uiText("搜索知识点") : uiText("Search nodes")}
 						action="find"
 						side="bottom"
 					>
@@ -840,22 +848,22 @@ export function GraphChromeRow({
 							ref={searchInputRef}
 							value={query}
 							onChange={(e) => onQuery(e.target.value)}
-							placeholder={isDsh ? "搜索知识点…" : "Search nodes…"}
-							aria-label={isDsh ? "搜索知识点" : "Search nodes"}
+							placeholder={isDsh ? uiText("搜索知识点…") : uiText("Search nodes…")}
+							aria-label={isDsh ? uiText("搜索知识点") : uiText("Search nodes")}
 							spellCheck={false}
 							className="h-7 w-full rounded-lg border bg-background pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 						/>
 					</div>
 					</Hint>
 					{noMatch && (
-						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">{isDsh ? "没有匹配的知识点" : "No matching nodes."}</div>
+						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">{isDsh ? uiText("没有匹配的知识点") : uiText("No matching nodes.")}</div>
 					)}
 				</div>
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
 			    container (36px band), between the search and Import. */}
-			<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
-					<Hint label={isDsh ? "查看全部推理链" : "Every reasoning chain"} side="bottom">
+			{showChains && <div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+					<Hint label={isDsh ? uiText("查看全部推理链") : uiText("Every reasoning chain")} side="bottom">
 						<button
 							type="button"
 							onClick={onOpenChains}
@@ -863,10 +871,10 @@ export function GraphChromeRow({
 							className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
 						>
 							<ListTreeIcon className="size-3" />
-							{isDsh ? "推理链" : "Chains"}
+							{isDsh ? uiText("推理链") : uiText("Chains")}
 						</button>
 					</Hint>
-				</div>
+				</div>}
 			{/* Import notes — its own container (36px, header band); ALWAYS
 			    rendered (the empty-graph ruling above — the entry point). */}
 			<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
@@ -894,14 +902,15 @@ const NODE_CARD_TYPE = "[--font-prose:var(--font-ui)] " +
 	"[&_[data-streamdown=inline-code]]:[font-size:inherit] [&_[data-streamdown=inline-code]]:[color:inherit]";
 /** The empty graph keeps the first action clear without zero-valued statistics. */
 export function GraphEmptyState() {
+	const uiText = useUiText();
 	return (
 		<div className="flex h-full w-full items-center justify-center px-4">
 			<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
 				<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
-				<div className="text-lg font-medium text-foreground">{isDsh ? "学习图谱" : "Knowledge graph"}</div>
+				<div className="text-lg font-medium text-foreground">{isDsh ? uiText("学习图谱") : uiText("Knowledge graph")}</div>
 				<div className="max-w-sm text-sm">
-					<p>{isDsh ? "课程中学到的知识点会出现在这里。" : "Start a session to begin learning."}</p>
-					<p className="mt-1 text-xs">{isDsh ? "可以在下方开课，或从文件提取知识点。" : "Attach your material with the paperclip or drag and drop."}</p>
+					<p>{isDsh ? uiText("课程中学到的知识点会出现在这里。") : uiText("Start a session to begin learning.")}</p>
+					<p className="mt-1 text-xs">{isDsh ? uiText("可以在下方开课，或从文件提取知识点。") : uiText("Attach your material with the paperclip or drag and drop.")}</p>
 				</div>
 			</div>
 		</div>
@@ -974,6 +983,7 @@ export function GraphView({
 	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
 	onChainSelectClose?: () => void;
 }) {
+	const uiText = useUiText();
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1066,20 +1076,27 @@ export function GraphView({
 	const { directory: sourceDirectoryState } = useSourceDirectory(true);
 	const organization = sourceDirectoryState?.organization;
 	const { selected: folderSelection, setSelected: setFolderSelection } = useGraphFolderSelection(organization);
+	// Include read-only classroom topics in search, folder filters and
+	// practice selection. The editable chain table owns stored nodes only.
+	const browsable = useMemo(() => {
+		if (!snapshot) return [];
+		const topics = snapshot.courseTopics;
+		return topics ? [...snapshot.propositions, ...snapshot.nodes.filter(n => Object.hasOwn(topics, n.id))] : snapshot.propositions;
+	}, [snapshot]);
 	const listedFolders = useMemo(() => {
 		if (!organization || !snapshot) return new Set<string>();
 		const sources = new Set<string>();
-		for (const node of snapshot.propositions) for (const id of snapshot.nodeSessions[node.id] ?? []) sources.add(id);
+		for (const node of browsable) for (const id of snapshot.nodeSessions[node.id] ?? []) sources.add(id);
 		return graphFolderIds(organization, sources);
-	}, [organization, snapshot]);
+	}, [organization, snapshot, browsable]);
 	const folderVisibleIds = useMemo(() => !organization || !snapshot ? null : graphFolderVisibleIds({
 		organization,
 		selected: folderSelection,
 		listed: listedFolders,
-		propositionIds: snapshot.propositions.map((node) => node.id),
+		propositionIds: browsable.map((node) => node.id),
 		nodeSources: snapshot.nodeSessions,
 		impLinks: snapshot.impLinks,
-	}), [organization, snapshot, folderSelection, listedFolders]);
+	}), [organization, snapshot, browsable, folderSelection, listedFolders]);
 	const filtering = query.trim() !== "" || folderVisibleIds !== null;
 	// The id set that survives the current search AND folder filter —
 	// consumed by the visibility feed and the "no matches" hint.
@@ -1105,6 +1122,13 @@ export function GraphView({
 		if (chainSelectOpen) setChainsOpen(true);
 	}, [chainSelectOpen]);
 	const graphSpace = useWorkspace()?.graphSpace;
+	const selectedAttempts = selected && snapshot?.courseTopics?.[selected.node.id];
+	useEffect(() => {
+		setSelected(null);
+		setCtxNode(null);
+		setSnapshot(null);
+		setLoadFailed(false);
+	}, [graphSpace]);
 	useEffect(() => {
 		let cancelled = false;
 		fetch(graphSpace ? "/api/graph?space=" + encodeURIComponent(graphSpace) : "/api/graph")
@@ -1329,6 +1353,7 @@ export function GraphView({
 	// created once and read through refs, so they never go stale.
 	const isEmpty = snapshot === null || snapshot.nodes.length === 0;
 	const loading = snapshot === null && !loadFailed;
+	const cameraKey = snapshot?.courseTopics ? CAMERA_STORAGE_KEY + ".lessons." + (graphSpace || "all") + "." + snapshot.nodes.length : CAMERA_STORAGE_KEY;
 	useEffect(() => {
 		if (isEmpty) return;
 		const canvas = canvasRef.current;
@@ -1339,7 +1364,7 @@ export function GraphView({
 		// corrupt → undefined → the renderer fits on first open, ever.
 		let initialCamera: { k: number; x: number; y: number } | null = null;
 		try {
-			const stored = localStorage.getItem(CAMERA_STORAGE_KEY);
+			const stored = localStorage.getItem(cameraKey);
 			if (stored) {
 				const parsed = JSON.parse(stored) as { k?: unknown; x?: unknown; y?: unknown };
 				if (
@@ -1362,7 +1387,7 @@ export function GraphView({
 			cameraTimer = setTimeout(() => {
 				cameraTimer = null;
 				try {
-					localStorage.setItem(CAMERA_STORAGE_KEY, JSON.stringify(t));
+					localStorage.setItem(cameraKey, JSON.stringify(t));
 				} catch {
 					// Storage full/blocked: camera persistence is best-effort.
 				}
@@ -1392,7 +1417,10 @@ export function GraphView({
 						return;
 					}
 					const node = snapshotRef.current?.nodes.find((n) => n.id === nodeId);
-					if (!node) return;
+					if (!node || snapshotRef.current?.courseTopics?.[nodeId]) {
+						setCtxNode(null);
+						return;
+					}
 					setCtxNode({ id: node.id, name: node.name, x: pos.x, y: pos.y });
 				},
 				// Any camera move detaches the card from its node — close
@@ -1426,14 +1454,14 @@ export function GraphView({
 				clearTimeout(cameraTimer);
 				cameraTimer = null;
 				try {
-					localStorage.setItem(CAMERA_STORAGE_KEY, JSON.stringify(lastCamera));
+					localStorage.setItem(cameraKey, JSON.stringify(lastCamera));
 				} catch {
 					// best-effort
 				}
 			}
 			renderer.destroy();
 		};
-	}, [isEmpty]);
+	}, [isEmpty, cameraKey]);
 
 	// Feed #1 — data: positions + edges + clusters + resolved colors. Runs
 	// after the layout effect (same commit, declaration order) and after
@@ -1446,6 +1474,11 @@ export function GraphView({
 		const positions = posRef.current;
 		if (!renderer || !snapshot || snapshot.nodes.length === 0 || !positions) return;
 		renderer.setData({
+			courseBand: snapshot.courseTopics ? () => {
+				const panel = containerRef.current?.closest("[data-page-main-body]");
+				return { top: panel?.querySelector<HTMLElement>("[data-graph-right-chrome]")?.offsetHeight ?? 80,
+					bottom: panel?.querySelector<HTMLElement>("[data-graph-dock]")?.offsetHeight ?? 200 };
+			} : undefined,
 			nodes: snapshot.nodes.map((n) => ({
 				id: n.id,
 				x: positions.get(n.id)?.x ?? 0,
@@ -1528,7 +1561,7 @@ export function GraphView({
 				<div className="h-full w-full" aria-busy="true" />
 			) : snapshot === null ? (
 				<div className="flex h-full w-full items-center justify-center px-4 text-center text-sm text-muted-foreground" role="status">
-					Unable to load knowledge graph.
+					{uiText("Unable to load knowledge graph.")}
 				</div>
 			) : isEmpty ? (
 				<GraphEmptyState />
@@ -1570,7 +1603,7 @@ export function GraphView({
 						}}
 						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 					>
-						Delete
+						{uiText("Delete")}
 					</button>
 				</MenuShell>
 			)}
@@ -1644,10 +1677,14 @@ export function GraphView({
 					onImportFiles={onImportFiles}
 					settings={settings}
 					changeSettings={changeSettings}
+					showChains={!isDsh || !!snapshot?.propositions.length}
 					onOpenChains={() => setChainsOpen(true)}
 				/>
 			</div>
 
+			{snapshot?.courseTopics && <button type="button" onClick={() => rendererRef.current?.fit()} title={uiText("缩放至全部节点")} data-testid="course-graph-summary" className="rounded-lg border bg-card/90 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
+				{uiText("课程节点")} {Object.keys(snapshot.courseTopics).length} · {uiText("已测")} {Object.values(snapshot.courseTopics).filter(attempts => attempts.length > 0).length} · {uiText("箭头表示课程先修关系")}
+			</button>}
 			<NotesImportErrors errors={notesImport.errors} />
 			<NotesImportNotices notices={notesImport.notices} />
 			{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
@@ -1681,10 +1718,19 @@ export function GraphView({
 					// over home.tsx's drag surface (2026-09-17).
 					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
 				>
+					{selectedAttempts && <div className="mb-2 text-xs text-muted-foreground">{uiText("Lesson plan")} · {uiText("先修关系")}</div>}
 					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
+					{selectedAttempts && <div data-testid="graph-topic-evidence" className="mt-3 grid gap-1 border-t pt-2 text-xs">
+						{!selectedAttempts.length && <span className="text-muted-foreground">{uiText("未测")}</span>}
+						{selectedAttempts.slice(0, 3).map((a, i) => <div key={i} className="flex items-center gap-2">
+							<span>{a.practice ? uiText(PRACTICE_RESULTS[a.practice]) : a.correct === null ? uiText("不会") : a.correct ? uiText("正确") : uiText("错误")}</span>
+							{a.confidence && <span>{uiText("自评")} {a.confidence}</span>}
+							<time className="ml-auto text-muted-foreground">{new Date(a.time).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
+						</div>)}
+					</div>}
 					{selected.sourceIds.length > 0 ? (
 						<div className="mt-3 flex flex-col gap-1">
-							<div className="text-xs text-muted-foreground">Sessions</div>
+							<div className="text-xs text-muted-foreground">{uiText("Sessions")}</div>
 							{selected.sourceIds.map((sourceId) => {
 								// An imported-notes file: a STATIC entry — the path,
 								// plain text, never a link (no session to open).
@@ -1713,7 +1759,7 @@ export function GraphView({
 							})}
 						</div>
 					) : (
-						<div className="mt-3 text-xs text-muted-foreground">{isDsh ? "还没有相关课程" : "No sessions recorded."}</div>
+						<div className="mt-3 text-xs text-muted-foreground">{isDsh ? uiText("还没有相关课程") : uiText("No sessions recorded.")}</div>
 					)}
 				</div>
 			)}
@@ -1732,7 +1778,7 @@ export function GraphView({
 			    here.) */}
 			<ChainTableOverlay
 				open={chainsOpen}
-				nodes={snapshot?.propositions ?? []}
+				nodes={chainSelectOpen ? browsable : snapshot?.propositions ?? []}
 				chains={snapshot?.chains ?? []}
 				sessions={snapshot?.sessions ?? {}}
 				fileSources={snapshot?.fileSources ?? {}}
@@ -1745,7 +1791,7 @@ export function GraphView({
 				onSelectionChange={(ids) => {
 					// Resolve ids → nodes against the live snapshot; the
 					// caller holds the pick set (count + seed).
-					const props = snapshot?.propositions ?? [];
+					const props = browsable;
 					const picked: { id: string; name: string; statement: string }[] = [];
 					for (const id of ids) {
 						const n = props.find((node) => node.id === id);

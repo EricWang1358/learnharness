@@ -34,7 +34,7 @@ export interface PlanBlockPart {
  *  EMISSION time from the transcript — the block never re-derives. Wave D:
  *  the derivation reads the NATIVE transcript (quiz CALLS only — results
  *  feed nothing, contracts/plan.ts derivePlanStatusesLh). */
-function snapshot(tree: PlanTree, messages: readonly LhMessage[]): PlanBlockData {
+export function planSnapshot(tree: PlanTree, messages: readonly LhMessage[]): PlanBlockData {
 	const statuses = derivePlanStatusesLh(tree, messages);
 	return {
 		kind: "full",
@@ -91,5 +91,5 @@ export function planBlocksFor(
 		last = { toolCallId: result.toolCallId };
 	}
 	if (!last) return [];
-	return [newPlanBlockMessage(last.toolCallId, snapshot(tree, transcript))];
+	return [newPlanBlockMessage(last.toolCallId, planSnapshot(tree, transcript))];
 }

@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 
 type Call = { name: string; input: object; id?: string };
 type Delta = { reasoning_content?: string; content?: string };
-type Response = 429 | string | object[] | (Call & { text?: string }) | { calls: Call[]; text?: string } | { stream: AsyncIterable<Delta> } | undefined;
+type Response = 429 | string | object[] | (Call & { text?: string; reasoning?: string }) | { calls: Call[]; text?: string } | { stream: AsyncIterable<Delta> } | undefined;
 
 /** A DSH session reminder may follow the learner's answer on the provider wire. */
 export function gradedMessage(messages: unknown[], expectedCount: number) {
@@ -101,6 +101,7 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 			? response.map(input => ({ name: "probe", input })) : "calls" in response ? response.calls : [response];
 		const delta = typeof response === "string" ? { role: "assistant", content: response } : {
 			role: "assistant", content: typeof response === "object" && !Array.isArray(response) ? response.text : undefined,
+			reasoning_content: "reasoning" in response ? response.reasoning : undefined,
 			tool_calls: calls.map(({ name, input, id }, index) => ({
 				index, id: id ?? `${name}-${index + 1}`, type: "function",
 				function: { name, arguments: JSON.stringify(input) },

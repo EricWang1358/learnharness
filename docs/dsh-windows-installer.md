@@ -1,6 +1,6 @@
 # LearnHarness DSH for Windows x64
 
-[下载 Windows x64 安装器](https://github.com/EricWang1358/learnharness/releases/download/dsh-0.9.2/LearnHarness-DSH-0.9.2-x64-Setup.exe)，运行 EXE，选择安装目录。安装器使用 NSIS，为当前用户创建桌面和开始菜单快捷方式，并在 Windows 的「已安装的应用」中提供卸载入口。构建产物目前没有代码签名。
+[下载 Windows x64 安装器](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.0/LearnHarness-DSH-1.0.0-x64-Setup.exe)，运行 EXE，选择安装目录。安装器使用 NSIS，为当前用户创建桌面和开始菜单快捷方式，并在 Windows 的「已安装的应用」中提供卸载入口。构建产物目前没有代码签名。
 
 ## 数据和模型
 

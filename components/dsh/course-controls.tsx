@@ -1,6 +1,8 @@
 "use client";
+import { useUiText } from "../ui-language";
 import { useState } from "react";
-import { Bot, Check, ChevronDown, Columns2, FileText, Folder, FolderOpen, GraduationCap, LockKeyhole, Network, Shield, Sparkles, Waypoints, WandSparkles, Workflow } from "lucide-react";
+import { DshPicker } from "./picker";
+import { Bot, Check, Columns2, FileText, Folder, FolderOpen, GraduationCap, LockKeyhole, Network, Shield, Sparkles, Waypoints, WandSparkles, Workflow } from "lucide-react";
 import { ACCESS_NAMES, MODE_NAMES, isAccess, type AccessLevel, type DshMode, type WorkspaceApproval } from "@/src/core";
 import { askAccess, useWorkspace } from "./workspace";
 
@@ -12,25 +14,28 @@ const descriptions = {
 	smart: "逐轮判断分工。顺便做的事交给助教，暂停上课时由主代理接手。",
 };
 export function ModeChoice({ value, onChange }: { value: DshMode; onChange: (v: DshMode) => void }) {
-	return <div className="ds-segment" role="group" aria-label="会话模式">{modes.map(mode => {
+	const uiText = useUiText();
+	return <div className="ds-segment" role="group" aria-label={uiText("会话模式")}>{modes.map(mode => {
 		const Icon = glyphs[mode];
-		return <button key={mode} type="button" data-testid={"dsh-mode-" + mode} title={descriptions[mode]} aria-pressed={mode === value}
-			onClick={() => { if (mode !== value) onChange(mode); }}><Icon size={15} />{MODE_NAMES[mode]}</button>;
+		return <button key={mode} type="button" data-testid={"dsh-mode-" + mode} title={uiText(descriptions[mode])} aria-pressed={mode === value}
+			onClick={() => { if (mode !== value) onChange(mode); }}><Icon size={15} />{uiText(MODE_NAMES[mode])}</button>;
 	})}</div>;
 }
 
 export function DraftIntro({ practice }: { practice: boolean }) {
+	const uiText = useUiText();
 	const w = useWorkspace();
 	const mode = w?.draft.mode ?? w?.state?.flavor.mode ?? "learn";
 	const Icon = glyphs[mode];
 	return <div className="ds ds-intro">
 		<Icon size={30} strokeWidth={1.6} />
-		<h2>{practice ? "开始一组练习" : mode === "create" ? "今天想做点什么？" : mode === "smart" ? "想学什么，或一起做点什么？" : "今天想学什么？"}</h2>
-		<p>{practice ? "可以从图谱挑选知识点，也可以直接发来一道题。" : descriptions[mode]}</p>
-		{w?.state && !w.space && <button className="ds-button" onClick={() => void w.pick()}><FolderOpen size={16} />选择工作区</button>}
+		<h2>{practice ? uiText("开始一组练习") : mode === "create" ? uiText("今天想做点什么？") : mode === "smart" ? uiText("想学什么，或一起做点什么？") : uiText("今天想学什么？")}</h2>
+		<p>{practice ? uiText("可以从图谱挑选知识点，也可以直接发来一道题。") : uiText(descriptions[mode])}</p>
+		{w?.state && !w.space && <button className="ds-button" onClick={() => void w.pick()}><FolderOpen size={16} />{uiText("选择工作区")}</button>}
 	</div>;
 }
 export function AccessControl({ course, global = false }: { course?: string; global?: boolean }) {
+	const uiText = useUiText();
 	const w = useWorkspace();
 	const [pending, setPending] = useState(false);
 	if (!w?.state) return null;
@@ -44,25 +49,34 @@ export function AccessControl({ course, global = false }: { course?: string; glo
 		if (!course && !global) { w.setDraft({ ...w.draft, permission: v, confirmed }); return; }
 		setPending(true);
 		await w.act({ action: global ? "default-permission" : "course", course, permission: v, confirmed },
-			global ? "新课默认权限已更新" : "本课权限已更新，已派发的任务保留派发时权限");
+			global ? uiText("新课默认权限已更新") : uiText("本课权限已更新，已派发的任务保留派发时权限"));
 		setPending(false);
 	};
-	return <label className="ds ds-access" data-level={level} title={selected ? [ACCESS_NAMES[level], selected.description, "沙箱 " + selected.sandbox, "审批 " + selected.approval].filter(Boolean).join(" · ") : ACCESS_NAMES[level]}>
-		{level === "read-only" ? <LockKeyhole size={14} /> : <Shield size={14} />}
-		<span>{ACCESS_NAMES[level]}</span><ChevronDown size={12} />
-		<select aria-label={global ? "全局默认权限" : "本课权限"} data-testid={global ? "dsh-default-access" : "dsh-access"} disabled={pending} value={level} onChange={e => void change(e.target.value)}>
-			{choices.filter(o => isAccess(o.value)).map(o => <option key={o.value} value={o.value}>{ACCESS_NAMES[o.value as AccessLevel]}</option>)}
-		</select>
-	</label>;
+	const label = global ? uiText("全局默认权限") : uiText("本课权限");
+	return <div className="ds-access" data-level={level}>
+		<DshPicker variant={global ? "field" : "pill"} testId={global ? "dsh-default-access" : "dsh-access"} disabled={pending}
+			label={label} menuTestId="dsh-access-menu" optionPrefix="dsh-access-option-" side={global ? "down" : "up"}
+			title={selected ? [uiText(ACCESS_NAMES[level]), selected.description, uiText("沙箱") + " " + selected.sandbox, uiText("审批") + " " + selected.approval].filter(Boolean).join(" · ") : uiText(ACCESS_NAMES[level])}
+			value={level} onChange={change} options={choices.flatMap(({ value, description }) => {
+				if (!isAccess(value)) return [];
+				const Icon = value === "read-only" ? LockKeyhole : Shield;
+				return [{ value, label: uiText(ACCESS_NAMES[value]), title: description, danger: value === "danger-full-access", icon: <Icon size={15} aria-hidden /> }];
+			})}>
+			{level === "read-only" ? <LockKeyhole size={14} /> : <Shield size={14} />}
+			<span className="ds-access-label">{uiText(ACCESS_NAMES[level])}</span>
+		</DshPicker>
+	</div>;
 }
 export function CourseActions({ course }: { course?: string }) {
+	const uiText = useUiText();
 	const w = useWorkspace();
 	if (!w) return null;
-	return <div className="ds ds-actions"><AccessControl course={course} />{course && <button type="button" title="交给助教，不打断当前进度"
-		data-testid="dsh-ask-assistant" aria-label="派发助教任务" onClick={() => w.show({ tab: "tasks", course, focus: true })}><Bot size={17} /></button>}</div>;
+	return <div className="ds ds-actions"><AccessControl course={course} />{course && <button type="button" title={uiText("交给助教，不打断当前进度")}
+		data-testid="dsh-ask-assistant" aria-label={uiText("派发助教任务")} onClick={() => w.show({ tab: "tasks", course, focus: true })}><Bot size={17} /></button>}</div>;
 }
 
 export function Approval({ approval }: { approval: WorkspaceApproval }) {
+	const uiText = useUiText();
 	const w = useWorkspace();
 	const [pending, setPending] = useState(false);
 	const answer = async (allow: boolean) => {
@@ -71,14 +85,15 @@ export function Approval({ approval }: { approval: WorkspaceApproval }) {
 		setPending(false);
 	};
 	return <div className="ds ds-approval" data-testid="dsh-approval">
-		<div><b><Shield size={15} />{approval.task ? "助教" : "主代理"}请求使用 {approval.tool}</b>
+		<div><b><Shield size={15} />{approval.task ? uiText("助教") : uiText("主代理")}{uiText("请求使用")} {approval.tool}</b>
 			<pre>{approval.reason}</pre></div>
-		<div className="ds-row"><button className="ds-button" disabled={pending} onClick={() => void answer(false)}>拒绝</button>
-			<button className="ds-button primary" disabled={pending} onClick={() => void answer(true)}>仅允许这次</button></div>
+		<div className="ds-row"><button className="ds-button" disabled={pending} onClick={() => void answer(false)}>{uiText("拒绝")}</button>
+			<button className="ds-button primary" disabled={pending} onClick={() => void answer(true)}>{uiText("仅允许这次")}</button></div>
 	</div>;
 }
 
 export function CourseToolbar({ course, practice = false, parked = false }: { course?: string; practice?: boolean; parked?: boolean }) {
+	const uiText = useUiText();
 	const w = useWorkspace();
 	if (!w) return null;
 	const state = w.state;
@@ -100,47 +115,52 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 	const main = state?.approvals.filter(a => !a.task && a.sessionId === course);
 	return <>
 		<div className={"ds ds-toolbar lh-no-drag" + (!course ? " draft" : "")} data-testid="dsh-toolbar">
-			<button type="button" className="ds-crumb" data-testid="dsh-course-space" title={space?.root ?? "选择本机文件夹"}
+			<button type="button" className="ds-crumb" data-testid="dsh-course-space" title={space?.root ?? uiText("选择本机文件夹")}
 				onClick={() => space ? w.openFolder(space.id) : course ? w.manage(course) : void w.pick()}>
-				<Folder size={16} /><span>{space?.name ?? (course ? "归入工作区" : "选择工作区")}</span>
+				<Folder size={16} /><span>{space?.name ?? (course ? uiText("归入工作区") : uiText("选择工作区"))}</span>
 			</button>
 			<ModeChoice value={mode} onChange={change} />
-			{mode === "smart" && course && <label className="ds-lane" title="可以为下一轮指定分工，之后继续自动判断">
-				<span>{prefs?.nextLane ? "下轮" : prefs?.lastLane ? "本轮" : "自动"}{!prefs?.nextLane && prefs?.lastAssistant ? " · 后台助教" : (prefs?.nextLane ?? prefs?.lastLane) === "create" ? " · 主代理创造" : " · 主讲带学"}</span><ChevronDown size={12} />
-				<select aria-label="纠正下一轮分工" value={prefs?.nextLane ?? ""} onChange={e => {
-					const v = e.target.value;
+			{mode === "smart" && course && <DshPicker variant="compact" className="ds-lane" testId="dsh-lane"
+				label={uiText("纠正下一轮分工")} title={uiText("可以为下一轮指定分工，之后继续自动判断")}
+				value={prefs?.nextLane ?? ""} options={[
+					{ value: "", label: uiText("自动判断"), icon: <Sparkles size={15} /> },
+					{ value: "learn", label: uiText("下轮由主讲带学"), icon: <GraduationCap size={15} /> },
+					{ value: "create", label: uiText("下轮由主代理创造"), icon: <WandSparkles size={15} /> },
+				]} onChange={v => {
 					void w.act({ action: "course", course, nextLane: v || null }).then(r => {
 						if (r && parked && v === "create") w.show({ tab: "create", course, focus: true });
 					});
-				}}><option value="">自动判断</option><option value="learn">下轮由主讲带学</option><option value="create">下轮由主代理创造</option></select>
-			</label>}
+				}}>
+				<span>{prefs?.nextLane ? uiText("下轮") : prefs?.lastLane ? uiText("本轮") : uiText("自动")}{!prefs?.nextLane && prefs?.lastAssistant ? " " + uiText("· 后台助教") : (prefs?.nextLane ?? prefs?.lastLane) === "create" ? " " + uiText("· 主代理创造") : " " + uiText("· 主讲带学")}</span>
+			</DshPicker>}
 			<div className="ds-row ds-right">
 				{course && <>
-					{parked && mode !== "learn" && <button className="ds-tool" data-testid="dsh-park" title="保留原题和草稿，另开本课工作栏" onClick={() => w.show({ tab: "create", course, focus: true })}><Columns2 size={16} /><span>临时工作</span></button>}
-					{latest?.file && <button className="ds-tool ds-completed" title={"打开 " + latest.file} data-testid="dsh-result"
-						onClick={() => w.show({ tab: "files", course, path: latest.file })}><FileText size={16} /><span>{latest.kind === "notes" ? "笔记" : "成果"}</span></button>}
-					<button className="ds-tool" data-testid="dsh-tools" title="工具调用与权限" onClick={() => w.show({ course, tab: "tools" })}><Workflow size={16} />{working.length > 0 && <span>{working.length}</span>}</button>
-					<button className="ds-tool" data-testid="dsh-tasks" title="后台助教" onClick={() => w.show({ course, tab: "tasks" })}><Bot size={17} /><span>助教</span>{waiting > 0 && <em>{waiting}</em>}</button>
-					<button className="ds-tool" data-testid="dsh-files" title="工作区文件" onClick={() => w.show({ course, tab: "files" })}><FolderOpen size={17} /><span>文件</span></button>
+					{parked && mode !== "learn" && <button className="ds-tool" data-testid="dsh-park" title={uiText("保留原题和草稿，另开本课工作栏")} onClick={() => w.show({ tab: "create", course, focus: true })}><Columns2 size={16} /><span>{uiText("临时工作")}</span></button>}
+					{latest?.file && <button className="ds-tool ds-completed" title={uiText("打开") + " " + latest.file} data-testid="dsh-result"
+						onClick={() => w.show({ tab: "files", course, path: latest.file })}><FileText size={16} /><span>{latest.kind === "notes" ? uiText("笔记") : uiText("成果")}</span></button>}
+					<button className="ds-tool" data-testid="dsh-tools" title={uiText("工具调用与权限")} onClick={() => w.show({ course, tab: "tools" })}><Workflow size={16} />{working.length > 0 && <span>{working.length}</span>}</button>
+					<button className="ds-tool" data-testid="dsh-tasks" title={uiText("后台助教")} onClick={() => w.show({ course, tab: "tasks" })}><Bot size={17} /><span>{uiText("助教")}</span>{waiting > 0 && <em>{waiting}</em>}</button>
+					<button className="ds-tool" data-testid="dsh-files" title={uiText("工作区文件")} onClick={() => w.show({ course, tab: "files" })}><FolderOpen size={17} /><span>{uiText("文件")}</span></button>
 				</>}
-				{!course && <button className="ds-tool" title="掌握证据" onClick={() => w.show({ tab: "mastery" })}><Waypoints size={16} /><span>{practice ? "练习记录" : "掌握证据"}</span></button>}
+				{!course && <button className="ds-tool" title={uiText("掌握证据")} onClick={() => w.show({ tab: "mastery" })}><Waypoints size={16} /><span>{practice ? uiText("练习记录") : uiText("掌握证据")}</span></button>}
 			</div>
 		</div>
 		{main?.map(a => <Approval key={a.requestId} approval={a} />)}
 		{working.length > 0 && !main?.length && <button type="button" className="ds ds-running" onClick={() => w.show({ course, tab: "tools" })}>
-			<Workflow size={14} />正在使用 {working.at(-1)?.tool}<span>查看过程</span></button>}
+			<Workflow size={14} />{uiText("正在使用")} {working.at(-1)?.tool}<span>{uiText("查看过程")}</span></button>}
 	</>;
 }
 
 export function GraphScope() {
+	const uiText = useUiText();
 	const w = useWorkspace();
 	if (!w?.state) return null;
 	return <div className="ds ds-scope lh-no-drag">
-		<label className="ds-access"><Network size={15} /><span>{w.state.spaces.find(s => s.id === w.graphSpace)?.name ?? "全局图谱"}</span><ChevronDown size={12}/>
-			<select aria-label="按工作区筛选图谱" value={w.graphSpace} onChange={e => w.setGraphSpace(e.target.value)}>
-				<option value="">全局图谱</option>{w.state.spaces.map(s => <option value={s.id} key={s.id}>{s.name} · {s.root}</option>)}
-			</select>
-		</label>
-		<button className="ds-tool" title="掌握证据" onClick={() => w.show({ tab: "mastery" })}><Check size={15} /><span>掌握证据</span></button>
+		<DshPicker variant="compact" className="ds-access" label={uiText("按工作区筛选图谱")} value={w.graphSpace}
+			onChange={w.setGraphSpace} options={[{ value: "", label: uiText("全局图谱") },
+				...w.state.spaces.map(s => ({ value: s.id, label: s.name, hint: s.root }))]}>
+			<Network size={15} /><span className="ds-access-label">{w.state.spaces.find(s => s.id === w.graphSpace)?.name ?? uiText("全局图谱")}</span>
+		</DshPicker>
+		<button className="ds-tool" title={uiText("掌握证据")} onClick={() => w.show({ tab: "mastery" })}><Check size={15} /><span>{uiText("掌握证据")}</span></button>
 	</div>;
 }

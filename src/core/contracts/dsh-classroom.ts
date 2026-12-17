@@ -252,7 +252,24 @@ export type Command = LegacyControl
 	| { type: "cancel" | "release"; sessionId: string };
 
 /** Provider-owned metadata only. Configuration and raw adapter records stay inside DSH. */
+export type DshProviderModel = {
+	id: string;
+	name?: string;
+	input?: ("text" | "image")[];
+	contextWindow?: number;
+	maxTokens?: number;
+	reasoningEfforts?: false | Record<string, string | null>;
+};
+export type DshRetryPolicy = {
+	mode: "normal" | "always";
+	maxRetries?: number;
+	retryableCodes?: string[];
+	backoff?: { initialDelayMs?: number; maxDelayMs?: number; jitterRatio?: number };
+};
+
 export interface DshProviderRow {
+	modelDetails?: DshProviderModel[];
+	retryPolicy?: DshRetryPolicy;
 	id: string;
 	name: string;
 	active: boolean;
@@ -267,6 +284,7 @@ export interface DshProviderRow {
 }
 
 export interface DshPanel {
+	discovered?: DshProviderModel[];
 	rows: DshProviderRow[];
 	revision: number;
 	account: { signedIn: boolean; phase?: string; url?: string; balance?: string };
@@ -303,7 +321,8 @@ export type DshProviderEdit =
 	| DshAdminEdit
 	| { action: "list" | "open" | "signin" | "signout" | "balance" | "cancel" }
 	| { action: "save"; provider: string; revision: number; key: string }
-	| { action: "add" | "edit"; provider: string; revision: number; key: string; name: string; api: string; baseURL: string; models: string[]; vision: boolean }
+	| { action: "discover"; provider: string; revision: number; key: string; api: string; baseURL: string; existing: boolean }
+	| { action: "add" | "edit"; modelDetails?: DshProviderModel[]; retryPolicy?: DshRetryPolicy | null; provider: string; revision: number; key: string; name: string; api: string; baseURL: string; models: string[]; vision: boolean }
 	| { action: "clear" | "remove"; provider: string; revision: number };
 
 export interface DshModel {
@@ -393,7 +412,7 @@ export type FromApplication = { id: number } & (Command
 	| { type: "default-permission"; value: string }
 	| { type: "clarification-answer"; sessionId: string; requestId: string; answers: DshReply }
 	| { type: "markdown-output"; lookup: DshMarkdownLookup }
-	| { type: "desktop-entry"; workspaceRoot?: string }
+	| { type: "desktop-entry"; workspaceRoot?: string; uiLanguage?: "zh" | "en" }
 	| { type: "private-beta-desktop-entry" }
 	| { type: "cancel-private-beta-desktop-entry" }
 	| { type: "private-beta-default" }
@@ -438,3 +457,9 @@ export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; 
 	| { type: "execute"; sessionId: string; name: string; callId: string; input: unknown }
 	| { type: "abort" }
 );
+
+/** Wire-only. The host commits separate native messages for the same steps. */
+export interface DshLiveDraft {
+	ends: readonly number[];
+	plan?: { after: number; data: import("./chat.ts").PlanBlockData & { version: number } };
+}

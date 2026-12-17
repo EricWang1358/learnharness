@@ -283,6 +283,8 @@ export interface Cluster {
 /** Graph projection containing stored propositions/chains and derived rendering,
  * layout and provenance data. Derived arrows/junctions are not stored arguments. */
 export interface GraphSnapshot {
+	/** Read-only classroom overlays. Course prerequisites never become logical implications. */
+	courseTopics?: Record<string, import("../dsh-workspace.ts").MasteryEntry["attempts"]>;
 	/** Canvas nodes: propositions plus derived implication nodes for multi-premise
 	 * chains. Each implication node uses its chain's ID. */
 	nodes: GraphNode[];

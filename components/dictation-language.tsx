@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiText } from "./ui-language";
 import { useEffect, useRef, useState } from "react";
 import { BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, batchDictationLanguageHint, type DictationLanguage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
@@ -13,12 +14,13 @@ import { useDictationLanguage } from "@/components/dictation-preference";
 type LanguagePreference = ReturnType<typeof useDictationLanguage>;
 
 export function DictationLanguageSetting() {
+	const uiText = useUiText();
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
 	const engine = preference.section?.engine;
 	const batch = engine === "openai" || engine === "groq" || engine === "custom";
-	return <SettingsRow label={batch ? "Language hint" : "Dictation language"} testid="row-dictation-language" dimmed={active}
-		hint={batch ? engine === "custom" ? "Base language only; support depends on your server." : "Base language only; no regional or script selection." : undefined}>
+	return <SettingsRow label={batch ? uiText("Language hint") : uiText("Dictation language")} testid="row-dictation-language" dimmed={active}
+		hint={batch ? engine === "custom" ? uiText("Base language only; support depends on your server.") : uiText("Base language only; no regional or script selection.") : undefined}>
 		<DictationLanguagePicker preference={preference} disabled={active} batch={batch} />
 	</SettingsRow>;
 }
@@ -28,6 +30,7 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 	disabled: boolean;
 	batch: boolean;
 }) {
+	const uiText = useUiText();
 	const { language, saving, error, load, save } = preference;
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
@@ -103,8 +106,8 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 					listTestid="dictation-language-list"
 					optionTestid={(item) => `dictation-language-${item.code}`}
 					ariaLabel="Search dictation languages"
-					placeholder="Search languages…"
-					empty="No languages match."
+					placeholder={uiText("Search languages…")}
+					empty={uiText("No languages match.")}
 					renderItem={(item) => <span className="text-card-foreground">{item.label}</span>}
 				/>
 			</div>

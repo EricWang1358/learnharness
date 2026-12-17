@@ -1,10 +1,12 @@
 "use client";
+import { useUiText } from "./ui-language";
 import { CourseToolbar, CourseActions } from "./dsh/course-controls";
 import { useWorkspace } from "./dsh/workspace";
 
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
+import { missingCheckPassage, reasoningGroups } from "./dsh-lesson-display";
 import { DshQuestionSlot } from "@/components/dsh-clarification";
 import { usePlugins } from "./plugins";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
@@ -264,10 +266,11 @@ function SystemLine({ children, testId }: { children: React.ReactNode; testId?: 
 /** One immediate optimistic placeholder; only its wording changes during
  * host-managed submission evaluation. The spinner keeps its identity. */
 export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
+	const uiText = useUiText();
 	return (
 		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-			<BrailleSpinner label={evaluating ? "Evaluating" : "Thinking"} />
-			<Shimmer duration={1}>{process.env.LH_RELEASE_PREFIX === "dsh-" ? evaluating ? "批改中…" : "思考中…" : evaluating ? "EVALUATING…" : "THINKING…"}</Shimmer>
+			<BrailleSpinner label={evaluating ? uiText("Evaluating") : uiText("Thinking")} />
+			<Shimmer duration={1}>{process.env.LH_RELEASE_PREFIX === "dsh-" ? evaluating ? uiText("批改中…") : uiText("思考中…") : evaluating ? uiText("EVALUATING…") : uiText("THINKING…")}</Shimmer>
 		</span>
 	);
 }
@@ -320,6 +323,7 @@ export function Chat({
 	managedDshBeta?: boolean;
 	lessonSaveMode?: "unavailable" | "confirm";
 }) {
+	const uiText = useUiText();
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
@@ -412,6 +416,9 @@ export function Chat({
 	// must not churn), and the sidebar patch is instant via the window event —
 	// its 2.5s poll is only a backstop.
 	const [titleText, setTitleText] = useState(title);
+	useServerEvent("chats-changed", ({ renamed }) => {
+		if (renamed?.id === chatId) setTitleText(renamed.title);
+	});
 	const [renaming, setRenaming] = useState(false);
 	const [titleDraft, setTitleDraft] = useState("");
 	const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -678,7 +685,9 @@ export function Chat({
 	// A pending question can never precede its phase's seam in the transcript (the teacher's turn
 	// ends at the question call), so the session's current phase IS the
 	// question's phase.
-	const requiresReveal = pendingPlugin ? pendingPlugin.variant === "teach" && pendingPlugin.input.type === "check" : pending !== null && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages));
+	const check = pending !== null && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages));
+	const missingPassage = check && missingCheckPassage(nativeMessages, pending.messageId);
+	const requiresReveal = pendingPlugin ? pendingPlugin.variant === "teach" && pendingPlugin.input.type === "check" : check && !missingPassage;
 
 	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
 	 * thinking while reading the teaching prose, mounted while a check waits
@@ -896,7 +905,7 @@ export function Chat({
 					attempt.refused();
 					return false;
 				}
-				const result = await workspace.act({ action: "delegate", course: chatId, request: input.text, fromConversation: true, ...task }, "已交给助教，可以继续上课");
+				const result = await workspace.act({ action: "delegate", course: chatId, request: input.text, fromConversation: true, ...task }, uiText("已交给助教，可以继续上课"));
 				if (result) accepted(); else attempt.refused();
 				return !!result;
 			}
@@ -1056,7 +1065,7 @@ export function Chat({
 		const editor = composerInputRef.current;
 		if (!editor?.isConnected || !editor.isContentEditable || pendingRef.current || activeProblemRef.current ||
 			pluginOwnsDock || openingDraftRef.current !== null) return false;
-		const cite = "工作区文件 " + JSON.stringify(path);
+		const cite = uiText("工作区文件") + " " + JSON.stringify(path);
 		const current = textRef.current.trimEnd();
 		applyText((current ? current + "\n" : "") + cite + "\n");
 		requestAnimationFrame(() => {
@@ -1178,8 +1187,8 @@ export function Chat({
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
 		return <div className="mt-1 flex justify-end">
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
-				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
-				title={hasHistory ? "Open side conversation" : "Ask a side question"}
+				data-has-history={hasHistory} aria-label={hasHistory ? uiText("Open side conversation") : uiText("Ask a side question")}
+				title={hasHistory ? uiText("Open side conversation") : uiText("Ask a side question")}
 				className={hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
 				onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
 				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
@@ -1835,6 +1844,7 @@ export function Chat({
 		// A phase flip within the group replaces that step's plain hairline.
 		const teach = mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach" ? teachStepIndex(m.parts) : -1;
 		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible") => ({ node, display });
+		const traces = process.env.LH_RELEASE_PREFIX === "dsh-" ? reasoningGroups(m.parts, activeMarkdownPartId) : undefined;
 		const parts = m.parts.map((part, pi) => {
 			if (part.pluginProblem) return rendered(<ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
 			if (part.pluginQuestion) {
@@ -1845,7 +1855,7 @@ export function Chat({
 			const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
 			// This quiet retry line is the failed tool's trace, not a new block.
 			if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
-				return rendered(<SystemLine key={`retry-${pi}`} testId="tool-retry">Retrying…</SystemLine>, "plain-tool");
+				return rendered(<SystemLine key={`retry-${pi}`} testId="tool-retry">{uiText("Retrying…")}</SystemLine>, "plain-tool");
 			}
 			switch (part.type) {
 				case "text": {
@@ -1857,15 +1867,18 @@ export function Chat({
 						</div>, part.text?.trim() ? "visible" : "plain-tool",
 					);
 				}
-				case "reasoning":
+				case "reasoning": {
+					const trace = traces?.get(pi);
+					if (trace === null) return rendered(null, "plain-tool");
 					// The empty Thinking indicator should not split a plain tool run
 					// before the first tool arrives. Real thinking still breaks it.
 					return rendered(
-						<Reasoning key={pi} isStreaming={streamingMarkdown} holdOpen={process.env.LH_RELEASE_PREFIX === "dsh-" && busy} className="mb-2">
+						<Reasoning key={pi} isStreaming={trace?.streaming ?? streamingMarkdown} holdOpen={process.env.LH_RELEASE_PREFIX === "dsh-" && busy} className="mb-2">
 							<ReasoningTrigger data-testid="agent-thinking" />
-							<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-						</Reasoning>, part.text?.trim() ? "visible" : "plain-tool",
+							<ReasoningContent>{trace?.text ?? part.text ?? ""}</ReasoningContent>
+						</Reasoning>, (trace?.text ?? part.text)?.trim() ? "visible" : "plain-tool",
 					);
+				}
 				case "step-start":
 					return rendered(null, teach === pi ? "teach" : entries?.get(pi) ? "side-entry" : "step");
 				case "data-plan-block":
@@ -1982,8 +1995,8 @@ export function Chat({
 								onBlur={() => void commitRename(titleDraft)}
 								spellCheck={false}
 								data-plugin-chrome-title
-								aria-label="Session title"
-								title="Rename this session"
+								aria-label={uiText("Session title")}
+								title={uiText("Rename this session")}
 								className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
 							/>
 							{/* flex-1 spacer during rename too, so the chips stay at
@@ -1995,7 +2008,7 @@ export function Chat({
 					<>
 						<Hint
 							// F2 renames (registry) — surfaced on the hover.
-							label="Rename session"
+							label={uiText("Rename session")}
 							action="rename-session"
 							side="bottom"
 						>
@@ -2020,7 +2033,7 @@ export function Chat({
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
 					{planTree && (
-						<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
+						<Hint label={planOpen ? uiText("Close the plan") : uiText("Open the full plan")} side="bottom">
 							<button
 								type="button"
 								data-testid="plan-chip"
@@ -2037,7 +2050,7 @@ export function Chat({
 								)}
 							>
 								<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-								Plan
+								{uiText("Plan")}
 							</button>
 						</Hint>
 					)}
@@ -2059,10 +2072,10 @@ export function Chat({
 							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
 						>
 							<DumbbellIcon className="size-3" />
-							{workspace ? "练习" : "Practice"}
+							{workspace ? uiText("练习") : uiText("Practice")}
 						</span>
 					) : (
-						workspace?.state?.courses[chatId]?.mode === "create" ? <span className="text-xs text-muted-foreground">创造</span> : <PhaseChip phase={phases.at(-1) ?? "probe"} />
+						workspace?.state?.courses[chatId]?.mode === "create" ? <span className="text-xs text-muted-foreground">{uiText("创造")}</span> : <PhaseChip phase={phases.at(-1) ?? "probe"} />
 					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
@@ -2077,8 +2090,8 @@ export function Chat({
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
-									title={workspace ? "新会话" : "New session"}
-									description={workspace ? "输入问题或任务即可开始。" : "The teacher will open by probing what you already know."}
+									title={workspace ? uiText("新会话") : uiText("New session")}
+									description={workspace ? uiText("输入问题或任务即可开始。") : uiText("The teacher will open by probing what you already know.")}
 								/>
 							)}
 
@@ -2133,7 +2146,7 @@ export function Chat({
 														className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
 													>
 														<ArrowRightIcon className="size-3" />
-														{workspace ? "下一题" : "Next problem"}
+														{workspace ? uiText("下一题") : uiText("Next problem")}
 													</div>
 												);
 											default:
@@ -2193,7 +2206,7 @@ export function Chat({
 												{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
 												    sits INSIDE the rail, same mono-xs register and same 1ch
 												    rail as the thinking rows — one quote geometry. */}
-												<div className="ds-author font-medium uppercase tracking-wide text-muted-foreground">{workspace ? "你" : "You"}</div>
+												<div className="ds-author font-medium uppercase tracking-wide text-muted-foreground">{workspace ? uiText("你") : uiText("You")}</div>
 												<div className="lh-prose whitespace-pre-wrap text-foreground">
 													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
 												</div>
@@ -2218,6 +2231,9 @@ export function Chat({
 								chatId={chatId} replyId={markdownReply.id} managedDshBeta={managedDshBeta} managedMarkdown={managedMarkdown}
 							/>}
 
+							{missingPassage && !busy && <p role="status" className="my-2 text-sm text-muted-foreground" data-testid="missing-passage">
+								{uiText("This check has no accompanying explanation. You can answer directly or ask a side question.")}
+							</p>}
 							{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the
 							    instant of any action that produces tokens — send,
@@ -2243,19 +2259,19 @@ export function Chat({
 						    BEFORE beginTurn; the settle kick runs after endTurn). */}
 							{compacting && (
 								<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-									<BrailleSpinner label="Compacting context" />
-									<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
+									<BrailleSpinner label={uiText("Compacting context")} />
+									<Shimmer duration={1}>{uiText("COMPACTING CONTEXT…")}</Shimmer>
 								</span>
 							)}
 							{process.env.LH_RELEASE_PREFIX === "dsh-" && busy && !compacting ? (
 								<DshQuestionSlot key={chatId} chatId={chatId}>
-									{dshRetrying ? <span role="status">正在重试…</span> :
+									{dshRetrying ? <span role="status">{uiText("正在重试…")}</span> :
 										(status === "submitted" || turnInFlight || messages.at(-1)?.role === "user") && <PendingTurnIndicator evaluating={evaluating} />}
 								</DshQuestionSlot>
 							) : dshRetrying ? (
 								<span role="status" data-testid="dsh-retry" className="flex items-center gap-2 font-ui text-xs font-medium text-muted-foreground">
-									<BrailleSpinner label="Retrying" />
-									<Shimmer duration={1}>DSH IS RETRYING…</Shimmer>
+									<BrailleSpinner label={uiText("Retrying")} />
+									<Shimmer duration={1}>{uiText("DSH IS RETRYING…")}</Shimmer>
 								</span>
 							) : (status === "submitted" || turnInFlight) && (
 								<PendingTurnIndicator evaluating={evaluating} />
@@ -2263,10 +2279,10 @@ export function Chat({
 							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 							{error && (
 								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
-									<span>Something went wrong: {error.message}</span>
+									<span>{uiText("Something went wrong:")} {error.message}</span>
 									{retryable && (
 										<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
-											Retry
+											{uiText("Retry")}
 										</Button>
 									)}
 								</div>
@@ -2359,7 +2375,7 @@ export function Chat({
 										onClick={() => setSetupOpen(true)}
 										className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 									>
-										Set up your models
+										{uiText("Set up your models")}
 									</button>
 								</div>
 							)
@@ -2389,8 +2405,8 @@ export function Chat({
 							// applies.
 							nextProblem={nextReady}
 							onNext={sendNext}
-							placeholder={nextReady ? workspace ? "继续提问，或按回车开始下一题。" : "Ask anything, or press Enter for the next one." :
-								managedDshBeta ? "Ask a question about this lesson…" : undefined}
+							placeholder={nextReady ? workspace ? uiText("继续提问，或按回车开始下一题。") : uiText("Ask anything, or press Enter for the next one.") :
+								managedDshBeta ? uiText("Ask a question about this lesson…") : undefined}
 						/>
 					}
 					onSubmitAnswer={(output) => {
@@ -2757,6 +2773,7 @@ export function DockOverlay({
 	 *  home and /chat/new carry, above the composer while slots are unset. */
 	setupCta?: React.ReactNode;
 }) {
+	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
 	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
 	// Render-fresh bottom state (flicker round): the arrival block below reads
@@ -3202,7 +3219,7 @@ export function DockOverlay({
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}
-					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">Could not sync the saved session. <Button type="button" variant="ghost" onClick={onRetrySync}>Retry syncing</Button></div>}
+					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">{uiText("Could not sync the saved session.")} <Button type="button" variant="ghost" onClick={onRetrySync}>{uiText("Retry syncing")}</Button></div>}
 					{/* The queued-steer indicator (owner spec 2026-10-03): quiet
 					    one-liners above the shell - right-aligned to where its corner
 					    rounding starts, truncated, no background, no container. A
@@ -3244,8 +3261,8 @@ export function DockOverlay({
 								<PluginQuestionDockContent viewReader={customViewReader} widthPreference={widthPreference} registration={questionRegistration} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
 							) : unreadablePlugin ? (
 								<div className="px-4 py-3">
-									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
-									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">Question unavailable</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss, () => {}); }}>Dismiss question</Button></>}
+									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">{uiText("Preparing question…")}</p>}
+									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">{uiText("Question unavailable")}</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss, () => {}); }}>{uiText("Dismiss question")}</Button></>}
 								</div>
 							) : pending ? (
 								<QuestionDock
@@ -3335,7 +3352,7 @@ export function DockOverlay({
 				    mid-question unmount), and widening past the floor fades it
 				    back in. */}
 				{(pending || pluginQuestion) && plan && (
-					<Hint label="Open the full plan" side="bottom">
+					<Hint label={uiText("Open the full plan")} side="bottom">
 <button
 						type="button"
 						data-testid="plan-marginalia"

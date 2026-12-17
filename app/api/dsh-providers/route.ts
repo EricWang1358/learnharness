@@ -19,12 +19,12 @@ export async function POST(request: Request) {
 		return new Response(null, { status: 415 });
 	}
 	const body = await request.text();
-	if (body.length > 32768) return new Response(null, { status: 413 });
+	if (body.length > 262144) return new Response(null, { status: 413 });
 	try {
 		const edit = JSON.parse(body) as DshProviderEdit;
 		if (!["open", "signin", "signout", "balance", "cancel", "import-preview", "import-selected",
 			"preset-view", "preset-default", "preset-save", "preset-delete", "skill-view", "skill-save", "skill-archive"].includes(edit.action) &&
-			(!("provider" in edit) || !["add", "edit", "save", "clear", "remove"].includes(edit.action) ||
+			(!("provider" in edit) || !["discover", "add", "edit", "save", "clear", "remove"].includes(edit.action) ||
 			typeof edit.provider !== "string" || !Number.isSafeInteger(edit.revision))) throw new Error();
 		return Response.json(await dshProviders(edit), { headers });
 	} catch {

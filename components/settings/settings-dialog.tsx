@@ -21,6 +21,7 @@
  * switching sections never refetches.
  */
 
+import { useUiText } from "../ui-language";
 import {
 	createContext,
 	useCallback,
@@ -34,6 +35,7 @@ import {
 	type RefObject,
 } from "react";
 import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, type LucideIcon } from "lucide-react";
+import { LanguagePicker, useChangeLanguage } from "../ui-language";
 import { HostDialog } from "@/components/host-dialog";
 import { PluginIdentityIcon } from "@/components/plugin-icon";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
@@ -187,12 +189,13 @@ function SettingsDialog({
 	/** The keys-section row to unfold (see DialogContext above). */
 	initialRow: string | null;
 }) {
+	const uiText = useUiText();
 	// Keep the original visual frame and plain dim backdrop. The shared
 	// untransformed boundary also contains this modal's portaled menus.
 	return <SettingsDialogBody onClose={onClose} initialSection={initialSection}
 		initialRow={initialRow} navigationRequest={navigationRequest}
 		renderFrame={frame => <HostDialog open layerId={layerId} ownerId={null}
-			onClose={onClose} frame={frame} aria-label="Settings"
+			onClose={onClose} frame={frame} aria-label={uiText("Settings")}
 			backdropProps={{
 				className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80",
 				"data-testid": "settings-backdrop",
@@ -218,7 +221,9 @@ export function SettingsDialogBody({
 	 *  retargets follow it exactly like initialSection below. */
 	initialRow?: string | null;
 }) {
+	const uiText = useUiText();
 	const { onAppearanceChange } = useAppearance();
+	const changeLanguage = useChangeLanguage();
 	const inheritedWriteOrder = useContext(WriteOrderContext);
 	const standaloneWriteOrder = useRef(newWriteOrder());
 	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
@@ -285,8 +290,8 @@ export function SettingsDialogBody({
 	const selected = missingPlugin ? management : active;
 	const navSections: ({ id: SectionId; label: string } & ({ icon: LucideIcon } | { plugin: PluginInfo }))[] = [
 		...(dshWindows ? dshSections : SECTIONS),
-		{ id: "core-plugins", label: dshWindows ? "核心插件" : "Core plugins", icon: PlugIcon },
-		{ id: "plugins", label: dshWindows ? "社区插件" : "Community plugins", icon: PuzzleIcon },
+		{ id: "core-plugins", label: dshWindows ? uiText("核心插件") : uiText("Core plugins"), icon: PlugIcon },
+		{ id: "plugins", label: dshWindows ? uiText("社区插件") : uiText("Community plugins"), icon: PuzzleIcon },
 		...enabledPlugins.map(({ info }) => ({ id: `plugin:${info.id}` as const, label: info.manifest?.name ?? info.id, plugin: info })),
 	];
 
@@ -373,6 +378,7 @@ export function SettingsDialogBody({
 					// Every accepted response is a full canonical record, including
 					// appearance saved by an earlier, still-pending section request.
 					onAppearanceChange(stored.appearance);
+					changeLanguage(stored.general?.uiLanguage ?? "zh");
 				}
 				if (ticket === writeOrder.current.issued && reply?.primaryWarning) setError(reply.primaryWarning);
 				notifySettingsSaved(section);
@@ -384,7 +390,7 @@ export function SettingsDialogBody({
 				authority.pendingWrites--;
 			}
 		},
-		[onAppearanceChange, writeOrder],
+		[changeLanguage, onAppearanceChange, writeOrder],
 	);
 
 	async function deletePromptOverride(path: string, remove: () => Promise<boolean>) {
@@ -427,24 +433,24 @@ export function SettingsDialogBody({
 			tabIndex={-1}
 			role="dialog"
 			aria-modal="true"
-			aria-label="Settings"
+			aria-label={uiText("Settings")}
 			data-testid="settings-dialog"
 			className={dshWindows ? `settings-dialog-pop flex flex-col overflow-hidden shadow-xl ${dshFrame}` : "settings-dialog-pop flex h-[620px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"}
 			onClick={(e) => e.stopPropagation()}
 		>
 			{/* Header — the app's quiet CMU title language. */}
 			<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
-				<h2 className="font-title text-2xl tracking-tight">{dshWindows ? "设置" : "Settings"}</h2>
+				<h2 className="font-title text-2xl tracking-tight">{dshWindows ? uiText("设置") : uiText("Settings")}</h2>
 				{dshWindows && <DshOpenFile />}
 				<Hint
 						// Esc closes through the shared interaction owner.
-						label="Close"
+						label={uiText("Close")}
 						binding="escape"
 						side="left"
 					>
 						<button
 					type="button"
-					aria-label="Close settings"
+					aria-label={uiText("Close settings")}
 					data-testid="settings-close"
 					className="ml-auto size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					onClick={onClose}
@@ -466,7 +472,7 @@ export function SettingsDialogBody({
 				{/* Left nav — mono labels and theme-inherited decorative icons,
 					    active = bg-accent. */}
 				<nav
-					aria-label="Settings sections"
+					aria-label={uiText("Settings sections")}
 					data-testid="settings-nav"
 					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-2"
 				>
@@ -486,7 +492,7 @@ export function SettingsDialogBody({
 							>
 								{"icon" in s ? <s.icon aria-hidden="true" focusable="false" className="size-3.5 shrink-0" />
 									: <PluginIdentityIcon info={s.plugin} className="size-3.5 shrink-0" />}
-								<span className="min-w-0">{s.label}</span>
+								<span className="min-w-0">{"icon" in s ? uiText(s.label) : s.label}</span>
 							</button>
 							{s.id === "plugins" && <hr className="my-2 border-border" />}
 						</div>
@@ -515,22 +521,24 @@ export function SettingsDialogBody({
 					)}
 					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
 						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
-							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
+							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">{uiText("Loading plugins…")}</p>
 								: record === undefined ? (
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
-							Loading settings…
+							{uiText("Loading settings…")}
 						</p>
 					) : record === null ? (
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
-							Settings could not be loaded — refresh to retry.
+							{uiText("Settings could not be loaded — refresh to retry.")}
 						</p>
 					) : (
 						<div>
 							{active === "general" && (
 								<SettingsSection
-									title={dshWindows ? "通用设置" : "General"}
+									title={dshWindows ? uiText("通用设置") : uiText("General")}
 									testid="section-general"
 								>
+									<LanguagePicker save={uiLanguage => write("general", { ...record.general, uiLanguage },
+										stored => stored.general?.uiLanguage === uiLanguage)} />
 									{dshWindows && <PermissionSetting />}
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
@@ -546,13 +554,13 @@ export function SettingsDialogBody({
 							{dshWindows && active === "voice" && <DshVoiceSettings />}
 							{dshWindows && active === "flavor" && <FlavorSettings />}
 							{!dshWindows && active === "keys" && (
-								<SettingsSection title="Providers" testid="section-keys">
+								<SettingsSection title={uiText("Providers")} testid="section-keys">
 									<KeysSection initialRow={initialRow ?? undefined} />
 								</SettingsSection>
 							)}
 							{active === "agent" && (
 								<SettingsSection
-									title={dshWindows ? "教学与模型分工" : "Agent"}
+									title={dshWindows ? uiText("教学与模型分工") : uiText("Agent")}
 									testid="section-agent"
 								>
 									<AgentSection
@@ -576,7 +584,7 @@ export function SettingsDialogBody({
 							)}
 							{active === "appearance" && (
 								<SettingsSection
-									title="Appearance"
+									title={uiText("Appearance")}
 									testid="section-appearance"
 								>
 									<AppearanceSection
@@ -590,7 +598,7 @@ export function SettingsDialogBody({
 							)}
 							{active === "graph" && (
 								<SettingsSection
-									title="Graph"
+									title={uiText("Graph")}
 									testid="section-graph"
 								>
 									<GraphSection
@@ -603,8 +611,8 @@ export function SettingsDialogBody({
 							)}
 							{active === "keyboard" && (
 								<SettingsSection
-									title="Keyboard"
-									hint="Stored on this device"
+									title={uiText("Keyboard")}
+									hint={uiText("Stored on this device")}
 									testid="section-keyboard"
 								>
 									<KeyboardSection />

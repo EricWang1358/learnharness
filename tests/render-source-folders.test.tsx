@@ -144,8 +144,15 @@ it("both trees hide empty and graph-backed practice sources without suppressing 
 		}
 	}
 });
-it("empty names and book icons use stronger matching dimming in both trees and expansion states, without dimming folders or disabling rows", () => {
-	for (const selectMode of [false, true]) for (const open of [false, true]) {
+it("practice offers only selectable sources and shows an exit when the graph is empty", () => {
+	const html = render({ selectMode: true, nodes, expandedClusters: new Set(["f1", "f2"]) });
+	assert.doesNotMatch(html, /cluster-checkbox-chat/);
+	assert.match(html, /cluster-checkbox-notes/);
+	assert.match(render({ selectMode: true, nodes: [], chains: [] }), /practice-picker-empty/);
+});
+it("empty sources in the management table stay editable with muted names and book icons", () => {
+	const selectMode = false;
+	for (const open of [false, true]) {
 		const { document } = parseHTML(render({ selectMode, nodes, expandedClusters: new Set(["f1", "f2", ...(open ? ["chat", "notes"] : [])]) }));
 		const empty = document.querySelector('[data-testid="cluster-checkbox-chat"]')!.closest('[data-chain-nav-row]')!;
 		const populated = document.querySelector('[data-testid="cluster-checkbox-notes"]')!.closest('[data-chain-nav-row]')!;

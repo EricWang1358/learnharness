@@ -34,7 +34,7 @@ test("letters map back to authored positions without changing the seeded permuta
 	const json = JSON.parse(result.content[0]!.type === "text" ? result.content[0]!.text : "");
 	assert.deepEqual(json, {
 		kind: "quiz", optionOrder: q.optionOrder, correct: true, thinking: "I ruled out A.",
-		answers: [{ index: q.correctIndices![0], label: "Venus", letter: String.fromCharCode(64 + q.correctIndices![0]!) }],
+		answers: [{ index: q.correctIndices![0], label: "Venus", originalIndex: 2, value: "v", letter: String.fromCharCode(64 + q.correctIndices![0]!) }],
 	});
 	assert.deepEqual(compactAnswerForModel(buildAnswer(q, { dontKnow: true })), { kind: "quiz", dontKnow: true, optionOrder: q.optionOrder });
 });

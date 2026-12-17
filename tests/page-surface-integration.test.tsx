@@ -302,7 +302,7 @@ it("registering a replacement view under an activation-owned surface retains cov
 	assert.ok(!input.closest("[inert]"));
 }));
 
-it("a pending NewDraft picker becomes the interactive foreground above a later-opened surface and returns to it on close", async () => withPage({
+it("loading a NewDraft picker does not steal focus from a newer surface and becomes interactive when it closes", async () => withPage({
 	...pages[2]!, node: <NewSession initialConfigured mode="practice" />,
 }, async f => {
 	let resolveGraph!: (response: Response) => void;
@@ -317,7 +317,9 @@ it("a pending NewDraft picker becomes the interactive foreground above a later-o
 	try {
 		const pick = f.document.querySelector<HTMLElement>('[data-testid="practice-props-chip"]'); assert.ok(pick);
 		await act(async () => { pick.dispatchEvent(new window.Event("click", { bubbles: true })); });
-		assert.equal(graphRequests, 1); assert.equal(f.document.querySelector('[data-testid="chain-table-overlay"]'), null);
+		assert.equal(graphRequests, 1);
+		const pending = f.document.querySelector('[data-testid="chain-table-overlay"]');
+		assert.ok(pending?.querySelector('[role="status"]'), "the picker immediately announces loading");
 		const handle = await f.open();
 		const surface = f.document.querySelector<HTMLElement>("[data-plugin-session-surface]"); assert.ok(surface);
 		const overlayInput = surface.querySelector<HTMLInputElement>('[aria-label="Overlay draft"]'); assert.ok(overlayInput);
@@ -325,23 +327,24 @@ it("a pending NewDraft picker becomes the interactive foreground above a later-o
 		const picker = f.document.querySelector<HTMLElement>('[data-testid="chain-table-overlay"]'); assert.ok(picker);
 		assert.equal(picker.hasAttribute("data-page-surface-frame"), true);
 		assert.ok(picker.classList.contains("pointer-events-auto"), "the shared frame overrides the surface region's inherited pointer-events:none");
-		assert.equal(picker.parentElement, findCurrentSurfaceBoundary(f.document)?.stack, "the frame needs no separate pointer handoff wrapper");
+		assert.ok(picker.parentElement === findCurrentSurfaceBoundary(f.document)?.stack, "the frame needs no separate pointer handoff wrapper");
 		const search = picker.querySelector<HTMLInputElement>('[aria-label="Search nodes"]'); assert.ok(search);
-		assert.ok(!picker.closest("[inert]"), "late native picker is not covered as ordinary page content");
-		assert.equal(f.controller.isElementEligible(search), true);
-		assert.ok(f.controller.getTopLayer()?.rootRef.current === picker);
-		assert.ok(surface.closest("[inert]"), "older surface becomes covered rather than claiming native picker input");
-		assert.equal(f.controller.isElementEligible(overlayInput), false);
-		await act(async () => { search.focus(); });
-		assert.ok(f.document.activeElement === search);
-		const close = picker.querySelector<HTMLElement>('[aria-label="Close chains"]'); assert.ok(close);
-		await act(async () => { close.dispatchEvent(new window.Event("click", { bubbles: true })); });
-		assert.equal(f.document.querySelector('[data-testid="chain-table-overlay"]'), null);
+		assert.ok(picker === pending, "settling the request keeps the same layer");
+		assert.ok(picker.closest("[inert]"));
+		assert.equal(f.controller.isElementEligible(search), false);
 		assert.ok(f.document.querySelector("[data-plugin-session-surface]") === surface);
 		assert.ok(!surface.closest("[inert]"));
 		assert.equal(f.controller.isElementEligible(overlayInput), true);
 		assert.ok(f.controller.getTopLayer()?.rootRef.current === surface);
 		await act(async () => { handle.dispose(); });
+		assert.ok(!picker.closest("[inert]"));
+		assert.equal(f.controller.isElementEligible(search), true);
+		assert.ok(f.controller.getTopLayer()?.rootRef.current === picker);
+		await act(async () => { search.focus(); });
+		assert.ok(f.document.activeElement === search);
+		const close = picker.querySelector<HTMLElement>('[aria-label="Close chains"]'); assert.ok(close);
+		await act(async () => { close.dispatchEvent(new window.Event("click", { bubbles: true })); });
+		assert.equal(f.document.querySelector('[data-testid="chain-table-overlay"]'), null);
 	} finally { globalThis.fetch = originalFetch; }
 }));
 

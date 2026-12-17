@@ -160,7 +160,7 @@ test("packaged DSH · independent assistant, practice interlude, evidence across
 		await page.click(editor);
 		const count = requests.length;
 		await page.keyboard.type("/permission read-only");
-		await page.waitForSelector('[data-testid="composer"] button[aria-label="Send"]:enabled');
+		await page.waitForSelector('[data-testid="composer"] button[aria-label="发送"]:enabled');
 		assert.equal(await page.$eval(editor, el => el.textContent),"/permission read-only");
 		await page.keyboard.press("Enter");
 		await page.waitForSelector('[data-testid="dsh-permissions"]');

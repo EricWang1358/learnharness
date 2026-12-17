@@ -7,6 +7,7 @@ import { emit } from "../core/events.ts";
 import { courses, classroomDesktop, checkedRoot, spaceForCourse, CourseError } from "./dsh-workspaces.ts";
 import { isAccess, chooseLane, type AccessLevel, type AssistantKind, type AssistantModel } from "../core/dsh-workspace.ts";
 import { activeProblemOccurrenceOf, pendingQuestionOf } from "../core/native-messages.ts";
+import { deepSeekOffPeak, dshQuote } from "./dsh-prices.ts";
 import { DshLiveReply } from "./dsh-live-reply.ts";
 import { startCreator, updateCreator, endCreator } from "./dsh-interlude.ts";
 import { receiveWorkspaceEvent, clearWorkspaceApprovals, changed } from "./dsh-activity.ts";
@@ -110,7 +111,7 @@ export function attachDshDesktop() {
 					// the native view existed. Never replace a separate explicit choice.
 					if (slot?.model) await syncDshPrimary(slot, true).catch(() => undefined);
 				}
-				url = await runtime.classroom.desktopEntry(root);
+				url = await runtime.classroom.desktopEntry(root, stores.settingsStore.readSettings()?.general?.uiLanguage ?? "zh");
 			}
 		} catch { /* Keep provider and launch errors inside the runtime. */ }
 		if (process.connected) process.send?.({ channel: "lh:dsh", op: "entry", id: message.id, url }, () => {});
@@ -475,7 +476,7 @@ export async function dshProviders(edit: DshProviderEdit) {
 	const runtime = shared.__lhDshRuntime ??= createRuntime(dir);
 	if (runtime.closing || runtime.exactPrivateBeta) throw profileUnavailable();
 	const rows = await runtime.classroom.providers(edit);
-	if (edit.action !== "list") delete runtime.catalog;
+	if (edit.action !== "list" && edit.action !== "discover") delete runtime.catalog;
 	return rows;
 }
 
@@ -497,7 +498,7 @@ export async function dshPickerModels(): Promise<ModelCatalogEntry[]> {
 		return {
 			id, name, provider, input, reasoning: efforts.length > 0,
 			supportedLevels: supportedLevels.length ? supportedLevels : ["off"],
-			contextWindow, maxTokens: null, cost: null,
+			contextWindow, maxTokens: null, cost: null, dshQuote: dshQuote(provider, id), deepSeekOffPeak: deepSeekOffPeak(provider, id),
 		};
 	});
 }

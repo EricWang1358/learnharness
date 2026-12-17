@@ -3,11 +3,12 @@ import { composeInstructions } from "../agent/teacher-agent.ts";
 import { questionResult } from "../agent/tool-execute.ts";
 import { probeQuizTool, probeExplainTool, quizMechanics, teachQuizToolFor, teachExplainToolFor } from "../agent/tools.ts";
 import { withArgumentHeal } from "../agent/tools/heal.ts";
+import { planSnapshot } from "../core/plan-blocks.ts";
 import { planTools } from "../agent/tools/plan.ts";
 import { probeDoneTool } from "../agent/tools/probe.ts";
 import { deliverJobResult, noteSteersDurable } from "./jobs.ts";
-import { HANDOFF_TEXT, type ChatRecord, type SteerMessage } from "../core/contracts.ts";
-import type { LegacyLessonReservation, LessonOpenMode, LessonResult, LessonSpec, PracticeImageInput, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
+import { HANDOFF_TEXT, type ChatRecord, type PlanTree, type SteerMessage } from "../core/contracts.ts";
+import type { DshLiveDraft, LegacyLessonReservation, LessonOpenMode, LessonResult, LessonSpec, PracticeImageInput, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
 import { emit } from "../core/events.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import type { SideChatService } from "./side-chat.ts";
@@ -22,6 +23,7 @@ import { dshResponse, questionStep, reconcileBatch, stepMessages } from "./dsh-q
 import { createTurnStream } from "./pi/ui-stream.ts";
 import { DshLiveReply } from "./dsh-live-reply.ts";
 import type { AssistantQueue } from "./dsh-assistants.ts";
+import { RENAME_PROMPT, renameCourseTool } from "./dsh-rename.ts";
 import { DELEGATION_PROMPT, delegationTool } from "./dsh-delegate.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
@@ -41,6 +43,8 @@ interface Binding {
 	model: LessonSpec["model"];
 	ready: boolean;
 	handoff?: SteerMessage;
+	showPlan?: (tree: PlanTree) => void;
+	turnTitle?: string;
 	active?: { view: string; before: ChatRecord; legacy: boolean };
 	nativeBefore?: ChatRecord;
 	legacyProvisioning?: boolean;
@@ -96,29 +100,37 @@ export function peerCheckpoint(chatId: string, view: string) {
 function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const { agent } = effectiveSettings();
 	const desktop = binding.desktop;
+	const desktopTools = desktop ? [
+		delegationTool(chatId, desktop.tasks),
+		renameCourseTool(chatId, stores.chatStore, () => binding.turnTitle ?? binding.nativeBefore?.title),
+	] : [];
+	const desktopPrompt = DELEGATION_PROMPT + " " + RENAME_PROMPT;
 	if (binding.practice) return {
 		...(desktop ? { workspace: desktop.workspace } : { practice: true as const }),
 		sessionId: chatId, instructions: !desktop ? composeInstructions("practice", agent.prompts)
 			: desktop.workspace.mode === "create"
-				? "Use DSH Creator for the requested deliverable. Practice tools are optional. Do not end a practice problem during a separate task. " + DELEGATION_PROMPT
-				: composeInstructions("practice", agent.prompts) + "\n\n" + DELEGATION_PROMPT,
-		model: binding.model, tools: desktop ? [...binding.practice.tools, delegationTool(chatId, desktop.tasks)] : binding.practice.tools,
+				? "Use DSH Creator for the requested deliverable. Practice tools are optional. Do not end a practice problem during a separate task. " + desktopPrompt
+				: composeInstructions("practice", agent.prompts) + "\n\n" + desktopPrompt,
+		model: binding.model, tools: [...binding.practice.tools, ...desktopTools],
 	};
 	const ctx = { chatId, chatStore: stores.chatStore };
 	const recall = quizMechanics(agent.tools) === "free";
 	const tools = teacher
-		? [recall ? teachExplainToolFor(ctx) : teachQuizToolFor(ctx), ...Object.values(planTools(ctx))]
+		? [recall ? teachExplainToolFor(ctx) : teachQuizToolFor(ctx), ...Object.values(planTools({ ...ctx, onPlanSaved: tree => binding.showPlan?.(tree) }))]
 		: [recall ? probeExplainTool : probeQuizTool, ...Object.values(probeDoneTool({
 			...ctx, deliver: steer => { binding.handoff = steer; },
 		}))];
 	const teaching = composeInstructions(teacher ? "teacher" : "prober", agent.prompts);
 	const instructions = !desktop ? teaching : desktop.workspace.mode === "create"
 		? "Use DSH Creator. Prioritize the requested deliverable. You may teach and use any available classroom tools when useful. " +
-			"Do not make assessments or a study plan prerequisites for delivery. " + DELEGATION_PROMPT
-		: teaching + "\n\n" + DELEGATION_PROMPT +
-			" During guided study, you may read and query, teach and assess. Send all changes to files or projects to the assistant.";
+			"Do not make assessments or a study plan prerequisites for delivery. " + desktopPrompt
+		: teaching + "\n\n" + desktopPrompt +
+			" During guided study, you may read and query, teach and assess. Send all changes to files or projects to the assistant." +
+			" In graded answers, index and letter are the displayed position (one-based) and letter. originalIndex and value identify the authored option. Trust correct and confidence (percent). Never re-grade from a letter." +
+			" After a prediction, teach the step in normal learner-facing prose before a check. Reasoning, tool arguments and post-answer explanations do not deliver the lesson. " +
+			"If a tool call failed, check for visible text since the last learner answer. Supply any missing explanation before retrying. If the check was already answered, repair the gap without asking the same question again.";
 	return { sessionId: chatId, instructions, ...(desktop && { workspace: desktop.workspace }),
-		model: binding.model, tools: [...tools.map(withArgumentHeal), ...(desktop ? [delegationTool(chatId, desktop.tasks)] : [])] };
+		model: binding.model, tools: [...tools.map(withArgumentHeal), ...desktopTools] };
 }
 
 function openPhase(binding: Binding, chatId: string, teacher: boolean, mode: LessonOpenMode) {
@@ -163,9 +175,14 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 		: !supportsDshCourse(record, privatePractice) || pendingLegacyDshInput(record) || (privatePractice && !!forkFrom)) {
 		throw new Error("Chat requires migration");
 	}
+	// Only explicitly selected plan titles are targets in this practice.
+	const seed = record.messages[0];
+	const picks = privatePractice && desktop && seed?.role === "custom" && seed.customType === "graph-context"
+		? (seed.details as { propositions?: Array<{ id: string; name: string }> })?.propositions : undefined;
+	const topics = Array.isArray(picks) ? picks.filter(p => typeof p?.id === "string" && p.id.startsWith("plan:") && typeof p.name === "string") : [];
 	const binding: Binding = {
 		classroom, model, desktop, ready: false, legacyProvisioning: !!legacy,
-		practice: privatePractice ? createPracticeLane(() => stores.graphStore.readNodes()) : undefined,
+		practice: privatePractice ? createPracticeLane(() => [...stores.graphStore.readNodes(), ...topics]) : undefined,
 	};
 	bindings.set(chatId, binding);
 	let opened = false;
@@ -324,6 +341,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 
 	const { classroom, model } = binding;
 	const activeBinding = binding;
+	binding.turnTitle = record.title;
 	if (view) binding.active = { view, before: record, legacy: !!legacy };
 	const wire = createTurnStream();
 	let cancelled = false;
@@ -342,6 +360,18 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	let draft = startDraft();
 	binding.handoff = undefined;
 	let live = new DshLiveReply();
+	let plan: DshLiveDraft["plan"];
+	const publish = ({ content, ends }: ReturnType<DshLiveReply["snapshot"]>) => {
+		wire.send({ type: "message_update", message: { ...draft, content, dshLive: { ends, plan } satisfies DshLiveDraft } as LhMessage });
+	};
+	// A native question may pause the turn before persistLesson. Put the
+	// saved map at its step boundary in every replayable draft until then.
+	binding.showPlan = tree => {
+		if (cancelled || !claim.isCurrent()) return;
+		const snapshot = live.snapshot();
+		plan = { after: snapshot.content.length, data: { ...planSnapshot(tree, merged), version: tree.version } };
+		publish(snapshot);
+	};
 	const stream = (event: StreamUpdate) => {
 		if (!claim.isCurrent() || cancelled) return;
 		if (event.type === "retry") {
@@ -349,7 +379,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			return;
 		}
 		const content = live.apply(event);
-		if (content) wire.send({ type: "message_update", message: { ...draft, content } });
+		if (content) publish(live.snapshot(content));
 	};
 	async function execute() {
 		wire.send({ type: "agent_start" });
@@ -408,6 +438,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 				const teaching = [...current.messages, handoff];
 				stores.chatStore.saveMessages(chatId, teaching, { requireAtomic: true });
 				draft = startDraft();
+				plan = undefined;
 				live = new DshLiveReply();
 				wire.send({ type: "turn_start" });
 				wire.send({ type: "message_start", message: draft });
@@ -465,6 +496,8 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	}).finally(() => {
 		practice?.end();
 		binding.active = undefined;
+		binding.showPlan = undefined;
+	binding.turnTitle = undefined;
 		try {
 			if (claim.isCurrent()) applyParkedDismissal(stores.chatStore, chatId);
 		} catch {

@@ -20,7 +20,7 @@ type ResponseValue = LessonResult | DshMarkdownOutput | DshModel[] | DshPanel | 
 type PermissionEdit = Extract<FromApplication, { type: "default-permission" | "approval-answer" }>;
 type PermissionCommand = Omit<Extract<PermissionEdit, { type: "default-permission" }>, "id">
 	| Omit<Extract<PermissionEdit, { type: "approval-answer" }>, "id">;
-type Operation = Command | { type: "catalog" | "private-beta-default" } | { type: "desktop-entry"; workspaceRoot?: string } | { type: "generate"; input: TextRequest }
+type Operation = Command | { type: "catalog" | "private-beta-default" } | { type: "desktop-entry"; workspaceRoot?: string; uiLanguage?: "zh" | "en" } | { type: "generate"; input: TextRequest }
 	| { type: "product-choices" } | { type: "product-select"; choice: PrivateBetaDshDefault }
 	| { type: "providers"; edit: DshProviderEdit }
 	| { type: "permissions" } | PermissionCommand
@@ -118,7 +118,7 @@ export function startClassroom(options: {
 		throw new Error("DSH classroom could not start", { cause: error });
 	}
 	const peerLost = new AbortController();
-	let native: { desktopEntry(workspaceRoot?: string): Promise<string>; close(): Promise<void>; peerLost: AbortSignal } | undefined;
+	let native: { desktopEntry(workspaceRoot?: string, uiLanguage?: "zh" | "en"): Promise<string>; close(): Promise<void>; peerLost: AbortSignal } | undefined;
 	const requests = new Map<number, Request>();
 	const lessons = new Map<string, { tools: Map<string, Tool>; batch: QuestionBatch }>();
 	const cards = new Map<string, Extract<FromHost, { type: "clarification" }>>();
@@ -293,7 +293,7 @@ export function startClassroom(options: {
 	function request(command: { type: "permissions" }): Promise<DshPermissionCatalog>;
 	function request(command: PermissionCommand): Promise<boolean>;
 	function request(command: { type: "markdown-output"; lookup: DshMarkdownLookup }, stream: undefined, signal: AbortSignal): Promise<DshMarkdownOutput | undefined>;
-	function request(command: { type: "desktop-entry"; workspaceRoot?: string }): Promise<string>;
+	function request(command: { type: "desktop-entry"; workspaceRoot?: string; uiLanguage?: "zh" | "en" }): Promise<string>;
 	function request(command: { type: "private-beta-default" }): Promise<PrivateBetaDshDefault | null>;
 	function request(command: { type: "product-choices" }, stream: undefined, signal: AbortSignal): Promise<PrivateBetaDshDefault[]>;
 	function request(command: { type: "product-select"; choice: PrivateBetaDshDefault }, stream: undefined, signal: AbortSignal): Promise<PrivateBetaDshDefault>;
@@ -557,9 +557,10 @@ export function startClassroom(options: {
 			return true;
 		},
 		markdownOutput: (lookup: DshMarkdownLookup) => request({ type: "markdown-output", lookup }, undefined, AbortSignal.timeout(1200)),
-		async desktopEntry(workspaceRoot?: string): Promise<string> {
+		async desktopEntry(workspaceRoot?: string, uiLanguage?: "zh" | "en"): Promise<string> {
 			if (options.env.LH_DSH_DESKTOP_PROVIDERS !== "1" || options.env.LH_DSH_PRIVATE_BETA_DEFAULT === "1" ||
 				options.env.LH_DSH_PRIVATE_PRACTICE === "1") return request({ type: "desktop-entry",
+					...(uiLanguage && options.env.LH_DSH_NATIVE_WORKSPACE === "1" && { uiLanguage }),
 					...(options.env.LH_DSH_NATIVE_WORKSPACE === "1" && workspaceRoot && { workspaceRoot }) });
 			if (!child.connected || peerLost.signal.aborted) throw new Error("Native DSH entry unavailable");
 			if (!native || native.peerLost.aborted) {
@@ -570,7 +571,7 @@ export function startClassroom(options: {
 				native = startClassroom({ node: options.node, entry: options.entry, cwd, env });
 			}
 			// Only the Electron main process receives this ephemeral login URL.
-			return native.desktopEntry(workspaceRoot);
+			return native.desktopEntry(workspaceRoot, uiLanguage);
 		},
 		privateBetaDesktopEntry,
 		privateBetaDefault: () => request({ type: "private-beta-default" }),

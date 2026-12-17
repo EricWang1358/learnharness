@@ -36,6 +36,7 @@
  * CMU title, z-50.
  */
 
+import { useUiText } from "./ui-language";
 import { useEffect, useRef, useState } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -162,22 +163,23 @@ export function SetupKeysBody({
 	isCustom?: boolean;
 	onCustomSaved?: () => void;
 }) {
+	const uiText = useUiText();
 	return (
 		<div className="flex flex-col gap-3 px-6 py-5" data-testid="setup-stage-keys">
 			<p className="text-xs text-muted-foreground">
-				Choose your AI provider and paste its API key. You’ll pick your models next.
+				{uiText("Choose your AI provider and paste its API key. You’ll pick your models next.")}
 			</p>
 			<div className="flex flex-col gap-2">
 				<div ref={menuAnchor} className="relative max-w-96">
 					<button
 						type="button"
-						aria-label="Provider"
+						aria-label={uiText("Provider")}
 						data-testid="setup-key-provider"
 						aria-expanded={menuOpen}
 						onClick={onToggleMenu}
 						className="flex h-7 w-full items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
 					>
-						<span className="min-w-0 flex-1 truncate text-left">{provider ? provider.label : "Pick a provider…"}</span>
+						<span className="min-w-0 flex-1 truncate text-left">{provider ? provider.label : uiText("Pick a provider…")}</span>
 						<span aria-hidden className="text-muted-foreground">
 							▾
 						</span>
@@ -205,7 +207,7 @@ export function SetupKeysBody({
 								onKeyDown={(e) => {
 									if (e.key === "Enter" && value.trim()) onSave();
 								}}
-								placeholder="Paste key…"
+								placeholder={uiText("Paste key…")}
 								aria-label={`${provider.label} key`}
 								data-testid="setup-key-input"
 								disabled={saving}
@@ -219,7 +221,7 @@ export function SetupKeysBody({
 								data-testid="setup-key-save"
 								className="shrink-0 rounded-sm border border-border bg-background px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-40"
 							>
-								{saving ? "Saving…" : "Save key"}
+								{saving ? uiText("Saving…") : uiText("Save key")}
 							</button>
 						</div>
 					</div>
@@ -230,7 +232,7 @@ export function SetupKeysBody({
 					</p>
 				)}
 			</div>
-			<div className="mt-2 border-t border-border/60 pt-4"><h3 className="mb-3 font-ui text-xs text-muted-foreground">Subscriptions</h3><SubscriptionConnections setup /></div>
+			<div className="mt-2 border-t border-border/60 pt-4"><h3 className="mb-3 font-ui text-xs text-muted-foreground">{uiText("Subscriptions")}</h3><SubscriptionConnections setup /></div>
 		</div>
 	);
 }
@@ -260,6 +262,7 @@ export function SetupDialog(props: SetupDialogProps) {
 }
 
 function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
+	const uiText = useUiText();
 	const workspace = useWorkspace();
 	const controller = useInteractionLayers();
 	const { catalog, failed, refresh } = useModelCatalog();
@@ -418,7 +421,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		}).catch(() => null);
 		if (!res || !res.ok) {
 			setSaving(false);
-			setError(dshWindows ? "主模型保存失败，请核对模型设置后重试。" : res ? `Save failed: ${(await res.json().catch(() => ({}))).error ?? res.status}` : "Save failed. Check your connection and try again.");
+			setError(dshWindows ? uiText("主模型保存失败，请核对模型设置后重试。") : res ? `Save failed: ${(await res.json().catch(() => ({}))).error ?? res.status}` : uiText("Save failed. Check your connection and try again."));
 			return;
 		}
 		if (workspace) {
@@ -446,17 +449,17 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		onSave={() => void saveKey()}
 	/>;
 
-	return <HostDialog open onClose={() => { onClose(); return "closed"; }} aria-label="Set up your models"
+	return <HostDialog open onClose={() => { onClose(); return "closed"; }} aria-label={uiText("Set up your models")}
 		backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80", "data-testid": "setup-backdrop" }}
 		frame={<div data-testid="setup-dialog"
 			className="settings-dialog-pop flex max-h-[85vh] w-[640px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"
 			onClick={(e) => e.stopPropagation()} />}>
 				<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
-					<h2 className="font-title text-2xl tracking-tight">{dshWindows ? "设置主模型" : "Set up your models"}</h2>
-					<Hint label="Close" binding="escape" side="left">
+					<h2 className="font-title text-2xl tracking-tight">{dshWindows ? uiText("设置主模型") : uiText("Set up your models")}</h2>
+					<Hint label={uiText("Close")} binding="escape" side="left">
 <button
 						type="button"
-						aria-label="Close setup"
+						aria-label={uiText("Close setup")}
 						data-testid="setup-close"
 						onClick={onClose}
 						className="ml-auto text-muted-foreground transition-colors hover:text-foreground"
@@ -468,17 +471,17 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 
 				{catalogFailure && (
 					<p role="alert" data-testid="setup-catalog-error" className="px-6 py-3 text-sm text-foreground">
-						{catalogFailure} <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>{dshWindows ? "重试" : "Retry"}</button>
+						{catalogFailure} <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>{dshWindows ? uiText("重试") : uiText("Retry")}</button>
 					</p>
 				)}
 				{stage === "loading" ? (
-					!failed && <p data-testid="setup-stage-loading" role="status" className="px-6 py-5 text-xs text-muted-foreground">{dshWindows ? "正在加载模型…" : "Loading models…"}</p>
+					!failed && <p data-testid="setup-stage-loading" role="status" className="px-6 py-5 text-xs text-muted-foreground">{dshWindows ? uiText("正在加载模型…") : uiText("Loading models…")}</p>
 				) : stage === "keys" ? (
 					<div className="flex flex-col overflow-y-auto px-6 py-5">{dshWindows ? <DshSettings /> : keysBody}</div>
 				) : (
 					<div className="flex flex-col gap-4 overflow-y-auto px-6 py-5" data-testid="setup-stage-pickers">
 						<p className="text-xs text-muted-foreground">
-							{dshWindows ? "选择一个主模型即可开课。助教默认跟随 DSH 子代理设置，可在「风味」里单独指定。" : "Pick the model for each tier. All three are required before chats can start."}
+							{dshWindows ? uiText("选择一个主模型即可开课。助教默认跟随 DSH 子代理设置，可在「风味」里单独指定。") : uiText("Pick the model for each tier. All three are required before chats can start.")}
 						</p>
 						{visibleSlots.map((slot) => {
 							const entry = picked[slot];
@@ -493,21 +496,21 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 							return (
 								<div key={slot} data-testid={`setup-slot-${slot}`} className="flex flex-col gap-1.5">
 									<span className="flex items-center gap-1.5">
-										<span className="font-ui text-sm text-foreground">{dshWindows ? "主模型" : SLOT_META[slot].label}</span>
+										<span className="font-ui text-sm text-foreground">{dshWindows ? uiText("主模型") : SLOT_META[slot].label}</span>
 										{!catalog?.slots?.[slot]?.model && !picked[slot] && (
 											<span
 												data-testid={`setup-needed-${slot}`}
 												className="rounded-sm border border-border px-1 py-0.5 text-[10px] font-normal tracking-wide text-muted-foreground"
 											>
-												{dshWindows ? "必选" : "needed"}
+												{dshWindows ? uiText("必选") : uiText("needed")}
 											</span>
 										)}
 									</span>
-									<span className="text-xs text-muted-foreground/70">{dshWindows ? "用于新课程和 DSH 新会话，可随时切换。" : SLOT_META[slot].roster}</span>
+									<span className="text-xs text-muted-foreground/70">{dshWindows ? uiText("用于新课程和 DSH 新会话，可随时切换。") : SLOT_META[slot].roster}</span>
 									{slot !== "strong" && <><ChatGPTBackgroundAccess provider={entry?.provider} /><NativeSubscriptionBackgroundAccess provider={entry?.provider} /></>}
 									<div className="flex items-center gap-2">
 										<div className="relative flex-1">
-											<Hint label={entry ? `${entry.provider}:${entry.id}` : "Pick a model…"}>
+											<Hint label={entry ? `${entry.provider}:${entry.id}` : uiText("Pick a model…")}>
 											<button
 												type="button"
 												aria-label={`${SLOT_META[slot].label} model`}
@@ -516,7 +519,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 												onClick={() => setOpenMenu(openMenu?.slot === slot && openMenu.kind === "model" ? null : { slot, kind: "model" })}
 												className="flex h-7 min-w-40 w-full items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
 											>
-												<span className="min-w-0 flex-1 truncate">{entry ? prettyModel(entry.id) : dshWindows ? "选择模型…" : "Pick a model…"}</span>
+												<span className="min-w-0 flex-1 truncate">{entry ? prettyModel(entry.id) : dshWindows ? uiText("选择模型…") : uiText("Pick a model…")}</span>
 												<span aria-hidden className="text-muted-foreground">
 													▾
 												</span>
@@ -615,7 +618,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 								onClick={() => void save()}
 								className="rounded-sm border border-border bg-background px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-40"
 							>
-								{dshWindows ? saving ? "保存中…" : "保存主模型" : saving ? "Saving…" : "Save models"}
+								{dshWindows ? saving ? uiText("保存中…") : uiText("保存主模型") : saving ? uiText("Saving…") : uiText("Save models")}
 							</button>
 							{error && <p className="text-xs text-error">{error}</p>}
 						</div>

@@ -1,11 +1,13 @@
 "use client";
 
+import { useUiText } from "./ui-language";
 import { useEffect, useState, type ReactNode } from "react";
 import type { DshClarification, DshReply } from "@/src/core";
 import { useServerEvent, useServerResync } from "./server-events";
 import { VoiceDraftButton } from "./dictation";
 
 export function DshQuestionSlot({ chatId, children }: { chatId: string; children: ReactNode }) {
+	const uiText = useUiText();
 	const url = "/api/dsh-clarification?chatId=" + encodeURIComponent(chatId);
 	const [card, setCard] = useState<DshClarification | null>(null);
 	const [offline, setOffline] = useState(false);
@@ -35,11 +37,12 @@ export function DshQuestionSlot({ chatId, children }: { chatId: string; children
 		return () => { controller.abort(); clearTimeout(timer); };
 	}, [url, revision]);
 	if (card) return <Questions key={card.requestId} card={card} url={url} />;
-	if (offline) return <span role="status">正在重新连接课堂…</span>;
+	if (offline) return <span role="status">{uiText("正在重新连接课堂…")}</span>;
 	return children;
 }
 
 function Questions({ card, url }: { card: DshClarification; url: string }) {
+	const uiText = useUiText();
 	const [answers, setAnswers] = useState<DshReply>(() => card.questions.map(q => ({ id: q.id, selected: [] })));
 	const [status, setStatus] = useState<"idle" | "sending" | "failed" | "expired">("idle");
 	const busy = status === "sending" || status === "expired";
@@ -56,7 +59,7 @@ function Questions({ card, url }: { card: DshClarification; url: string }) {
 			if (!res.ok) setStatus(res.status === 409 ? "expired" : "failed");
 		} catch { setStatus("failed"); }
 	}
-	return <section aria-label="课堂提问" data-testid="dsh-clarification" className="my-3 space-y-4 rounded-2xl border border-border bg-card p-5 text-foreground">
+	return <section aria-label={uiText("课堂提问")} data-testid="dsh-clarification" className="my-3 space-y-4 rounded-2xl border border-border bg-card p-5 text-foreground">
 		{card.questions.map((q, i) => {
 			const answer = answers[i]!;
 			return <fieldset key={q.id} disabled={busy} className="min-w-0 space-y-2">
@@ -71,7 +74,7 @@ function Questions({ card, url }: { card: DshClarification; url: string }) {
 						<span>{o.label}{o.description && o.description !== o.label && <small className="block text-muted-foreground">{o.description}</small>}</span>
 					</label>;
 				})}
-				<div className="flex items-center gap-2"><input aria-label="自行回答" placeholder="也可以直接输入你的回答…" className="min-w-0 flex-1 rounded-xl border border-border bg-background px-4 py-3"
+				<div className="flex items-center gap-2"><input aria-label={uiText("自行回答")} placeholder={uiText("也可以直接输入你的回答…")} className="min-w-0 flex-1 rounded-xl border border-border bg-background px-4 py-3"
 					value={answer.custom ?? ""} maxLength={4096} onChange={event => update(i, { ...answer,
 						selected: q.multiSelect ? answer.selected : [], custom: event.target.value })} />
 					<VoiceDraftButton disabled={busy} onText={text => setAnswers(current => current.map((a, index) => index === i
@@ -80,12 +83,12 @@ function Questions({ card, url }: { card: DshClarification; url: string }) {
 			</fieldset>;
 		})}
 		<div className="flex items-center justify-end gap-4">
-			{status === "failed" && <span role="alert">提交失败，请重试。</span>}
-			{status === "expired" && <span role="status">这个问题已结束。</span>}
-			<button type="button" disabled={busy} className="text-sm text-muted-foreground" onClick={() => void submit(true)}>跳过</button>
+			{status === "failed" && <span role="alert">{uiText("提交失败，请重试。")}</span>}
+			{status === "expired" && <span role="status">{uiText("这个问题已结束。")}</span>}
+			<button type="button" disabled={busy} className="text-sm text-muted-foreground" onClick={() => void submit(true)}>{uiText("跳过")}</button>
 			<button type="button" disabled={busy || answers.some(a => !a.selected.length && !a.custom?.trim())}
 				className="rounded-lg bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50"
-				onClick={() => void submit(false)}>{status === "sending" ? "已提交…" : "提交回答"}</button>
+				onClick={() => void submit(false)}>{status === "sending" ? uiText("已提交…") : uiText("提交回答")}</button>
 		</div>
 	</section>;
 }
