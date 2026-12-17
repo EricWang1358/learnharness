@@ -333,7 +333,8 @@ it("Main update polling re-enables controls unless a restart is required", async
 			await act(async () => { t.mock.timers.tick(800); });
 			assert.match(host.textContent ?? "", message);
 			assert.equal(host.querySelector("progress"), null);
-			for (const control of [start, rollback, keep]) assert.equal(control.disabled, phase === "ready", phase);
+			const locked = phase === "ready";
+			assert.deepEqual([start.disabled, rollback.disabled, keep.disabled], [locked, locked, locked], phase);
 		}
 	} finally {
 		t.mock.timers.reset();
