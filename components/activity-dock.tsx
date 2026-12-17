@@ -333,8 +333,11 @@ type AbortFeedback = "pending" | "failed";
 const abortId = (blob: ActivityBlob) => blob.process === "extraction" ? blob.chatId : blob.id;
 const abortTargetKey = (blob: ActivityBlob) => JSON.stringify([blob.process, abortId(blob)]);
 // Preparation hands its first chunk the same controller and start time.
-// The displayed row id changes; the run identity (and its focused row) must not.
-const abortRunKey = (blob: ActivityBlob) => JSON.stringify([blob.process, abortId(blob), blob.startedAt]);
+// Normalize only that row rename; different chunks may share a start time.
+const abortRunKey = (blob: ActivityBlob) => {
+	const row = blob.process === "extraction" && blob.id === blob.chatId ? blob.id + "#1" : blob.id;
+	return JSON.stringify([blob.process, row, blob.startedAt]);
+};
 
 function visibleAbort(state: AbortState | undefined, runs: ReadonlySet<string>): AbortState | undefined {
 	if (!state || state.phase === "request") return state;
@@ -497,6 +500,10 @@ function ActivityBlobRow({
 								: "Sub-agent";
 	const feedback = abortFeedback === "failed" ? uiText("Abort failed — try again") : abortFeedback === "pending" ? uiText("Stopping…") : "";
 	const actionLabel = uiText(abortFeedback === "failed" ? "Retry stopping this background process" : "End this background process");
+	const kind = blob.process === "extraction"
+		? uiText("Extraction") + " — " + uiText(blob.phase ?? "running") : uiText(label);
+	const actionName = uiText(abortFeedback === "failed" ? "Retry stopping {kind} in {title}" : "End {kind} in {title}")
+		.replace(/\{(kind|title)\}/g, (_match, field) => field === "kind" ? kind : blob.title);
 	return (
 		<div
 			data-testid={`activity-blob-${blob.process}`}
@@ -536,7 +543,7 @@ function ActivityBlobRow({
 					onClick={abortBlocked ? undefined : onAbort}
 					aria-disabled={abortBlocked || undefined}
 					title={feedback || (abortBlocked ? uiText('Stopping…') : actionLabel)}
-					aria-label={`${actionLabel}: ${blob.title}`}
+					aria-label={actionName}
 					className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive aria-disabled:opacity-50"
 				>
 					<SquareIcon className="size-3" />

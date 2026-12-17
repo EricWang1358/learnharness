@@ -373,7 +373,7 @@ describe("Activity Dock retry regression", () => {
 			jobs: [], pluginWorkers: [], extractions: [{
 				id: "fixture-source#2", chatId: request.id, part: { i: 2, n: 3 }, title, phase: "embedding", startedAt: NOW,
 			}, {
-				id: "fixture-source#3", chatId: request.id, part: { i: 3, n: 3 }, title: "Sibling chunk", phase: "queued", startedAt: NOW + 100,
+				id: "fixture-source#3", chatId: request.id, part: { i: 3, n: 3 }, title: "Sibling chunk", phase: "queued", startedAt: NOW,
 			}],
 		};
 		const empty: ActivityFeed = { jobs: [], pluginWorkers: [], extractions: [] };
