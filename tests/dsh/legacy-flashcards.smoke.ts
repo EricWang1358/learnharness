@@ -53,7 +53,9 @@ test("open an imported lesson, preview its source and generate a card from its p
 			const match = await page.waitForFunction((css, label) =>
 				Array.from(document.querySelectorAll<HTMLButtonElement>(css))
 					.find(el => !el.disabled && el.offsetWidth && el.textContent?.trim() === label), {}, selector, name);
-			await match.asElement()!.click();
+			const handle = match.asElement();
+			assert.ok(handle, `Missing button: ${name}`);
+			await (await handle.toElement("button")).click();
 		};
 		await page.goto(base + "/chat/" + id);
 		const archive = '[data-testid="legacy-course-archive"]';

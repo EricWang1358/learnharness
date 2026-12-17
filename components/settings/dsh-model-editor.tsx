@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChevronDown, Download, Plus, Trash2 } from "lucide-react";
 import type { DshProviderModel, DshRetryPolicy } from "@/src/core";
 import { DshPicker } from "../dsh/picker";
+import { composingQuestionKey } from "../plugin-question-keys";
 import { useUiText } from "../ui-language";
 
 type Model = DshProviderModel;
@@ -127,7 +128,11 @@ function Discovery({ fetchModels, rows, update }: {
 				<Download size={15} />{loading ? t("正在获取…") : t("获取模型")}</button></div>
 		{failed && <span role="alert">{t("无法获取模型，请检查地址、协议和密钥，或手动添加。")}</span>}
 		{list && <div className="dsh-discovery">
-			<input type="search" aria-label={t("搜索可用模型")} placeholder={t("搜索可用模型")} value={query} onChange={e => search(e.target.value)} />
+			<input type="search" aria-label={t("搜索可用模型")} placeholder={t("搜索可用模型")} value={query} onChange={e => search(e.target.value)}
+				onKeyDown={e => {
+					// This field filters live, so Enter must not save the provider.
+					if (e.key === "Enter" && !composingQuestionKey(e)) e.preventDefault();
+				}} />
 			<div className="dsh-line">
 				<button type="button" className="dsh-button" onClick={() => toggle(visible, true)}>{t("全选搜索结果")}</button>
 				<button type="button" className="dsh-button" onClick={() => toggle(visible, false)}>{t("取消全选")}</button>

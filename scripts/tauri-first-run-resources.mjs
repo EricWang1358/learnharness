@@ -141,8 +141,8 @@ const PINS = {
 
 const SNAPSHOTS = {
 	"app": {
-		"bytes": 346327,
-		"digest": "60836bd9eb21ca54df0725d47c1bd06b0f108186a6ef0023b4058b79c4bfc9e4"
+		"bytes": 346595,
+		"digest": "b065d56cebe1dbfb73d6338122a4321f60e75b5d9f1c99b757790927fe58ac79"
 	},
 	"zod": {
 		"bytes": 855539,
