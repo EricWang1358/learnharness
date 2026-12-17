@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, Download, Plus, Trash2 } from "lucide-react";
 import type { DshProviderModel, DshRetryPolicy } from "@/src/core";
 import { DshPicker } from "../dsh/picker";
@@ -97,6 +97,14 @@ function Discovery({ fetchModels, rows, update }: {
 	const [list, setList] = useState<Model[]>();
 	const [query, search] = useState("");
 	const [selected, select] = useState(new Set<string>());
+	const [announcement, announce] = useState<{ kind: "found"; count: number } | { kind: "updated" }>();
+	const pending = useRef(false);
+	const fetchButton = useRef<HTMLButtonElement>(null);
+	const searchInput = useRef<HTMLInputElement>(null);
+
+	useLayoutEffect(() => {
+		if (list?.length && document.activeElement === fetchButton.current) searchInput.current?.focus();
+	}, [list]);
 	const visible = list?.filter(m => (m.id + " " + (m.name ?? "")).toLowerCase().includes(query.trim().toLowerCase())) ?? [];
 	function toggle(models: Model[], checked: boolean) {
 		const next = new Set(selected);
@@ -107,16 +115,30 @@ function Discovery({ fetchModels, rows, update }: {
 		select(next);
 	}
 	async function discover() {
+		if (pending.current) return;
+		pending.current = true;
 		setLoading(true);
 		setFailed(false);
+		announce(undefined);
 		try {
 			const models = await fetchModels();
-			setList(Array.from(new Map(models.map(m => [m.id, m])).values()));
+			const found = Array.from(new Map(models.map(m => [m.id, m])).values());
+			setList(found);
+			announce({ kind: "found", count: found.length });
 			search("");
 			select(new Set(rows.map(m => m.id.trim())));
 		} catch { setFailed(true); }
-		finally { setLoading(false); }
+		finally { pending.current = false; setLoading(false); }
 	}
+	function closeDiscovery(trigger: HTMLButtonElement, updated = false) {
+		if (document.activeElement === trigger) fetchButton.current?.focus();
+		setList(undefined);
+		announce(updated ? { kind: "updated" } : undefined);
+	}
+	const status = loading ? t("正在获取…") : announcement?.kind === "updated" ? t("模型列表已更新，保存后生效。")
+		: announcement?.kind === "found" ? announcement.count
+			? t("已获取模型：{count} 个。").replace("{count}", String(announcement.count)) : t("没有可获取的模型。")
+		: "";
 	const current = new Set(rows.map(m => m.id.trim()));
 	const listed = new Set(list?.map(m => m.id));
 	const added = list?.filter(m => selected.has(m.id) && !current.has(m.id)) ?? [];
@@ -124,11 +146,13 @@ function Discovery({ fetchModels, rows, update }: {
 	const removed = rows.filter(m => m.id.trim()).length - kept.length;
 	return <>
 		<div className="dsh-line"><strong>{t("模型列表")} · {rows.filter(m => m.id.trim()).length}</strong>
-			<button className="dsh-button dsh-actions" type="button" disabled={loading} onClick={discover}>
+			<button ref={fetchButton} className="dsh-button dsh-actions aria-disabled:opacity-50" type="button"
+				aria-disabled={loading || undefined} onClick={discover}>
 				<Download size={15} />{loading ? t("正在获取…") : t("获取模型")}</button></div>
+		<span role="status" aria-atomic="true" className="sr-only">{status}</span>
 		{failed && <span role="alert">{t("无法获取模型，请检查地址、协议和密钥，或手动添加。")}</span>}
 		{list && <div className="dsh-discovery">
-			<input type="search" aria-label={t("搜索可用模型")} placeholder={t("搜索可用模型")} value={query} onChange={e => search(e.target.value)}
+			<input ref={searchInput} type="search" aria-label={t("搜索可用模型")} placeholder={t("搜索可用模型")} value={query} onChange={e => search(e.target.value)}
 				onKeyDown={e => {
 					// This field filters live, so Enter must not save the provider.
 					if (e.key === "Enter" && !composingQuestionKey(e)) e.preventDefault();
@@ -142,10 +166,10 @@ function Discovery({ fetchModels, rows, update }: {
 					{m.id}{m.name && m.name !== m.id && <small>{m.name}</small>}</label>)}
 			</div>
 			<div className="dsh-actions">
-				<button type="button" className="dsh-button" onClick={() => setList(undefined)}>{t("取消")}</button>
-				<button type="button" className="dsh-primary" disabled={!added.length && !removed || !kept.length && !added.length} onClick={() => {
+				<button type="button" className="dsh-button" onClick={e => closeDiscovery(e.currentTarget)}>{t("取消")}</button>
+				<button type="button" className="dsh-primary" disabled={!added.length && !removed || !kept.length && !added.length} onClick={e => {
 					update([...kept, ...added.map(modelDraft)]);
-					setList(undefined);
+					closeDiscovery(e.currentTarget, true);
 				}}>{t("更新列表")} · +{added.length}{removed > 0 && " / −" + removed}</button>
 			</div>
 		</div>}
