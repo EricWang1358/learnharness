@@ -295,13 +295,13 @@ export interface DshPanel {
 	preset?: { id: string; prompt: string; version: string };
 	skill?: { name: string; content: string; version: string };
 	imports?: DshImportRow[];
-	importResult?: { added: number; skipped: number; keys: number };
+	importResult?: { added: number; updated?: number; skipped: number; keys: number };
 }
 
 export type DshAgentRoute = { provider: string; model: string };
 export type DshImportRow = {
 	token: string; kind: "provider" | "preset"; id: string; label: string; details: string;
-	keyRef?: string; unavailable?: string;
+	keyRef?: string; unavailable?: string; update?: boolean;
 };
 
 export type DshAdminEdit =

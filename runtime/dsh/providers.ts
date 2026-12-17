@@ -92,7 +92,7 @@ async function directory(ctx: Context) {
 			if (profile.retryPolicy) row.retryPolicy = checkedRetry(profile.retryPolicy as DshRetryPolicy);
 			row.vision = models.some(m => m.input?.includes("image"));
 		}
-		rows.push({ row, ref, namespace: ns.ns, models });
+		rows.push({ row, ref, namespace: ns.ns, models, baseURL: profile.baseURL });
 	}
 	return rows;
 }
@@ -159,7 +159,7 @@ export async function providerSettings(ctx: Context, edit: DshProviderEdit): Pro
 	try {
 		if (!("provider" in edit)) {
 			const extra = edit.action === "import-preview" || edit.action === "import-selected"
-				? await importDesktop(ctx, edit, (await directory(ctx)).map(p => p.row), ownRef)
+				? await importDesktop(ctx, edit, await directory(ctx), ownRef)
 				: await libraryAction(ctx, edit as DshAdminEdit);
 			return { ...await panel(ctx, edit.action), ...extra };
 		}

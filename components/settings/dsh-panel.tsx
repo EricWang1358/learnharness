@@ -180,9 +180,9 @@ export function DshSettings({ area = "keys", defaults, onDefault }: {
 								...catalog.models.map(m => ({ value: JSON.stringify([m.provider, m.id]), label: (m.name || m.id) + " · " + m.provider })),
 							]} />
 					</label>}
-					{panel.importResult && <span role="status" className={styles.muted}>{uiText("已导入")} {panel.importResult.added} {uiText("项 · 复制")} {panel.importResult.keys} {uiText("个密钥 · 跳过")} {panel.importResult.skipped} {uiText("项")}</span>}
+					{panel.importResult && <span role="status" className={styles.muted}>{uiText("已导入")} {panel.importResult.added} {uiText("项 · 更新")} {panel.importResult.updated ?? 0} {uiText("项 · 复制")} {panel.importResult.keys} {uiText("个密钥 · 跳过")} {panel.importResult.skipped} {uiText("项")}</span>}
 					<div className={styles.actions}><button type="button" className={styles.button} disabled={busy}
-						onClick={() => void load({ action: "import-preview" })}><Download size={15} className="mr-2 inline" />{uiText("从本机 DSH 导入")}</button></div>
+						onClick={() => void load({ action: "import-preview" })}><Download size={15} className="mr-2 inline" />{uiText("从本机 DSH 导入/更新")}</button></div>
 				</div>}
 		</>}
 		{panel && area === "keys" && <>
@@ -281,7 +281,7 @@ function DesktopImport({ panel, busy, onCancel, save }: AdminProps) {
 	const rows = imports.filter(r => Object.hasOwn(checks, r.token)).map(r => ({ token: r.token, withKey: checks[r.token] === true }));
 	return <article className={styles.card} data-testid="dsh-desktop-import">
 		<div className={styles.line}><strong>{uiText("从 DSH Desktop 导入")}</strong></div>
-		<p className={styles.muted}>{imports.length ? uiText("选中的配置将保存为独立副本。只勾选你信任的服务地址，密钥需单独选择。已有配置会保留。") :
+		<p className={styles.muted}>{imports.length ? uiText("仅导入勾选项。更新将替换同名提供商的配置和模型列表，未勾选复制密钥时保留本机密钥。DeepSeek API 仅复制密钥。") :
 			uiText("没有找到可导入的提供商或预设。请确认本机 DSH Desktop 已保存配置。")}</p>
 		{imports.map(row => {
 			const selected = Object.hasOwn(checks, row.token);
@@ -291,19 +291,20 @@ function DesktopImport({ panel, busy, onCancel, save }: AdminProps) {
 					<input type="checkbox" checked={selected} disabled={busy || !!row.unavailable}
 						onChange={e => { const next = { ...checks }; if (e.target.checked) next[row.token] = keyRequired; else delete next[row.token]; setChecks(next); }}/>
 					<strong>{row.label}</strong><small>{row.kind === "preset" ? uiText("Agent 预设") : keyRequired ? uiText("仅复制 API 密钥") : uiText("模型提供商")}</small>
-					{row.unavailable && <span>{row.unavailable}</span>}
+					{row.unavailable ? <span>{uiText(row.unavailable)}</span> : row.update && <span>{keyRequired
+						? uiText("已配置 · 勾选后替换密钥") : uiText("已配置 · 可更新")}</span>}
 				</label>
 				{row.details && <p className={styles.muted}>{row.details}</p>}
 				{selected && row.keyRef && !keyRequired && <label className={styles.toggle}>
 					<input type="checkbox" disabled={busy} checked={checks[row.token]} onChange={e => setChecks({ ...checks, [row.token]: e.target.checked })}/>
-					{uiText("同时复制已保存的密钥（")}{row.keyRef}）
+					{uiText(row.update ? "替换本机密钥（" : "同时复制已保存的密钥（")}{row.keyRef}）
 				</label>}
 			</div>;
 		})}
 		<div className={styles.actions}>
 			<button type="button" className={styles.button} disabled={busy} onClick={onCancel}>{uiText("取消")}</button>
 			<button type="button" className={styles.primary} disabled={busy || !rows.length || rows.length > 64}
-				onClick={() => void save({ action: "import-selected", rows })}>{busy ? uiText("导入中…") : uiText("导入所选（") + rows.length + "）"}</button>
+				onClick={() => void save({ action: "import-selected", rows })}>{busy ? uiText("导入中…") : uiText("导入/更新所选（") + rows.length + "）"}</button>
 		</div>
 	</article>;
 }
