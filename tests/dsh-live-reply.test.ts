@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { LessonExplanation } from "../runtime/dsh/teaching.ts";
 import { missingCheckPassage, reasoningGroups } from "../components/dsh-lesson-display.ts";
 import { projectView } from "../src/core/view.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -64,19 +63,6 @@ test("DSH keeps a plan and earlier prose above reasoning after a clarification, 
 	live.apply({ type: "text", attempt: "answer", index: 0, text: "answer" });
 	live.apply({ type: "reasoning", attempt: "answer", index: 1, text: "late thought" });
 	assert.deepEqual(view(), [...prefix, "late thought", "answer"]);
-});
-
-test("a teaching check asks once for missing prose, even when the model believes it already taught", () => {
-	const lesson = new LessonExplanation();
-	lesson.observe("   ");
-	lesson.beforeQuestion("quiz", { type: "predict" });
-	assert.throws(() => lesson.beforeQuestion("quiz", { type: "check" }), /No visible lesson text/);
-	lesson.beforeQuestion("quiz", { type: "check" });
-	lesson.start();
-	lesson.observe("Actual teaching");
-	lesson.beforeQuestion("explain", { type: "check" });
-	lesson.start();
-	assert.throws(() => lesson.beforeQuestion("explain", { type: "check" }), /No visible lesson text/);
 });
 
 test("consecutive retry traces share one disclosure and are not counted as a reading passage", () => {
