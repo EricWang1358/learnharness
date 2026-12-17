@@ -152,6 +152,8 @@ function Library({ selected }: { selected: string }) {
 	};
 	const assign = async () => {
 		if (!target || assigning.current || !picked.length) return;
+		// An earlier preview must not replace the assignment status or retry control.
+		previewIntent.current++;
 		// The pending control stays focusable; guard even before React commits.
 		assigning.current = true;
 		setBusy(true);

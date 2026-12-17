@@ -150,3 +150,30 @@ test("pending and failed assignment preserve the focused control and permit one 
 	await act(async () => { succeeded.resolve(Response.json({})); });
 	assert.equal(get(dialog), null);
 });
+
+for (const late of ["success", "failure"] as const) {
+	test(`an earlier preview ${late} cannot displace the assignment error or its retry button`, async t => {
+		const preview = deferredResponse();
+		let attempts = 0;
+		const { get, focused } = await mount(t, "en", true, async payload => {
+			if (payload.action === "legacy-view") return preview.promise;
+			assert.deepEqual(payload, { action: "import", keys: [lesson.key], space: target.id });
+			return ++attempts === 1 ? Response.json({ error: "Assignment unavailable" }, { status: 503 }) : Response.json({});
+		});
+		const open = get<HTMLButtonElement>(dialog + ' .ds-course button.ds-icon');
+		const assign = get<HTMLButtonElement>(dialog + ' [data-testid="dsh-bind"]');
+		assert.ok(open && assign);
+		await act(async () => { open.click(); });
+		await act(async () => { assign.focus(); assign.click(); });
+		const message = "Could not finish assigning the selected lessons. Try again. Assignment unavailable";
+		assert.equal(get(statusSelector)?.textContent, message);
+		await act(async () => { preview.resolve(late === "success"
+			? Response.json({ ...lesson, excerpt: "Earlier preview" })
+			: Response.json({ error: "Earlier preview unavailable" }, { status: 503 })); });
+		assert.equal(get(statusSelector)?.textContent, message);
+		assert.equal(focused() === assign, true);
+		await act(async () => { assign.click(); });
+		assert.equal(attempts, 2);
+		assert.equal(get(dialog), null);
+	});
+}
