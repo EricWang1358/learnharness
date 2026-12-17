@@ -78,7 +78,9 @@ function Library({ selected }: { selected: string }) {
 	const [archive, setArchive] = useState<LegacyCourse[]>([]);
 	const [preview, setPreview] = useState<(LegacyCourse & { excerpt?: string })>();
 	const [busy, setBusy] = useState(false);
-	const [err, setError] = useState("");
+	const assigning = useRef(false);
+	const [err, setActionError] = useState<{ action: "preview" | "assign"; detail: string }>();
+	const setError = (detail: string) => setActionError(detail ? { action: "preview", detail } : undefined);
 	const [refresh, bump] = useState(0);
 	const reloadCourses = () => {
 		setLoadState("loading");
@@ -128,9 +130,11 @@ function Library({ selected }: { selected: string }) {
 		router.push("/chat/" + row.id);
 	};
 	const assign = async () => {
-		if (!target || busy || !picked.length) return;
+		if (!target || assigning.current || !picked.length) return;
+		// The pending control stays focusable; guard even before React commits.
+		assigning.current = true;
 		setBusy(true);
-		setError("");
+		setActionError(undefined);
 		const legacy = new Set(archive.map(a => a.key));
 		const keys = picked.filter(id => legacy.has(id));
 		const ids = picked.filter(id => !legacy.has(id));
@@ -140,9 +144,17 @@ function Library({ selected }: { selected: string }) {
 			await w.reload();
 			w.manage(undefined);
 			w.notice(uiText("课程已归入工作区，旧版原件保留在原处"));
-		} catch (e) { setError(errorText(e)); reloadCourses(); }
-		finally { setBusy(false); }
+		} catch (e) {
+			setActionError({ action: "assign", detail: errorText(e) });
+			reloadCourses();
+		} finally {
+			assigning.current = false;
+			setBusy(false);
+		}
 	};
+	const actionStatus = busy ? uiText("正在归入所选课程…") : err
+		? [uiText(err.action === "assign" ? "无法完成所选课程的归入，请重试。" : "无法预览这节旧课，请重试。"), uiText(err.detail)].filter(Boolean).join(" ")
+		: "";
 	return <HostDialog open aria-label={uiText("全局课程")} onClose={() => { close(); return busy ? "blocked" : "closed"; }}
 		backdropProps={{ className: "ds-shade" }} frame={<div className="ds ds-library" data-testid="dsh-library-dialog" />}>
 		<header className="ds-head"><h2>{preview ? preview.title : uiText("全局课程")}</h2>
@@ -175,14 +187,15 @@ function Library({ selected }: { selected: string }) {
 			</div>
 			<footer>
 				{archive.length > 0 && <p>{uiText("导入所选旧课的可见对话，续课时使用最近 32,000 字的上下文。原始课程保留在原处。")}</p>}
-				{err && <p className="ds-error">{err}</p>}
+				<p role="status" aria-atomic="true" className={!actionStatus ? "sr-only" : busy ? undefined : "ds-error"}>{actionStatus}</p>
 				<div className="ds-row">
 					<DshPicker label={uiText("目标工作区")} value={target} onChange={setTarget} options={[
 						{ value: "", label: uiText("选择目标工作区") },
 						...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.root })),
 					]} />
 					<button className="ds-icon" title={uiText("选择新工作区")} onClick={() => void w.pick().then(id => { if (id) setTarget(id); })}><CirclePlus size={18} /></button>
-					<button className="ds-button primary" data-testid="dsh-bind" disabled={busy || !target || !picked.length} onClick={() => void assign()}>{uiText("归入所选课程")}{picked.length ? " (" + picked.length + ")" : ""}</button>
+					<button type="button" className="ds-button primary" data-testid="dsh-bind" aria-disabled={busy || undefined}
+						disabled={!busy && (!target || !picked.length)} onClick={() => void assign()}>{uiText("归入所选课程")}{picked.length ? " (" + picked.length + ")" : ""}</button>
 				</div>
 			</footer>
 		</>}
