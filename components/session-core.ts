@@ -119,27 +119,27 @@ function localId(): string {
 	return `c_${Date.now().toString(36)}_${(localSeq++).toString(36)}`;
 }
 
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-	return new Promise((resolve, reject) => {
-		const t = setTimeout(resolve, ms);
-		signal?.addEventListener(
-			"abort",
-			() => {
-				clearTimeout(t);
-				reject(new DOMException("Aborted", "AbortError"));
-			},
-			{ once: true },
-		);
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+	if (signal.aborted) return Promise.resolve();
+	return new Promise(resolve => {
+		const finish = () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", finish);
+			resolve();
+		};
+		const timer = setTimeout(finish, ms);
+		signal.addEventListener("abort", finish, { once: true });
 	});
 }
 
-async function turnInFlight(model: SessionModel): Promise<boolean | null> {
+async function turnInFlight(model: SessionModel, signal: AbortSignal): Promise<boolean | null> {
 	try {
-		const res = await model.fetch(`/api/jobs?chatId=${encodeURIComponent(model.chatId)}`);
+		const res = await model.fetch(`/api/jobs?chatId=${encodeURIComponent(model.chatId)}`, { signal });
 		if (!res.ok) return null;
-		return ((await res.json()) as { turnInFlight?: boolean }).turnInFlight === true;
+		const status = ((await res.json()) as { turnInFlight?: unknown } | null)?.turnInFlight;
+		return typeof status === "boolean" ? status : null;
 	} catch {
-		return null; // network hiccup: keep waiting, the deadline bounds us
+		return null; // a transport failure doesn't establish that the turn ended
 	}
 }
 
@@ -668,18 +668,33 @@ export class SessionModel {
 		let response = await post();
 		// A private 409 can be a stale question. Never poll unrelated jobs
 		// or resubmit a learner's answer. Inference retries belong to DSH.
-		if (this.managedDshBeta || input.type === "save-markdown" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") return response;
-		let waited = 0;
-		while (response.status === 409) {
-			await response.body?.cancel().catch(() => {});
-			if (signal?.aborted || waited >= this.waitMaxMs) return response;
-			await delay(this.pollMs, signal);
-			waited += this.pollMs;
-			if (signal?.aborted) return response;
-			if ((await turnInFlight(this)) !== false) continue;
-			response = await post(); // may 409 again → loop
+		if (response.status !== 409 || this.managedDshBeta || input.type === "save-markdown" ||
+			input.type === "plugin-question-answer" || input.type === "plugin-problem-submission" ||
+			this.waitMaxMs <= 0 || signal?.aborted) return response;
+
+		// One elapsed budget for sleeps and liveness reads, including a slow
+		// status response body. Never put this deadline on a write-owning POST.
+		const until = performance.now() + this.waitMaxMs;
+		const wait = new AbortController();
+		const waitSignal = signal ? AbortSignal.any([signal, wait.signal]) : wait.signal;
+		const timer = setTimeout(() => wait.abort(), this.waitMaxMs);
+		const canWait = () => !waitSignal.aborted && performance.now() < until;
+		try {
+			while (response.status === 409 && canWait()) {
+				await delay(this.pollMs, waitSignal);
+				if (!canWait()) break;
+				if (await turnInFlight(this, waitSignal) !== false) continue;
+				if (!canWait()) break; // the timer callback may still be queued
+				const retry = post(); // may return another 409 under the same budget
+				// This refusal is superseded only after another POST starts;
+				// preserve its body if waiting expires without a retry.
+				void response.body?.cancel().catch(() => {});
+				response = await retry;
+			}
+			return response;
+		} finally {
+			clearTimeout(timer);
 		}
-		return response;
 	}
 
 	/**
