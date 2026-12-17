@@ -88,11 +88,10 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 	};
 	const checkDraft = async () => {
 		const box = await page.evaluate(() => {
-			const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-			const stage = rect("[data-page-main-body]");
-			const intro = rect(".ds-intro");
-			const dock = rect(".ds-draft-input");
-			const input = rect("[data-attachment-composer]");
+			const stage = document.querySelector("[data-page-main-body]")!.getBoundingClientRect();
+			const intro = document.querySelector(".ds-intro")!.getBoundingClientRect();
+			const dock = document.querySelector(".ds-draft-input")!.getBoundingClientRect();
+			const input = document.querySelector("[data-attachment-composer]")!.getBoundingClientRect();
 			const above = intro.top - stage.top, below = dock.top - intro.bottom;
 			return { share: above / (above + below), bottomInset: stage.bottom - input.bottom,
 				center: (input.left + input.right - stage.left - stage.right) / 2,
