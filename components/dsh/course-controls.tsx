@@ -1,6 +1,6 @@
 "use client";
 import { useUiText } from "../ui-language";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { DshPicker } from "./picker";
 import { Bot, Check, Columns2, FileText, Folder, FolderOpen, GraduationCap, LockKeyhole, Network, Shield, Sparkles, Waypoints, WandSparkles, Workflow } from "lucide-react";
 import { ACCESS_NAMES, MODE_NAMES, isAccess, type AccessLevel, type DshMode, type WorkspaceApproval } from "@/src/core";
@@ -106,6 +106,14 @@ export function Approval({ approval }: { approval: WorkspaceApproval }) {
 export function CourseToolbar({ course, practice = false, parked = false }: { course?: string; practice?: boolean; parked?: boolean }) {
 	const uiText = useUiText();
 	const w = useWorkspace();
+	const current = w?.current;
+	const panelScope = useRef<symbol | null>(null);
+	// A preference save can finish after this mounted course has changed.
+	// Only its panel effect belongs to the old toolbar, not the save itself.
+	useLayoutEffect(() => {
+		panelScope.current = Symbol(current ?? course);
+		return () => { panelScope.current = null; };
+	}, [course, current]);
 	if (!w) return null;
 	const state = w.state;
 	const prefs = course ? state?.courses[course] : undefined;
@@ -113,9 +121,11 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 	const space = course ? state?.spaces.find(s => s.id === prefs?.spaceId) : w.space;
 	const change = (v: DshMode) => {
 		if (!course) { w.setDraft({ ...w.draft, mode: v }); return; }
+		const scope = panelScope.current;
 		void w.act({ action: "course", course, mode: v }).then(result => {
-			if (result && v === "create" && parked) w.show({ tab: "create", course, focus: true });
-			if (result && v === "learn" && w.panel?.tab === "create") w.show();
+			if (!result || !scope || panelScope.current !== scope) return;
+			if (v === "create" && parked) w.show({ tab: "create", course, focus: true });
+			if (v === "learn" && w.panel?.tab === "create") w.show();
 		});
 	};
 	const tasks = state?.tasks.filter(t => t.course === course) ?? [];
@@ -138,8 +148,9 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 					{ value: "learn", label: uiText("下轮由主讲带学"), icon: <GraduationCap size={15} /> },
 					{ value: "create", label: uiText("下轮由主代理创造"), icon: <WandSparkles size={15} /> },
 				]} onChange={v => {
+					const scope = panelScope.current;
 					void w.act({ action: "course", course, nextLane: v || null }).then(r => {
-						if (r && parked && v === "create") w.show({ tab: "create", course, focus: true });
+						if (r && scope && panelScope.current === scope && parked && v === "create") w.show({ tab: "create", course, focus: true });
 					});
 				}}>
 				<span>{prefs?.nextLane ? uiText("下轮") : prefs?.lastLane ? uiText("本轮") : uiText("自动")}{!prefs?.nextLane && prefs?.lastAssistant ? " " + uiText("· 后台助教") : (prefs?.nextLane ?? prefs?.lastLane) === "create" ? " " + uiText("· 主代理创造") : " " + uiText("· 主讲带学")}</span>
