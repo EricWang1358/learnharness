@@ -955,6 +955,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"筛选课程": "Filter lessons",
 		"全部课程": "All lessons",
 		"正在读取课程…": "Loading lessons…",
+		"无法读取课程。": "Could not load lessons.",
 		"选择": "Select",
 		"导入所选旧课的可见对话，续课时使用最近 32,000 字的上下文。原始课程保留在原处。": "Import visible messages from selected lessons. Resuming uses the last 32,000 characters. Originals stay in place.",
 		"目标工作区": "Destination workspace",

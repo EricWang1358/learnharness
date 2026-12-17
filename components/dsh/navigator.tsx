@@ -1,7 +1,7 @@
 "use client";
 import { DshPicker } from "./picker";
 import { useUiText } from "../ui-language";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Bot, CirclePlus, FolderOpen, FolderPlus, LibraryBig, Network, Search, PanelsTopLeft, X } from "lucide-react";
 import type { ChatListItem, LegacyCourse } from "@/src/core";
@@ -58,35 +58,63 @@ export function CourseLibrary() {
 	return w?.library ? <Library key={w.library} selected={w.library} /> : null;
 }
 
+type CurrentCourse = Pick<ChatListItem, "id" | "title" | "updatedAt">;
 type Row = { id: string; title: string; origin?: LegacyCourse; path?: string; space?: string; updated: string };
+
+function hasTextFields<Key extends string>(value: unknown, fields: readonly Key[]): value is Record<Key, string> {
+	return value !== null && typeof value === "object" && fields.every(key => typeof (value as Record<Key, unknown>)[key] === "string");
+}
 function Library({ selected }: { selected: string }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
 	const router = useRouter();
 	const [query, search] = useState("");
+	const searchRef = useRef<HTMLInputElement>(null);
 	const [picked, setPicked] = useState<string[]>(selected === "*" ? [] : [selected]);
 	const [filter, setFilter] = useState(selected === "*" ? "all" : "pending");
 	const [target, setTarget] = useState(w.space?.id ?? "");
-	const [list, setList] = useState<ChatListItem[]>();
+	const [list, setList] = useState<CurrentCourse[]>([]);
+	const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
 	const [archive, setArchive] = useState<LegacyCourse[]>([]);
 	const [preview, setPreview] = useState<(LegacyCourse & { excerpt?: string })>();
 	const [busy, setBusy] = useState(false);
 	const [err, setError] = useState("");
 	const [refresh, bump] = useState(0);
+	const reloadCourses = () => {
+		setLoadState("loading");
+		bump(n => n + 1);
+	};
 	useEffect(() => {
 		let live = true;
-		void Promise.all([fetch("/api/chats", { cache: "no-store" }).then(r => r.json()) as Promise<{ chats: ChatListItem[] }>,
-			workspaceRequest<LegacyCourse[]>({ action: "legacy" })]).then(([local, old]) => {
-			if (live) { setList(local.chats); setArchive(old.filter(c => !c.importedId)); }
-		}).catch(e => { if (live) setError(errorText(e)); });
+		const local = fetch("/api/chats", { cache: "no-store", signal: AbortSignal.timeout(30000) }).then(async response => {
+			if (!response.ok) throw new Error("Could not load lessons.");
+			const data = await response.json() as { chats?: unknown } | null;
+			if (!Array.isArray(data?.chats) || !data.chats.every(row => hasTextFields(row, ["id", "title", "updatedAt"]))) {
+				throw new Error("Invalid lesson list.");
+			}
+			return data.chats;
+		});
+		void Promise.all([local, workspaceRequest<LegacyCourse[]>({ action: "legacy" })]).then(([chats, old]) => {
+			if (!live) return;
+			if (!Array.isArray(old) || !old.every(row => hasTextFields(row, ["key", "source", "title", "updated"]))) {
+				throw new Error("Invalid legacy lesson list.");
+			}
+			const remaining = old.filter(c => !c.importedId);
+			setList(chats);
+			setArchive(remaining);
+			setLoadState("ready");
+		}).catch(() => { if (live) setLoadState("error"); });
 		return () => { live = false; };
 	}, [refresh]);
-	const rows: Row[] = [...(list ?? []).map(c => {
+	const rows: Row[] = [...list.map(c => {
 		const space = w.state?.spaces.find(s => s.id === w.state?.courses[c.id]?.spaceId);
 		return { id: c.id, title: c.title, space: space?.id, path: space?.root, updated: c.updatedAt };
 	}), ...archive.map(a => ({ id: a.key, title: a.title, origin: a, updated: a.updated }))];
 	const filtered = rows.filter(r => (filter === "all" || (filter === "pending" ? !r.space : r.space === filter))
 		&& [r.title, r.path, r.origin?.source].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+	const loadStatus = !filtered.length && loadState !== "error"
+		? loadState === "loading" ? uiText("正在读取课程…") : uiText("没有匹配的课程")
+		: "";
 	const close = () => { if (!busy) w.manage(undefined); };
 	const open = async (row: Row) => {
 		setError("");
@@ -112,7 +140,7 @@ function Library({ selected }: { selected: string }) {
 			await w.reload();
 			w.manage(undefined);
 			w.notice(uiText("课程已归入工作区，旧版原件保留在原处"));
-		} catch (e) { setError(errorText(e)); bump(n => n + 1); }
+		} catch (e) { setError(errorText(e)); reloadCourses(); }
 		finally { setBusy(false); }
 	};
 	return <HostDialog open aria-label={uiText("全局课程")} onClose={() => { close(); return busy ? "blocked" : "closed"; }}
@@ -123,14 +151,21 @@ function Library({ selected }: { selected: string }) {
 		</header>
 		{preview ? <div className="ds-scroll"><p>{preview.source} {uiText("· 只读预览")}</p><pre>{preview.excerpt || uiText("这节课没有可预览的对话文字。")}</pre></div> : <>
 			<div className="ds-row ds-pad">
-				<label className="ds-search"><Search size={16} /><input aria-label={uiText("搜索全部课程")} value={query} onChange={e => search(e.target.value)} placeholder={uiText("搜索课名或本地路径")} /></label>
+				<label className="ds-search"><Search size={16} /><input ref={searchRef} aria-label={uiText("搜索全部课程")} value={query} onChange={e => search(e.target.value)} placeholder={uiText("搜索课名或本地路径")} /></label>
 				<DshPicker value={filter} onChange={setFilter} label={uiText("筛选课程")} options={[
 					{ value: "all", label: uiText("全部课程") }, { value: "pending", label: uiText("待归入工作区") },
 					...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.name, hint: s.root })),
 				]} />
 			</div>
 			<div className="ds-scroll">
-				{!filtered.length && <p>{list ? uiText("没有匹配的课程") : uiText("正在读取课程…")}</p>}
+				{loadState === "error" && <div className="ds-error">
+					<p role="alert">{uiText("无法读取课程。")}</p>
+					<button type="button" className="ds-button" onClick={e => {
+						if (document.activeElement === e.currentTarget) searchRef.current?.focus();
+						reloadCourses();
+					}}>{uiText("重试")}</button>
+				</div>}
+				<p role="status" className={loadStatus ? undefined : "sr-only"}>{loadStatus}</p>
 				{filtered.map(r => <div className="ds-course" key={r.id}>
 					{r.space ? <FolderOpen size={17} /> : <input type="checkbox" aria-label={uiText("选择") + " " + r.title} checked={picked.includes(r.id)} onChange={e => setPicked(e.target.checked ? [...picked, r.id] : picked.filter(id => id !== r.id))} />}
 					<button onClick={() => void open(r)}><strong>{r.title}</strong><small>{r.path || uiText("待归入工作区") + (r.origin ? " · " + r.origin.source + " " + uiText("· 只读预览") : "")}</small></button>
