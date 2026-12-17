@@ -264,6 +264,121 @@ describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW 
 		const polls = calls.filter((c) => c.url.startsWith("/api/jobs")).length;
 		assert.ok(polls <= 15, `expected bounded polling (~10×10ms), got ${polls}`);
 	});
+
+	for (const stop of ["deadline", "caller cancellation"] as const) {
+		it("ends an in-flight jobs poll on " + stop + " without resubmitting", { timeout: 2000 }, async t => {
+			t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+			t.mock.method(performance, "now", () => Date.now());
+			const caller = new AbortController();
+			const started = Promise.withResolvers<void>();
+			const body = { error: "The session already has a turn in progress." };
+			let posts = 0;
+			let pollAborted = false;
+			let settled = false;
+			const m = model({ pollMs: 10, waitMaxMs: 100, fetch: async (url, init) => {
+				if (url === "/api/chat") {
+					return ++posts === 1 ? Response.json(body, { status: 409 }) : Response.json({ ok: true });
+				}
+				assert.equal(url, "/api/jobs?chatId=chat_x");
+				const signal = init?.signal;
+				return new Promise<Response>((resolve, reject) => {
+					const late = setTimeout(() => {
+						signal?.removeEventListener("abort", abort);
+						resolve(Response.json({ turnInFlight: false }));
+					}, 200);
+					function abort() {
+						pollAborted = true;
+						clearTimeout(late);
+						reject(signal?.reason);
+					}
+					signal?.addEventListener("abort", abort, { once: true });
+					started.resolve();
+				});
+			} });
+			const request = m.postInputEvent({ type: "text", text: "q" }, stop === "caller cancellation" ? caller.signal : undefined)
+				.then(response => { settled = true; return response; });
+			await new Promise<void>(resolve => setImmediate(resolve));
+			t.mock.timers.tick(10);
+			await started.promise;
+			if (stop === "deadline") t.mock.timers.tick(100);
+			else caller.abort();
+			await new Promise<void>(resolve => setImmediate(resolve));
+			const settledWithoutLateIdle = settled;
+			t.mock.timers.tick(200); // finish the mock even on a broken implementation
+			const response = await request;
+			assert.equal(response.status, 409);
+			assert.deepEqual(await response.json(), body, "preserve the last rejection when no retry starts");
+			assert.equal(settledWithoutLateIdle, true);
+			assert.equal(pollAborted, true);
+			assert.equal(posts, 1);
+		});
+	}
+
+	it("waits for an explicit idle result rather than treating an incomplete jobs status as idle", async () => {
+		let polls = 0;
+		let posts = 0;
+		const m = model({ pollMs: 1, waitMaxMs: 1000, fetch: async url => {
+			if (url === "/api/chat") {
+				return ++posts === 1 ? new Response("busy", { status: 409 }) : Response.json({ ok: true });
+			}
+			assert.equal(url, "/api/jobs?chatId=chat_x");
+			return Response.json(++polls === 1 ? { jobs: [] } : { turnInFlight: false });
+		} });
+		assert.equal((await m.postInputEvent({ type: "text", text: "q" })).status, 200);
+		assert.equal(polls, 2);
+		assert.equal(posts, 2);
+	});
+
+	it("does not cancel an already issued retry POST when the waiting deadline passes", { timeout: 2000 }, async t => {
+		t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+		t.mock.method(performance, "now", () => Date.now());
+		const sent = Promise.withResolvers<void>();
+		const accepted = Promise.withResolvers<Response>();
+		const posts: RequestInit[] = [];
+		const m = model({ pollMs: 10, waitMaxMs: 100, fetch: async (url, init) => {
+			if (url === "/api/jobs?chatId=chat_x") return Response.json({ turnInFlight: false });
+			assert.equal(url, "/api/chat");
+			assert.ok(init);
+			posts.push(init);
+			if (posts.length === 1) return new Response("busy", { status: 409 });
+			sent.resolve();
+			return accepted.promise;
+		} });
+		const request = m.postInputEvent({ type: "text", text: "q" });
+		await new Promise<void>(resolve => setImmediate(resolve));
+		t.mock.timers.tick(10);
+		await sent.promise;
+		t.mock.timers.tick(100);
+		accepted.resolve(Response.json({ ok: true }));
+		assert.equal((await request).status, 200);
+		assert.equal(posts.length, 2);
+		assert.equal(posts[0]?.body, posts[1]?.body);
+		assert.equal(posts[1]?.signal, undefined, "the wait deadline belongs to read-only checks");
+	});
+	it("does not act on a late idle response before the timeout callback runs", { timeout: 2000 }, async t => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		let elapsed = 0;
+		t.mock.method(performance, "now", () => elapsed);
+		const poll = Promise.withResolvers<Response>();
+		const started = Promise.withResolvers<void>();
+		let posts = 0;
+		const m = model({ pollMs: 10, waitMaxMs: 100, fetch: async url => {
+			if (url === "/api/chat") {
+				return ++posts === 1 ? new Response("busy", { status: 409 }) : Response.json({ ok: true });
+			}
+			assert.equal(url, "/api/jobs?chatId=chat_x");
+			started.resolve();
+			return poll.promise;
+		} });
+		const request = m.postInputEvent({ type: "text", text: "q" });
+		await new Promise<void>(resolve => setImmediate(resolve));
+		t.mock.timers.tick(10);
+		await started.promise;
+		elapsed = 101;
+		poll.resolve(Response.json({ turnInFlight: false }));
+		assert.equal((await request).status, 409);
+		assert.equal(posts, 1);
+	});
 });
 
 // ─── send: optimistic appends + wire consumption ────────────────────────────
