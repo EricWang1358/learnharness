@@ -161,7 +161,7 @@ function MainUpdates({ zh }: { zh: boolean }) {
 				if (!live || !next) return;
 				setState(next);
 				if (next.busy) timer = setTimeout(() => void request("get"), 800);
-				else if (action !== "get") setOp("get");
+				else if (op !== "get") setOp("get");
 			} catch {
 				if (live) { setOp("get"); setState({ phase: "error", busy: false, keep: false, previous: null }); }
 			}

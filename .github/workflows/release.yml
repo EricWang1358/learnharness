@@ -53,7 +53,7 @@ jobs:
               process.exit(1);
             }
           '
-      # Root npm test discovers only tests/*.test.ts and tests/*.test.tsx.
+      # Root npm test discovers only top-level test files.
       # Exercise the locked DSH runtime and nested integration tests at this SHA too.
       - run: npm ci --prefix runtime/dsh
       - run: npm --prefix runtime/dsh run typecheck
