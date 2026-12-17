@@ -1,3 +1,4 @@
+import { t, isChinese } from './locale.js';
 import { mountLibraryTree } from './library-tree.js';
 import { createReviewController } from './review.js';
 import { mountDashboard } from './dashboard.js';
@@ -90,7 +91,7 @@ export function activate(ctx) {
     if (type !== 'textarea') input.type = type;
     input.value = String(value ?? ''); wrapper.append(el('span', 'fc-label', label), input); parent.append(wrapper); return input;
   }
-  function dialog(title, parentSignal, build, closeLabel = 'Cancel') {
+  function dialog(title, parentSignal, build, closeLabel = t('Cancel')) {
     let handle;
     handle = ctx.ui.openDialog({ title, content: (container, hostSignal) => {
       const scope = lifetime(parentSignal, hostSignal, ctx.signal), root = el('div', 'fc-root fc-dialog');
@@ -109,18 +110,18 @@ export function activate(ctx) {
       const preflight = await ctx.call('preflight', { propositionIds: [...propositionIds] });
       if (signal.aborted) return;
       const requestId = uuid();
-      dialog('Generate flashcards', signal, ({ root, actions, signal: ds, run, close }) => {
+      dialog(t('Generate flashcards'), signal, ({ root, actions, signal: ds, run, close }) => {
         root.append(el('p', 'fc-muted', generationSummary(`${preflight.propositionCount} propositions`, preflight.estimatedTokens)));
-        button(actions, 'Start', run(async () => { if (await mutate('start-generation', { preflightId: preflight.id, requestId }, ds)) close(); }), ds, { variant: 'default' });
+        button(actions, t('Start'), run(async () => { if (await mutate('start-generation', { preflightId: preflight.id, requestId }, ds)) close(); }), ds, { variant: 'default' });
       });
     } catch (error) { if (!signal.aborted) showError(message(error)); }
   }
   function confirmFileGeneration(preflight, notices, signal, onStarted) {
     const requestId = uuid();
-    dialog('Generate flashcards', signal, ({ root, actions, signal: ds, run, close }) => {
+    dialog(t('Generate flashcards'), signal, ({ root, actions, signal: ds, run, close }) => {
       root.append(el('p', 'fc-muted fc-file-name', generationSummary(preflight.name, preflight.estimatedTokens)));
       for (const notice of notices) root.append(el('p', 'fc-muted', notice));
-      button(actions, 'Start', run(async () => {
+      button(actions, t('Start'), run(async () => {
         const state = await ctx.call('start-generation', { preflightId: preflight.id, requestId });
         if (ds.aborted) return;
         publish(state); close(); onStarted(state);
@@ -129,16 +130,16 @@ export function activate(ctx) {
   }
   function cueFields(root, cue = {}) {
     return {
-      question: field(root, 'Question (Markdown)', cue.question, 'textarea'),
-      answer: field(root, 'Answer (Markdown)', cue.answer, 'textarea'),
+      question: field(root, t('Question (Markdown)'), cue.question, 'textarea'),
+      answer: field(root, t('Answer (Markdown)'), cue.answer, 'textarea'),
     };
   }
   function createCard(deck, proposition, signal, onCreated) {
     const requestId = uuid();
-    dialog(proposition ? 'Add cue' : 'Create card', signal, ({ root, actions, signal: ds, run, close }) => {
-      const name = proposition ? null : field(root, 'Name', '');
+    dialog(proposition ? t('Add cue') : t('Create card'), signal, ({ root, actions, signal: ds, run, close }) => {
+      const name = proposition ? null : field(root, t('Name'), '');
       const { question, answer } = cueFields(root);
-      button(actions, 'Save', run(async () => {
+      button(actions, t('Save'), run(async () => {
         const created = await ctx.call(proposition ? 'create-cue' : 'create-card', {
           ...(proposition ? { propositionId: proposition.id } : { deckId: deck.id, name: name.value }),
           question: question.value, answer: answer.value, requestId,
@@ -149,9 +150,9 @@ export function activate(ctx) {
     });
   }
   function editCue(proposition, cue, signal) {
-    dialog('Edit cue', signal, ({ root, actions, signal: ds, run, close }) => {
+    dialog(t('Edit cue'), signal, ({ root, actions, signal: ds, run, close }) => {
       const { question, answer } = cueFields(root, cue);
-      button(actions, 'Save', run(async () => { if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, question: question.value, answer: answer.value, version: proposition.version }, ds)) close(); }), ds, { variant: 'default' });
+      button(actions, t('Save'), run(async () => { if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, question: question.value, answer: answer.value, version: proposition.version }, ds)) close(); }), ds, { variant: 'default' });
     });
   }
   function deleteContents(scope, signal) {
@@ -162,14 +163,14 @@ export function activate(ctx) {
     const selected = new Set(scope.cueIds ?? []);
     const count = state.propositions.reduce((n, p) => n + p.cues.filter(c => !c.deleted && (whole.has(p.id) || selected.has(c.id))).length, 0);
     const request = { ...structuredClone(scope), revision: state.revision, requestId: uuid() };
-    dialog('Delete flashcards?', signal, ({ root, actions, signal: ds, run, close }) => {
+    dialog(t('Delete flashcards?'), signal, ({ root, actions, signal: ds, run, close }) => {
       const description = el('div', 'fc-muted fc-delete-description'); root.append(description);
       markdown(description, `${count} ${count === 1 ? 'cue' : 'cues'} will be deleted from every deck. Targets with no remaining cues and their schedules will be removed. Past review statistics are kept. Learning-graph data is unchanged.`, ds);
       const label = el('label', 'fc-check'), emptyDecks = el('input'); emptyDecks.type = 'checkbox'; emptyDecks.checked = true;
       label.append(emptyDecks, document.createTextNode('Delete empty decks too')); root.append(label);
       const note = el('p', 'fc-muted'); root.append(note);
       let submitted;
-      const confirm = button(actions, 'Delete', run(async () => {
+      const confirm = button(actions, t('Delete'), run(async () => {
         submitted ??= { ...request, deleteEmptyDecks: emptyDecks.checked };
         emptyDecks.disabled = true;
         if (await mutate('delete-content', submitted, ds)) close();
@@ -190,20 +191,20 @@ export function activate(ctx) {
       markdown(card, cue.question, ds); markdown(answer, cue.answer, ds);
       card.append(answer); root.append(card);
       if (!archive) {
-        button(actions, 'Edit', () => { close(); editCue(proposition, cue, signal); }, ds);
-        const deletion = button(actions, 'Delete', () => { close(); deleteCue(proposition, cue, signal); }, ds, { variant: 'destructive' });
+        button(actions, t('Edit'), () => { close(); editCue(proposition, cue, signal); }, ds);
+        const deletion = button(actions, t('Delete'), () => { close(); deleteCue(proposition, cue, signal); }, ds, { variant: 'destructive' });
         observe(current => { if (!current) return; const blocked = !!activeBatch(current.batch); deletion.update({ disabled: blocked, title: blocked ? deletionBlocked : undefined }); }, ds);
       }
-    }, 'Close');
+    }, t('Close'));
   }
   function memberships(proposition, state, signal) {
-    dialog('Deck memberships', signal, ({ root, actions, signal: ds, run, close }) => {
+    dialog(t('Deck memberships'), signal, ({ root, actions, signal: ds, run, close }) => {
       root.append(el('p', 'fc-muted', 'Memberships share the same cues, schedule, and history. Keep at least one deck.'));
       const choices = state.decks.map(deck => {
         const label = el('label', 'fc-check'), input = el('input'); input.type = 'checkbox'; input.checked = proposition.memberships.includes(deck.id);
         label.append(input, document.createTextNode(deck.name)); root.append(label); return { id: deck.id, input };
       });
-      button(actions, 'Save memberships', run(async () => {
+      button(actions, t('Save memberships'), run(async () => {
         const deckIds = choices.filter(choice => choice.input.checked).map(choice => choice.id);
         if (!deckIds.length) throw new Error('Choose at least one deck.');
         if (await mutate('set-memberships', { propositionId: proposition.id, deckIds }, ds)) close();
@@ -211,16 +212,16 @@ export function activate(ctx) {
     });
   }
   function editDeck(deck, signal) {
-    dialog(deck ? 'Deck settings' : 'Create deck', signal, ({ root, actions, signal: ds, run, close }) => {
-      const name = field(root, 'Deck name', deck?.name || ''), limit = deck ? field(root, 'New propositions per day', deck.newLimit, 'number') : null;
+    dialog(deck ? t('Deck settings') : t('Create deck'), signal, ({ root, actions, signal: ds, run, close }) => {
+      const name = field(root, t('Deck name'), deck?.name || ''), limit = deck ? field(root, t('New propositions per day'), deck.newLimit, 'number') : null;
       if (limit) { limit.min = '0'; limit.step = '1'; }
-      button(actions, deck ? 'Save' : 'Create', run(async () => {
-        if (!name.value.trim()) throw new Error('Enter a deck name.');
+      button(actions, deck ? t('Save') : t('Create'), run(async () => {
+        if (!name.value.trim()) throw new Error(t('Enter a deck name.'));
         const input = deck ? { id: deck.id, name: name.value, newLimit: Number(limit.value) } : { name: name.value };
         if (await mutate(deck ? 'save-deck' : 'create-deck', input, ds)) close();
       }), ds, { variant: 'default' });
       if (deck) {
-        const deletion = button(actions, 'Delete deck…', () => { close(); deleteContents({ deckIds: [deck.id] }, signal); }, ds, { variant: 'destructive' });
+        const deletion = button(actions, t('Delete deck…'), () => { close(); deleteContents({ deckIds: [deck.id] }, signal); }, ds, { variant: 'destructive' });
         observe(current => { if (!current) return; const blocked = !!activeBatch(current.batch); deletion.update({ disabled: blocked, title: blocked ? deletionBlocked : undefined }); }, ds);
       }
     });
@@ -248,36 +249,36 @@ export function activate(ctx) {
       generationIds = [...ids]; picker.update({ value: generationIds }); updateGenerationButtons();
     } }, { signal }), signal);
     toolbar.append(pickerSlot);
-    generationButton = button(toolbar, 'Generate', () => confirmGeneration(generationIds, signal, showError), signal, { disabled: true, variant: 'default' });
-    fileButton = button(toolbar, 'Generate from file…', () => fileInput.click(), signal, { disabled: !canConvertFiles, title: canConvertFiles ? undefined : 'Update LearnHarness to generate flashcards from files.' });
+    generationButton = button(toolbar, t('Generate'), () => confirmGeneration(generationIds, signal, showError), signal, { disabled: true, variant: 'default' });
+    fileButton = button(toolbar, t('Generate from file…'), () => fileInput.click(), signal, { disabled: !canConvertFiles, title: canConvertFiles ? undefined : 'Update LearnHarness to generate flashcards from files.' });
     toolbar.append(fileInput);
     const deckPanel = el('section', 'fc-deck-panel'), deckToolbar = el('div', 'fc-deck-toolbar');
     deckPanel.setAttribute('aria-label', 'Decks');
     const searchLabel = el('label', 'fc-search'), search = el('input', 'fc-input');
-    search.type = 'search'; search.placeholder = 'Search decks, propositions, and cues'; search.setAttribute('aria-label', 'Search flashcards'); searchLabel.append(search);
+    search.type = 'search'; search.placeholder = t('Search decks, propositions, and cues'); search.setAttribute('aria-label', t('Search flashcards')); searchLabel.append(search);
     const batchArea = el('div'), selectionActions = el('div', 'fc-actions fc-selection-actions'), selectionCount = el('span', 'fc-muted'), treeSlot = el('div', 'fc-tree');
     const scopeActions = el('div', 'fc-actions fc-scope-actions'), selectionSummary = el('div', 'fc-selection-summary');
     selectionSummary.append(selectionCount); selectionActions.append(scopeActions, selectionSummary);
     let selection = { cueIds: [], propositionIds: [], count: 0 }, tree, hasPracticeCards = false;
     const currentScope = () => selection.count ? { cueIds: [...selection.cueIds], propositionIds: [...selection.propositionIds] } : {};
-    const reviewAction = button(scopeActions, 'Review all', () => review.open(currentScope()), signal);
-    const practiceAction = button(scopeActions, 'Practice all', () => practice(currentScope()), signal, { disabled: true });
+    const reviewAction = button(scopeActions, t('Review all'), () => review.open(currentScope()), signal);
+    const practiceAction = button(scopeActions, t('Practice all'), () => practice(currentScope()), signal, { disabled: true });
     const deleteSlot = el('span', 'fc-delete-selected');
-    const deleteAction = button(deleteSlot, 'Delete selected', () => deleteContents({ cueIds: [...selection.cueIds], propositionIds: [...selection.emptyPropositionIds], deckIds: [...selection.emptyDeckIds] }, signal), signal, { icon: trashIcon, iconOnly: true, size: 'icon-sm', variant: 'ghost', title: 'Delete selected' });
-    const clearSelection = button(selectionSummary, 'Clear', () => tree.clearSelection(), signal, { variant: 'ghost', disabled: true });
+    const deleteAction = button(deleteSlot, t('Delete selected'), () => deleteContents({ cueIds: [...selection.cueIds], propositionIds: [...selection.emptyPropositionIds], deckIds: [...selection.emptyDeckIds] }, signal), signal, { icon: trashIcon, iconOnly: true, size: 'icon-sm', variant: 'ghost', title: t('Delete selected') });
+    const clearSelection = button(selectionSummary, t('Clear'), () => tree.clearSelection(), signal, { variant: 'ghost', disabled: true });
     const updateSelection = () => {
       const selected = selection.count > 0;
-      selectionCount.textContent = `${selection.count} selected`;
-      reviewAction.update({ label: selected ? 'Review selected' : 'Review all', disabled: selected && !selection.cueIds.length });
-      practiceAction.update({ label: selected ? 'Practice selected' : 'Practice all', disabled: selected ? !selection.cueIds.length : !hasPracticeCards });
+      selectionCount.textContent = isChinese() ? "已选 " + selection.count + " 项" : `${selection.count} selected`;
+      reviewAction.update({ label: selected ? t('Review selected') : t('Review all'), disabled: selected && !selection.cueIds.length });
+      practiceAction.update({ label: selected ? t('Practice selected') : t('Practice all'), disabled: selected ? !selection.cueIds.length : !hasPracticeCards });
       const blocked = !!activeBatch(snapshot?.batch);
-      deleteAction.update({ disabled: !selected || blocked, title: blocked ? deletionBlocked : 'Delete selected' });
+      deleteAction.update({ disabled: !selected || blocked, title: blocked ? deletionBlocked : t('Delete selected') });
       if (selected) scopeActions.append(deleteSlot); else deleteSlot.remove();
       clearSelection.update({ disabled: !selected });
     };
     updateSelection();
     deckToolbar.append(searchLabel);
-    button(deckToolbar, 'Create deck', () => editDeck(null, signal), signal);
+    button(deckToolbar, t('Create deck'), () => editDeck(null, signal), signal);
     deckPanel.append(deckToolbar, selectionActions, treeSlot);
     const dashboardSlot = el('div', 'fc-dashboard-slot');
     root.append(toolbar, fileStatus, error, batchArea, deckPanel, dashboardSlot); container.append(root);
@@ -418,8 +419,8 @@ export function activate(ctx) {
     }, signal);
     return () => { scope.abort(); root.remove(); };
   }
-  registrations.push(ctx.registerView({ id: 'library', name: 'Flashcards', mount: mountLibrary }));
-  registrations.push(ctx.registerAction({ id: 'open', name: 'Flashcards', icon: flashcardsIcon, run: () => ctx.app.openView('library') }));
+  registrations.push(ctx.registerView({ id: 'library', name: t('Flashcards'), mount: mountLibrary }));
+  registrations.push(ctx.registerAction({ id: 'open', name: t('Flashcards'), icon: flashcardsIcon, run: () => ctx.app.openView('library') }));
   registrations.push(ctx.placeAction({ id: 'open-sidebar', actionId: 'open', location: 'sidebar' }));
   registrations.push(ctx.registerSettings(mountSettings));
   registrations.push(ctx.onNotification(event => { if ((!event.pluginId || event.pluginId === ctx.manifest.id) && ['changed', 'batch-changed'].includes(event.topic)) void refresh(); }));
