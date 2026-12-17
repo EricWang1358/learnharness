@@ -74,6 +74,8 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Total running cost (inferred)": "估算总费用",
 		"Abort failed — try again": "停止失败，请重试",
 		"End this background process": "结束后台任务",
+		"Retry stopping this background process": "重试停止后台任务",
+		"Stopping…": "正在停止…",
 		"Cost": "费用",
 		"Context": "上下文",
 		"Model": "模型",

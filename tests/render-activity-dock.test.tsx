@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { ActivitySection, formatElapsed, toBlobs, type ActivityFeed, type FeedExtraction } from "../components/activity-dock.tsx";
 import { formatTokens, formatUsd } from "../components/usage-format.ts";
 import { jobCost } from "../src/server/pricing.ts";
+import { installModalDom } from "./modal-dom.ts";
 
 // The section's pure layer: folds, formatting, and blob order — then the SSR
 // render (blobs, "—" doctrine, the abort affordance, the always-present
@@ -350,8 +351,9 @@ describe("activity section render", () => {
 			await act(async () => { stop.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
 			assert.deepEqual(calls, [request]);
 			assert.equal(face.getAttribute("aria-expanded"), "true", "stop must not collapse the disclosure");
-			assert.equal(stop.hasAttribute("disabled"), true, "pending cancellation disables duplicate clicks");
-			assert.match(dom.document.querySelector("[data-testid='activity-blob-detail']")!.textContent!, /Stopping…/);
+			assert.equal(stop.getAttribute("aria-disabled"), "true", "pending cancellation is guarded without moving focus");
+			assert.equal(stop.hasAttribute("disabled"), false);
+			assert.match(dom.document.querySelector("[role='status']")!.textContent!, /Stopping…/);
 			await act(async () => { finish(Response.json({ ok: true })); });
 			await act(async () => { root.render(<ActivitySection feed={{ jobs: [], extractions: [] }} />); });
 			assert.equal(dom.document.querySelector("[data-testid='activity-abort']"), null, "settled feed removes the control");
@@ -361,4 +363,185 @@ describe("activity section render", () => {
 			for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
 		}
 	});
+});
+
+describe("Activity Dock retry regression", () => {
+	it("lets a collapsed extraction retry End after a rejected stop request", async (t) => {
+		const request = { kind: "extraction", id: "fixture-source" };
+		const title = "Synthetic course extraction";
+		const feed: ActivityFeed = {
+			jobs: [], pluginWorkers: [], extractions: [{
+				id: "fixture-source#2", chatId: request.id, part: { i: 2, n: 3 }, title, phase: "embedding", startedAt: NOW,
+			}, {
+				id: "fixture-source#3", chatId: request.id, part: { i: 3, n: 3 }, title: "Sibling chunk", phase: "queued", startedAt: NOW + 100,
+			}],
+		};
+		const empty: ActivityFeed = { jobs: [], pluginWorkers: [], extractions: [] };
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const globals = { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true };
+		const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		Object.assign(globalThis, globals);
+		const calls: unknown[] = [];
+		const deferred = () => {
+			let settle!: (response: Response) => void;
+			const promise = new Promise<Response>(resolve => { settle = resolve; });
+			return { promise, settle };
+		};
+		const first = deferred(), second = deferred();
+		t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+			assert.equal(String(url), "/api/activity/abort");
+			assert.equal(init?.method, "POST");
+			calls.push(JSON.parse(String(init?.body)));
+			const attempt = [first, second][calls.length - 1];
+			assert.ok(attempt, "unexpected duplicate stop");
+			return attempt.promise;
+		});
+		const root = createRoot(dom.document.querySelector("#root")!);
+		const click = async (node: Element) => act(async () => { node.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
+		try {
+			await act(async () => { root.render(<ActivitySection feed={feed} />); });
+			const row = dom.document.querySelector("[data-activity-id='fixture-source#2']")!;
+			const details = () => row.querySelector("[data-testid='activity-blob-detail']");
+			const stop = row.querySelector<HTMLButtonElement>("[data-testid='activity-abort']")!;
+			const initialName = stop.getAttribute("aria-label") ?? "";
+			const status = row.querySelector<HTMLElement>("[role='status']");
+			const blocked = () => stop.hasAttribute("disabled") || stop.getAttribute("aria-disabled") === "true";
+			assert.ok(initialName.includes(title));
+			assert.equal(details(), null);
+
+			await click(stop);
+			assert.deepEqual(calls, [request]);
+			assert.ok(blocked(), "guard while first request is in flight");
+			if (!stop.hasAttribute("disabled")) {
+				await click(stop); // aria-disabled alone does not block a click.
+				assert.deepEqual(calls, [request], "pending aria-disabled control needs an actual handler guard");
+			}
+			const sibling = dom.document.querySelector("[data-activity-id='fixture-source#3'] [data-testid='activity-abort']")!;
+			const siblingBlockedWhileRequest = sibling.getAttribute("aria-disabled") === "true";
+			await click(sibling);
+			assert.deepEqual(calls, [request], "sibling abort shares the same in-flight source request");
+			const statusEls = [...dom.document.querySelectorAll("[role='status']")];
+			assert.equal(statusEls.filter(el => !!el.textContent).length, 1, "one source stop has only one live announcement");
+
+			await act(async () => { first.settle(new Response(null, { status: 503 })); });
+			assert.equal(blocked(), false, "an abort refusal must re-enable the same control for a retry");
+			assert.equal(details(), null, "failure or retry must not expand the row");
+			const retryName = stop.getAttribute("aria-label") ?? "";
+			assert.notEqual(retryName, initialName);
+			assert.ok(retryName.includes(title));
+			assert.match(retryName, /retry|again/i);
+			assert.ok(status, "mount an independent live status before stopping");
+			assert.equal(row.querySelector("[role='status']"), status);
+			assert.match(status.textContent ?? "", /failed|could not|unable|try again/i);
+
+			await click(stop);
+			assert.deepEqual(calls, [request, request], "retry targets the source ID, not the chunk row ID");
+			assert.ok(blocked(), "guard while retry is in flight");
+			assert.match(status.textContent ?? "", /stopping|ending/i);
+			await act(async () => { second.settle(Response.json({ ok: true })); });
+			assert.ok(row.isConnected, "acknowledgement isn't completion; respect the feed");
+			await click(sibling);
+			assert.deepEqual(calls, [request, request], "no duplicate stop after acknowledgement while the same run is in the feed");
+			assert.ok(siblingBlockedWhileRequest, "all chunks must announce their End control as unavailable during the request");
+			assert.equal(sibling.getAttribute("aria-disabled"), "true", "all chunks are still guarded while the acknowledgement is in the feed");
+			const remainingChunk: ActivityFeed = { ...feed, extractions: [feed.extractions[1]!] };
+			await act(async () => { root.render(<ActivitySection feed={remainingChunk} />); });
+			assert.equal(row.isConnected, false, "the initiating chunk is no longer listed");
+			assert.equal(sibling.getAttribute("aria-disabled"), "true", "the originally targeted sibling is still listed");
+			await click(sibling);
+			assert.deepEqual(calls, [request, request]);
+
+			await act(async () => { root.render(<ActivitySection feed={empty} />); });
+			assert.equal(dom.document.querySelector("[data-testid='activity-abort']"), null);
+
+			const nextRun: ActivityFeed = { ...feed, extractions: [{ ...feed.extractions[0]!, startedAt: NOW + 5000 }] };
+			await act(async () => { root.render(<ActivitySection feed={nextRun} />); });
+			const nextStop = dom.document.querySelector<HTMLButtonElement>("[data-testid='activity-abort']");
+			assert.ok(nextStop && nextStop.getAttribute("aria-disabled") !== "true");
+			assert.equal(dom.document.querySelector("[role='status']")?.textContent, "");
+			assert.deepEqual(calls, [request, request]);
+		} finally {
+			await act(async () => {
+				first.settle(Response.json({ ok: true }));
+				second.settle(Response.json({ ok: true }));
+				root.unmount();
+			});
+			for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
+		}
+	});
+
+
+	for (const responseStatus of [200, 503] as const) {
+		it("preserves the stop control across a preparing row's first chunk (" + responseStatus + ")", async (t) => {
+			const request = { kind: "extraction", id: "fixture-source" };
+			const preparing: FeedExtraction = {
+				id: request.id, chatId: request.id, title: "Queued fixture", phase: "queued", startedAt: NOW,
+			};
+			const firstChunk: FeedExtraction = {
+				...preparing, id: request.id + "#1", part: { i: 1, n: 2 }, title: "Chunk 1", phase: "extracting",
+			};
+			const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+			const globals = { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+				Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true };
+			const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+			Object.assign(globalThis, globals);
+			const restore = installModalDom(dom);
+			const calls: unknown[] = [];
+			const response = Promise.withResolvers<Response>();
+			t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+				assert.equal(url, "/api/activity/abort");
+				assert.equal(init?.method, "POST");
+				calls.push(JSON.parse(String(init?.body)));
+				return calls.length === 1 ? response.promise : Response.json({ ok: true });
+			});
+			const root = createRoot(dom.document.querySelector("#root")!);
+			const render = async (row: FeedExtraction) => act(async () => {
+				root.render(<ActivitySection feed={{ jobs: [], extractions: [row] }} />);
+			});
+			const button = () => dom.document.querySelector<HTMLButtonElement>("[data-testid='activity-abort']")!;
+			const live = () => dom.document.querySelector<HTMLElement>("[role='status']")!;
+			const click = async (node: Element) => act(async () => { node.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
+			try {
+				await render(preparing);
+				const stop = button(), status = live();
+				await act(async () => { stop.focus(); });
+				await click(stop);
+				assert.deepEqual(calls, [request]);
+				await render(firstChunk);
+				const blockedDuringRename = button().getAttribute("aria-disabled") === "true";
+				const pendingDuringRename = live().textContent;
+
+				await act(async () => { response.resolve(new Response(null, { status: responseStatus })); });
+				if (responseStatus === 200) {
+					await click(button());
+					assert.deepEqual(calls, [request], "a successful stop remains guarded after a same-run row rename");
+					assert.equal(button().getAttribute("aria-disabled"), "true");
+				} else {
+					assert.match(live().textContent ?? "", /failed|try again/i, "refusal offers retry on the renamed row");
+					assert.match(button().getAttribute("aria-label") ?? "", /^Retry /);
+					assert.equal(button().getAttribute("aria-disabled"), null);
+				}
+				assert.ok(blockedDuringRename, "the in-flight target does not change when the row becomes its first chunk");
+				assert.match(pendingDuringRename ?? "", /Stopping/);
+				assert.equal(button(), stop, "rename preserves the focused End button");
+				assert.equal(dom.document.activeElement, stop);
+				assert.equal(live(), status, "keep the same status node");
+				assert.equal([...dom.document.querySelectorAll("[role='status']")].filter(node => !!node.textContent).length, 1);
+				if (responseStatus === 503) {
+					await click(button());
+					assert.deepEqual(calls, [request, request], "only explicit retry sends another source stop");
+				}
+
+				await render({ ...firstChunk, startedAt: NOW + 5000 });
+				assert.equal(button().getAttribute("aria-disabled"), null, "a genuinely new run remains actionable");
+				assert.notEqual(button(), stop);
+				assert.equal(live().textContent, "");
+			} finally {
+				await act(async () => { response.resolve(Response.json({ ok: true })); root.unmount(); });
+				restore();
+				for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
+			}
+		});
+	}
 });
