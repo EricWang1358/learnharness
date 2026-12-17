@@ -50,6 +50,8 @@ export interface MarkdownContext {
 	learnerRecord?: boolean;
 	/** The preceding matching call per result, never a later reuse of its id. */
 	answeredInputs?: ReadonlyMap<ToolResultMessage, Record<string, unknown>>;
+	/** For repeated tool IDs, only reveal a solution matched by physical occurrence. */
+	committedPracticeSolutions?: ReadonlyMap<ToolResultMessage, string>;
 }
 
 function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boolean): MarkdownContext {
@@ -285,7 +287,8 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		return { heading: "Problem", body: [pluginProblem.input.statement] };
 	}
 	if (ctx !== undefined && result.toolName === PRACTICE_PROBLEM_TOOL) {
-		const statement = ctx.calls.get(result.toolCallId)?.args?.statement;
+		const args = learnerRecord ? ctx.answeredInputs?.get(result) : ctx.calls.get(result.toolCallId)?.args;
+		const statement = args?.statement;
 		return {
 			heading: "Problem",
 			body: [typeof statement === "string" && statement.trim() ? statement.trim() : "(no statement)"],
@@ -293,7 +296,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	}
 
 	if (ctx !== undefined && result.toolName === PRACTICE_CONCLUDE_TOOL) {
-		const args = ctx.calls.get(result.toolCallId)?.args;
+		const args = learnerRecord ? ctx.answeredInputs?.get(result) : ctx.calls.get(result.toolCallId)?.args;
 		const outcome = typeof args?.outcome === "string" && args.outcome.trim() ? args.outcome.trim() : "";
 		const verdict = typeof args?.verdict === "string" && args.verdict.trim() ? args.verdict.trim() : undefined;
 		if (outcome === "dismissed") return { heading: "Concluded", body: ["The learner skipped this problem."] };
@@ -301,8 +304,10 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		const body = [verdict !== undefined ? `${label} ${verdict}` : label];
 		// The reveal (owner round, 2026-10-05): the solution committed at
 		// pose time — the newest cleanly-posed problem before this conclude.
-		const input = problemInputForConclude(ctx.messages, result.toolCallId);
-		const solution = typeof input?.modelSolution === "string" && input.modelSolution.trim() ? input.modelSolution.trim() : undefined;
+		const committed = ctx.committedPracticeSolutions
+			? ctx.committedPracticeSolutions.get(result)
+			: problemInputForConclude(ctx.messages, result.toolCallId)?.modelSolution;
+		const solution = typeof committed === "string" && committed.trim() ? committed.trim() : undefined;
 		if (solution !== undefined) body.push(`> **Model solution**\n>\n> ${solution.replace(/\n/g, "\n> ")}`);
 		return { heading: "Concluded", body };
 	}
@@ -392,11 +397,12 @@ export function messageMarkdown(
 export function sessionMarkdown(
 	messages: ReadonlyArray<LhMessage>,
 	opts: { title?: string; anchors?: boolean; learnerRecord?: boolean; createdAt?: string } = {},
+	committedPracticeSolutions?: MarkdownContext["committedPracticeSolutions"],
 ): string {
 	const blocks: string[] = [];
 	if (opts.title !== undefined && opts.title.length > 0) blocks.push(`# ${opts.title}`);
 	if (opts.learnerRecord && opts.createdAt !== undefined) blocks.push(`**Created:** ${formattedTime(opts.createdAt)}`);
-	const ctx = markdownContext(messages, opts.learnerRecord);
+	const ctx = { ...markdownContext(messages, opts.learnerRecord), committedPracticeSolutions };
 	for (const message of messages) {
 		const block = messageMarkdown(message, (message as { id?: string }).id ?? "", opts.anchors ?? true, ctx);
 		if (block !== null) blocks.push(block);

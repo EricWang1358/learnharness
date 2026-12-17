@@ -16,6 +16,7 @@ export { dshWorkspaceGet, dshWorkspacePost } from "./dsh-workspace-http.ts";
 export { PREVIOUS_PRACTICE_READ_ONLY, previousPracticeReadOnly } from "./dsh-practice.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
+export { learnerRecordMarkdown } from "./session-export.ts";
 export { projectNativePoseMessages } from "./antigravity-pose.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
