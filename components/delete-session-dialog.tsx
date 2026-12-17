@@ -117,6 +117,11 @@ export function DeleteSessionDialog({
 				graphRevision?: number;
 			};
 			if (!res.ok) {
+				// Graph traces can already be gone even though the session stays.
+				// Refresh graph readers without running the deletion success path.
+				if (mode === "delete-nodes" && res.status === 503 && body.code === "record_not_removed") {
+					window.dispatchEvent(new window.Event("lh:graph-revision"));
+				}
 				// Keep the dialog open and show retryable errors even when
 				// related cleanup has already happened.
 				setFailure({ code: body.code ?? "error", error: body.error ?? `Delete failed (${res.status})` });

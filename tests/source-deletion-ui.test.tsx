@@ -5,6 +5,7 @@ import { after, afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { ChainTableOverlay } from "../components/chain-table.tsx";
+import { DeleteSessionDialog, TRACES_COPY } from "../components/delete-session-dialog.tsx";
 import { MinimalHome } from "../components/minimal-home.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -167,3 +168,72 @@ it("minimal home refreshes its snapshot and summary immediately after source del
 	assert.match(document.querySelector('[data-testid="knowledge-summary"]')!.textContent!, /0 imported notes/);
 	assert.equal(document.querySelector('[data-testid="cluster-checkbox-a"]'), null);
 });
+
+it("refreshes the visible graph after partial session cleanup without removing the session", async () => {
+	const session = { id: "fixture-session", title: "Synthetic session", kind: "teach" };
+	let propositions = [sourceNode("fixture-topic", session.id)];
+	let graphReads = 0;
+	const requests: string[] = [];
+	const completed: [string, string, number][] = [];
+	globalThis.fetch = async (url, init) => {
+		if (init?.method === "DELETE") {
+			requests.push(String(url));
+			assert.equal(url, "/api/chats/fixture-session?mode=delete-nodes");
+			if (requests.length === 1) {
+				propositions = [];
+				return Response.json({ code: "record_not_removed", error: "Related cleanup may already have occurred. Please try again." }, { status: 503 });
+			}
+			return Response.json({ ok: true, graphRevision: 7 });
+		}
+		if (url === "/api/graph") {
+			graphReads++;
+			return Response.json({ propositions, chains: [], sessions: {}, fileSources: {} });
+		}
+		if (url === "/api/graph/costs") return Response.json(null);
+		assert.equal(url, "/api/chats", "all reads are synthetic");
+		return Response.json({ chats: [session] });
+	};
+	await mount(<><MinimalHome /><DeleteSessionDialog chat={session} onClose={() => {}}
+		onDeleted={(id, mode, revision) => completed.push([id, mode, revision])} /></>);
+	const summary = () => [...document.querySelectorAll('[data-testid="knowledge-summary"] p')].map((line) => line.textContent);
+	assert.equal(summary()[0], "1 proposition");
+	const before = graphReads;
+	await click(TRACES_COPY.checkbox);
+	await click("delete-confirm");
+	assert.match(document.querySelector('[data-testid="delete-failure"][role="alert"]')?.textContent ?? "", /cleanup may already have occurred/);
+	assert.equal(summary()[0], "0 propositions", "partial cleanup must refresh an open home");
+	assert.ok(summary().includes("1 teaching session"));
+	assert.equal(graphReads, before + 1, "the open view re-reads the changed graph once");
+	assert.deepEqual(completed, [], "a graph refresh is not a deletion success");
+	await click("delete-retry");
+	assert.equal(requests.length, 2);
+	assert.deepEqual(completed, [[session.id, "delete-nodes", 7]]);
+	assert.equal(graphReads, before + 1, "the unchanged success path leaves its refresh to the caller");
+});
+
+for (const scenario of [
+	{ label: "preserve-graph failure", traces: false, status: 503, code: "record_not_removed" },
+	{ label: "extraction winding down", traces: true, status: 503, code: "extraction_winding_down" },
+	{ label: "running jobs refusal", traces: true, status: 409, code: "jobs_running" },
+]) {
+	it("does not refresh graph content for " + scenario.label, async () => {
+		let revisions = 0;
+		const announce = () => { revisions++; };
+		window.addEventListener("lh:graph-revision", announce);
+		try {
+			globalThis.fetch = async (url, init) => {
+				assert.equal(init?.method, "DELETE");
+				assert.equal(url, "/api/chats/fixture-session?mode=" + (scenario.traces ? "delete-nodes" : "preserve-graph"));
+				return Response.json({ code: scenario.code, error: "Synthetic refusal" }, { status: scenario.status });
+			};
+			await mount(<DeleteSessionDialog chat={{ id: "fixture-session", title: "Synthetic session" }} onClose={() => {}}
+				onDeleted={() => assert.fail("a failure must not become success")} />);
+			if (scenario.traces) await click(TRACES_COPY.checkbox);
+			await click("delete-confirm");
+			assert.ok(document.querySelector('[data-testid="delete-retry"]'));
+			assert.equal(revisions, 0);
+		} finally {
+			window.removeEventListener("lh:graph-revision", announce);
+		}
+	});
+}
