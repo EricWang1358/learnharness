@@ -128,6 +128,19 @@ export interface ModelCatalogEntry {
         cacheRead: number;
         cacheWrite: number;
     } | null;
+    dshQuote?: {
+        source: "catalog" | "reference" | "free-label";
+        quotes: {
+            provider: string;
+            input: number;
+            output: number;
+        }[];
+    };
+    deepSeekOffPeak?: Record<"CNY" | "USD", {
+        input: number;
+        cacheRead: number;
+        output: number;
+    }>;
     contextWindow: number | null;
     maxTokens: number | null;
 }
@@ -146,6 +159,10 @@ export interface ModelCatalogEntry {
 - [cost.output](#modelcatalogentry-costoutput)
 - [cost.cacheRead](#modelcatalogentry-costcacheread)
 - [cost.cacheWrite](#modelcatalogentry-costcachewrite)
+- [dshQuote](#modelcatalogentry-dshquote)
+- [dshQuote.source](#modelcatalogentry-dshquotesource)
+- [dshQuote.quotes](#modelcatalogentry-dshquotequotes)
+- [deepSeekOffPeak](#modelcatalogentry-deepseekoffpeak)
 - [contextWindow](#modelcatalogentry-contextwindow)
 - [maxTokens](#modelcatalogentry-maxtokens)
 
@@ -222,6 +239,50 @@ cacheRead: number;
 
 ```ts
 cacheWrite: number;
+```
+
+### ModelCatalogEntry dshQuote
+
+Display-only list prices per million tokens. DeepSeek peak rates are
+double these rates. Never feed them to the single-rate USD calculator.
+
+Display-only. Routed models can have several same-ID catalog quotes.
+
+```ts
+dshQuote?: {
+    source: "catalog" | "reference" | "free-label";
+    quotes: {
+        provider: string;
+        input: number;
+        output: number;
+    }[];
+};
+```
+
+### ModelCatalogEntry dshQuote.source
+
+```ts
+source: "catalog" | "reference" | "free-label";
+```
+
+### ModelCatalogEntry dshQuote.quotes
+
+```ts
+quotes: {
+    provider: string;
+    input: number;
+    output: number;
+}[];
+```
+
+### ModelCatalogEntry deepSeekOffPeak
+
+```ts
+deepSeekOffPeak?: Record<"CNY" | "USD", {
+    input: number;
+    cacheRead: number;
+    output: number;
+}>;
 ```
 
 ### ModelCatalogEntry contextWindow
