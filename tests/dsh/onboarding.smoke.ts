@@ -86,6 +86,22 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		});
 		assert.deepEqual(failures,[], "Composer controls must remain visible without overlapping");
 	};
+	const checkDraft = async () => {
+		const box = await page.evaluate(() => {
+			const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+			const stage = rect("[data-page-main-body]");
+			const intro = rect(".ds-intro");
+			const dock = rect(".ds-draft-input");
+			const input = rect("[data-attachment-composer]");
+			const above = intro.top - stage.top, below = dock.top - intro.bottom;
+			return { share: above / (above + below), bottomInset: stage.bottom - input.bottom,
+				center: (input.left + input.right - stage.left - stage.right) / 2,
+				fits: above >= 0 && below >= 0 && input.left >= stage.left && input.right <= stage.right && input.bottom <= stage.bottom };
+		});
+		assert.ok(box.fits && Math.abs(box.center) < 1, JSON.stringify(box));
+		assert.ok(Math.abs(box.share - 0.382) < 0.01, JSON.stringify(box));
+		assert.ok(box.bottomInset >= 6 && box.bottomInset <= 24, JSON.stringify(box));
+	};
 	try {
 		await page.goto(base + "/chat/new");
 		await page.waitForSelector(sel("dsh-access"));
@@ -117,7 +133,19 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 			btn.querySelector("svg")!.getBoundingClientRect().width > 0 && btn.querySelector(".ds-access-label")!.getBoundingClientRect().width === 0 &&
 			btn.getAttribute("aria-label")?.includes(btn.querySelector(".ds-access-label")!.textContent!)));
 		await shot("start");
+		await checkDraft();
 		await checkControls();
+		await click("dsh-mode-smart");
+		await pressed("smart");
+		await page.click(editor);
+		await modeLabels(false);
+		await checkDraft();
+		await page.setViewport({ width: 720, height: 520 });
+		await page.waitForFunction(() => document.querySelector(".ds-intro > svg")?.getBoundingClientRect().height === 0);
+		await checkDraft();
+		await shot("compact-draft");
+		await page.setViewport({ width: 1360, height: 900 });
+		await page.waitForFunction(() => document.querySelector(".ds-intro > svg")!.getBoundingClientRect().height > 0);
 		await click("dsh-access");
 		await page.waitForSelector(sel("dsh-access-menu"), { visible: true });
 		assert.equal(await page.$$eval(sel("dsh-access-menu") + ' [role="menuitemradio"]', options => options.filter(o => o.textContent?.trim()).length), 3);
@@ -144,6 +172,7 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		await click("setup-save");
 		await page.waitForSelector(sel("setup-dialog"),{ hidden:true });
 		await page.waitForNetworkIdle({idleTime:400,concurrency:3});
+		await checkDraft();
 		assert.equal(await page.$eval(editor, e => e.textContent),opening);
 		assert.equal(requests.length,0);
 		await submit();
