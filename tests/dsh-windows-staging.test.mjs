@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,8 +7,11 @@ import { DSH_RUNTIME_FILES } from "../scripts/dsh-runtime-files.mjs";
 import packDshServer from "../scripts/pack-dsh-server.cjs";
 
 test("Windows installer accepts only current DSH sources and refuses private modules or stale workers", t => {
-	const projectDir = mkdtempSync(join(tmpdir(), "lh-windows-stage-"));
-	t.after(() => rmSync(projectDir, { recursive: true, force: true, maxRetries: 4 }));
+	const fixtureDir = mkdtempSync(join(tmpdir(), "lh-windows-stage-"));
+	t.after(() => rmSync(fixtureDir, { recursive: true, force: true, maxRetries: 4 }));
+	// A runner's temp path may be an alias. Start this fixture at its
+	// canonical root; the packager must still reject redirected stages.
+	const projectDir = realpathSync.native(fixtureDir);
 	const staged = join(projectDir, ".next", "dsh");
 	const source = join(projectDir, "runtime", "dsh");
 	const server = join(projectDir, ".next", "standalone");

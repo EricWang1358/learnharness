@@ -9,10 +9,10 @@
  *
  * Only filename extensions listed in lib/notes-import-limits.ts are taken.
  * Among those files, a PDF (spotted by its %PDF- header) is converted to
- * Markdown first. Other files are decoded as UTF-8 unless a zero byte in
- * their first 8 KiB causes refusal. This is a binary-file heuristic, not
- * complete text or encoding validation. These refusals, and PDFs with
- * nothing to extract, occur before any source record or model call.
+ * Markdown first. For other files, a zero byte in the first 8 KiB is a
+ * binary-file heuristic; strict UTF-8 decoding also rejects malformed
+ * text. These refusals, and PDFs with nothing to extract, occur before
+ * any source record or model call.
  *
  * Small concurrency cap: the model calls are the slow part, and a burst of
  * 25 simultaneous runs would trip provider rate limits — a 3-wide worker
@@ -63,7 +63,11 @@ async function readNotesFile(file: File): Promise<NotesFile> {
 	const bytes = new Uint8Array(await file.arrayBuffer());
 	if (!PDF_MAGIC.every((byte, i) => bytes[i] === byte)) {
 		if (bytes.subarray(0, 8192).includes(0)) return { kind: "refused", error: "This file isn't plain text." };
-		return { kind: "notes", text: new TextDecoder().decode(bytes) };
+		try {
+			return { kind: "notes", text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+		} catch {
+			return { kind: "refused", error: "This file isn't valid UTF-8. Save a UTF-8 copy and try again." };
+		}
 	}
 	const pdf = await convertPdf(bytes, MAX_PDF_PAGES);
 	switch (pdf.kind) {
