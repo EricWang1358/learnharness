@@ -100,29 +100,65 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 		event.target.value = "";
 	};
 	const rootRef = useRef<HTMLDivElement>(null);
+	const triggerRef = useRef<HTMLButtonElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
+	const focusedOnce = useRef(false);
+	const restoreTrigger = useRef(false);
 	const interactions = useInteractionLayers();
+	const close = (restore = false) => {
+		restoreTrigger.current = restore && panelRef.current?.contains(document.activeElement) === true;
+		setOpen(false);
+	};
 	const popupLayer = useInteractionLayer({ kind: "popup", enabled: open, rootRef: panelRef, anchorRef: rootRef,
-		onClose: () => { setOpen(false); return "closed"; } });
+		onClose: reason => { close(reason === "escape"); return "closed"; } });
+	useEffect(() => {
+		if (!open) {
+			focusedOnce.current = false;
+			if (restoreTrigger.current) {
+				restoreTrigger.current = false;
+				if (interactions.isElementEligible(triggerRef.current)) triggerRef.current?.focus({ preventScroll: true });
+			}
+			return;
+		}
+		if (focusedOnce.current || !popupLayer.isTop) return;
+		const item = panelRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+		if (item) {
+			focusedOnce.current = true;
+			item.focus({ preventScroll: true });
+		}
+	}, [open, popupLayer.isTop, interactions]);
 	const dsh = process.env.LH_RELEASE_PREFIX === "dsh-";
 	const label = dsh ? "从文件提取知识点" : "Extract files into the graph";
 	const choices = [[dsh ? "文件" : "Files", filesRef], [dsh ? "文件夹" : "Folder", folderRef]] as const;
 	return (
 		<div ref={rootRef} className="relative shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur"
-			onBlur={(event) => { if (interactions.isElementEligible(panelRef.current) && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
+			onBlur={(event) => { if (interactions.isElementEligible(panelRef.current) && !event.currentTarget.contains(event.relatedTarget)) close(); }}>
 			<input ref={filesRef} type="file" multiple accept={IMPORT_ACCEPT} className="hidden" onChange={onChange} />
 			<input ref={folderRef} type="file" {...{ webkitdirectory: "" }} className="hidden" onChange={onChange} />
 			<Hint label={label} side="bottom">
-				<button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu" data-testid="import-notes"
+				<button ref={triggerRef} type="button" onClick={() => { if (open) close(); else setOpen(true); }} aria-expanded={open} aria-haspopup="menu" data-testid="import-notes"
 					className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent">
 					<WaypointsIcon className="size-3" />{dsh ? importing ? "提取中…" : "提取文件…" : importing ? "Extracting…" : "Extract files…"}
 				</button>
 			</Hint>
 			{open && (
-				<div ref={panelRef} role="menu" aria-label={label} aria-describedby={hintId} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-1 w-52 rounded-lg border bg-card p-1 shadow-lg">
+				<div ref={panelRef} role="menu" aria-label={label} aria-describedby={hintId} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-1 w-52 rounded-lg border bg-card p-1 shadow-lg"
+					onKeyDown={event => {
+						const { key, currentTarget } = event;
+						if (!popupLayer.isTop || !["Home", "End", "ArrowDown", "ArrowUp"].includes(key)) return;
+						const items = Array.from(currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+						if (!items.length) return;
+						const index = items.indexOf(document.activeElement as HTMLButtonElement);
+						const step = key === "ArrowUp" ? -1 : 1;
+						const start = index < 0 ? (step > 0 ? -1 : 0) : index;
+						const next = key === "Home" ? 0 : key === "End" ? items.length - 1 : (start + step + items.length) % items.length;
+						event.preventDefault();
+						event.stopPropagation();
+						items[next]?.focus({ preventScroll: true });
+					}}>
 					<div role="none"><p id={hintId} className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">{dsh ? "课堂资料可直接添加到课程输入框。" : "For lessons, attach material to a session instead."}</p></div>
 					{choices.map(([label, input]) => <button key={label} type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
-						onClick={() => { setOpen(false); input.current?.click(); }}>{label}</button>)}
+						onClick={() => { close(true); input.current?.click(); }}>{label}</button>)}
 				</div>
 			)}
 		</div>

@@ -324,8 +324,26 @@ const KIND_ICON: Record<JobKind, typeof SearchIcon> = {
 	plugin: BotIcon,
 };
 
-/** Abort states per blob id: pending (fired) / failed (backend absent). */
-type AbortState = "pending" | "failed";
+type AbortState = {
+	phase: "request" | "acknowledged" | "failed";
+	initiator: string;
+	runs: readonly string[];
+};
+type AbortFeedback = "pending" | "failed";
+const abortId = (blob: ActivityBlob) => blob.process === "extraction" ? blob.chatId : blob.id;
+const abortTargetKey = (blob: ActivityBlob) => JSON.stringify([blob.process, abortId(blob)]);
+// Preparation hands its first chunk the same controller and start time.
+// Normalize only that row rename; different chunks may share a start time.
+const abortRunKey = (blob: ActivityBlob) => {
+	const row = blob.process === "extraction" && blob.id === blob.chatId ? blob.id + "#1" : blob.id;
+	return JSON.stringify([blob.process, row, blob.startedAt]);
+};
+
+function visibleAbort(state: AbortState | undefined, runs: ReadonlySet<string>): AbortState | undefined {
+	if (!state || state.phase === "request") return state;
+	if (state.phase === "failed") return runs.has(state.initiator) ? state : undefined;
+	return state.runs.some(run => runs.has(run)) ? state : undefined;
+}
 
 export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 	const uiText = useUiText();
@@ -335,10 +353,19 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 	const blobs = useMemo(() => toBlobs(feed), [feed]);
 	const [openBlob, setOpenBlob] = useState<string | null>(null); // detail, inline-expanded
 	const [abortStates, setAbortStates] = useState<Record<string, AbortState>>({});
+	const abortsInFlight = useRef(new Set<string>());
+	const currentRuns = useMemo(() => new Set(blobs.map(abortRunKey)), [blobs]);
+	useEffect(() => {
+		setAbortStates(previous => {
+			const entries = Object.entries(previous);
+			const remaining = entries.filter(([, state]) => visibleAbort(state, currentRuns));
+			return entries.length === remaining.length ? previous : Object.fromEntries(remaining);
+		});
+	}, [currentRuns]);
 	const now = useNow(blobs.length > 0);
 	// Refs for stable abort handlers (no re-created closures per tick).
-	const abortRef = useRef({ blobs, refresh, setAbortStates });
-	abortRef.current = { blobs, refresh, setAbortStates };
+	const abortRef = useRef({ blobs, refresh, abortStates, currentRuns });
+	abortRef.current = { blobs, refresh, abortStates, currentRuns };
 
 	const totalCost = useMemo(() => {
 		const priced = blobs.map((b) => b.cost).filter((c): c is number => c !== null);
@@ -346,35 +373,50 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 	}, [blobs]);
 
 	const abort = useCallback(async (blob: ActivityBlob) => {
-		const { setAbortStates: set } = abortRef.current;
-		set((s) => ({ ...s, [blob.id]: "pending" }));
+		// Extractions stop by source; remember the currently affected runs
+		// so an acknowledgement guards every chunk until those runs disappear.
+		const target = abortTargetKey(blob);
+		const { blobs: shown, abortStates: states, currentRuns: runs } = abortRef.current;
+		const initiator = abortRunKey(blob);
+		const active = visibleAbort(states[target], runs);
+		if (!runs.has(initiator) || abortsInFlight.current.has(target) || (active && active.phase !== "failed")) return;
+		const pending: AbortState = {
+			phase: "request",
+			initiator,
+			runs: shown.filter(row => abortTargetKey(row) === target).map(abortRunKey),
+		};
+		abortsInFlight.current.add(target);
+		setAbortStates(current => ({ ...current, [target]: pending }));
+		const finish = (phase: "acknowledged" | "failed" | null) => {
+			const next = phase && visibleAbort({ ...pending, phase }, abortRef.current.currentRuns);
+			setAbortStates(current => {
+				if (current[target] !== pending) return current;
+				if (next) return { ...current, [target]: next };
+				const { [target]: _drop, ...rest } = current;
+				return rest;
+			});
+		};
 		try {
 			const res = await fetch("/api/activity/abort", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					kind: blob.process,
-					// Extractions abort by SOURCE id (chatId) — chunk rows share one
-					// source and die together.
-					id: blob.process === "extraction" ? blob.chatId : blob.id,
-				}),
+				body: JSON.stringify({ kind: blob.process, id: abortId(blob) }),
 			});
 			if (!res.ok) {
-				// 404 not_found / 409 not_running: the process is already gone —
-				// the desired end state. Refresh and clear; nothing to report.
+				// Already gone: refresh and clear; nothing to report.
 				if (res.status === 404 || res.status === 409) {
+					finish(null);
 					abortRef.current.refresh();
-					set((s) => {
-						const { [blob.id]: _drop, ...rest } = s;
-						return rest;
-					});
 					return;
 				}
 				throw new Error(String(res.status));
 			}
+			finish("acknowledged");
 			abortRef.current.refresh();
 		} catch {
-			set((s) => ({ ...s, [blob.id]: "failed" }));
+			finish("failed");
+		} finally {
+			abortsInFlight.current.delete(target);
 		}
 	}, []);
 
@@ -396,17 +438,26 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 			</div>
 			{blobs.length > 0 && (
 				<div className="flex max-h-[40dvh] flex-col gap-1 overflow-y-auto">
-					{blobs.map((blob) => (
-						<ActivityBlobRow
-							key={blob.id}
-							blob={blob}
-							now={now}
-							detailOpen={openBlob === blob.id}
-							onToggleDetail={() => setOpenBlob((id) => (id === blob.id ? null : blob.id))}
-							abortState={abortStates[blob.id]}
-							onAbort={() => void abort(blob)}
-						/>
-					))}
+					{blobs.map((blob) => {
+						const run = abortRunKey(blob);
+						const stop = visibleAbort(abortStates[abortTargetKey(blob)], currentRuns);
+						const blocked = !!stop && stop.phase !== "failed";
+						// One announcement per action, rather than one per chunk.
+						const feedback = stop?.initiator === run
+							? blocked ? "pending" : "failed" : undefined;
+						return (
+							<ActivityBlobRow
+								key={run}
+								blob={blob}
+								now={now}
+								detailOpen={openBlob === run}
+								onToggleDetail={() => setOpenBlob((id) => (id === run ? null : run))}
+								abortFeedback={feedback}
+								abortBlocked={blocked}
+								onAbort={() => void abort(blob)}
+							/>
+						);
+					})}
 			</div>
 			)}
 		</section>
@@ -419,14 +470,16 @@ function ActivityBlobRow({
 	now,
 	detailOpen,
 	onToggleDetail,
-	abortState,
+	abortFeedback,
+	abortBlocked,
 	onAbort,
 }: {
 	blob: ActivityBlob;
 	now: number;
 	detailOpen: boolean;
 	onToggleDetail: () => void;
-	abortState: AbortState | undefined;
+	abortFeedback: AbortFeedback | undefined;
+	abortBlocked: boolean;
 	onAbort: () => void;
 }) {
 	const uiText = useUiText();
@@ -445,6 +498,12 @@ function ActivityBlobRow({
 							: blob.jobKind === "plugin"
 								? "Plugin worker"
 								: "Sub-agent";
+	const feedback = abortFeedback === "failed" ? uiText("Abort failed — try again") : abortFeedback === "pending" ? uiText("Stopping…") : "";
+	const actionLabel = uiText(abortFeedback === "failed" ? "Retry stopping this background process" : "End this background process");
+	const kind = blob.process === "extraction"
+		? uiText("Extraction") + " — " + uiText(blob.phase ?? "running") : uiText(label);
+	const actionName = uiText(abortFeedback === "failed" ? "Retry stopping {kind} in {title}" : "End {kind} in {title}")
+		.replace(/\{(kind|title)\}/g, (_match, field) => field === "kind" ? kind : blob.title);
 	return (
 		<div
 			data-testid={`activity-blob-${blob.process}`}
@@ -476,21 +535,21 @@ function ActivityBlobRow({
 						<span data-testid="activity-blob-elapsed">{formatElapsed(now - blob.startedAt)}</span>
 					</span>
 				</button>
-				{/* The explicit END always on the blob's face (SCOPE) — the popover
-				    is for DETAIL, not the control. A failed abort locks the button and
-				    says why; a succeeded one just makes the blob vanish on refresh. */}
+				{/* Keep the control focused during a request, but guard activation.
+				    Failure is retryable; success still waits for the feed. */}
 				<button
 					type="button"
 					data-testid="activity-abort"
-					onClick={onAbort}
-					disabled={abortState !== undefined}
-					title={abortState === "failed" ? uiText("Abort failed — try again") : uiText("End this background process")}
-					aria-label={`End ${label} in ${blob.title}`}
-					className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+					onClick={abortBlocked ? undefined : onAbort}
+					aria-disabled={abortBlocked || undefined}
+					title={feedback || (abortBlocked ? uiText('Stopping…') : actionLabel)}
+					aria-label={actionName}
+					className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive aria-disabled:opacity-50"
 				>
 					<SquareIcon className="size-3" />
 				</button>
 			</div>
+			<p role="status" aria-atomic="true" className={feedback ? "mt-1 text-muted-foreground" : "sr-only"}>{feedback}</p>
 
 			{detailOpen && (
 				<div
@@ -538,10 +597,6 @@ function ActivityBlobRow({
 							</a>
 						)}
 					</div>
-					<div className="mt-2 text-muted-foreground/80">
-					{abortState === "failed" && "Abort failed — try again"}
-					{abortState === "pending" && "Stopping…"}
-				</div>
 				</div>
 			)}
 		</div>

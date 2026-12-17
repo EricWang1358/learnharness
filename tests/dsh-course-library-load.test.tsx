@@ -23,7 +23,10 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-async function mount(t: TestContext, language: "zh" | "en", replies: (url: string) => Promise<Response>) {
+async function mount(t: TestContext, language: "zh" | "en", replies: (url: string) => Promise<Response>, fixture: {
+	snapshot?: object;
+	post?: (body: Record<string, unknown>) => Promise<Response>;
+} = {}) {
 	const dom = parseHTML('<html><head></head><body><main id="root"></main></body></html>');
 	const globals = {
 		React, window: dom.window, document: dom.document,
@@ -35,10 +38,15 @@ async function mount(t: TestContext, language: "zh" | "en", replies: (url: strin
 			if (url === "/api/chats") return replies("chats");
 			assert.equal(url, "/api/dsh-workspace", "no real or unrelated endpoints");
 			if (init?.method === "POST") {
-				assert.deepEqual(JSON.parse(String(init.body)), { action: "legacy" });
-				return replies("legacy");
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				if (body.action === "legacy") {
+					assert.deepEqual(body, { action: "legacy" });
+					return replies("legacy");
+				}
+				assert.ok(fixture.post, "no unexpected live workspace actions");
+				return fixture.post(body);
 			}
-			return Response.json({ spaces: [], approvals: [], tasks: [], courses: {} });
+			return Response.json(fixture.snapshot ?? { spaces: [], approvals: [], tasks: [], courses: {} });
 		},
 	};
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -57,7 +65,8 @@ async function mount(t: TestContext, language: "zh" | "en", replies: (url: strin
 			}
 		}
 	});
-	const router = { bfcacheId: "course-library", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} };
+	const navigation: string[] = [];
+	const router = { bfcacheId: "course-library", back() {}, forward() {}, refresh() {}, push(href: string) { navigation.push(href); }, replace() {}, prefetch() {} };
 	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
 	await act(async () => root.render(
 		<InteractionLayersProvider><AppRouterContext.Provider value={router}>
@@ -73,7 +82,7 @@ async function mount(t: TestContext, language: "zh" | "en", replies: (url: strin
 		node.click();
 	});
 	await click('[data-testid="dsh-library"]');
-	return { get, click, focused: () => dom.document.activeElement };
+	return { get, click, navigation, focused: () => dom.document.activeElement };
 }
 
 const cases = [
@@ -116,3 +125,89 @@ for (const scenario of cases) {
 		assert.equal(requests, 2);
 	});
 }
+
+
+const initialDate = "2026-12-17T10:00:00.000Z";
+const earlier = { key: "fixture-earlier", title: "Earlier fixture", source: "Synthetic archive", updated: initialDate };
+const latest = { key: "fixture-latest", title: "Latest fixture", source: "Synthetic archive", updated: initialDate };
+const preview = (course: typeof earlier, excerpt: string) => Response.json({ ...course, excerpt });
+const previewBody = '[data-testid="dsh-library-dialog"] .ds-scroll pre';
+
+for (const responseOrder of ["replace", "back-success", "back-failure"] as const) {
+	test("ignores an older legacy preview after a later choice (" + responseOrder + ")", async t => {
+		const a = deferred<Response>(), b = deferred<Response>();
+		const { get, click } = await mount(t, "en", async kind =>
+			Response.json(kind === "chats" ? { chats: [] } : [earlier, latest]), {
+			post: async data => {
+				assert.equal(data.action, "legacy-view");
+				assert.ok(data.key === earlier.key || data.key === latest.key);
+				return data.key === earlier.key ? a.promise : b.promise;
+			},
+		});
+		await click('[aria-label="Open Earlier fixture"]');
+		await click('[aria-label="Open Latest fixture"]');
+		await act(async () => { b.resolve(preview(latest, "latest excerpt")); });
+		assert.equal(get(previewBody)?.textContent, "latest excerpt");
+
+		if (responseOrder !== "replace") {
+			await click('[data-testid="dsh-library-dialog"] header .ds-button');
+			assert.equal(Boolean(get(previewBody)), false);
+		}
+		await act(async () => {
+			a.resolve(responseOrder === "back-failure"
+				? Response.json({ error: "stale fixture refusal" }, { status: 503 })
+				: preview(earlier, "older excerpt"));
+		});
+		if (responseOrder === "replace") assert.equal(get(previewBody)?.textContent, "latest excerpt");
+		else {
+			assert.equal(Boolean(get(previewBody)), false, "Back must not reopen an old preview");
+			assert.ok(get('[aria-label="Open Latest fixture"]'));
+			assert.equal(Boolean(get('[data-testid="dsh-library-dialog"] footer .ds-error')), false, "do not show a stale refusal");
+		}
+	});
+}
+
+test("still reports the newest preview error and lets the learner retry", async t => {
+	let calls = 0;
+	const { get, click } = await mount(t, "en", async kind =>
+		Response.json(kind === "chats" ? { chats: [] } : [latest]), {
+		post: async data => {
+			assert.deepEqual(data, { action: "legacy-view", key: latest.key });
+			return ++calls === 1
+				? Response.json({ error: "latest fixture refusal" }, { status: 503 })
+				: preview(latest, "retried excerpt");
+		},
+	});
+	const control = '[aria-label="Open Latest fixture"]';
+	await click(control);
+	assert.match(get('[data-testid="dsh-library-dialog"] footer .ds-error')?.textContent ?? "", /latest fixture refusal/);
+	await click(control);
+	assert.equal(get(previewBody)?.textContent, "retried excerpt");
+	assert.equal(calls, 2);
+});
+
+test("a pending legacy preview cannot replace the library during an explicit course switch", async t => {
+	const plan = deferred<Response>(), oldPreview = deferred<Response>();
+	const local = { id: "current-fixture", title: "Current fixture", updatedAt: initialDate };
+	const space = { id: "fixture-space", name: "Fixture folder", root: "C:/fixture" };
+	const actions: unknown[] = [];
+	const { get, click, navigation } = await mount(t, "en", async kind =>
+		Response.json(kind === "chats" ? { chats: [local] } : [earlier]), {
+		snapshot: { active: null, spaces: [space], approvals: [], tasks: [], courses: { [local.id]: { spaceId: space.id } } },
+		post: async data => {
+			actions.push(data);
+			if (data.action === "legacy-view") return oldPreview.promise;
+			assert.deepEqual(data, { action: "switch", space: space.id });
+			return plan.promise;
+		},
+	});
+	await click('[aria-label="Open Earlier fixture"]');
+	await click('[aria-label="Open Current fixture"]');
+	await act(async () => { oldPreview.resolve(preview(earlier, "older excerpt")); });
+	assert.equal(Boolean(get(previewBody)), false);
+	assert.deepEqual(navigation, []);
+	await act(async () => { plan.resolve(Response.json({ ok: true })); });
+	assert.deepEqual(actions, [{ action: "legacy-view", key: earlier.key }, { action: "switch", space: space.id }]);
+	assert.deepEqual(navigation, ["/chat/current-fixture"]);
+	assert.equal(Boolean(get('[data-testid="dsh-library-dialog"]')), false);
+});

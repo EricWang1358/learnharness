@@ -59,11 +59,17 @@ export function CourseLibrary() {
 }
 
 type CurrentCourse = Pick<ChatListItem, "id" | "title" | "updatedAt">;
+type LegacyPreview = LegacyCourse & { excerpt?: string };
 type Row = { id: string; title: string; origin?: LegacyCourse; path?: string; space?: string; updated: string };
 
 function hasTextFields<Key extends string>(value: unknown, fields: readonly Key[]): value is Record<Key, string> {
 	return value !== null && typeof value === "object" && fields.every(key => typeof (value as Record<Key, unknown>)[key] === "string");
 }
+// Lowercasing can create a new combining sequence; keep the comparison in NFC.
+function courseSearchKey(value: string) {
+	return value.normalize("NFC").toLowerCase().normalize("NFC");
+}
+
 function Library({ selected }: { selected: string }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
@@ -76,12 +82,14 @@ function Library({ selected }: { selected: string }) {
 	const [list, setList] = useState<CurrentCourse[]>([]);
 	const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
 	const [archive, setArchive] = useState<LegacyCourse[]>([]);
-	const [preview, setPreview] = useState<(LegacyCourse & { excerpt?: string })>();
+	const [preview, setPreview] = useState<LegacyPreview>();
+	const previewIntent = useRef(0);
 	const [busy, setBusy] = useState(false);
 	const assigning = useRef(false);
 	const [err, setActionError] = useState<{ action: "preview" | "assign"; detail: string }>();
 	const setError = (detail: string) => setActionError(detail ? { action: "preview", detail } : undefined);
 	const [refresh, bump] = useState(0);
+	useEffect(() => () => { previewIntent.current++; }, []);
 	const reloadCourses = () => {
 		setLoadState("loading");
 		bump(n => n + 1);
@@ -112,17 +120,30 @@ function Library({ selected }: { selected: string }) {
 		const space = w.state?.spaces.find(s => s.id === w.state?.courses[c.id]?.spaceId);
 		return { id: c.id, title: c.title, space: space?.id, path: space?.root, updated: c.updatedAt };
 	}), ...archive.map(a => ({ id: a.key, title: a.title, origin: a, updated: a.updated }))];
+	const needle = courseSearchKey(query.trim());
 	const filtered = rows.filter(r => (filter === "all" || (filter === "pending" ? !r.space : r.space === filter))
-		&& [r.title, r.path, r.origin?.source].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+		&& (!needle || courseSearchKey([r.title, r.path, r.origin?.source].join(" ")).includes(needle)));
 	const loadStatus = !filtered.length && loadState !== "error"
 		? loadState === "loading" ? uiText("正在读取课程…") : uiText("没有匹配的课程")
 		: "";
-	const close = () => { if (!busy) w.manage(undefined); };
+	const close = () => {
+		if (busy) return;
+		previewIntent.current++;
+		w.manage(undefined);
+	};
+	const back = () => { previewIntent.current++; setPreview(undefined); };
 	const open = async (row: Row) => {
+		// Only a preview read may be superseded. A switch still owns its
+		// original write and navigation, but invalidates earlier previews.
+		const intent = ++previewIntent.current;
 		setError("");
 		if (row.origin) {
-			try { setPreview(await workspaceRequest({ action: "legacy-view", key: row.id })); }
-			catch (e) { setError(errorText(e)); }
+			try {
+				const course = await workspaceRequest<LegacyPreview>({ action: "legacy-view", key: row.id });
+				if (intent === previewIntent.current) setPreview(course);
+			} catch (e) {
+				if (intent === previewIntent.current) setError(errorText(e));
+			}
 			return;
 		}
 		if (row.space !== w.space?.id && !await w.act({ action: "switch", space: row.space ?? null })) return;
@@ -158,7 +179,7 @@ function Library({ selected }: { selected: string }) {
 	return <HostDialog open aria-label={uiText("全局课程")} onClose={() => { close(); return busy ? "blocked" : "closed"; }}
 		backdropProps={{ className: "ds-shade" }} frame={<div className="ds ds-library" data-testid="dsh-library-dialog" />}>
 		<header className="ds-head"><h2>{preview ? preview.title : uiText("全局课程")}</h2>
-			{preview && <button className="ds-button" onClick={() => setPreview(undefined)}><ArrowLeft size={15} />{uiText("返回")}</button>}
+			{preview && <button className="ds-button" onClick={back}><ArrowLeft size={15} />{uiText("返回")}</button>}
 			<button className="ds-icon" title={uiText("关闭")} aria-label={uiText("关闭全局课程")} disabled={busy} onClick={close}><X size={18} /></button>
 		</header>
 		{preview ? <div className="ds-scroll"><p>{preview.source} {uiText("· 只读预览")}</p><pre>{preview.excerpt || uiText("这节课没有可预览的对话文字。")}</pre></div> : <>
