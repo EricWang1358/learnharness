@@ -1,6 +1,8 @@
 import React, { act } from "react";
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import type { DshProviderModel } from "../src/core/index.ts";
+import { installModalDom } from "./modal-dom.ts";
 import { parseHTML } from "linkedom";
 import { ProviderModels } from "../components/settings/dsh-model-editor.tsx";
 import { LanguageProvider } from "../components/ui-language.tsx";
@@ -50,4 +52,118 @@ test("provider discovery search does not implicitly submit the settings form", a
 	assert.equal(press(search, "Enter", { keyCode: 229 }), false, "legacy IME commit is also native");
 	assert.equal(press(search, "ArrowDown"), false);
 	assert.equal(press(modelId, "Enter"), false, "other fields keep their original form behavior");
+});
+
+
+async function mountDiscovery(t: TestContext, fetchModels: () => Promise<DshProviderModel[]>) {
+	const dom = parseHTML("<html><head></head><body><main></main></body></html>");
+	const { document, window } = dom;
+	const globals = { React, document, window, HTMLElement: window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true };
+	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	Object.defineProperty(document, "oninput", { value: null, configurable: true });
+	const restore = installModalDom(dom);
+	const root = (await import("react-dom/client")).createRoot(document.querySelector("main")!);
+	t.after(async () => {
+		try { await act(async () => root.unmount()); }
+		finally {
+			restore();
+			for (const [key, desc] of saved) {
+				if (desc) Object.defineProperty(globalThis, key, desc);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	});
+	const drafts: string[][] = [];
+	let saves = 0;
+	await act(async () => root.render(
+		<LanguageProvider initial="en"><form onSubmit={event => { event.preventDefault(); saves++; }}>
+			<ProviderModels rows={[{ id: "old-fixture" }]} update={rows => drafts.push(rows.map(row => row.id))}
+				gemini={false} scope="fixture" fetchModels={fetchModels} />
+			<button type="submit">Save fixture</button>
+		</form></LanguageProvider>,
+	));
+	const get = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector);
+	const named = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find(btn => btn.textContent?.startsWith(text));
+	const click = async (node: HTMLElement | null | undefined) => {
+		assert.ok(node);
+		await act(async () => { node.click(); });
+	};
+	return { get, named, click, focused: () => document.activeElement, drafts, saves: () => saves };
+}
+
+test("provider model discovery keeps keyboard focus and announces fetch and draft changes", async t => {
+	const response = Promise.withResolvers<DshProviderModel[]>();
+	let calls = 0;
+	const { get, named, click, focused, drafts, saves } = await mountDiscovery(t, async () => { calls++; return response.promise; });
+	const fetchButton = named("Fetch models");
+	assert.ok(fetchButton);
+	const live = get('[role="status"]');
+	fetchButton.focus();
+	await click(fetchButton);
+	await click(fetchButton);
+	assert.equal(calls, 1, "a retained keyboard control still guards duplicate reads");
+	assert.equal(fetchButton.hasAttribute("disabled"), false, "native disabled drops focus");
+	assert.equal(fetchButton.getAttribute("aria-disabled"), "true");
+	assert.equal(focused(), fetchButton);
+	assert.equal(live?.textContent, "Fetching…");
+
+	await act(async () => { response.resolve([{ id: "old-fixture" }, { id: "new-fixture" }, { id: "new-fixture" }]); });
+	assert.equal(focused(), get('input[type="search"]'));
+	assert.equal(get('[role="status"]'), live, "announce into the existing live node");
+	assert.equal(live?.textContent, "Models fetched: 2.");
+	await click(named("Select all results"));
+	const update = named("Update list");
+	assert.ok(update);
+	update.focus();
+	await click(update);
+	assert.equal(get('input[type="search"]'), null);
+	assert.equal(focused(), fetchButton);
+	assert.deepEqual(drafts, [["old-fixture", "new-fixture"]]);
+	assert.equal(saves(), 0, "updating this list only changes the draft");
+	assert.equal(live?.textContent, "Model list updated. Save to apply.");
+});
+
+test("discovery does not take focus from another field and Cancel restores its own focus", async t => {
+	const response = Promise.withResolvers<DshProviderModel[]>();
+	const { get, named, click, focused, drafts, saves } = await mountDiscovery(t, async () => response.promise);
+	const fetchButton = named("Fetch models");
+	const model = get('input[aria-label="Model ID 1"]');
+	assert.ok(fetchButton && model);
+	fetchButton.focus();
+	await click(fetchButton);
+	model.focus();
+	await act(async () => { response.resolve([]); });
+	assert.equal(focused(), model, "a pending read does not steal the learner's new focus");
+	assert.equal(get('[role="status"]')?.textContent, "No models available.");
+	const cancel = named("Cancel");
+	assert.ok(cancel);
+	cancel.focus();
+	await click(cancel);
+	assert.equal(focused(), fetchButton);
+	assert.equal(get('input[type="search"]'), null);
+	assert.equal(get('[role="status"]')?.textContent, "");
+	assert.deepEqual(drafts, []);
+	assert.equal(saves(), 0);
+});
+
+test("a failed provider discovery retains the current alert and can be tried again", async t => {
+	const failure = Promise.withResolvers<DshProviderModel[]>();
+	let calls = 0;
+	const { get, named, click, focused } = await mountDiscovery(t, async () =>
+		++calls === 1 ? failure.promise : [{ id: "old-fixture" }]);
+	const fetchButton = named("Fetch models");
+	assert.ok(fetchButton);
+	fetchButton.focus();
+	await click(fetchButton);
+	await act(async () => { failure.reject(new Error("synthetic provider refusal")); });
+	assert.equal(focused(), fetchButton);
+	assert.equal(fetchButton.getAttribute("aria-disabled"), null);
+	assert.match(get('[role="alert"]')?.textContent ?? "", /check the endpoint/i);
+	assert.equal(get('[role="status"]')?.textContent, "");
+	await click(fetchButton);
+	assert.equal(calls, 2);
+	assert.equal(get('[role="alert"]'), null);
+	assert.equal(focused(), get('input[type="search"]'));
+	assert.equal(get('[role="status"]')?.textContent, "Models fetched: 1.");
 });
