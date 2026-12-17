@@ -132,11 +132,15 @@ const earlier = { key: "fixture-earlier", title: "Earlier fixture", source: "Syn
 const latest = { key: "fixture-latest", title: "Latest fixture", source: "Synthetic archive", updated: initialDate };
 const preview = (course: typeof earlier, excerpt: string) => Response.json({ ...course, excerpt });
 const previewBody = '[data-testid="dsh-library-dialog"] .ds-scroll pre';
+const libraryDialog = '[data-testid="dsh-library-dialog"]';
+const libraryBack = libraryDialog + " header .ds-button";
+const libraryClose = libraryDialog + " header .ds-icon";
+const librarySearch = libraryDialog + " .ds-search input";
 
 for (const responseOrder of ["replace", "back-success", "back-failure"] as const) {
 	test("ignores an older legacy preview after a later choice (" + responseOrder + ")", async t => {
 		const a = deferred<Response>(), b = deferred<Response>();
-		const { get, click } = await mount(t, "en", async kind =>
+		const { get, click, focused } = await mount(t, "en", async kind =>
 			Response.json(kind === "chats" ? { chats: [] } : [earlier, latest]), {
 			post: async data => {
 				assert.equal(data.action, "legacy-view");
@@ -145,19 +149,25 @@ for (const responseOrder of ["replace", "back-success", "back-failure"] as const
 			},
 		});
 		await click('[aria-label="Open Earlier fixture"]');
-		await click('[aria-label="Open Latest fixture"]');
+		const lastControl = '[aria-label="Open Latest fixture"]';
+		get(lastControl)?.focus();
+		await click(lastControl);
 		await act(async () => { b.resolve(preview(latest, "latest excerpt")); });
 		assert.equal(get(previewBody)?.textContent, "latest excerpt");
+		assert.ok(focused() === get(libraryBack), "only the current preview transfers focus");
 
 		if (responseOrder !== "replace") {
-			await click('[data-testid="dsh-library-dialog"] header .ds-button');
+			await click(libraryBack);
 			assert.equal(Boolean(get(previewBody)), false);
+			assert.ok(focused() === get(lastControl), "Back restores the winning opener");
 		}
+		const focusBeforeStaleReply = focused();
 		await act(async () => {
 			a.resolve(responseOrder === "back-failure"
 				? Response.json({ error: "stale fixture refusal" }, { status: 503 })
 				: preview(earlier, "older excerpt"));
 		});
+		assert.ok(focused() === focusBeforeStaleReply, "a discarded reply cannot move focus");
 		if (responseOrder === "replace") assert.equal(get(previewBody)?.textContent, "latest excerpt");
 		else {
 			assert.equal(Boolean(get(previewBody)), false, "Back must not reopen an old preview");
@@ -210,4 +220,86 @@ test("a pending legacy preview cannot replace the library during an explicit cou
 	assert.deepEqual(actions, [{ action: "legacy-view", key: earlier.key }, { action: "switch", space: space.id }]);
 	assert.deepEqual(navigation, ["/chat/current-fixture"]);
 	assert.equal(Boolean(get('[data-testid="dsh-library-dialog"]')), false);
+});
+
+for (const opener of [
+	{ kind: "title", selector: libraryDialog + " .ds-course > button:not(.ds-icon)" },
+	{ kind: "Open icon", selector: '[aria-label="Open Latest fixture"]' },
+]) {
+	test("legacy preview moves focus to Back and restores the same " + opener.kind, async t => {
+		const pending = deferred<Response>();
+		const { get, click, focused, navigation } = await mount(t, "en", async kind =>
+			Response.json(kind === "chats" ? { chats: [] } : [latest]), {
+				post: async data => {
+					assert.deepEqual(data, { action: "legacy-view", key: latest.key });
+					return pending.promise;
+				},
+			});
+		const original = get(opener.selector);
+		assert.ok(original);
+		original.focus();
+		await click(opener.selector);
+		assert.ok(focused() === original, "the opener stays focused until preview arrives");
+
+		await act(async () => { pending.resolve(preview(latest, "preview contents")); });
+		assert.equal(get(previewBody)?.textContent, "preview contents");
+		const back = get(libraryBack);
+		assert.ok(back);
+		assert.ok(focused() === back, "a committed preview focuses its Back button");
+
+		await click(libraryBack);
+		assert.equal(Boolean(get(previewBody)), false);
+		const restored = get(opener.selector);
+		assert.ok(restored && restored !== original && focused() === restored, "the same row control is restored");
+		assert.deepEqual(navigation, [], "legacy preview never navigates");
+	});
+}
+
+test("legacy preview Back focuses Search if a newer filter removed the original row", async t => {
+	const pending = deferred<Response>();
+	const space = { id: "preview-filter-fixture", name: "Fixture folder", root: "C:/fixture" };
+	const { get, click, focused } = await mount(t, "en", async kind =>
+		Response.json(kind === "chats" ? { chats: [] } : [latest]), {
+			snapshot: { active: null, spaces: [space], approvals: [], tasks: [], courses: {} },
+			post: async data => {
+				assert.deepEqual(data, { action: "legacy-view", key: latest.key });
+				return pending.promise;
+			},
+		});
+	const opener = '[aria-label="Open Latest fixture"]';
+	await click(opener);
+	await click('button[aria-label^="Filter lessons"]');
+	await click('button[role="menuitemradio"][value="preview-filter-fixture"]');
+	assert.equal(Boolean(get(opener)), false, "the new filter narrows away the preview's source row");
+	get(librarySearch)?.focus();
+
+	await act(async () => { pending.resolve(preview(latest, "preview contents")); });
+	assert.equal(get(previewBody)?.textContent, "preview contents");
+	const back = get(libraryBack);
+	assert.ok(back && focused() === back, "a disappearing list field falls back to the preview's control");
+	await click(libraryBack);
+	const search = get(librarySearch);
+	assert.ok(search && focused() === search, "focus falls back to Search when the original control is gone");
+	assert.equal(Boolean(get(opener)), false, "Back keeps the selected filter");
+});
+
+test("a legacy preview does not steal focus from the retained Close control", async t => {
+	const pending = deferred<Response>();
+	const { get, click, focused } = await mount(t, "en", async kind =>
+		Response.json(kind === "chats" ? { chats: [] } : [latest]), {
+			post: async data => {
+				assert.deepEqual(data, { action: "legacy-view", key: latest.key });
+				return pending.promise;
+			},
+		});
+	await click('[aria-label="Open Latest fixture"]');
+	const close = get(libraryClose);
+	assert.ok(close);
+	close.focus();
+	await act(async () => { pending.resolve(preview(latest, "preview contents")); });
+	assert.equal(get(previewBody)?.textContent, "preview contents");
+	assert.ok(get(libraryClose) === close && focused() === close);
+	await click(libraryBack);
+	assert.equal(Boolean(get(previewBody)), false);
+	assert.ok(get(libraryClose) === close && focused() === close);
 });
