@@ -69,10 +69,10 @@ export function folderDeleteCopy(input: { sessions: number; subfolders: number; 
  *   - a bottom row Cancel + destructive-red Delete, exactly the node
  *     dialog's pair.
  *
- * Retryable failures render honestly with a Try-again: 409 turn_in_flight /
- * jobs_running ("wait for running work") and 503 extraction_winding_down
- * ("in a moment") both clear on their own — the server's error line is
- * already written for the user; we show it verbatim. Try-again is just
+ * Retryable failures render honestly with a Try-again: running work (409),
+ * extraction winding down or unconfirmed record removal (503). The
+ * server's error line is already written for the user; we show it verbatim.
+ * Try-again is just
  * Delete pressed again — the mode re-derives from the checkbox.
  */
 export function DeleteSessionDialog({
@@ -117,8 +117,8 @@ export function DeleteSessionDialog({
 				graphRevision?: number;
 			};
 			if (!res.ok) {
-				// 409 (turn/jobs running) and 503 (extraction winding down) are
-				// both retryable — keep the dialog open, show the server's line.
+				// Keep the dialog open and show retryable errors even when
+				// related cleanup has already happened.
 				setFailure({ code: body.code ?? "error", error: body.error ?? `Delete failed (${res.status})` });
 				setBusy(false);
 				return;
