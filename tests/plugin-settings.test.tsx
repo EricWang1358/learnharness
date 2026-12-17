@@ -63,7 +63,7 @@ it("all bundled plugins switch languages in navigation, list and details without
 		for (const [index, m] of manifests.entries()) {
 			assert.equal(row("settings-nav-plugin:" + m.id).textContent, names[index]);
 			const entry = row("plugin-" + m.id);
-			assert.ok(entry.textContent?.includes(names[index]));
+			assert.ok(entry.textContent?.includes(names[index]!));
 			assert.ok(!entry.textContent?.includes(m.description));
 			assert.ok(entry.querySelector('[aria-label="启用' + names[index] + '"]'));
 		}

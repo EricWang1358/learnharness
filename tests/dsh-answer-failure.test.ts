@@ -7,7 +7,7 @@ test("answer failures identify the failed follow-up without exposing provider te
 	for (const [cause, hint] of [
 		["Incomplete DSH question batch", "刷新状态"], ["HTTP 401", "访问权限"],
 		["429", "请求受限"], ["ETIMEDOUT", "网络"], ["other", "无需重新答题"],
-	]) {
+	] as const) {
 		const message = answerFailure(new Error(cause + " private-input"));
 		assert.ok(!message.includes("private-input"));
 		assert.match(localize(message, "zh"), /^答案已保存/);
