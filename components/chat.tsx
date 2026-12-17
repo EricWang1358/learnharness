@@ -1,6 +1,7 @@
 "use client";
 import { useUiText } from "./ui-language";
 import { CourseToolbar, CourseActions } from "./dsh/course-controls";
+import { LegacyCourseArchive } from "./dsh/legacy-course-archive";
 import { useWorkspace } from "./dsh/workspace";
 
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -2124,6 +2125,8 @@ export function Chat({
 								<Fragment key={m.id || `m-${mi}`}>
 									{m.parts.map((part, pi) => {
 										switch (part.type) {
+											case "data-legacy-course":
+												return <LegacyCourseArchive key={m.id} origin={workspace?.state?.courses[chatId]?.origin} archiveText={(part.data as { archiveText: string }).archiveText} />;
 											case "data-graph-context":
 												return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
 											case "data-compaction":

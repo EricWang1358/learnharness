@@ -8,6 +8,7 @@ export interface PluginLearningDeps {
 	directory: string;
 	chatStore: ChatStore;
 	graphStore: GraphStore;
+	pickerGraph?: PluginLearningData["graph"];
 	isBusy(id: string): boolean;
 	isCompacting(id: string): boolean;
 	projectSideThreads?(record: ChatRecord): SideChatThread[];
@@ -38,7 +39,7 @@ export function createPluginLearningData(deps: PluginLearningDeps): PluginLearni
 			const { antigravityResume: _nativeSession, ...record } = stored;
 			return { ...record, messages: projectNativePoseMessages(stored, deps.isBusy(id)), ...(record.sideChats && deps.projectSideThreads ? { sideChats: deps.projectSideThreads(stored) } : {}) };
 		},
-		graph: () => graphSnapshot({ chatStore: deps.chatStore, graphStore: deps.graphStore }),
+		graph: deps.pickerGraph ?? (() => graphSnapshot({ chatStore: deps.chatStore, graphStore: deps.graphStore })),
 		readGraphFile: (name) => {
 			if (!Object.hasOwn(readers, name)) throw new Error("Unknown learning-data file");
 			return readers[name]();

@@ -34,7 +34,7 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { modelSolutionForConclude, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import { LEGACY_COURSE_HEADER, modelSolutionForConclude, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -440,6 +440,12 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			// The session's map context (owner, 2026-10-04): user-side —
 			// a minimal collapsible card ABOVE the first user message;
 			// never a text bubble (scaffolding, like the thinking card).
+			if (marker.content.startsWith(LEGACY_COURSE_HEADER)) {
+				const saved = (marker.details as { archiveText?: unknown } | null)?.archiveText;
+				const archiveText = typeof saved === "string" ? saved : marker.content.slice(LEGACY_COURSE_HEADER.length);
+				out.push({ id: marker.id, role: "user", parts: [{ type: "data-legacy-course", data: { archiveText } }] });
+				return;
+			}
 			out.push({
 				id: marker.id,
 				role: "user",

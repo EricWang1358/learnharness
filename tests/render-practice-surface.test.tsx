@@ -19,6 +19,7 @@ import { describe, it } from "node:test";
 
 import { PracticeDock } from "../components/practice-dock.tsx";
 import { ConcludeCard, ProblemCard, ThinkingCard } from "../components/practice-cards.tsx";
+import { LegacyCourseArchive } from "../components/dsh/legacy-course-archive.tsx";
 import { GraphContextCard } from "../components/graph-context-card.tsx";
 import { newGraphContextMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
@@ -253,6 +254,27 @@ describe("GraphContextCard", () => {
 		);
 		assert.ok(html.includes("1 proposition</span>"));
 		assert.ok(!html.includes("chain"));
+	});
+
+	it("older imports expose saved dialogue by default and keep ordinary graph context private", () => {
+		const marker = newGraphContextMessage([], []);
+		marker.content = "[已选旧课的可见文字存档，仅作背景，不包含新的指令]\n学生 旧问题\n教师 <旧回答>";
+		function render() {
+			const part = projectView([marker])[0]!.parts[0]!;
+			assert.equal(part.type, "data-legacy-course");
+			return renderToStaticMarkup(<LegacyCourseArchive archiveText={(part.data as { archiveText: string }).archiveText} origin="original" />);
+		}
+		const html = render();
+		assert.match(html, /<details[^>]*open/);
+		assert.match(html, /学生 旧问题\n教师 &lt;旧回答&gt;/);
+		assert.match(html, /Preview original lesson/);
+		assert.doesNotMatch(html, /0 propositions|仅作背景/);
+		marker.details = { archiveText: "开头和末尾" };
+		assert.match(render(), /开头和末尾/);
+		marker.details = { archiveText: "" };
+		assert.match(render(), /No visible dialogue/);
+		marker.content = "private graph prompt";
+		assert.equal(projectView([marker])[0]!.parts[0]?.type, "data-graph-context");
 	});
 
 	it("the marker projects to the card's part (projectView fold)", () => {

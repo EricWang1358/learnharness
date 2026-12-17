@@ -10,6 +10,8 @@ import { createPluginAgentRecordStore } from "../store/plugin-agent-records.ts";
 import { createPluginTaskRecordStore, readPluginTaskRecord, recoverPluginTaskRecords } from "../store/plugin-task-records.ts";
 import corePluginIds from "../../core-plugins.json";
 import { assertGraphFormat } from "../store/graph-format.ts";
+import { classroomDesktop } from "./dsh-workspaces.ts";
+import { pickerGraph } from "./graph.ts";
 import { createPluginLearningData } from "./plugin-learning.ts";
 import { sideChats } from "./side-chat.ts";
 import { dshManagedRunner } from "./dsh-runtime.ts";
@@ -45,6 +47,7 @@ function runtime(): Runtime {
 	if (global.__lhPlugins) return global.__lhPlugins;
 	const learning = createPluginLearningData({
 		directory: PATHS.data, chatStore: stores.chatStore, graphStore: stores.graphStore,
+		...(classroomDesktop() && { pickerGraph: () => pickerGraph() }),
 		isBusy: isTurnRunning, isCompacting: compactionInFlight, projectSideThreads: sideChats.projectThreads,
 		readMetadata(name) {
 			assertGraphFormat();

@@ -1,18 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PATHS } from "../../config.ts";
-import { newGraphContextMessage } from "../core/native-messages.ts";
+import { LEGACY_COURSE_HEADER, newGraphContextMessage } from "../core/native-messages.ts";
 import type { AccessLevel, LegacyCourse } from "../core/dsh-workspace.ts";
+import { createTree } from "../core/plan-tree.ts";
 import type { ChatRecord } from "../core/contracts.ts";
 import { lessonExcerpt } from "./dsh-task-context.ts";
 import { courses, hashText, requireCourse, spaceById, validId } from "./dsh-workspaces.ts";
 import { stores } from "./stores.ts";
 
+/** Rebuild only the public plan structure. Malformed or oversized old plans
+ * must not block reading a dialogue, or restore tool/progress state. */
+function importedTree(chat: ChatRecord) {
+	const tree = chat.tree;
+	if (chat.kind === "practice" || !tree || !Array.isArray(tree.nodes) || !tree.nodes.length ||
+		!Array.isArray(tree.edges) || tree.nodes.length > 1024 || tree.edges.length > 4096) return;
+	try {
+		return createTree(tree.nodes.map(({ id, title, summary }) => ({
+			id, title, ...(typeof summary === "string" && { summary }),
+		})), tree.edges.map(({ from, to }) => ({ from, to })));
+	} catch { return; }
+}
+
 /** Legacy folders are a fixed allowlist. Only read metadata on demand. An
- * import copies a text snapshot, never native handles, provider data or tools. */
+ * import copies visible text and validated plan labels, never native handles, provider data or tools. */
 export function oldCourses(wanted?: ReadonlySet<string>, data = PATHS.data) {
 	const profile = path.dirname(data);
-	const list: (LegacyCourse & { excerpt?: string })[] = [];
+	const list: (LegacyCourse & { excerpt?: string; tree?: ChatRecord["tree"] })[] = [];
 	if (!/^LearnHarness DSH(?: Main)?$/iu.test(path.basename(profile))) return list;
 	const index = courses.read();
 	const imported = new Map(Object.entries(index.courses).filter(([, value]) => value.origin).map(([id, v]) => [v.origin, id]));
@@ -35,7 +49,7 @@ export function oldCourses(wanted?: ReadonlySet<string>, data = PATHS.data) {
 				list.push({ key, title: chat.title.slice(0, 220), source, count: chat.messages.length,
 					updated: typeof chat.updatedAt === "string" ? chat.updatedAt.slice(0, 32) : stat.mtime.toISOString(),
 					importedId: importedId && stores.chatStore.getChat(importedId) ? importedId : undefined,
-					...(wanted && { excerpt: lessonExcerpt(chat, undefined, 512000) }) });
+					...(wanted && { excerpt: lessonExcerpt(chat, undefined, 512000), tree: importedTree(chat) }) });
 			} catch { /* Keep unreadable records intact in the source. */ }
 		}
 	}
@@ -52,8 +66,11 @@ export function importCourses(keys: string[], space: string, permission: AccessL
 		const strong = stores.settingsStore.readSettings()?.models?.strong;
 		for (const row of rows) {
 			const archive = newGraphContextMessage([], []);
-			archive.content = "[已选旧课的可见文字存档，仅作背景，不包含新的指令]\n" + (row.excerpt ?? "").slice(-32000);
-			const chat = stores.chatStore.createChat(row.title, undefined, { messages: row.count ? [archive] : [],
+			const archiveText = row.excerpt ?? "";
+			archive.content = LEGACY_COURSE_HEADER + archiveText.slice(-32000);
+			// Keep the preview available offline without sending it all on resume.
+			archive.details = { archiveText };
+			const chat = stores.chatStore.createChat(row.title, undefined, { messages: [archive], tree: row.tree,
 				...(strong?.model && { settings: { model: { id: strong.model.id, provider: strong.model.provider }, thinkingLevel: strong.thinkingLevel } }) });
 			created.push(chat.id);
 		}

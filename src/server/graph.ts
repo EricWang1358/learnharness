@@ -74,10 +74,18 @@ export function classroomGraph(courseIds?: ReadonlySet<string>): GraphSnapshot {
 	return view;
 }
 
+/** The plugin backend must resolve the very same selectable ids as the picker.
+ * Keep plan nodes out of the extraction ledgers and the normal canvas propositions. */
+export function pickerGraph(courseIds?: ReadonlySet<string>): GraphSnapshot {
+	const view = classroomGraph(courseIds);
+	const { courseTopics } = view;
+	if (courseTopics) view.propositions.push(...view.nodes.filter(n => Object.hasOwn(courseTopics, n.id)));
+	return view;
+}
+
 export function practicePicker(courseIds?: ReadonlySet<string>) {
-	const { propositions, chains, sessions, fileSources, nodes, courseTopics } = classroomGraph(courseIds);
-	const topics = nodes.filter(n => courseTopics && Object.hasOwn(courseTopics, n.id));
-	return { propositions: [...propositions, ...topics], chains, sessions, fileSources };
+	const { propositions, chains, sessions, fileSources } = pickerGraph(courseIds);
+	return { propositions, chains, sessions, fileSources };
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost
