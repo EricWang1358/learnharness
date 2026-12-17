@@ -1,7 +1,7 @@
 "use client";
 
 import { Package, RefreshCw } from "lucide-react";
-import { useUiText } from "../ui-language";
+import { useUiLanguage, useUiText } from "../ui-language";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { BrailleSpinner } from "@/components/braille-spinner";
@@ -12,6 +12,7 @@ export type UpdateState = {
 	status: "idle" | "checking" | "downloading" | "up-to-date" | "downloaded" | "error" | "disabled";
 	version: string | null;
 	revision: number;
+	progress?: { transferred: number; total: number | null };
 };
 
 export const APP_VERSION = process.env.LH_VERSION ?? "";
@@ -46,10 +47,20 @@ export function useUpdateState() {
 	return { state, failed };
 }
 
-export function updateStatusText(state: UpdateState | null): string | null {
+export function updateStatusText(state: UpdateState | null, chinese = false): string | null {
 	switch (state?.status) {
 		case "checking": return "Checking for updates…";
-		case "downloading": return state.version ? `Downloading version ${state.version}…` : "Downloading an update…";
+		case "downloading": {
+			const label = chinese ? `正在下载 ${state.version ?? "更新"}`
+				: state.version ? `Downloading version ${state.version}` : "Downloading an update";
+			if (!state.progress) return `${label}…`;
+			const { transferred, total } = state.progress;
+			const mib = (bytes: number) => Number((bytes / 1048576).toFixed(1));
+			if (!total) return `${label} · ${mib(transferred)} MiB`;
+			const percent = Math.min(100, Math.floor(100 * transferred / total));
+			const size = `${mib(Math.min(transferred, total))} / ${mib(total)} MiB`;
+			return `${label} · ${percent}%${chinese ? `（${size}）` : ` (${size})`}`;
+		}
 		case "up-to-date": return "No newer version was found at the last check.";
 		case "downloaded": return `${state.version ? `Version ${state.version}` : "An update"} is ready. It will install when you quit the app.`;
 		case "error": return UPDATE_ERROR;
@@ -71,13 +82,14 @@ export function UpdateSettings({
 	homepage?: string;
 }) {
 	const uiText = useUiText();
+	const chinese = useUiLanguage() === "zh";
 	const { state, failed } = useUpdateState();
 	const [checkFailed, setCheckFailed] = useState(false);
 	useEffect(() => setCheckFailed(false), [state]);
 	const active = state !== null && state.status !== "disabled";
 	const busy = state?.status === "checking" || state?.status === "downloading";
 	const status = state?.status === "downloaded" ? updateStatusText(state)
-		: failed || checkFailed ? UPDATE_ERROR : updateStatusText(state);
+		: failed || checkFailed ? UPDATE_ERROR : updateStatusText(state, chinese);
 	const mainBuild = process.env.LH_DSH_MAIN_BUILD;
 	const desktop = process.env.LH_RELEASE_PREFIX === "dsh-";
 	const releaseNotes = !mainBuild && version && homepage ? `${homepage}/releases/tag/${process.env.LH_RELEASE_PREFIX ?? "v"}${version}` : null;

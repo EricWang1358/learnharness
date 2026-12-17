@@ -186,9 +186,15 @@ describe("status observation never controls the updater", () => {
 		const f = fixture(); const win = f.classroom(); f.run("setupAutoUpdater()");
 		f.updater.emit("checking-for-update"); assert.equal(f.state().status, "checking");
 		f.updater.emit("update-available", { version: "0.3.8" });
+		f.updater.emit("download-progress", { transferred: 10, total: 0 });
+		assert.deepEqual(f.state().progress, { transferred: 10, total: null });
+		f.updater.emit("download-progress", { transferred: 20, total: 50, extra: "ignored" });
+		assert.deepEqual(f.state().progress, { transferred: 20, total: 50 });
 		assert.equal(f.state().status, "downloading"); assert.equal(f.state().version, "0.3.8");
 		f.updater.emit("update-downloaded", { version: "0.3.8" });
 		const ready = f.state();
+		assert.equal(ready.progress, undefined);
+		f.updater.emit("download-progress", { transferred: 20, total: 50 });
 		await f.check();
 		f.updater.emit("error", new Error("failure with sensitive diagnostic details"));
 		assert.equal(f.updater.checks, 1);
