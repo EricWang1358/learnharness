@@ -296,3 +296,48 @@ it("Main uses only its own bridge, shows build progress and guards duplicate cli
 		else process.env.LH_DSH_MAIN_BUILD = old;
 	}
 });
+
+it("Main update polling re-enables controls unless a restart is required", async t => {
+	const old = process.env.LH_DSH_MAIN_BUILD;
+	process.env.LH_DSH_MAIN_BUILD = "1111111111-20261217T061111111Z";
+	try {
+		bridge(state({ status: "disabled" }));
+		const outcomes = [
+			["latest", /Up to date/],
+			["preview", /Local preview/],
+			["error", /Failed\./],
+			["ready", /Quit and reopen/],
+		] as const;
+		const previous = "2222222222-20261217T062222222Z";
+		let updates = 0;
+		window.lh!.mainUpdate = async op => {
+			if (op === "update") {
+				updates++;
+				return { phase: "check", busy: true, keep: true, previous };
+			}
+			assert.equal(op, "get");
+			return { phase: outcomes[updates - 1]?.[0] ?? "idle", busy: false, keep: true, previous };
+		};
+		const host = await mount(<UpdateSettings {...props} />);
+		const buttons = [...host.querySelectorAll("button")];
+		const start = buttons.find(el => el.textContent === "Update now");
+		const rollback = buttons.find(el => el.textContent?.startsWith("Roll back"));
+		const keep = host.querySelector<HTMLInputElement>('input[aria-label="Keep previous build"]');
+		assert.ok(start && rollback && keep);
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		for (const [i, [phase, message]] of outcomes.entries()) {
+			await click(start);
+			assert.equal(updates, i + 1);
+			assert.ok(host.querySelector("progress"));
+			assert.ok(start.disabled && rollback.disabled && keep.disabled);
+			await act(async () => { t.mock.timers.tick(800); });
+			assert.match(host.textContent ?? "", message);
+			assert.equal(host.querySelector("progress"), null);
+			for (const control of [start, rollback, keep]) assert.equal(control.disabled, phase === "ready", phase);
+		}
+	} finally {
+		t.mock.timers.reset();
+		if (old === undefined) delete process.env.LH_DSH_MAIN_BUILD;
+		else process.env.LH_DSH_MAIN_BUILD = old;
+	}
+});
