@@ -271,3 +271,28 @@ describe("Settings integration", () => {
 		assert.ok(host.textContent!.includes("app"));
 	});
 });
+
+it("Main uses only its own bridge, shows build progress and guards duplicate clicks", async () => {
+	const old = process.env.LH_DSH_MAIN_BUILD;
+	process.env.LH_DSH_MAIN_BUILD = "1111111111-20261217T061111111Z";
+	try {
+		const fixture = bridge(state({ status: "disabled" }));
+		const calls: string[] = [];
+		window.lh!.mainUpdate = async op => {
+			calls.push(op);
+			return { phase: op === "update" ? "build" : "idle", busy: op === "update", keep: false, previous: null };
+		};
+		const host = await mount(<UpdateSettings {...props} />);
+		assert.deepEqual(calls, ["get"]);
+		const start = [...host.querySelectorAll("button")].find(el => el.textContent === "Update now");
+		assert.ok(start);
+		await click(start);
+		assert.ok(start.disabled && host.querySelector("progress"));
+		assert.match(host.textContent ?? "", /4\/6 Building/);
+		assert.deepEqual(calls, ["get", "update"]);
+		assert.equal(fixture.calls.check, 0);
+	} finally {
+		if (old === undefined) delete process.env.LH_DSH_MAIN_BUILD;
+		else process.env.LH_DSH_MAIN_BUILD = old;
+	}
+});

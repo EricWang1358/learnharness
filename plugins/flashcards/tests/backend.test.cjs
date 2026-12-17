@@ -395,8 +395,18 @@ test('file preflight is temporary and validates inputs before catalog access; co
   assert.equal(batch.kind, 'file'); assert.equal(batch.name, input.name); assert.equal(batch.deckId, source.deckId);
   assert.equal(h.state().decks.length, 1); assert.equal(h.state().decks[0].name, input.name);
   const filename = path.join(h.directory, 'sources', `${source.id}.md`);
-  assert.equal(fs.readFileSync(filename, 'utf8'), input.markdown); assert.equal(fs.statSync(filename).mode & 0o777, 0o600);
-  assert.equal(fs.statSync(path.dirname(filename)).mode & 0o777, 0o700);
+  assert.equal(fs.readFileSync(filename, 'utf8'), input.markdown);
+  // Windows exposes only the writable bit through stat; POSIX modes are not ACLs.
+  if (process.platform === "win32") {
+    assert.ok(fs.lstatSync(filename).isFile());
+    fs.accessSync(filename, fs.constants.R_OK | fs.constants.W_OK);
+  } else assert.equal(fs.statSync(filename).mode & 0o777, 0o600);
+
+  // Windows exposes only the writable bit through stat; POSIX modes are not ACLs.
+  if (process.platform === "win32") {
+    assert.ok(fs.lstatSync(path.dirname(filename)).isDirectory());
+    fs.accessSync(path.dirname(filename), fs.constants.R_OK | fs.constants.W_OK);
+  } else assert.equal(fs.statSync(path.dirname(filename)).mode & 0o777, 0o700);
   const ledger = fs.readFileSync(path.join(h.directory, 'flashcards.json'), 'utf8');
   assert.equal(ledger.includes('UNIQUE SOURCE MARKDOWN'), false); assert.equal(ledger.includes('markdown'), false);
   const task = h.workers.service.list()[0];
