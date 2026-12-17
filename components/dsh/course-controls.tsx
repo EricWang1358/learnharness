@@ -13,12 +13,23 @@ const descriptions = {
 	learn: "主讲带你理解和练习。需要写文件或制作作品时，交给后台助教。",
 	smart: "逐轮判断分工。顺便做的事交给助教，暂停上课时由主代理接手。",
 };
-export function ModeChoice({ value, onChange }: { value: DshMode; onChange: (v: DshMode) => void }) {
+export function ModeChoice({ value, onChange, compact = false }: { value: DshMode; onChange: (v: DshMode) => void; compact?: boolean }) {
 	const uiText = useUiText();
-	return <div className="ds-segment" role="group" aria-label={uiText("会话模式")}>{modes.map(mode => {
+	const [expanded, setExpanded] = useState(false);
+	return <div className="ds-segment" role="group" aria-label={uiText("会话模式")}
+		data-expanded={compact ? expanded : undefined}
+		onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setExpanded(false); }}
+		onKeyDown={e => {
+			if (expanded && e.key === "Escape") { e.stopPropagation(); setExpanded(false); }
+		}}>{modes.map(mode => {
 		const Icon = glyphs[mode];
-		return <button key={mode} type="button" data-testid={"dsh-mode-" + mode} title={uiText(descriptions[mode])} aria-pressed={mode === value}
-			onClick={() => { if (mode !== value) onChange(mode); }}><Icon size={15} />{uiText(MODE_NAMES[mode])}</button>;
+		const name = uiText(MODE_NAMES[mode]);
+		return <button key={mode} type="button" data-testid={"dsh-mode-" + mode} aria-label={name}
+			title={name + " · " + uiText(descriptions[mode])} aria-pressed={mode === value}
+			onClick={() => {
+				if (compact) setExpanded(!expanded || mode !== value);
+				if (mode !== value) onChange(mode);
+			}}><Icon size={15} aria-hidden />{compact ? <span className="ds-mode-label"><span>{name}</span></span> : name}</button>;
 	})}</div>;
 }
 
@@ -119,7 +130,7 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 				onClick={() => space ? w.openFolder(space.id) : course ? w.manage(course) : void w.pick()}>
 				<Folder size={16} /><span>{space?.name ?? (course ? uiText("归入工作区") : uiText("选择工作区"))}</span>
 			</button>
-			<ModeChoice value={mode} onChange={change} />
+			<ModeChoice compact value={mode} onChange={change} />
 			{mode === "smart" && course && <DshPicker variant="compact" className="ds-lane" testId="dsh-lane"
 				label={uiText("纠正下一轮分工")} title={uiText("可以为下一轮指定分工，之后继续自动判断")}
 				value={prefs?.nextLane ?? ""} options={[

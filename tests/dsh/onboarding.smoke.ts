@@ -92,10 +92,35 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		await page.waitForNetworkIdle({idleTime:500, concurrency:3});
 		await pressed("learn");
 		assert.equal(await page.$eval(sel("dsh-course-space"), e => e.textContent),space.name);
+		const modeLabels = async (visible: boolean) => {
+			await page.waitForFunction(show => {
+				const buttons = Array.from(document.querySelectorAll('[data-testid="dsh-toolbar"] .ds-segment button'));
+				return buttons.length === 3 && buttons.every(btn => {
+					const label = btn.querySelector(".ds-mode-label");
+					return label && btn.getAttribute("aria-label") === label.textContent && btn.querySelector("svg")!.getBoundingClientRect().width > 0 &&
+						(show ? label.getBoundingClientRect().width > 20 : label.getBoundingClientRect().width === 0);
+				});
+			}, {}, visible);
+		};
+		await page.hover(sel("dsh-mode-learn"));
+		await modeLabels(false);
+		await click("dsh-mode-learn");
+		await modeLabels(true);
+		await page.keyboard.press("Escape");
+		await modeLabels(false);
+		await page.focus(sel("dsh-mode-learn"));
+		await page.keyboard.press("Enter");
+		await modeLabels(true);
+		await page.focus(sel("dsh-access"));
+		await modeLabels(false);
+		assert.ok(await page.$eval(sel("dsh-access"), btn => btn.getBoundingClientRect().width <= 34 &&
+			btn.querySelector("svg")!.getBoundingClientRect().width > 0 && btn.querySelector(".ds-access-label")!.getBoundingClientRect().width === 0 &&
+			btn.getAttribute("aria-label")?.includes(btn.querySelector(".ds-access-label")!.textContent!)));
 		await shot("start");
 		await checkControls();
 		await click("dsh-access");
 		await page.waitForSelector(sel("dsh-access-menu"), { visible: true });
+		assert.equal(await page.$$eval(sel("dsh-access-menu") + ' [role="menuitemradio"]', options => options.filter(o => o.textContent?.trim()).length), 3);
 		await shot("access-options");
 		await page.keyboard.press("ArrowDown");
 		await page.keyboard.press("Escape");

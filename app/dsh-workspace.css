@@ -92,6 +92,34 @@
 [data-dsh-desktop] :is(div[data-attachment-composer] [data-testid="composer"],form[data-attachment-composer]) button[type=submit]:not([data-testid=next-problem-button]) { width: 34px; }
 [data-dsh-desktop] :is(div[data-attachment-composer] [data-testid="composer"],form[data-attachment-composer]) button:is([aria-label="Send"],[aria-label="Start session"]) { color: white; background: #397fea; }
 [data-dsh-desktop] :is(div[data-attachment-composer] [data-testid="composer"],form[data-attachment-composer]) button:is([aria-label="Send"],[aria-label="Start session"]):disabled { opacity: .5; }
+/* Question docks have their own stats row. Measure the dock, not the window. */
+[data-dsh-desktop] [data-testid=stats-bar] {
+	container: ds-stats / inline-size; flex-wrap: wrap; row-gap: 6px;
+}
+[data-dsh-desktop] .lh-stats-input [data-testid=dictation-bar] {
+	white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+[data-dsh-desktop] .lh-stats-input [data-testid=dictation-meter] { overflow: hidden; }
+@container ds-stats (width > 0) {
+	.lh-stats-input { flex-basis: min(235px, 100%); }
+	.lh-stats-input:has([data-testid=dictation-bar]) { flex-basis: min(300px, 100%); }
+	[data-testid=stats-bar] [data-testid=model-control] { margin-left: auto; max-width: 100%; }
+	[data-testid=stats-bar] [data-testid=stats-model] { min-width: 0; }
+	[data-testid=stats-bar] [data-testid=stats-model] > span:first-child {
+		max-width: min(24cqi, 190px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+	}
+	[data-testid=stats-bar] [data-testid=stats-thinking] { flex: none; }
+}
+@container ds-stats (max-width: 790px) {
+	.lh-stats-input:has([data-testid=dictation-bar]) { order: -1; flex-basis: 100%; }
+}
+@container ds-stats (max-width: 620px) {
+	.lh-stats-input { order: -1; flex-basis: 100%; justify-content: flex-start; }
+}
+@container ds-stats (max-width: 410px) {
+	.lh-stats-input [data-testid=dictation-toggle]:not([data-error]) .truncate, .lh-stats-input .ds-voice-model { display: none; }
+	.lh-stats-input [data-testid=dictation-bar] { gap: 4px; }
+}
 [data-dsh-desktop] :is([data-dock-viewport]:has([data-testid=composer]),div[data-attachment-composer]:has([data-testid=composer]),form[data-attachment-composer]) + [data-testid="stats-bar"] {
 	container: ds-controls / inline-size; font-family: var(--ds-font); display: grid; grid-template-columns: minmax(0,1fr) auto;
 	grid-template-rows: 42px auto; align-items: center; gap: 0 4px; padding: 0; margin: -47px 51px 0;
@@ -111,16 +139,13 @@
 	[data-testid=stats-bar] :is([data-testid=stats-model],[data-testid=stats-thinking],[data-testid=dsh-access]):hover { background: var(--ds-hover); }
 	[data-testid=stats-bar] [data-testid=stats-model] span:first-child { max-width: clamp(52px,24cqi,183px); text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 }
-@container ds-controls (min-width: 481px) {
-	[data-testid=stats-bar] .ds-actions .ds-access-label { display: block; }
-}
 @container ds-controls (max-width: 570px) {
 	[data-testid=stats-bar] [data-testid=dictation-toggle]:not([data-error]) span.truncate { display:none; }
 	[data-testid=stats-bar] [data-testid=dictation-toggle][data-error] { color: var(--destructive); }
 	[data-testid=stats-bar] .ds-actions { margin-right: 2px; }
+	.lh-stats-input [data-testid=dictation-bar] { gap: 4px; }
 }
 @container ds-controls (max-width: 480px) {
-	[data-testid=stats-bar] .ds-actions .ds-access-label { display: none; }
 	[data-testid=stats-bar] [data-testid=stats-model] span:first-child { max-width: min(23cqi,110px); }
 }
 @container ds-controls (max-width: 365px) {
@@ -137,8 +162,14 @@
 	[data-testid=stats-bar] [data-testid=stats-model] span:first-child { max-width: 17cqi; }
 	[data-testid=stats-bar] :is([data-testid=stats-model],[data-testid=stats-thinking],[data-testid=dsh-access]) span[aria-hidden] { display: none; }
 }
-@container ds-controls (max-width: 380px) {
-	[data-testid=stats-bar]:has([data-testid=dictation-bar]) [data-testid=model-control] { display: none; }
+@container ds-controls (max-width: 570px) {
+	[data-testid=stats-bar]:has([data-testid=dictation-bar]) .lh-stats-input { grid-column: 1 / -1; }
+	[data-testid=stats-bar]:has([data-testid=dictation-bar]) [data-testid=model-control] {
+		grid-row: 2; grid-column: 1 / -1; margin: 4px auto;
+	}
+	[data-dsh-desktop] [data-testid=stats-bar]:has([data-testid=dictation-bar]) > :is(:has(> [data-testid=stats-summary]),[data-testid=home-mode-switch]) {
+		grid-row: 3; margin: auto;
+	}
 }
 @container ds-controls (max-width: 204px) {
 	[data-testid=stats-bar] [data-testid=model-control] { grid-row: 2; grid-column: 1 / -1; margin: 4px auto; }
@@ -226,6 +257,28 @@
 .ds-access[data-level="danger-full-access"] > button > span:first-child { color: var(--ds-warn); }
 .ds-actions > button { display: flex; align-items: center; justify-content: center; border-radius: 50%; width: 30px; height: 30px; color: var(--ds-muted); }
 .ds-actions > button:hover { background: var(--ds-hover); color: var(--ds-ink); }
+/* Keep the mic target stationary when the access menu opens. */
+.ds-actions .ds-access > button[data-testid=dsh-access] {
+	width: 30px; height: 30px; padding: 0; gap: 0; justify-content: center; border-radius: 50%;
+}
+.ds-actions .ds-access :is(.ds-access-label, button > span[aria-hidden]) { display: none; }
+.ds-actions .ds-access > button[aria-expanded=true] { background: var(--ds-chosen); }
+.ds-toolbar .ds-segment[data-expanded] { flex-wrap: wrap; }
+.ds-toolbar .ds-segment[data-expanded] button { gap: 0; min-height: 30px; }
+.ds-toolbar .ds-segment svg { flex: none; }
+.ds-mode-label { display: grid; grid-template-columns: 0fr; opacity: 0; }
+.ds-mode-label > span { min-width: 0; overflow: hidden; }
+.ds-mode-label > span::before { content: ""; display: inline-block; width: 6px; }
+.ds-segment[data-expanded=true] .ds-mode-label { grid-template-columns: 1fr; opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+	.ds-mode-label { transition: grid-template-columns 180ms ease-out, opacity 140ms ease-out; }
+	.ds-toolbar .ds-segment button { transition: background-color 150ms, color 150ms; }
+	[data-testid=dsh-access-menu][tabindex] { animation: ds-access-open 160ms ease-out; }
+}
+@keyframes ds-access-open {
+	from { opacity: 0; clip-path: inset(65% 65% 0 0 round 12px); }
+	to { opacity: 1; clip-path: inset(0 round 12px); }
+}
 .ds-intro { text-align: center; display: flex; flex-direction: column; align-items: center; max-width: 490px; margin: auto; padding-inline: 20px; gap: 12px; }
 .ds-intro h2 { color: var(--foreground); font-size: clamp(24px,3.5vw,34px); line-height: 1.4; font-weight: 600; }
 .ds-intro > svg { color: var(--muted-foreground); }
@@ -354,7 +407,7 @@
 @container (max-width:700px) {
 	.ds-toolbar { padding-inline: 9px; gap: 6px; }
 	.ds-toolbar .ds-crumb { max-width: 36px; min-width: 30px; }
-	.ds-toolbar .ds-crumb span, .ds-toolbar .ds-segment svg, .ds-actions .ds-access-label, .ds-scope span { display: none; }
+	.ds-toolbar .ds-crumb span, .ds-scope span { display: none; }
 	.ds-toolbar .ds-access { padding: 5px; }
 	.ds-toolbar .ds-segment button { font-size: 12px; }
 }
