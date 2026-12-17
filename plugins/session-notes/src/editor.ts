@@ -1,3 +1,4 @@
+import { t } from "./locale.ts";
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import { EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range } from "@codemirror/state";
 import { Decoration, EditorView, keymap, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
@@ -324,7 +325,7 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
   const doc = Text.of(text.split(/\r\n?|\n/));
   const view = new EditorView({ parent: container, state: EditorState.create({ doc, selection: { anchor: doc.length }, extensions: [
     history(), keymap.of([...defaultKeymap, ...historyKeymap, ...(registerTab ? [indentWithTab] : [])]), EditorView.lineWrapping,
-    EditorView.contentAttributes.of({ class: "lh-prose", "aria-label": "Session notes", spellcheck: "true" }),
+    EditorView.contentAttributes.of({ class: "lh-prose", "aria-label": t("Session notes"), spellcheck: "true" }),
     EditorView.domEventObservers({ focus() { blurredSelection = undefined; }, blur(event, view) {
       // CodeMirror's legacy clipboard fallback can focus a temporary input
       // inside the editor's slot without moving the user to another surface.

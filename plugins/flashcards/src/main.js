@@ -15,7 +15,7 @@ const el = (tag, className, text) => {
 const message = error => error instanceof Error ? error.message : String(error);
 const generationSummary = (source, tokens) => `${source} (approximately ${tokens.toLocaleString()} input tokens)`;
 const trashIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
-const deletionBlocked = 'Wait for generation to finish or cancel it before deleting content.';
+const deletionBlocked = t('Wait for generation to finish or cancel it before deleting content.');
 const activeBatch = batch => batch && ['running', 'pending', 'queued', 'cancelling'].includes(batch.status);
 function lifetime(...parents) {
   const controller = new AbortController();
@@ -26,13 +26,13 @@ function lifetime(...parents) {
 }
 function parseSteps(text) {
   const parts = text.trim().split(/[\s,]+/).filter(Boolean);
-  if (!parts.length) throw new Error('Enter at least one learning step.');
+  if (!parts.length) throw new Error(t('Enter at least one learning step.'));
   const values = parts.map(part => {
     const match = /^(\d+)(m|h)?$/i.exec(part);
-    if (!match) throw new Error('Use whole minutes, separated by spaces or commas (for example 1m 10m).');
+    if (!match) throw new Error(t('Use whole minutes, separated by spaces or commas (for example 1m 10m).'));
     return Number(match[1]) * (match[2]?.toLowerCase() === 'h' ? 60 : 1);
   });
-  if (values.some((value, index) => !Number.isSafeInteger(value) || value <= 0 || value >= 1440 || (index > 0 && value <= values[index - 1]))) throw new Error('Steps must be increasing positive whole minutes, each shorter than one day.');
+  if (values.some((value, index) => !Number.isSafeInteger(value) || value <= 0 || value >= 1440 || (index > 0 && value <= values[index - 1]))) throw new Error(t('Steps must be increasing positive whole minutes, each shorter than one day.'));
   return values;
 }
 
@@ -167,7 +167,7 @@ export function activate(ctx) {
       const description = el('div', 'fc-muted fc-delete-description'); root.append(description);
       markdown(description, `${count} ${count === 1 ? 'cue' : 'cues'} will be deleted from every deck. Targets with no remaining cues and their schedules will be removed. Past review statistics are kept. Learning-graph data is unchanged.`, ds);
       const label = el('label', 'fc-check'), emptyDecks = el('input'); emptyDecks.type = 'checkbox'; emptyDecks.checked = true;
-      label.append(emptyDecks, document.createTextNode('Delete empty decks too')); root.append(label);
+      label.append(emptyDecks, document.createTextNode(t('Delete empty decks too'))); root.append(label);
       const note = el('p', 'fc-muted'); root.append(note);
       let submitted;
       const confirm = button(actions, t('Delete'), run(async () => {
@@ -199,14 +199,14 @@ export function activate(ctx) {
   }
   function memberships(proposition, state, signal) {
     dialog(t('Deck memberships'), signal, ({ root, actions, signal: ds, run, close }) => {
-      root.append(el('p', 'fc-muted', 'Memberships share the same cues, schedule, and history. Keep at least one deck.'));
+      root.append(el('p', 'fc-muted', t('Memberships share the same cues, schedule, and history. Keep at least one deck.')));
       const choices = state.decks.map(deck => {
         const label = el('label', 'fc-check'), input = el('input'); input.type = 'checkbox'; input.checked = proposition.memberships.includes(deck.id);
         label.append(input, document.createTextNode(deck.name)); root.append(label); return { id: deck.id, input };
       });
       button(actions, t('Save memberships'), run(async () => {
         const deckIds = choices.filter(choice => choice.input.checked).map(choice => choice.id);
-        if (!deckIds.length) throw new Error('Choose at least one deck.');
+        if (!deckIds.length) throw new Error(t('Choose at least one deck.'));
         if (await mutate('set-memberships', { propositionId: proposition.id, deckIds }, ds)) close();
       }), ds, { variant: 'default' });
     });
@@ -237,7 +237,7 @@ export function activate(ctx) {
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
     const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';
-    fileInput.type = 'file'; fileInput.multiple = false; fileInput.hidden = true; fileInput.setAttribute('aria-label', 'Choose a file for flashcards');
+    fileInput.type = 'file'; fileInput.multiple = false; fileInput.hidden = true; fileInput.setAttribute('aria-label', t('Choose a file for flashcards'));
     fileStatus.setAttribute('role', 'status');
     let generationIds = [], generationButton, fileButton, filePreparing = false, cleanupMessage = null;
     function updateGenerationButtons() {
@@ -250,10 +250,10 @@ export function activate(ctx) {
     } }, { signal }), signal);
     toolbar.append(pickerSlot);
     generationButton = button(toolbar, t('Generate'), () => confirmGeneration(generationIds, signal, showError), signal, { disabled: true, variant: 'default' });
-    fileButton = button(toolbar, t('Generate from file…'), () => fileInput.click(), signal, { disabled: !canConvertFiles, title: canConvertFiles ? undefined : 'Update LearnHarness to generate flashcards from files.' });
+    fileButton = button(toolbar, t('Generate from file…'), () => fileInput.click(), signal, { disabled: !canConvertFiles, title: canConvertFiles ? undefined : t('Update LearnHarness to generate flashcards from files.') });
     toolbar.append(fileInput);
     const deckPanel = el('section', 'fc-deck-panel'), deckToolbar = el('div', 'fc-deck-toolbar');
-    deckPanel.setAttribute('aria-label', 'Decks');
+    deckPanel.setAttribute('aria-label', t('Decks'));
     const searchLabel = el('label', 'fc-search'), search = el('input', 'fc-input');
     search.type = 'search'; search.placeholder = t('Search decks, propositions, and cues'); search.setAttribute('aria-label', t('Search flashcards')); searchLabel.append(search);
     const batchArea = el('div'), selectionActions = el('div', 'fc-actions fc-selection-actions'), selectionCount = el('span', 'fc-muted'), treeSlot = el('div', 'fc-tree');
@@ -305,12 +305,12 @@ export function activate(ctx) {
     fileInput.addEventListener('change', async () => {
       const files = [...(fileInput.files || [])]; fileInput.value = '';
       if (signal.aborted || !canConvertFiles || filePreparing || activeBatch(snapshot?.batch) || !files.length) return;
-      if (files.length !== 1) { showError('Choose one file at a time.'); return; }
-      filePreparing = true; error.textContent = ''; fileStatus.textContent = 'Converting file…'; updateGenerationButtons();
+      if (files.length !== 1) { showError(t('Choose one file at a time.')); return; }
+      filePreparing = true; error.textContent = ''; fileStatus.textContent = t('Converting file…'); updateGenerationButtons();
       try {
         const converted = await ctx.documents.toMarkdown(files[0], { signal });
         if (signal.aborted) return;
-        fileStatus.textContent = 'Preparing generation…';
+        fileStatus.textContent = t('Preparing generation…');
         const preflight = await ctx.call('preflight-file', { name: converted.name, markdown: converted.markdown });
         if (signal.aborted) return;
         if (preflight.existingSourceId) {
@@ -335,13 +335,13 @@ export function activate(ctx) {
       const bs = batchScope.signal, panel = el('section', 'fc-batch'); batchArea.append(panel);
       if (batch.kind === 'file') panel.append(el('p', 'fc-muted fc-file-name', batch.name));
       panel.append(el('p', '', `Generation: ${batch.status} · ${batch.completed}/${batch.total} chunks · ${batch.added} cues added`));
-      if (emptyFileResult) panel.append(el('p', '', 'No flashcards were generated from this file.'));
+      if (emptyFileResult) panel.append(el('p', '', t('No flashcards were generated from this file.')));
       for (const chunk of batch.chunks.filter(chunk => chunk.error)) panel.append(el('p', 'fc-error', `Chunk ${chunk.id}: ${chunk.error}`));
       if (batch.error) panel.append(el('p', 'fc-error', batch.error));
       const controls = el('div', 'fc-actions'); panel.append(controls);
-      if (activeBatch(batch)) button(controls, 'Cancel generation', guarded(() => mutate('cancel-generation', { batchId: batch.id }, signal)), bs);
-      if (!activeBatch(batch) && (batch.kind === 'file' ? batch.failedChunkIds?.length : batch.failedTargetIds?.length)) button(controls, 'Retry failed…', () => batch.kind === 'file' ? retryFileGeneration(batch.id) : confirmGeneration(batch.failedTargetIds, signal, showError), bs);
-      if (batch.error) button(controls, 'Retry saving', guarded(() => mutate('resume-results', {}, signal)), bs);
+      if (activeBatch(batch)) button(controls, t('Cancel generation'), guarded(() => mutate('cancel-generation', { batchId: batch.id }, signal)), bs);
+      if (!activeBatch(batch) && (batch.kind === 'file' ? batch.failedChunkIds?.length : batch.failedTargetIds?.length)) button(controls, t('Retry failed…'), () => batch.kind === 'file' ? retryFileGeneration(batch.id) : confirmGeneration(batch.failedTargetIds, signal, showError), bs);
+      if (batch.error) button(controls, t('Retry saving'), guarded(() => mutate('resume-results', {}, signal)), bs);
     }
     search.addEventListener('input', () => { if (snapshot) tree.update(snapshot, search.value); }, { signal });
     observe((state, loadError) => {
@@ -370,11 +370,11 @@ export function activate(ctx) {
     const settingsRows = settings => {
       const row = (key, label, value, type, parse = value => value, extras = {}) => ({ key, label, value, type, ...extras, onChange: async value => { try { await save({ [key]: parse(value) }); } catch (cause) { showError(cause); throw cause; } } });
       return [
-        row('retention', 'Desired retention (%)', settings.retention * 100, 'number', value => Number(value) / 100, { min: 70, max: 99, step: 1 }),
-        row('learningSteps', 'Learning steps (minutes)', settings.learningSteps.map(value => `${value}m`).join(' '), 'text', parseSteps),
-        row('relearningSteps', 'Relearning steps (minutes)', settings.relearningSteps.map(value => `${value}m`).join(' '), 'text', parseSteps),
-        row('dayStart', 'Day starts at (hour)', settings.dayStart, 'number', Number, { min: 0, max: 23, step: 1 }),
-        row('chunkBudget', 'Generation chunk budget (estimated tokens)', settings.chunkBudget, 'number', Number, { min: 1, step: 1 }),
+        row('retention', t('Desired retention (%)'), settings.retention * 100, 'number', value => Number(value) / 100, { min: 70, max: 99, step: 1 }),
+        row('learningSteps', t('Learning steps (minutes)'), settings.learningSteps.map(value => `${value}m`).join(' '), 'text', parseSteps),
+        row('relearningSteps', t('Relearning steps (minutes)'), settings.relearningSteps.map(value => `${value}m`).join(' '), 'text', parseSteps),
+        row('dayStart', t('Day starts at (hour)'), settings.dayStart, 'number', Number, { min: 0, max: 23, step: 1 }),
+        row('chunkBudget', t('Generation chunk budget (estimated tokens)'), settings.chunkBudget, 'number', Number, { min: 1, step: 1 }),
       ];
     };
     const changeModels = async patch => {
@@ -383,7 +383,7 @@ export function activate(ctx) {
       try { await save(patch); if (!signal.aborted) overrideDraft = false; }
       finally { modelBusy = false; if (!signal.aborted) updateModels(snapshot.settings); }
     };
-    const followCheapRow = settings => ({ key: 'followCheapSlot', label: 'Model', description: 'Follow cheap slot', type: 'toggle', value: followingCheap(settings), disabled: modelBusy,
+    const followCheapRow = settings => ({ key: 'followCheapSlot', label: t('Model'), description: t('Follow cheap slot'), type: 'toggle', value: followingCheap(settings), disabled: modelBusy,
       onChange: async follow => {
         if (modelBusy || signal.aborted) return;
         if (follow) await changeModels({ modelOverride: null, thinkingOverride: null });

@@ -1,11 +1,12 @@
+import { t } from "./locale.ts";
 import type { PluginBadgeProps, PluginFrontendContext } from "learnharness-plugin-api";
 import { mountDisclosure } from "./disclosure.ts";
 import type { CodingTestResult } from "./test-result.ts";
 
 export function testResultBadge({ status }: CodingTestResult): PluginBadgeProps {
-  if (status === "passed") return { text: "Tests passed", color: "var(--lh-success)" };
-  if (status === "failed") return { text: "Tests failed", color: "var(--lh-error)" };
-  return { text: "Could not run tests" };
+  if (status === "passed") return { text: t("Tests passed"), color: "var(--lh-success)" };
+  if (status === "failed") return { text: t("Tests failed"), color: "var(--lh-error)" };
+  return { text: t("Could not run tests") };
 }
 
 /** Output stays in the provided footer/body. Only legacy hosts need us to mount the badge. */
@@ -42,13 +43,13 @@ export function mountTestResult(container: HTMLElement, ui: Pick<PluginFrontendC
       if (disposed) { badge.dispose(); return dispose; }
     }
     if (result.stdout !== "" || result.stderr !== "" || result.message || result.stdoutTruncated || result.stderrTruncated) {
-      outputCleanup = mountDisclosure(root, "test-output", "Test output", signal, body => {
+      outputCleanup = mountDisclosure(root, "test-output", t("Test output"), signal, body => {
         if (result.message) {
           const message = document.createElement("p");
           message.textContent = result.message;
           body.append(message);
         }
-        for (const [label, text, truncated] of [["Stdout", result.stdout, result.stdoutTruncated], ["Stderr", result.stderr, result.stderrTruncated]] as const) {
+        for (const [label, text, truncated] of [[t("Stdout"), result.stdout, result.stdoutTruncated], [t("Stderr"), result.stderr, result.stderrTruncated]] as const) {
           if (text !== "") {
             const block = document.createElement("div");
             block.className = "lh-coding-question";
@@ -62,7 +63,7 @@ export function mountTestResult(container: HTMLElement, ui: Pick<PluginFrontendC
           }
           if (truncated) {
             const notice = document.createElement("p");
-            notice.textContent = `${label} truncated at 64 KiB.`;
+            notice.textContent = document.documentElement?.lang?.startsWith("zh") ? label + "已截断至 64 KiB。" : `${label} truncated at 64 KiB.`;
             body.append(notice);
           }
         }

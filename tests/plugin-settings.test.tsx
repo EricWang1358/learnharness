@@ -11,6 +11,11 @@ import { ServerEventsProvider } from "../components/server-events.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { CatalogOperationStatus } from "../components/settings/community-plugin-browser.tsx";
 import { PluginSidebarActions } from "../components/plugin-chrome.tsx";
+import { LanguageProvider, useChangeLanguage } from "../components/ui-language.tsx";
+import coding from "../plugins/coding-questions/manifest.json";
+import drawing from "../plugins/drawing-pad/manifest.json";
+import rich from "../plugins/rich-code-blocks/manifest.json";
+import notes from "../plugins/session-notes/manifest.json";
 import flashcardsManifest from "../plugins/flashcards/manifest.json";
 import { activate as activateFlashcards } from "../plugins/flashcards/src/main.js";
 import type { CommunityOffer, PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
@@ -33,6 +38,42 @@ it("catalog completion is reflected in plugin controls instead of a success bann
 	assert.equal(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "success", message: "Installed" }} />), "");
 	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "pending", message: "Installing" }} />), /role="status"[^>]*>Installing/);
 	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "error", message: "Failed" }} />), /role="alert"[^>]*>Failed/);
+});
+
+it("all bundled plugins switch languages in navigation, list and details without renaming community plugins", async () => {
+	const manifests = [coding, drawing, flashcardsManifest, rich, notes];
+	const names = ["编程题", "画板", "闪卡", "增强代码块", "会话笔记"];
+	const plugins: PluginInfo[] = manifests.map(m => ({ ...info(m.id), origin: "core", manifest: parsePluginManifestStructure(m, m.id) }));
+	const community = info("external");
+	community.manifest!.name = "Flashcards";
+	plugins.push(community);
+	let switchLanguage!: ReturnType<typeof useChangeLanguage>;
+	function Dialog() {
+		switchLanguage = useChangeLanguage();
+		return <SettingsDialogBody initialSection="core-plugins" onClose={() => {}} />;
+	}
+	const f = await mountPluginChrome({ activate(ctx) {
+		ctx.registerSettings({ rows: [{ type: "toggle", key: "fixture", label: "Chemical structures", value: true, onChange() {} }] });
+	} }, <LanguageProvider initial="zh"><Dialog /></LanguageProvider>, {
+		fetch: async () => Response.json({ settings: null }),
+		catalogFetch: async () => Response.json({ plugins, communityEnabled: true, directory: "/in-memory-plugins" }),
+	});
+	const row = (id: string) => f.document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+	try {
+		for (const [index, m] of manifests.entries()) {
+			assert.equal(row("settings-nav-plugin:" + m.id).textContent, names[index]);
+			const entry = row("plugin-" + m.id);
+			assert.ok(entry.textContent?.includes(names[index]));
+			assert.ok(!entry.textContent?.includes(m.description));
+			assert.ok(entry.querySelector('[aria-label="启用' + names[index] + '"]'));
+		}
+		assert.equal(row("settings-nav-plugin:external").textContent, "Flashcards");
+		await f.click(row("settings-nav-plugin:rich-code-blocks"));
+		assert.match(row("section-plugin-rich-code-blocks").textContent!, /增强代码块.*化学结构式/s);
+		await act(async () => switchLanguage("en"));
+		for (const m of manifests) assert.equal(row("settings-nav-plugin:" + m.id).textContent, m.name);
+		assert.match(row("section-plugin-rich-code-blocks").textContent!, /Rich code blocks.*Chemical structures/s);
+	} finally { await f.close(); }
 });
 
 it("Flashcards uses its sidebar glyph in both Core Settings identity slots", async () => {
