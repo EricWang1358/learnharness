@@ -11,9 +11,18 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 	let creator = 0, teacher = 0, notes = 0, handout = 0;
 	const newTitle = "导数入门与切线方程";
 	let rename = false;
+	const topics = ["执行轨迹与工具调用", "Token 成本和延迟", "生产环境排障", "只讲这道题"];
+	let topicTurn = 0;
 	const fixture = await tutorFixture(t, n => {
 		const r = fixture.requests[n - 1]!;
 		const prompt = JSON.stringify(r.messages);
+		if (prompt.includes("Agent Observability")) {
+			if (++topicTurn === 1) return { name: "ask_user_question", text: "选 B。", input: { questions: [{
+				id: "topics", question: "这题里的哪些知识点想继续学？", multi_select: true,
+				options: topics.map(label => ({ label })),
+			}] } };
+			return "从轨迹与生产排障开始。";
+		}
 		if (rename) {
 			if (prompt.includes(newTitle)) return "课程名称已更新。";
 			return { name: "rename_course", input: { title: newTitle } };
@@ -197,6 +206,25 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		await renamed();
 		assert.equal(new URL(page.url()).pathname, "/chat/" + course);
 		await shot("rename");
+		assert.doesNotMatch(JSON.stringify(requests[0]!.messages), /offer a topic choice/);
+		const before = requests.length;
+		await submit("Agent Observability 选哪项？A 只看输出 B 追踪工具调用、Token、延迟并用于线上排障");
+		const card = sel("dsh-clarification");
+		await page.waitForSelector(card, { visible: true });
+		assert.equal(requests.length, before + 1);
+		const instructions = JSON.stringify(requests[before]!.messages);
+		assert.match(instructions, /offer a topic choice.*multi_select: true.*answer only/);
+		assert.match(instructions, /One silent glance/);
+		const boxes = await page.$$(card + ' input[type="checkbox"]');
+		assert.equal(boxes.length, topics.length);
+		await boxes[0]!.click();
+		await boxes[2]!.click();
+		await page.locator(card + " > div:last-child > button:last-child:enabled").click();
+		await see("从轨迹与生产排障开始。");
+		assert.equal(topicTurn, 2);
+		const reply = JSON.stringify(requests.at(-1)!.messages.at(-1));
+		assert.ok(reply.includes(topics[0]!) && reply.includes(topics[2]!), reply);
+		assert.ok(!reply.includes(topics[1]!) && !reply.includes(topics[3]!), reply);
 		assert.deepEqual(errors,[]);
 	} catch (error) {
 		t.diagnostic((await page.evaluate(() => document.body.innerText)).slice(-900));

@@ -24,33 +24,63 @@ export function deepSeekOffPeak(provider: string, id: string): ModelCatalogEntry
 }
 
 type Quote = NonNullable<ModelCatalogEntry["dshQuote"]>;
-let index: Map<string, Quote["quotes"]> | undefined;
+type PriceIndex = { prices: Map<string, Quote["quotes"]>; ids: Map<string, Set<string>>; names: Map<string, Set<string>> };
+let index: PriceIndex | undefined;
+
+// Preserve version boundaries (4.1 vs 41), variants and billing suffixes.
+function modelKey(value: string) {
+	return value.normalize("NFKC").trim().toLowerCase()
+		.replace(/(\d)\.(?=\d)/g, "$1-").replace(/[\s_-]+/g, "-");
+}
 
 // Rebuild from the same local pi-ai release as the adapter. Do not use
 // materialized custom models' NO_COST defaults as proof of a zero rate.
 function priceIndex() {
 	if (index) return index;
-	index = new Map();
+	const prices: PriceIndex["prices"] = new Map();
+	const ids: PriceIndex["ids"] = new Map();
+	const names: PriceIndex["names"] = new Map();
 	for (const { id: provider } of builtinProviders()) {
-		for (const { id, cost } of getBuiltinModels(provider as BuiltinProvider)) {
+		for (const { id, name, cost } of getBuiltinModels(provider as BuiltinProvider)) {
 			if (![cost.input, cost.output].every(n => Number.isFinite(n) && n >= 0)) continue;
-			const rows = index.get(id) ?? [];
+			const rows = prices.get(id) ?? [];
 			rows.push({ provider, input: cost.input, output: cost.output });
-			index.set(id, rows);
+			prices.set(id, rows);
+			for (const [aliases, key] of [[ids, modelKey(id)], [names, modelKey(name)]] as const) {
+				const matches = aliases.get(key) ?? new Set<string>();
+				matches.add(id);
+				aliases.set(key, matches);
+			}
 		}
 	}
+	index = { prices, ids, names };
 	return index;
 }
 
-export function dshQuote(provider: string, id: string): ModelCatalogEntry["dshQuote"] {
+export function dshQuote(provider: string, id: string, name?: string): ModelCatalogEntry["dshQuote"] {
 	if (provider === "deepseek-official" || provider === "deepseek-account") return;
-	const catalog = priceIndex();
+	const { prices: catalog, ids, names } = priceIndex();
 	const exact = catalog.get(id)?.find(row => row.provider === provider);
 	if (exact) return { source: "catalog", quotes: [exact] };
-	// "auto/" is a routing group. Keep all other namespaces, versions and
-	// suffixes intact. Never interpret a free alias as the paid base model.
-	const target = id.replace(/^auto\//, "");
-	if (/(?:-|:)free$/i.test(target)) return { source: "free-label", quotes: [] };
-	const quotes = catalog.get(target)?.filter(q => q.input > 0 || q.output > 0);
-	if (quotes?.length) return { source: "reference", quotes };
+	const target = id.trim().replace(/^auto\//i, "");
+	if (/(?:[-_: ]free|\(free\))$/i.test(target)) return { source: "free-label", quotes: [] };
+	// Magpie uses route/model and appends the route to the display name.
+	// Other namespaces need corroboration from the displayed model name.
+	const label = name?.split(/\s+·\s+/)[0]?.trim();
+	const leaf = target.match(/^[^/]+\/(.+)$/)?.[1];
+	const routed = provider === "magpie" || provider === "magpie-responses";
+	const candidates = [target];
+	if (leaf && (routed || (label && modelKey(label) === modelKey(leaf)))) candidates.push(leaf);
+	// An opaque routed alias can carry a full catalog name. Never let a
+	// shorter display name erase an explicit version, variant or price tier.
+	if (routed && label && /\d/.test(label) && /^[a-z]+$/i.test(leaf ?? target)) candidates.push(label);
+	for (const candidate of candidates) {
+		const key = modelKey(candidate);
+		const matches = ids.get(key) ?? names.get(key);
+		const resolved = catalog.has(candidate) ? candidate :
+			matches?.size === 1 ? matches.values().next().value : undefined;
+		if (!resolved) continue;
+		const quotes = catalog.get(resolved)?.filter(q => q.input > 0 || q.output > 0);
+		if (quotes?.length) return { source: "reference", quotes };
+	}
 }

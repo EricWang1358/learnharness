@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -116,11 +116,13 @@ async function main() {
 	await build({ projectDir: root, config, targets: Platform.WINDOWS.createTarget(["nsis"], Arch.x64), publish: "never" });
 	const name = installerName(release.version);
 	restoreUnpacked(join(output, name));
-	const channel = release.channel + ".yml";
-	const manifest = validateManifest(yaml.load(readFileSync(join(output, channel), "utf8")));
+	const generated = release.channel + ".yml";
+	const channel = release.version.includes("-alpha.") ? release.channel + "-alpha.yml" : generated;
+	const manifest = validateManifest(yaml.load(readFileSync(join(output, generated), "utf8")), { packagedVersion: release.version });
 	if (manifest.path !== name || manifest.sha512 !== await digest(join(output, name), "sha512", "base64")) {
 		throw new Error("Installer does not match the DSH update manifest");
 	}
+	if (channel !== generated) renameSync(join(output, generated), join(output, channel));
 	const checksums = [];
 	for (const file of [name, name + ".blockmap", channel]) {
 		checksums.push(await digest(join(output, file), "sha256", "hex") + "  " + file);

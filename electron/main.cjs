@@ -613,6 +613,11 @@ function setupAutoUpdater() {
 		reportUpdateStatus("disabled");
 		return;
 	}
+	if (dshDesktop) {
+		void require("./dsh-windows-updates.cjs").cleanInstalledCopy(app.getVersion())
+			.then(bytes => { if (bytes) log("auto-update: removed duplicate installed setup, bytes: " + bytes); })
+			.catch(error => log("auto-update: cache cleanup skipped: " + error.message));
+	}
 	const feed = !dshDesktop && process.env.LH_UPDATE_FEED;
 	if (feed) {
 		autoUpdater.setFeedURL({ provider: "generic", url: feed });

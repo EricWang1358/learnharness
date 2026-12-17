@@ -61,8 +61,17 @@ test("pure teaching, delivery and per-turn smart corrections", t => {
 	assert.equal(chooseLane({mode:"learn"}, "暂停讲课，一起改网页", true), "learn");
 	assert.equal(chooseLane({mode:"create"}, "教我", false), "create");
 	dir.edit(x => { x.courses.class1!.mode = "smart"; x.courses.class1!.nextLane = "create"; });
-	assert.equal(dir.route("class1", "再讲一遍", true), "create");
-	assert.equal(dir.route("class1", "再讲一遍", true), "learn");
+	const prepare = (input?: string) => dir.prepareRoute("class1", dir.read().courses.class1!, input, true);
+	assert.equal(prepare("再讲一遍").mode, "create"); // abandoned open
+	assert.equal(dir.read().courses.class1?.nextLane, "create");
+	prepare("再讲一遍").commit();
+	assert.equal(prepare().mode, "create");
+	assert.equal(prepare("再讲一遍").mode, "learn");
+	const stale = prepare("再讲一遍");
+	dir.edit(x => { x.courses.class1!.nextLane = "learn"; });
+	assert.throws(() => stale.commit(), /设置已改变/);
+	prepare().commit();
+	assert.equal(dir.read().courses.class1?.nextLane, "learn");
 	assert.equal(dir.read().courses.class1?.mode, "smart");
 	assert.equal(assistantIntent("把例题和我刚才的错误记下来"), "notes");
 	assert.equal(assistantIntent("顺便做个网页"), "work");
@@ -74,8 +83,14 @@ test("pure teaching, delivery and per-turn smart corrections", t => {
 	assert.deepEqual(backgroundRequest(smart, "把笔记整理成复习讲义"), {kind:"handout", handout:false});
 	assert.equal(backgroundRequest({ ...smart, nextLane:"create" }, "顺便制作一份讲义"),undefined);
 	assert.equal(backgroundRequest(smart, "不要做网页"),undefined);
+	assert.equal(backgroundRequest(smart, "不必整理笔记"), undefined);
+	assert.equal(backgroundRequest(smart, "暂停讲课，你来接手后台做的网页"), undefined);
+	assert.equal(backgroundRequest({ ...smart, nextLane:"create" }, "让助教后台整理笔记"), undefined);
+	assert.deepEqual(backgroundRequest(smart, "让助教直接做个网页"), {kind:"work", handout:false});
 	assert.equal(backgroundRequest(smart, "教我微积分，顺便写一份笔记"),undefined);
 	assert.equal(backgroundRequest(smart, "读这份讲义，出一道题，顺便把例题写进笔记"), undefined);
+	assert.equal(backgroundRequest(smart, "先读课程资料.txt，再整理笔记"), undefined);
+	assert.equal(backgroundRequest(smart, "Read the attached file and make notes"), undefined);
 	assert.equal(backgroundRequest(smart, "读一下课程资料.txt，出一道题，顺便把切线整理成讲义。"), undefined);
 	assert.equal(backgroundRequest(smart, "Quiz me and create a study guide in the background."), undefined);
 	assert.equal(chooseLane(smart, "不要暂停讲课，顺便做个动画", true), "learn");
@@ -181,6 +196,34 @@ test("assistant admission follows live DSH capacity per course and respects dept
 	blocks[3]!.resolve("完成");
 	await settled(() => state(blocked) === "completed");
 });
+test("workers respect course downgrades during model selection and session opening", async t => {
+	const { dir } = fixture(t);
+	const setAccess = (permission: "read-only" | "workspace-write") => dir.edit(i => { i.courses.class1!.permission = permission; });
+	const opened: string[] = [];
+	let prompts = 0;
+	const queue = new AssistantQueue({
+		courses: dir, read: () => graded(),
+		model: async () => {
+			if (!opened.length) setAccess("read-only");
+			return { provider: "test", model: "offline" };
+		},
+		runtime: () => ({
+			open: async ({ workspace }: { workspace: { permission: string } }) => {
+				opened.push(workspace.permission);
+				if (opened.length === 2) setAccess("read-only");
+			},
+			release: async () => {}, prompt: async () => { prompts++; return { text: "完成" }; },
+		}),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0]);
+	queue.add("class1", "work", "查询资料甲");
+	await settled(() => queue.list()[0]?.status === "completed");
+	setAccess("workspace-write");
+	const second = queue.add("class1", "work", "查询资料乙");
+	await settled(() => queue.list().some(job => job.id === second && job.status === "failed"));
+	assert.deepEqual(opened, ["read-only", "workspace-write"]);
+	assert.equal(prompts, 1);
+});
+
 test("assistant approvals, conflict decisions, crash recovery and isolated paths", async t => {
 	const { dir, math, other } = fixture(t);
 	const record = graded();

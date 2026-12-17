@@ -7,7 +7,7 @@ import { activity, changed } from "./dsh-activity.ts";
 import { mastery } from "./dsh-evidence.ts";
 import { creatorHistory, creatorRevisions } from "./dsh-interlude.ts";
 import { importCourses, oldCourses } from "./dsh-legacy-courses.ts";
-import { isAccess, isDshMode, type AssistantModel, type WorkspaceFile, type WorkspaceView } from "../core/dsh-workspace.ts";
+import { chooseLane, isAccess, isDshMode, type AssistantModel, type WorkspaceFile, type WorkspaceView } from "../core/dsh-workspace.ts";
 import { stores } from "./stores.ts";
 
 const respond = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -202,6 +202,10 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		const kind = b.kind;
 		const request = checkedString(b.request, 8000);
 		requireCourse(kind === "notes" || kind === "handout" || kind === "work", "请选择任务类型。");
+		const prefs = index.courses[id]!;
+		if (b.fromConversation === true && prefs.mode === "smart") {
+			requireCourse(chooseLane(prefs, request, true) !== "create", "本轮由主代理处理，请刷新后重新发送。", 409);
+		}
 		const tasks = [assistantQueue().add(id, kind, request)];
 		if (kind === "notes" && b.handout === true) tasks.push(assistantQueue().add(id, "handout", request));
 		if (b.fromConversation === true && index.courses[id]?.mode === "smart") courses.edit(i => {

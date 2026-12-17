@@ -90,6 +90,25 @@ const problemLines = (r?: AgentToolResult<{ tool: string; problems: string[] }>)
 	r?.details.problems ?? [];
 
 describe("teachQuizToolFor: the dynamic plan-nodeId validation (position signal)", () => {
+	it("answer cues and uneven options remain guidance only for probe, predict and check", async () => {
+		const chatId = newChat("Soft quiz guidance");
+		chatStore.saveTree(chatId, { nodes: [{ id: "retry", title: "Retries" }], edges: [], version: 1 });
+		const quiz = teachQuizToolFor({ chatId, chatStore });
+		const item = {
+			question: "Why retry only the timeout and not the revocation?",
+			options: [
+				{ label: "Never retry.", value: "none" },
+				{ label: "Retry only the timeout because the credential remains revoked.", value: "timeout" },
+				{ label: "Always retry.", value: "both" },
+			],
+			correctAnswer: "timeout", explanation: "Only the timeout may be transient.",
+		};
+		assert.ok((await boundaryParse(probeQuizTool, item)).success);
+		for (const type of ["predict", "check"]) {
+			assert.ok((await boundaryParse(quiz, { ...item, nodeId: "retry", type })).success, type);
+		}
+	});
+
 	it("accepts a nodeId that matches a node of the session's tree", async () => {
 		const chatId = newChat("NodeId: valid");
 		chatStore.saveTree(chatId, {
@@ -435,19 +454,16 @@ describe("the prober's explain: no nodeId field at all", () => {
 	});
 });
 
-// ─── descriptions are MECHANICS (owner 2026-10-03) ────────────────────────
-// Question-design doctrine lives in the system prompt (shared craft chunk +
-// teacher fragments), NOT in tool descriptions. A description that teaches
-// the model how to write questions drifts the moment a new variant (prober,
-// future adaptive practice) reuses the tool with a different doctrine.
-describe("tool descriptions carry mechanics only, no question-craft", () => {
+// Keep the full guidance in the shared prompt and one short cue at the point of use.
+describe("question tool mechanics and the multiple-choice reminder", () => {
 	const teachQuiz = teachQuizToolFor({ chatId: "chat_x", chatStore: undefined as never });
 	for (const [name, tool] of [
 		["teach quiz", teachQuiz],
 		["probe quiz", probeQuizTool],
 	] as const) {
-		it(`${name}: no craft doctrine, mechanics intact`, () => {
+		it(`${name}: brief cue, mechanics intact`, () => {
 			const d = tool.description;
+			assert.match(d, /lead-in and stem.*parallel choices.*plausible mistakes/);
 			for (const banned of ["asymmetry", "distractor", "believable", "misconception"]) {
 				assert.ok(!d.toLowerCase().includes(banned), `${name} description leaks craft: "${banned}"`);
 			}

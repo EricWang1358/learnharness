@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { configuration, mainChecks, mainConfiguration } from "../scripts/package-windows-dsh.mjs";
 
 const require = createRequire(import.meta.url);
-const { createUpdater, feed, installerName, validateManifest } = require("../electron/dsh-windows-updates.cjs");
+const { cleanInstalledCopy, createUpdater, feed, installerName, validateManifest } = require("../electron/dsh-windows-updates.cjs");
 const release = require("../dsh-windows.json");
 const url = "https://github.com/EricWang1358/learnharness/releases/latest/download/";
 const sha512 = createHash("sha512").update("local test artifact").digest("base64");
@@ -157,6 +157,15 @@ test("Main runs side by side without a release feed or shared package identity",
 	assert.deepEqual(stable.publish, [feed]);
 });
 
+test("numbered alpha setup is validated only for the matching offline build", () => {
+	const alpha = manifest("1.0.1-alpha.1");
+	assert.equal(alpha.path, "LearnHarness-DSH-1.0.1-alpha.1-x64-Setup.exe");
+	assert.throws(() => validateManifest(alpha), /stable DSH update/);
+	assert.throws(() => validateManifest(alpha, { packagedVersion: "1.0.1-alpha.2" }));
+	assert.equal(validateManifest(alpha, { packagedVersion: alpha.version }), alpha);
+	for (const version of ["1.0.1-alpha", "1.0.1-alpha.01", "1.0.1-alpha.1/other"]) assert.throws(() => installerName(version));
+});
+
 test("reject upstream assets, external URLs, mixed feeds and invalid checksums", () => {
 	const valid = manifest("1.0.0");
 	for (const name of ["LearnHarness-1.0.0-x64-setup.exe", "../setup.exe", "https://example.org/setup.exe", installerName("1.0.1")]) {
@@ -168,6 +177,40 @@ test("reject upstream assets, external URLs, mixed feeds and invalid checksums",
 	assert.throws(() => installerName("1.0.0-beta.1"));
 });
 
+test("only a matching installed DSH setup is removed, retaining the differential base and newer pending update", async t => {
+	const { mkdir, mkdtemp, rm, writeFile, readFile, symlink } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const local = await mkdtemp(join(tmpdir(), "lh-update-"));
+	t.after(() => rm(local, { recursive: true, force: true }));
+	const cache = join(local, "learnharness-dsh-updater");
+	const pending = join(cache, "pending");
+	const base = join(cache, "installer.exe");
+	const copy = join(pending, installerName("1.0.0"));
+	const newer = join(pending, installerName("1.0.1"));
+	const clean = () => cleanInstalledCopy("1.0.0", local);
+	assert.equal(await clean(), 0);
+	await mkdir(pending, { recursive: true });
+	await writeFile(copy, "setup");
+	await writeFile(newer, "newer");
+	await writeFile(base, "other");
+	assert.equal(await clean(), 0);
+	await writeFile(base, "setup");
+	assert.equal(await clean(), 5);
+	await assert.rejects(readFile(copy), { code: "ENOENT" });
+	assert.equal(await readFile(base, "utf8"), "setup");
+	assert.equal(await readFile(newer, "utf8"), "newer");
+	assert.equal(await clean(), 0);
+	const outside = join(local, "outside");
+	await mkdir(outside);
+	await writeFile(join(outside, installerName("1.0.0")), "setup");
+	const { rename } = await import("node:fs/promises");
+	await rename(pending, join(cache, "saved"));
+	await symlink(outside, pending, "junction");
+	assert.equal(await clean(), 0);
+	assert.equal(await readFile(copy, "utf8"), "setup");
+});
+
 test("real NSIS updater requests only the DSH manifest and accepts only a newer stable version", async t => {
 	const { mkdtemp, rm } = await import("node:fs/promises");
 	const { tmpdir } = await import("node:os");
@@ -175,6 +218,8 @@ test("real NSIS updater requests only the DSH manifest and accepts only a newer 
 	const dir = await mkdtemp(join(tmpdir(), "lh-dsh-update-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
 	const updater = createUpdater({ version: "1.0.0", isPackaged: true, userDataPath: dir, whenReady: async () => {} });
+	assert.equal(updater.disableDifferentialDownload, false);
+	assert.equal(updater.disableWebInstaller, true);
 	updater.autoDownload = false;
 	updater.logger = null;
 	const provider = await updater.clientPromise;

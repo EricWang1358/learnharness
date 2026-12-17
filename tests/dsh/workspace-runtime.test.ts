@@ -47,11 +47,24 @@ test("workspace modes preserve a DSH course and restrict real tool dispatch, not
 	await writeFile(resolve(cwd, "example.txt"), "Unique classroom sentence");
 	replies.push({ name: "read", input: { file_path: "example.txt" } });
 	await runtime.prompt("course", "Read the example.");
-	for (const name of ["read", "skill", "grep", "ask_user_question"]) assert.ok(tools().has(name), name);
-	for (const name of ["write", "edit", "apply_patch", "pwsh", "bash", "subagent", "workflow", "plugin_manager"]) assert.ok(!tools().has(name), name);
+	const shell = process.platform === "win32" ? "pwsh" : "bash";
+	for (const name of ["read", "skill", "grep", "ask_user_question", shell]) assert.ok(tools().has(name), name);
+	for (const name of ["write", "edit", "apply_patch", "subagent", "workflow", "plugin_manager"]) assert.ok(!tools().has(name), name);
 	assert.match(JSON.stringify(requests.at(-1)?.messages), /Unique classroom sentence/);
 	assert.ok(events.some(e => e.type === "tool" && e.tool === "read" && e.phase === "start"));
 	assert.ok(events.some(e => e.type === "tool" && e.tool === "read" && e.phase === "end" && !e.isError));
+	replies.push({ name: shell, input: { description: "Print a classroom research marker", command: process.platform === "win32" ? "Write-Output 'research-through-shell'" : "printf 'research-through-shell'" } });
+	await runtime.prompt("course", "Research with a read-only command.");
+	assert.match(JSON.stringify(requests.at(-1)?.messages), /research-through-shell/);
+	assert.ok(events.some(e => e.type === "tool" && e.tool === shell && e.phase === "end" && !e.isError));
+	for (const escalate of [false, true]) {
+		replies.push({ name: shell, input: { description: "Attempt a classroom write",
+			command: process.platform === "win32" ? "Set-Content blocked-shell.txt test" : "printf test > blocked-shell.txt",
+			...(escalate && { sandbox_permissions: "workspace-write", justification: "Try writing." }) } });
+		await runtime.prompt("course", "Try a shell write.");
+		await assert.rejects(readFile(resolve(cwd, "blocked-shell.txt")), { code: "ENOENT" });
+		assert.ok(!events.some(e => e.type === "approval"));
+	}
 	replies.push(write("not-allowed.txt"));
 	await runtime.prompt("course", "Try a write.");
 	await assert.rejects(readFile(resolve(cwd, "not-allowed.txt")), { code: "ENOENT" });
@@ -87,7 +100,7 @@ test("workspace modes preserve a DSH course and restrict real tool dispatch, not
 	await open("unbound", { permission: "danger-full-access", mode: "create" });
 	replies.push(write("unbound.txt"));
 	await runtime.prompt("unbound", "Create something.");
-	assert.ok(!tools().has("write") && !tools().has("read"));
+	assert.ok(!tools().has("write") && !tools().has("read") && !tools().has(shell));
 	await assert.rejects(readFile(resolve(home, "unbound.txt")), { code: "ENOENT" });
 	await runtime.release("unbound");
 	await open("unbound", { cwd, permission, mode: "create" }, true);
@@ -110,13 +123,20 @@ test("a study session loads its saved DSH skill and reads a workspace source wit
 		await wait(150);
 	}
 	await open("class-with-skill",{ cwd, permission:"workspace-write", mode:"learn" });
-	replies.push({ name:"skill", input:{ name } }, { name:"read", input:{ file_path:"斜率.md" } });
+	const shell = process.platform === "win32" ? "pwsh" : "bash";
+	replies.push(
+		{ name:"skill", input:{ name } },
+		{ name:"read", input:{ file_path:"斜率.md" } },
+		{ name:shell, input:{ description:"Run a read-only research CLI", command:process.platform === "win32" ? "Write-Output 'skill-cli-result'" : "printf 'skill-cli-result'" } },
+	);
 	await runtime.prompt("class-with-skill","请用 slope-guide 带我读这份讲义。");
-	assert.ok(tools().has("skill") && !tools().has("write"));
+	assert.ok(tools().has("skill") && tools().has(shell) && !tools().has("write"));
 	assert.ok(events.some(e => e.type === "tool" && e.tool === "skill" && e.phase === "end" && !e.isError));
+	assert.ok(events.some(e => e.type === "tool" && e.tool === shell && e.phase === "end" && !e.isError));
 	const prompt = JSON.stringify(requests.at(-1)!.messages);
 	assert.match(prompt,/先确认两点间横坐标的差值/);
 	assert.ok(prompt.includes(text));
+	assert.match(prompt,/skill-cli-result/);
 	assert.equal(await readFile(source,"utf8"),text);
 	await runtime.release("class-with-skill");
 });

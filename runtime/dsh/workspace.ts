@@ -190,7 +190,7 @@ export function prepareWorkspace(ctx: Context, input: DshWorkspace, bridge: Work
 		: create
 			? assistant ? "Work on the assigned deliverable in this workspace without interrupting the course." :
 				"Use the DSH Creator preset. Work directly on the deliverable. Use teaching tools when they help the user achieve their goal."
-			: "Teach interactively. You may look up material but may not execute commands or change files. Delegate requested deliverables to the assistant.";
+			: "Teach interactively. You may look up material, load skills and run read-only research commands with the shell when needed (for example a research skill's CLI). Do not change files or run side-effecting commands; delegate requested deliverables and file changes to the assistant.";
 	return {
 		cwd, preset, instructions: instructions + (!cwd ? " No workspace is selected. Do not use a default folder." : ""),
 		async bind(scope: Context, agent: Agent, names: readonly string[]) {
@@ -203,15 +203,18 @@ export function prepareWorkspace(ctx: Context, input: DshWorkspace, bridge: Work
 				if (ctx.workingDirectory.get(session) !== realpathSync.native(process.cwd())) throw unavailable();
 				await ctx.workingDirectory.set(agent, cwd);
 			}
-			ctx.permissionPresets.set(session, input.permission);
+			// Guided research must remain read-only even when the course allows
+			// the Creator and background workers to write.
+			const permission = create ? input.permission : "read-only";
+			ctx.permissionPresets.set(session, permission);
 			const current = () => {
 				try {
-					if (ctx.permissionPresets.current(session) !== input.permission) return false;
+					if (ctx.permissionPresets.current(session) !== permission) return false;
 					if (!cwd) return true;
 					const policy = ctx.sandboxPolicy.resolve({ session });
 					const info = statSync(cwd, { bigint: true });
 					return ctx.workingDirectory.get(session) === cwd && !ctx.workingDirectory.host(session) &&
-						policy.workspaceRoot === cwd && policy.mode === ctx.permissionPresets.resolve(input.permission).sandbox &&
+						policy.workspaceRoot === cwd && policy.mode === ctx.permissionPresets.resolve(permission).sandbox &&
 						info.dev === identity?.dev && info.ino === identity.ino && realpathSync.native(cwd) === cwd;
 				} catch { return false; }
 			};
@@ -219,7 +222,7 @@ export function prepareWorkspace(ctx: Context, input: DshWorkspace, bridge: Work
 			const readonly = new Set(generating ? [] : [
 				...(!assistant ? ["ask_user_question"] : []),
 				"web_fetch", "web_search",
-				...(cwd ? ["read", "read_image", "glob", "grep", "skill", "list_subagent_models"] : []),
+				...(cwd ? ["read", "read_image", "glob", "grep", "skill", "list_subagent_models", "pwsh", "bash"] : []),
 			]);
 			if (!writableTools) {
 				// Restrict inherited definitions only. Local teaching tools are
@@ -234,6 +237,10 @@ export function prepareWorkspace(ctx: Context, input: DshWorkspace, bridge: Work
 			scope.tools.guard(exec => {
 				if (exec.agent !== agent || exec.signal.aborted || !current()) return "Classroom workspace changed. Reopen this course.";
 				if (teaching.has(exec.name)) return;
+				if (!create && exec.arguments && typeof exec.arguments === "object" &&
+					("sandbox_permissions" in exec.arguments || "run_in_background" in exec.arguments && exec.arguments.run_in_background)) {
+					return "Guided research is read-only. Delegate changes and background jobs to the assistant.";
+				}
 				if ((!writableTools && (!readonly.has(exec.name) || exec.parent || exec.host)) ||
 					(assistant && exec.name === "ask_user_question")) return "Tool unavailable in this classroom mode.";
 			});

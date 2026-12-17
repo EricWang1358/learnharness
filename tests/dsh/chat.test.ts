@@ -57,8 +57,19 @@ test("H14–H15: original routes persist DSH questions, reattach and reject stal
 	assert.match(await start({ type: "text", text: "Test me" }), /tool_execution_end/);
 	assert.deepEqual(record().map(m => m.role), ["user", "assistant"]);
 	assert.equal((await send({ type: "text", text: "bypass" })).status, 409);
+	// Even a trivial two-choice item reaches the dock without a review turn.
+	assert.equal(requests.length, 1);
+	assert.match(JSON.stringify(requests[0]!.messages), /One silent glance/);
 	const first = await answer();
+	const wrong = first.answer.options!.find(option => option.label === "5")!;
+	first.answer = { ...first.answer, answers: [{ ...wrong, value: "five" }], correct: false,
+		thinking: "I counted the starting point twice", confidence: 90 };
 	await start(first);
+	assert.equal(requests.length, 2);
+	const evidence = gradedMessage(requests[1]!.messages, 1);
+	assert.match(evidence, /I counted the starting point twice/);
+	assert.match(evidence, /confidence.{1,6}90/);
+	assert.match(evidence, /correct.{1,6}false/);
 	const secondId = pendingQuestionOf(record())!.toolCallId;
 	assert.notEqual(secondId, first.toolCallId);
 	await release();

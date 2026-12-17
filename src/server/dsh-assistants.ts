@@ -28,6 +28,7 @@ type Dependencies = {
 };
 
 const roleNames = { notes: "课堂笔记", handout: "复习讲义", work: "助教任务" };
+const accessRank = { "read-only": 0, "workspace-write": 1, "danger-full-access": 2 };
 const terminal = new Set(["cancelled", "completed", "failed"]);
 const uniqueSession = () => "ta-" + randomUUID();
 
@@ -219,12 +220,20 @@ export class AssistantQueue {
 			}).finally(() => { this.running.delete(task.id); this.pump(); });
 		}
 	}
+	// A queued worker may lose access while waiting for a slot or model.
+	// Granting more access requires an explicit resume, never a silent upgrade.
+	private effectivePermission(t: Task) {
+		const current = this.deps.courses.read().courses[t.course]?.permission;
+		requireCourse(current && Object.hasOwn(accessRank, current) && Object.hasOwn(accessRank, t.permission), "课程权限不可用。");
+		return accessRank[current] < accessRank[t.permission] ? current : t.permission;
+	}
 	private async run(t: Task) {
 		const active = () => t.status !== "cancelled" && !this.paused;
 		const record = this.deps.read(t.course);
 		requireCourse(record, "课程不存在。");
 		const space = this.space(t);
-		if (t.kind !== "work" && (t.permission === "read-only" || this.deps.courses.read().courses[t.course]?.permission === "read-only")) {
+		t.permission = this.effectivePermission(t);
+		if (t.kind !== "work" && t.permission === "read-only") {
 			this.save(t, "approval", "仅查看 · 等待本课允许写入");
 			return;
 		}
@@ -232,6 +241,11 @@ export class AssistantQueue {
 		this.save(t, "running", "正在准备课堂资料");
 		t.model ??= await this.deps.model(record, t.kind);
 		if (!active()) return;
+		t.permission = this.effectivePermission(t);
+		if (t.kind !== "work" && t.permission === "read-only") {
+			this.save(t, "approval", "仅查看 · 等待本课允许写入");
+			return;
+		}
 		const runtime = this.deps.runtime();
 		const last = t.kind === "notes" ? this.jobs(t.course).find(j => j.kind === "notes" && j.status === "completed" && j.file === t.file) : undefined;
 		t.cursor = record.messages.at(-1)?.id;
@@ -250,6 +264,7 @@ export class AssistantQueue {
 			workspace: { cwd: space.root, permission: t.permission, role: "assistant", mode: t.kind === "work" ? "create" : "learn" } });
 		try {
 			if (!active()) return;
+			requireCourse(this.effectivePermission(t) === t.permission, "课程权限已改变，请按当前权限重试。", 409);
 			t.checkpoint = "inference";
 			this.save(t, "running", "助教正在处理");
 			const result = await runtime.prompt(t.session, { text: prompt, inputId: t.id });
@@ -296,7 +311,7 @@ export class AssistantQueue {
 	}
 	private publish(t: Task, space: LearningSpace) {
 		requireCourse(t.base && t.text !== undefined, "缺少原件。");
-		if (t.permission === "read-only" || this.deps.courses.read().courses[t.course]?.permission === "read-only") {
+		if (this.effectivePermission(t) === "read-only") {
 			this.save(t, "approval", "等待本课允许保存");
 			return;
 		}
