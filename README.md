@@ -40,9 +40,9 @@
 
 ## 参与开发
 
-[下载源码](https://github.com/EricWang1358/learnharness/archive/refs/tags/dsh-0.9.1.zip)　·　[查看合并记录](https://github.com/EricWang1358/learnharness/pull/1)　·　[查看 main 的 CI](https://github.com/EricWang1358/learnharness/actions/workflows/ci.yml)
+[下载开发源码（main，ZIP）](https://github.com/EricWang1358/learnharness/archive/refs/heads/main.zip)　·　[反馈 DSH 问题](https://github.com/EricWang1358/learnharness/issues)　·　[贡献指南](CONTRIBUTING.md)　·　[查看合并记录](https://github.com/EricWang1358/learnharness/pull/1)　·　[查看 main 的 CI](https://github.com/EricWang1358/learnharness/actions/workflows/ci.yml)
 
-在 Windows x64 上准备 Git 与 Node.js 26.15.0。新建独立目录检出，保留锁文件的原始换行。以下命令用于安装与检查，任一步失败就先停下排查。
+在 Windows x64 上准备 Git 与 Node.js 26.15.0。贡献代码时，请用 Git 把 main 检出到独立目录，保留锁文件的原始换行。以下命令用于安装与检查，任一步失败就先停下排查。
 
 ```powershell
 git clone -c core.autocrlf=false --branch main --single-branch https://github.com/EricWang1358/learnharness.git learnharness-dsh
@@ -65,6 +65,6 @@ node --import tsx --test --test-concurrency=1 tests/dsh/*.test.ts
 
 ## 一起出下一道题
 
-有一道总让同学犯难的题？欢迎用虚构例题写下题干、常见误解和讲解，或帮忙改善小屏体验。请移除个人笔记、账号和密钥，向 [`EricWang1358/learnharness` 的 `main` 分支提 PR](https://github.com/EricWang1358/learnharness/compare)。
+有一道总让同学犯难的题？欢迎用虚构例题写下题干、常见误解和讲解，或帮忙改善小屏体验。请移除个人笔记、账号和密钥。打开[本仓库的 PR 比较页](https://github.com/EricWang1358/learnharness/compare/main...main?expand=1)，把 compare 改成你的改动分支，确认目标是 `EricWang1358/learnharness` 的 `main` 分支。
 
 如果这节小课帮你弄懂了一个知识点，欢迎到[仓库首页](https://github.com/EricWang1358/learnharness)点一颗 **Star**。
