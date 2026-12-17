@@ -167,6 +167,89 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.match(body, /x²\/2 \+ C/);
 	});
 
+	it("exports each occurrence of a reused practice tool ID without borrowing an answer", async () => {
+		const chat = createChat("Saved practice", "practice");
+		const attempts = [
+			{ name: "problem", args: { statement: "Compute 2 + 3.", modelSolution: "2 + 3 = 5." } },
+			{ name: "conclude", args: { outcome: "solved", verdict: "First answer correct." } },
+			{ name: "problem", args: { statement: "Compute 6 × 7.", modelSolution: "6 × 7 = 42." } },
+			{ name: "conclude", args: { outcome: "solvedWithHints", verdict: "Second answer with hints." } },
+			{ name: "problem", args: { statement: "This problem was skipped.", modelSolution: "Never reveal the skipped solution." } },
+			{ name: "conclude", args: { outcome: "dismissed", verdict: "Not shown." } },
+			{ name: "problem", args: { statement: "This pose failed.", modelSolution: "Never reveal the failed solution." }, failed: true },
+			{ name: "conclude", args: { outcome: "notSolved", verdict: "No confirmed pose.", solutionReveal: "Never use a late reveal." } },
+		];
+		saveMessages(chat.id, attempts.flatMap(({ name, args, failed }, i) => [
+			{ id: "practice-call-" + i, role: "assistant", stopReason: "toolUse", timestamp: 1796716800000 + i * 2000,
+				content: [{ type: "toolCall", id: "call_0", name, arguments: args }] },
+			{ id: "practice-result-" + i, role: "toolResult", toolName: name, toolCallId: "call_0", isError: failed === true,
+				timestamp: 1796716801000 + i * 2000, content: [{ type: "text", text: "recorded" }], details: null },
+		]));
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		assert.equal(res.status, 200);
+		const body = await res.text();
+		const blocks = body.split(/^### (?=Problem|Concluded)/m).slice(1);
+		assert.equal(blocks.length, 7);
+		assert.match(blocks[0]!, /Compute 2 \+ 3\./);
+		assert.match(blocks[1]!, /\*\*Solved\.\*\* First answer correct\.[\s\S]*2 \+ 3 = 5\./);
+		assert.match(blocks[2]!, /Compute 6 × 7\./);
+		assert.match(blocks[3]!, /\*\*Solved with hints\.\*\* Second answer with hints\.[\s\S]*6 × 7 = 42\./);
+		assert.doesNotMatch(blocks[1]!, /6 × 7|Second answer/);
+		assert.doesNotMatch(blocks[3]!, /2 \+ 3|First answer/);
+		assert.match(blocks[4]!, /This problem was skipped\./);
+		assert.match(blocks[5]!, /The learner skipped this problem\./);
+		assert.match(blocks[6]!, /\*\*Not solved\.\*\* No confirmed pose\./);
+		assert.doesNotMatch(body, /Never reveal|Never use a late reveal|This pose failed|Not shown\./);
+	});
+
+	for (const sharedId of [false, true]) it(`uses authored practice order for reversed results (shared sibling ID: ${sharedId})`, async () => {
+		const chat = createChat("Saved practice batches", "practice");
+		const secondPoseId = sharedId ? "reused-outcome" : "reused-pose";
+		const call = (id: string, name: string, args: Record<string, string>) => ({ type: "toolCall", id, name, arguments: args });
+		const assistant = (id: string, ...content: ReturnType<typeof call>[]) =>
+			({ id, role: "assistant", stopReason: "toolUse", content, timestamp: 1796716800000 });
+		const result = (id: string, toolCallId: string, toolName: string) =>
+			({ id, role: "toolResult", toolCallId, toolName, isError: false, timestamp: 1796716801000 });
+		saveMessages(chat.id, [
+			assistant("first", call("reused-pose", "problem", { statement: "First prompt.", modelSolution: "First committed solution." })),
+			result("first-result", "reused-pose", "problem"),
+			assistant("second-batch",
+				call("reused-outcome", "conclude", { outcome: "solved", verdict: "First assessed." }),
+				call(secondPoseId, "problem", { statement: "Second prompt.", modelSolution: "Second committed solution." })),
+			result("second-pose-ack", secondPoseId, "problem"),
+			result("first-conclude-ack", "reused-outcome", "conclude"),
+			assistant("last", call("reused-outcome", "conclude", { outcome: "solvedWithHints", verdict: "Second assessed." })),
+			result("second-conclude-ack", "reused-outcome", "conclude"),
+		]);
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		assert.equal(res.status, 200);
+		const [_, first, second] = (await res.text()).split(/^### Concluded/m);
+		assert.match(first!, /First assessed\.[\s\S]*First committed solution\./);
+		assert.doesNotMatch(first!, /Second committed solution\./);
+		assert.match(second!, /Second assessed\.[\s\S]*Second committed solution\./);
+		assert.doesNotMatch(second!, /First committed solution\./);
+	});
+
+	it("keeps a confirmed solution when unrelated IDs repeat alongside legacy assistant text", async () => {
+		const chat = createChat("Mixed practice history", "practice");
+		const turns = [
+			{ id: "p", name: "problem", args: { statement: "Saved prompt.", modelSolution: "Saved solution." } },
+			{ id: "c", name: "conclude", args: { outcome: "solved", verdict: "Saved verdict." } },
+			{ id: "x", name: "read", args: {} },
+			{ id: "x", name: "read", args: {} },
+		];
+		saveMessages(chat.id, [
+			...turns.flatMap(({ id, name, args }, i) => [
+				{ id: `call-${i}`, role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }] },
+				{ id: `ack-${i}`, role: "toolResult", toolName: name, toolCallId: id, isError: false },
+			]),
+			{ id: "old-text", role: "assistant", content: "Legacy text." },
+		]);
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		assert.equal(res.status, 200);
+		assert.match(await res.text(), /Saved verdict\.[\s\S]*Saved solution\.[\s\S]*Legacy text\./);
+	});
+
 	it("an empty session exports the header and creation time", async () => {
 		const chat = createChat("Quiet one");
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
