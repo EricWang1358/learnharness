@@ -394,6 +394,7 @@ export class SessionModel {
 	private imagePreview: { owner: AbortController; ids: ReadonlySet<string> } | null = null;
 	/** Only learner answers submitted through send(), never silent dismissals. */
 	private unconfirmedAnswers = new Map<string, string>();
+	private questionDismissal?: { key: string; owner: AbortController | null; connection: number };
 	// The live turn's execution layer (view model mid-turn states):
 	private executions = new Map<string, LiveExecution>();
 	private streamingIds = new Set<string>();
@@ -611,7 +612,7 @@ export class SessionModel {
 	}
 
 	/** Read-only canonical adoption: never sends a replacement teacher turn. */
-	async reconcile(): Promise<boolean> {
+	async reconcile({ signal, yieldToNewerRecord = false }: { signal?: AbortSignal; yieldToNewerRecord?: boolean } = {}): Promise<boolean> {
 		if (this.reconciliationTask && this.reconciliationOwner === this.consumeAbort && this.reconciliationConnectionGeneration === this.connectionGeneration) return this.reconciliationTask;
 		this.reconciliationValue = "syncing";
 		this.readyRef = false;
@@ -621,27 +622,33 @@ export class SessionModel {
 		const isCurrent = () => this.consumeAbort === owner && this.connectionGeneration === connection;
 		const epoch = this.canonicalEpoch;
 		const requiredTicket = this.canonicalIssued + 1;
+		const savedBase = this.base;
+		// A dismissal's read must not lock a newer, already adopted question.
+		const adoptedNewerRecord = () => yieldToNewerRecord && this.canonicalEpoch !== epoch && this.base !== savedBase;
+		const ready = () => {
+			this.reconciliationValue = "ready";
+			this.readyRef = this.statusValue === "ready";
+			return true;
+		};
 		this.reconciliationOwner = owner;
 		this.reconciliationConnectionGeneration = connection;
 		let task!: Promise<boolean>;
 		task = (async () => {
 			try {
-				const record = await this.readRecord({ allowInFlight: true, isCurrent });
+				const record = await this.readRecord({ allowInFlight: true, isCurrent, signal });
 				if (!isCurrent()) return false;
+				if (adoptedNewerRecord()) return ready();
 				if (this.canonicalEpoch !== epoch) throw new Error("Canonical read was invalidated.");
 				// A newer successfully adopted GET is authority too; a merely
 				// issued/pending read cannot suppress this terminal response.
-				if (!record && this.canonicalAcknowledged < requiredTicket) return false;
-				this.reconciliationValue = "ready";
-				this.readyRef = this.statusValue === "ready";
-				return true;
+				if (!record && this.canonicalAcknowledged < requiredTicket) {
+					if (signal?.aborted) throw signal.reason;
+					return false;
+				}
+				return ready();
 			} catch {
 				if (!isCurrent()) return false;
-				if (this.canonicalEpoch === epoch && this.canonicalAcknowledged >= requiredTicket) {
-					this.reconciliationValue = "ready";
-					this.readyRef = this.statusValue === "ready";
-					return true;
-				}
+				if (adoptedNewerRecord() || (this.canonicalEpoch === epoch && this.canonicalAcknowledged >= requiredTicket)) return ready();
 				this.reconciliationValue = "failed";
 				this.readyRef = false;
 				return false;
@@ -1324,18 +1331,30 @@ export class SessionModel {
 	/** The dismissal path (owner design 2026-10-03, "A2"): the skipped
 	 * toolResult lands optimistically, then the SILENT route persists it
 	 * — no turn, no stream, nothing wakes. The session pauses at the
-	 * user's choice; the next plain send is the wake. On failure the
-	 * durable record wins: the error surfaces, the record-changed sync
-	 * (or any later refetch) replaces the optimistic append with truth. */
+	 * user's choice; the next plain send is the wake. On failure, read the
+	 * saved record once before enabling another action: a response might
+	 * have been lost after the dismissal was persisted. */
 	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string): Promise<void> {
 		if (!this.readyRef || pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) return;
 		const subject = pendingQuestionOf(this.nativeHistory());
-		if (questionKey !== undefined && (subject?.key !== questionKey || subject.toolCallId !== toolCallId)) return;
-		const tool = pendingCallTool(this.nativeHistory(), toolCallId) ?? "quiz";
+		if (!subject || subject.toolCallId !== toolCallId || (questionKey !== undefined && subject.key !== questionKey)) return;
+		const owner = this.consumeAbort;
+		const connection = this.connectionGeneration;
+		const key = JSON.stringify([subject.messageId, subject.contentIndex, toolCallId]);
+		const active = this.questionDismissal;
+		if (active?.key === key && active.owner === owner && active.connection === connection) return;
+		const attempt = { key, owner, connection };
+		this.questionDismissal = attempt;
+		const optimistic = { ...newAnswerResult(toolCallId, subject.tool, answer), id: localId() };
+		const previousError = this.errorValue;
+		const ownsView = () => this.questionDismissal === attempt && this.consumeAbort === owner && this.connectionGeneration === connection;
+		const sameQuestion = (pending: ReturnType<typeof pendingQuestionOf>) =>
+			pending?.messageId === subject.messageId && pending.contentIndex === subject.contentIndex && pending.toolCallId === toolCallId;
+		const hasOptimistic = () => this.tail.some(message => message.id === optimistic.id);
+		const stillPending = () => sameQuestion(pendingQuestionOf(this.nativeHistory().filter(message => message.id !== optimistic.id)));
+		const showDismissal = () => this.mutate(() => { this.tail = [...this.tail, optimistic]; });
 		this.invalidateCanonicalReads();
-		this.mutate(() => {
-			this.tail = [...this.tail, { ...newAnswerResult(toolCallId, tool, answer), id: localId() }];
-		});
+		showDismissal();
 		try {
 			const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
 				method: "POST",
@@ -1343,9 +1362,28 @@ export class SessionModel {
 				body: JSON.stringify({ input: { type: "dismiss", toolCallId, answer } }),
 			});
 			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
-			this.invalidateCanonicalReads();
+			if (!ownsView()) return;
+			if (stillPending()) {
+				this.invalidateCanonicalReads();
+				if (!hasOptimistic()) showDismissal();
+			}
+			if (previousError && this.errorValue === previousError) this.setError(null);
 		} catch (err) {
-			this.setError((err as Error).message);
+			// An earlier read can remove the local row before the POST settles.
+			// Only a changed occurrence (or a different view) supersedes this attempt.
+			if (!ownsView() || !stillPending()) return;
+			const signal = AbortSignal.timeout(5000);
+			const synced = await this.reconcile({ signal, yieldToNewerRecord: true });
+			if (!ownsView()) return;
+			if (!synced && stillPending() && hasOptimistic()) {
+				// Do not present an unconfirmed skip as saved when offline.
+				// Retry syncing already gates new actions until truth is known.
+				this.mutate(() => { this.tail = this.tail.filter(message => message.id !== optimistic.id); });
+			}
+			if (sameQuestion(pendingQuestionOf(this.nativeHistory()))) this.setError((err as Error).message);
+			else if (synced && previousError && this.errorValue === previousError) this.setError(null);
+		} finally {
+			if (this.questionDismissal === attempt) this.questionDismissal = undefined;
 		}
 	}
 
