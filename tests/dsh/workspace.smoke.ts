@@ -408,8 +408,14 @@ test("packaged course switching · last click wins, history loads progressively 
 		await page.mouse.move(box.right - 4, box.top + 14);
 		await waitForThumb(true);
 		await shot("course-list-scroll");
+		// The course filter can finish mounting between the first hover and
+		// the drag. Use the visible thumb's position after the layout settles.
+		const handle = await page.$eval(thumb, el => el.getBoundingClientRect().toJSON());
+		const x = handle.left + handle.width / 2;
+		const y = handle.top + handle.height / 3;
+		await page.mouse.move(x, y);
 		await page.mouse.down();
-		await page.mouse.move(box.right - 4, box.top + 90, { steps: 5 });
+		await page.mouse.move(x, y + 76, { steps: 5 });
 		await page.mouse.up();
 		assert.ok(await page.$eval("[data-testid=session-list]", el => el.scrollTop > 0));
 		await page.$eval("[data-testid=session-list]", el => { el.scrollTop = 0; });
@@ -439,6 +445,8 @@ test("packaged course switching · last click wins, history loads progressively 
 				viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 5;
 		});
 		await waitAtBottom();
+		const anchoring = () => page.$eval('[role="log"] > div', el => getComputedStyle(el).overflowAnchor);
+		assert.equal(await anchoring(), "none", "Only the transcript should follow the bottom during history loading");
 		await waitForThumb(false);
 		await shot("course-list");
 		await page.evaluate(() => window.dispatchEvent(new CustomEvent("lh:kbd-find")));
@@ -469,6 +477,7 @@ test("packaged course switching · last click wins, history loads progressively 
 		const drift = await page.$$eval("[data-testid=user-message]", rows =>
 			Math.abs(rows[rows.length - 1]!.getBoundingClientRect().top - Number(document.body.dataset.readingTop)));
 		assert.ok(drift < 5, "Reading position moved by " + drift + "px");
+		assert.equal(await anchoring(), "auto", "Native scroll anchoring should resume while reading history");
 		await page.reload();
 		await waitAtBottom();
 		assert.deepEqual(errors, []);

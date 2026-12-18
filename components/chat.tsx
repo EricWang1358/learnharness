@@ -313,6 +313,10 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 	// guess so the static paint has a sane tail. The first layout effect
 	// replaces it with the measured truth before paint.
 	const [dockReserve, setDockReserve] = useState(208);
+	// While following the latest message, history prepends already restore
+	// the bottom. A second adjustment by Chromium as estimated row heights
+	// settle looks like a manual scroll up. Keep native anchoring for readers.
+	const { isAtBottom, escapedFromLock } = useStickToBottomContext();
 	const [dockExitFloor, setDockExitFloor] = useState(0);
 	const previousDock = useRef<{ height: number; question?: string } | null>(null);
 	const dockGrowth = useRef(0);
@@ -393,7 +397,9 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 		};
 	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement, transcriptColumnRef, scrollContextRef]);
 	return (
-		<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
+		<ConversationContent className="min-h-full gap-0 p-0"
+			scrollClassName={isAtBottom && !escapedFromLock ? "[overflow-anchor:none]" : undefined}
+			style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 			<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
 				{children}
 			</div>
