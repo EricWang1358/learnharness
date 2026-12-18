@@ -373,7 +373,7 @@ function openExternalLink(target) {
  *  - will-navigate pinned to the app origin; window.open always denied —
  *    external links go to the real browser via shell.openExternal, for
  *    http, https and mailto only (openExternalLink). */
-function createWindow(url, beforeLoad) {
+function createWindow(url, beforeLoad, { deferLoad = false } = {}) {
 	const win = new BrowserWindow({
 		width: 1440,
 		height: 900,
@@ -462,7 +462,7 @@ function createWindow(url, beforeLoad) {
 	attachContextMenu(win, { Menu });
 
 	beforeLoad?.(win);
-	void win.loadURL(url);
+	if (!deferLoad) void win.loadURL(url);
 	// Zoom truth reaches the renderer for EVERY load (reload, nav): the
 	// renderer's --lh-zoom must never go stale. The fallback catcher below
 	// covers ⌘= / layout variants the menu's ⌘Plus may not claim — menu-
@@ -785,9 +785,12 @@ async function main() {
 		try {
 			try { killServer(); } catch (cleanup) { log("DSH startup cleanup failed: " + cleanup.message); }
 			app.releaseSingleInstanceLock();
-			dialog.showErrorBox("LearnHarness DSH 暂时无法启动", error?.code === "LH_DSH_INCOMPLETE"
+			const message = error?.code === "LH_DSH_INCOMPLETE"
 				? "课堂组件尚未安装完整。请等待安装结束后重新打开。如果安装已经结束，请重新安装 LearnHarness DSH。"
-				: "课堂服务启动失败。请重新打开 LearnHarness DSH。如果问题持续，请检查安装是否完成或重新安装。");
+				: error?.code === "LH_DSH_FIRST_WINDOW"
+					? "课堂窗口未能打开。请重新打开 LearnHarness DSH。若问题持续，请查看启动日志。"
+					: "课堂服务启动失败。请重新打开 LearnHarness DSH。如果问题持续，请检查安装是否完成或重新安装。";
+			dialog.showErrorBox("LearnHarness DSH 暂时无法启动", message);
 		} finally {
 			app.exit(1);
 		}
@@ -1006,7 +1009,7 @@ async function startDesktop() {
 	app.on("activate", () => {
 		if (!trustedAppWindows.size) reopenWindow();
 	});
-	createWindow(startPage, firstWindow => {
+	const initialWindow = createWindow(startPage, firstWindow => {
 		const fromFirstWindow = event => !firstWindow.isDestroyed() && event.sender === firstWindow.webContents &&
 			trustedSender(event, new URL(url).origin, BrowserWindow);
 		let messages;
@@ -1016,12 +1019,24 @@ async function startDesktop() {
 		}
 		ipcMain.handle("lh:startup-message:take", event => messages && fromFirstWindow(event) ? messages.take() : null);
 		ipcMain.handle("lh:startup-message:dismiss", (event, id) => !!messages && fromFirstWindow(event) && messages.dismiss(id));
-	});
-	log(`window open: ${url}`);
+	}, { deferLoad: dshRelease });
+	const dshInitialLoad = dshRelease
+		? require("./dsh-startup.cjs").loadDshInitialWindow(app, initialWindow, startPage)
+		: null;
+	if (!dshInitialLoad) log(`window open: ${url}`);
 	// Startup + 24h checks stay main-owned and read the current preference.
-	// No renderer subscription is required; late loads retrieve the snapshot.
+	// Keep their scheduling independent of first-window navigation.
 	if (autoUpdater) {
 		checkForUpdates();
 		setInterval(() => checkForUpdates(), UPDATE_CHECK_INTERVAL_MS);
+	}
+	if (dshInitialLoad) {
+		try {
+			if (await dshInitialLoad) log(`window open: ${url}`);
+		} catch (error) {
+			// A failed initial handle is not an already-open classroom.
+			trustedAppWindows.delete(initialWindow);
+			throw error;
+		}
 	}
 }
