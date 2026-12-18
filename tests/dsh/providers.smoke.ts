@@ -451,6 +451,8 @@ if (process.env.LH_DSH_BROWSER_TEST === "1") test("packaged diagnostics, one-sho
 		await page.evaluate(() => {
 			const observer = new MutationObserver(() => {
 				const text = document.body.innerText;
+				if (text.includes("判断题中") && !document.body.dataset.firstTrace)
+					document.body.dataset.firstTrace = text.includes("推理结束标记") ? "full" : "partial";
 				if (text.includes("判断题中") && !text.includes("推理结束标记") && text.includes("请按题意先预测。"))
 					document.body.dataset.progressive = "yes";
 			});
@@ -458,6 +460,7 @@ if (process.env.LH_DSH_BROWSER_TEST === "1") test("packaged diagnostics, one-sho
 		});
 		await ask();
 		await page.waitForFunction(() => document.body.innerText.includes("推理结束标记"));
+		assert.equal(await page.evaluate(() => document.body.dataset.firstTrace), "partial", "the first visible trace must not flash the full block");
 		assert.equal(await page.evaluate(() => document.body.dataset.progressive), "yes");
 		assert.equal(await page.$(error), null);
 		await page.waitForFunction(() => /正在处理|Processing/.test(document.querySelector("[data-testid=dsh-working]")?.textContent ?? ""));

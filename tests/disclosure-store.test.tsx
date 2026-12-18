@@ -170,6 +170,47 @@ describe("keyboard toggles and setting changes", () => {
 });
 
 describe("agent thinking after its stream ends", () => {
+	it("a batched trace reveals only its prefix while prose is ready, then yields to real deltas without replay", async t => {
+		const frames = new Map<number, FrameRequestCallback>();
+		let next = 0;
+		t.mock.method(globalThis, "requestAnimationFrame", (fn: FrameRequestCallback) => {
+			frames.set(++next, fn);
+			return next;
+		});
+		t.mock.method(globalThis, "cancelAnimationFrame", (id: number) => frames.delete(id));
+		const block = (text: string, open = true, key = 1) => <React.StrictMode>
+			<Reasoning key={key} open={open} arriving holdOpen>
+				<ReasoningContent progressive data-testid="trace">{text}</ReasoningContent>
+			</Reasoning>
+			<p>Prose is ready</p>
+		</React.StrictMode>;
+		const text = "First trace. ".repeat(18) + "End of trace.";
+		const view = await mount({ agentThinking: true }, block(""));
+		const body = () => view.host.querySelector("[data-testid=trace]")?.textContent ?? "";
+		try {
+			await view.render(block(text));
+			assert.ok(body().length > 0 && body().length < text.length && text.startsWith(body()));
+			assert.ok(view.host.textContent?.includes("Prose is ready"));
+			await view.render(block(text + " Delta."));
+			assert.equal(body(), text + " Delta.");
+			await view.render(block(text, true, 2));
+			assert.ok(body().length > 0 && body().length < text.length);
+			await view.render(block(text, false, 2));
+			await view.render(block(text, true, 2));
+			assert.equal(body(), text, "a manual reopen never animates again");
+			await view.render(block(text, true, 3));
+			await act(async () => {
+				for (const [id, callback] of [...frames]) {
+					frames.delete(id);
+					callback(performance.now() + 600);
+				}
+			});
+			assert.equal(body(), text);
+		} finally {
+			await view.unmount();
+		}
+	});
+
 	const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 1300)));
 	const streamed = async (agentThinking: boolean, open: "click" | "shortcut" = "click") => {
 		const block = (isStreaming: boolean) => (

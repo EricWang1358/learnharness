@@ -229,7 +229,10 @@ function ReasoningMarkdown({ children, revealing }: { children: string; revealin
 // The transcript, prose, question and submit affordance never wait on it.
 function useTraceReveal(text: string, enabled: boolean) {
   const previous = useRef<{ text: string; enabled: boolean } | undefined>(undefined);
-  const [prefix, setPrefix] = useState<{ source: string; value: string }>();
+  // undefined waits for the first nonempty block, null shows settled text.
+  // Streamdown may retain its initial parse for a frame, so never seed it
+  // with the complete block and then replace it with a shorter prefix.
+  const [prefix, setPrefix] = useState<{ source: string; value: string } | null>();
   useLayoutEffect(() => {
     const prior = previous.current;
     previous.current = { text, enabled };
@@ -238,7 +241,7 @@ function useTraceReveal(text: string, enabled: boolean) {
     if (!enabled || (prior?.text && (!prior.enabled || prior.text !== text)) ||
         text.length < 16 || document.hidden || typeof Intl.Segmenter !== "function" ||
         typeof requestAnimationFrame !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      setPrefix(undefined);
+      setPrefix(text ? null : undefined);
       return;
     }
     const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
@@ -250,7 +253,7 @@ function useTraceReveal(text: string, enabled: boolean) {
     const advance = (now: number) => {
       const step = 1 + Math.floor((now - start) / duration * frames);
       if (step >= frames || document.hidden) {
-        setPrefix(undefined);
+        setPrefix(null);
         return;
       }
       if (step > shown) {
@@ -263,6 +266,7 @@ function useTraceReveal(text: string, enabled: boolean) {
     advance(start);
     return () => cancelAnimationFrame(frame);
   }, [enabled, text]);
+  if (prefix === undefined && enabled && text.length >= 16) return "";
   return prefix?.source === text && enabled ? prefix.value : text;
 }
 

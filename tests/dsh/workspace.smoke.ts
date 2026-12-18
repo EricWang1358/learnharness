@@ -27,7 +27,7 @@ test("packaged automatic notes · one file, one session and usage history across
 	const { api, workspace, base, headers, restart, data, select } = await desktopFixture(t, fixture);
 	const folder = resolve(fixture.home, "数学");
 	await mkdir(folder);
-	await select(await realpath(folder));
+	const space = await select(await realpath(folder));
 	const provider = "auto-notes";
 	const { revision } = await (await api("/api/dsh-providers")).json();
 	await api("/api/dsh-providers", { action: "add", provider, name: "Fixture", baseURL: fixture.endpoint,
@@ -68,6 +68,7 @@ test("packaged automatic notes · one file, one session and usage history across
 			void req.continue({ headers: { ...req.headers(), ...headers } });
 		});
 		await page.goto(base + "/chat/" + course);
+		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
 		await page.locator("[data-testid=dsh-tasks]").click();
 		await page.waitForSelector("[data-testid=dsh-note-total]");
 		assert.equal((await page.$$("[data-testid=dsh-task]")).length, 1);
@@ -126,6 +127,9 @@ test("packaged classroom · a single rewrite and a visible low-evidence result a
 		const evidence = await workspace<MasteryEntry[]>({ action: "mastery", space: space.id });
 		assert.deepEqual(evidence.flatMap(e => e.attempts.map(a => [a.correct, a.weakEvidence])), [[true, true]]);
 		await page.goto(base + "/chat/" + id);
+		// The toolbar itself can be server-rendered before its workspace has
+		// hydrated. Wait for this course's root before opening the panel.
+		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
 		await page.locator('[data-testid="dsh-tools"]').click();
 		await page.waitForSelector(".ds-panel nav button");
 		await page.$eval(".ds-panel nav", nav => Array.from(nav.querySelectorAll("button")).find(b => b.textContent === "掌握证据")!.click());
