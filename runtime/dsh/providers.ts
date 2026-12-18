@@ -9,6 +9,7 @@ import type { JsonValue } from "@deepseek-ai/dsh-util-values";
 import type { DshAdminEdit, DshPanel, DshProviderEdit, DshProviderModel, DshRetryPolicy, DshProviderRow } from "../../src/core/contracts/dsh-classroom.ts";
 import { desktopLibrary, libraryAction } from "./desktop-library.ts";
 import { importDesktop } from "./desktop-import.ts";
+import { catalogEfforts, discoverOpenAI, effortDisabled, nativeModels, offerFor, saveOffers, syncEfforts } from "./model-efforts.ts";
 
 const pi = "llm-pi-ai";
 const official = "deepseek-official";
@@ -63,6 +64,7 @@ function checkedRetry(policy: DshRetryPolicy) {
 }
 
 async function directory(ctx: Context) {
+	syncEfforts(ctx);
 	const settings = ctx.settingsController.describe().namespaces;
 	const registered = new Set(ctx.llm.listProviders().map(p => p.id));
 	const rows = [];
@@ -83,12 +85,18 @@ async function directory(ctx: Context) {
 			source: p.provider === account ? "account" : status?.source === "env" ? "environment" : status?.configured ? "stored" : "none",
 			revision: ns.revision, custom: p.settingsNs === pi && active && typeof profile.api === "string" && Array.isArray(profile.models),
 		};
-		const models = row.custom ? profile.models as NativeModel[] : [];
+		const models = row.custom ? (nativeModels(ctx, p.provider) ?? profile.models) as NativeModel[] : [];
 		if (row.custom) {
 			try { row.baseURL = endpoint(String(profile.baseURL)); } catch { row.custom = false; }
 			row.api = String(profile.api);
 			row.models = models.map(m => m.id);
-			row.modelDetails = models.map(m => publicModel(m as DshProviderModel));
+			row.modelDetails = models.map(m => {
+				const detail = publicModel(m as DshProviderModel);
+				if (effortDisabled(m.compat, profile.compat)) detail.reasoningDisabled = true;
+				const offer = offerFor(ctx, p.provider, row.api!, row.baseURL ?? "", m.id);
+				if (offer) detail.reasoningOffer = offer;
+				return detail;
+			});
 			if (profile.retryPolicy) row.retryPolicy = checkedRetry(profile.retryPolicy as DshRetryPolicy);
 			row.vision = models.some(m => m.input?.includes("image"));
 		}
@@ -134,6 +142,13 @@ async function panel(ctx: Context, action: DshProviderEdit["action"]): Promise<D
 }
 
 export async function providerSettings(ctx: Context, edit: DshProviderEdit): Promise<DshPanel> {
+	if (edit.action === "list" && edit.lookup) {
+		const { api, id } = edit.lookup;
+		if (!protocols.includes(api) || !validId(id)) throw new Error();
+		const efforts = catalogEfforts(api, id);
+		return { rows: [], revision: 0, skills: [], presets: [], account: { signedIn: false },
+			discovered: efforts ? [{ id, reasoningOffer: { source: "catalog", efforts } }] : [] };
+	}
 	if (!("provider" in edit) && ["list", "open", "signin", "signout", "balance", "cancel"].includes(edit.action)) return panel(ctx, edit.action);
 	if (edit.action === "discover") {
 		if (!protocols.includes(edit.api) || typeof edit.key !== "string" || edit.key.length > 4096 || /[\r\n\0]/.test(edit.key)) throw new Error();
@@ -146,12 +161,19 @@ export async function providerSettings(ctx: Context, edit: DshProviderEdit): Pro
 		const same = current?.baseURL === baseURL;
 		if (!key && !same && current?.configured) throw new Error();
 		if (!key && edit.api === "google-generative-ai" && !current?.configured) throw new Error();
-		const list = await ctx.llm.discoverModels(pi, { api: edit.api, baseURL,
-			...same && { provider: current.id }, ...key && { apiKey: key } }, AbortSignal.timeout(15000));
-		const discovered = list.filter(m => validId(m.id)).slice(0, 4096).map(m => publicModel({
-			id: m.id, name: m.name?.slice(0, 256), contextWindow: m.contextWindow, maxTokens: m.maxTokens,
-			input: m.inputModalities?.filter(v => v === "image" || v === "text"),
-		}));
+		const list: DshProviderModel[] = edit.api === "openai-completions" || edit.api === "openai-responses"
+			? await discoverOpenAI(ctx, baseURL, key, same ? current.id : undefined)
+			: (await ctx.llm.discoverModels(pi, { api: edit.api, baseURL,
+				...same && { provider: current.id }, ...key && { apiKey: key } }, AbortSignal.timeout(15000)))
+				.map(m => ({ id: m.id, name: m.name?.slice(0, 256), contextWindow: m.contextWindow, maxTokens: m.maxTokens,
+					input: m.inputModalities?.filter(v => v === "image" || v === "text") }));
+		const discovered = list.filter(m => validId(m.id)).slice(0, 4096).map(m => {
+			const detail = publicModel(m);
+			const efforts = catalogEfforts(edit.api, m.id);
+			if (m.reasoningOffer) detail.reasoningOffer = m.reasoningOffer;
+			else if (efforts) detail.reasoningOffer = { source: "catalog", efforts };
+			return detail;
+		});
 		return { ...await panel(ctx, "list"), discovered };
 	}
 	if (activeWrites.has(ctx)) throw new Error("Provider edit in progress");
@@ -172,6 +194,7 @@ export async function providerSettings(ctx: Context, edit: DshProviderEdit): Pro
 		if (edit.action === "remove") {
 			if (!found?.row.active || found.namespace !== pi) throw new Error();
 			await ctx.settingsController.mutate(pi, [{ op: "unset", path: ["providers", id] }], edit.revision);
+			await saveOffers(ctx, id);
 			if (ref === ownRef(id) && found.row.source === "stored") await ctx.credentialsController.unset(ownRef(id));
 		} else if (edit.action === "clear") {
 			if (typeof ref !== "string" || found?.row.source !== "stored") throw new Error();
@@ -236,6 +259,10 @@ export async function providerSettings(ctx: Context, edit: DshProviderEdit): Pro
 				} else if (!ref) throw new Error();
 			} else throw new Error();
 			if (key) await ctx.credentialsController.set(typeof ref === "string" && ref ? ref : ownRef(id), key);
+			if (edit.action === "add" || edit.action === "edit") {
+				if (edit.modelDetails || edit.action === "add" || found?.row.baseURL !== endpoint(edit.baseURL) || found.row.api !== edit.api)
+					await saveOffers(ctx, id, edit.api, endpoint(edit.baseURL), edit.modelDetails);
+			}
 		}
 		return panel(ctx, edit.action);
 	} finally {

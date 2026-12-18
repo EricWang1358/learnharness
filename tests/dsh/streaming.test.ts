@@ -6,6 +6,34 @@ import type { StreamUpdate } from "../../src/core/contracts/dsh-classroom.ts";
 import { startClassroom } from "../../src/server/dsh-classroom.ts";
 import { tutorFixture } from "./upstream.ts";
 
+test("old one-shot note receipts only return the completed matching input and its reported usage", { timeout: 60000 }, async t => {
+	const { home, env, requests } = await tutorFixture(t, () => "Historical note");
+	const opts = { cwd: home, entry: resolve("runtime/dsh/worker.ts"), node: process.execPath,
+		env: { ...env, LH_DSH_DESKTOP_PROVIDERS: "1" } };
+	let classroom = startClassroom(opts);
+	const taskId = "12345678-1234-4234-8234-123456789012", sessionId = "ta-" + taskId;
+	const spec = { sessionId, tools: [], instructions: "Test", model: { provider: "classroom", model: "tutor" } };
+	try {
+		await classroom.open(spec);
+		await classroom.prompt(sessionId, { inputId: taskId, text: "Do not copy the user input" });
+		assert.equal(await classroom.noteReceipt(taskId), undefined);
+		await classroom.release(sessionId);
+		await classroom.close();
+		classroom = startClassroom(opts);
+		assert.equal(await classroom.noteReceipt("../outside"), undefined);
+		const receipt = await classroom.noteReceipt(taskId);
+		assert.equal(receipt?.text, "Historical note");
+		assert.equal(receipt?.usage[0]?.inputTokens, 32);
+		assert.equal(receipt?.usage[0]?.outputTokens, 9);
+		assert.equal(requests.length, 1);
+		await classroom.open(spec, true);
+		await classroom.prompt(sessionId, { inputId: "new-note", text: "Delta" });
+		await classroom.release(sessionId);
+		assert.equal(await classroom.noteReceipt(taskId), undefined, "shared session cannot be mistaken for a single update");
+		assert.equal(requests.length, 2);
+	} finally { await classroom.close(); }
+});
+
 test("live classroom exposes provider reasoning before any prose, then settles once", { timeout: 45000 }, async t => {
 	const resume = Promise.withResolvers<void>();
 	async function* fragments() {

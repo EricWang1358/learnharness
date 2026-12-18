@@ -9,6 +9,8 @@ export interface SessionPricing {
 	unpriced: number;
 	subscription?: number;
 	subscriptionProviders?: string[];
+	/** Only routed DSH turns priced from an unambiguous public tariff. */
+	referenceTurns?: string[];
 	/** Derived at read time, keyed by the persisted turn's id. Never stored. */
 	turnCosts: Record<string, number | null>;
 }

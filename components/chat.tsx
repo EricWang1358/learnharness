@@ -1,5 +1,7 @@
 "use client";
 import { useUiText } from "./ui-language";
+import { DshTurnError } from "./dsh-turn-error";
+import type { DshActivity, DshTurnDiagnostic } from "@/src/core";
 import { CourseToolbar, CourseActions } from "./dsh/course-controls";
 import { LegacyCourseArchive } from "./dsh/legacy-course-archive";
 import { useWorkspace } from "./dsh/workspace";
@@ -53,7 +55,7 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
-import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
+import { reducedDockMotion, createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
@@ -264,6 +266,23 @@ function SystemLine({ children, testId }: { children: React.ReactNode; testId?: 
 	);
 }
 
+/** Tool-less providers can pause after prose. Do not show a spinner in the
+ * gaps between normal text updates. */
+function DshWorkIndicator({ activity, prose }: { activity?: DshActivity; prose?: string }) {
+	const uiText = useUiText();
+	const [pausedAt, setPausedAt] = useState<string>();
+	useEffect(() => {
+		if (!prose || activity) return;
+		const timer = setTimeout(() => setPausedAt(prose), 450);
+		return () => clearTimeout(timer);
+	}, [activity, prose]);
+	if (!activity && (!prose || prose !== pausedAt)) return null;
+	const label = uiText(activity === "question" ? "Preparing a question…" : "Processing…");
+	return <span data-testid="dsh-working" className="flex items-center gap-2 font-ui text-xs font-medium tracking-wide text-muted-foreground">
+		<BrailleSpinner label={label} /><span aria-hidden>{label}</span>
+	</span>;
+}
+
 /** One immediate optimistic placeholder; only its wording changes during
  * host-managed submission evaluation. The spinner keeps its identity. */
 export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
@@ -290,6 +309,7 @@ export function Chat({
 	title,
 	initialMessages,
 	initialError,
+	initialDiagnostic,
 	initialPrompt,
 	initiallyInFlight,
 	initiallyCompacting = false,
@@ -303,6 +323,7 @@ export function Chat({
 	initialMessages: LhMessage[];
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
+	initialDiagnostic?: DshTurnDiagnostic;
 	/** The session kind (practice sessions, owner 2026-10-04): practice
 	 *  renders no phase chip (no probe→teach arc applies) and a Practice
 	 *  tag rides the header instead. */
@@ -338,8 +359,8 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, managedMarkdown, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, dshRetrying, error, stop, clearError, resumeStream, setReattachSettled } =
-		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel, managedDshBeta,
+	const { canonicalMessages, managedMarkdown, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, dshRetrying, dshActivity, dshProse, dshReplyId, dshRenderKeys, error, stop, clearError, resumeStream, setReattachSettled } =
+		useChatSession({ chatId, initialMessages, initialError, initialDiagnostic, initiallyInFlight, selectedModel, managedDshBeta,
 			onFork: id => router.push("/chat/" + encodeURIComponent(id)),
 		});
 
@@ -1863,7 +1884,7 @@ export function Chat({
 					const sourceId = textPartMessageId(part.id);
 					const jumpId = sourceTextJumpId(part, sourceTextParts);
 					return rendered(
-						<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+						<div key={traces ? pi : part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
 						</div>, part.text?.trim() ? "visible" : "plain-tool",
 					);
@@ -1871,12 +1892,13 @@ export function Chat({
 				case "reasoning": {
 					const trace = traces?.get(pi);
 					if (trace === null) return rendered(null, "plain-tool");
+					const arriving = !!trace && (trace.streaming || (!!dshReplyId && !!part.id?.startsWith(dshReplyId + "-r")));
 					// The empty Thinking indicator should not split a plain tool run
 					// before the first tool arrives. Real thinking still breaks it.
 					return rendered(
-						<Reasoning key={pi} isStreaming={trace?.streaming ?? streamingMarkdown} holdOpen={process.env.LH_RELEASE_PREFIX === "dsh-" && busy} className="mb-2">
+						<Reasoning key={pi} isStreaming={trace?.streaming ?? streamingMarkdown} arriving={arriving} holdOpen={process.env.LH_RELEASE_PREFIX === "dsh-" && busy} className="mb-2">
 							<ReasoningTrigger data-testid="agent-thinking" />
-							<ReasoningContent>{trace?.text ?? part.text ?? ""}</ReasoningContent>
+							<ReasoningContent progressive={arriving}>{trace?.text ?? part.text ?? ""}</ReasoningContent>
 						</Reasoning>, (trace?.text ?? part.text)?.trim() ? "visible" : "plain-tool",
 					);
 				}
@@ -2158,7 +2180,7 @@ export function Chat({
 									})}
 								</Fragment>
 							) : (
-									<Fragment key={m.id || `m-${mi}`}>
+									<Fragment key={dshRenderKeys?.get(m.id) ?? (m.id || `m-${mi}`)}>
 									{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
 									death): teaching begins where the FIRST nodeId-tagged quiz is
 									posed — the fold (phaseTimeline, the same derivation the phase chip
@@ -2269,6 +2291,8 @@ export function Chat({
 							{process.env.LH_RELEASE_PREFIX === "dsh-" && busy && !compacting ? (
 								<DshQuestionSlot key={chatId} chatId={chatId}>
 									{dshRetrying ? <span role="status">{uiText("正在重试…")}</span> :
+										error || pending || pendingPlugin ? null :
+										dshActivity || dshProse ? <DshWorkIndicator activity={dshActivity} prose={dshProse} /> :
 										(status === "submitted" || turnInFlight || messages.at(-1)?.role === "user") && <PendingTurnIndicator evaluating={evaluating} />}
 								</DshQuestionSlot>
 							) : dshRetrying ? (
@@ -2282,7 +2306,8 @@ export function Chat({
 							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 							{error && (
 								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
-									<span>{uiText("Something went wrong:")} {error.message.startsWith("Answer saved.") || error.message === "DSH could not complete this turn." ? uiText(error.message) : error.message}</span>
+									{error.diagnostic ? <DshTurnError key={error.diagnostic.at} diagnostic={error.diagnostic} /> :
+										<span>{uiText("Something went wrong:")} {error.message.startsWith("Answer saved.") || error.message === "DSH could not complete this turn." ? uiText(error.message) : error.message}</span>}
 									{retryable && (
 										<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
 											{uiText("Retry")}
@@ -3179,6 +3204,7 @@ export function DockOverlay({
 	// The opening variant of a session appears instantly — the fade/rise is
 	// reserved for mid-session transitions.
 	const initialModeRef = useRef(mode);
+	const nativeOpening = !!pending && expanded && !revealPending;
 
 	// Height morph: animate the shell from its previous height to its new one
 	// whenever the variant (chat ↔ question ↔ collapsed bar) changes. Typing
@@ -3190,11 +3216,13 @@ export function DockOverlay({
 	useIsoLayoutEffect(() => {
 		if (prevExpandedForFadeRef.current === expanded) return;
 		prevExpandedForFadeRef.current = expanded;
-		contentRef.current?.animate(
+		if (nativeOpening || reducedDockMotion()) return;
+		const fade = contentRef.current?.animate(
 			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
 			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
 		);
-	}, [expanded]);
+		return () => fade?.cancel();
+	}, [expanded, nativeOpening]);
 	// The height-morph key (components/dock-state-key.ts): the expanded
 	// term (the fold) belongs to EVERY docked variant — question AND
 	// practice (owner fix, 2026-10-06). Typing growth keeps the key and
@@ -3205,13 +3233,13 @@ export function DockOverlay({
 		// The private controller owns only this shell's height animation. Late
 		// child layout can retarget an opening over its remaining original time;
 		// closing and ordinary typing retain their existing behavior.
-		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock);
+		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock, nativeOpening ? viewportRef.current : null);
 	});
 	// The width morph (adaptive question layout): AFTER the height morph has
 	// measured its natural target at the final width; same duration/easing.
 	useIsoLayoutEffect(() => {
 		const el = dockRef.current;
-		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock);
+		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock, nativeOpening);
 	});
 
 	return (
@@ -3258,7 +3286,7 @@ export function DockOverlay({
 						<div
 							ref={contentRef}
 							key={mode}
-							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
+							className={pending || mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
 							{pluginQuestion && pluginDraft ? (
 								<PluginQuestionDockContent viewReader={customViewReader} widthPreference={widthPreference} registration={questionRegistration} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />

@@ -329,7 +329,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				// shimmer as the placeholder it replaces — the handoff is
 				// seamless and the two can never double). Settled empty
 				// messages stay hidden (presentation-only).
-				if (live?.streamingIds.has(m.id)) {
+				if (live?.streamingIds.has(m.id) && !draft?.activity) {
 					parts.push({ type: "reasoning", id: `${m.id}-r0`, text: "", state: "done" });
 				} else {
 					continue;

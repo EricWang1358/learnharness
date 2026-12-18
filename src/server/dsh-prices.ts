@@ -1,4 +1,6 @@
 import { builtinProviders, getBuiltinModels, type BuiltinProvider } from "@earendil-works/pi-ai/providers/all";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import { isDeepStrictEqual } from "node:util";
 import type { ModelCatalogEntry } from "../core/contracts/models.ts";
 
 // Official list prices verified 2026-12-17. These are separate tariffs,
@@ -24,7 +26,12 @@ export function deepSeekOffPeak(provider: string, id: string): ModelCatalogEntry
 }
 
 type Quote = NonNullable<ModelCatalogEntry["dshQuote"]>;
-type PriceIndex = { prices: Map<string, Quote["quotes"]>; ids: Map<string, Set<string>>; names: Map<string, Set<string>> };
+type PriceIndex = {
+	prices: Map<string, Quote["quotes"]>;
+	models: Map<string, Model<Api>[]>;
+	ids: Map<string, Set<string>>;
+	names: Map<string, Set<string>>;
+};
 let index: PriceIndex | undefined;
 
 // Preserve version boundaries (4.1 vs 41), variants and billing suffixes.
@@ -38,11 +45,16 @@ function modelKey(value: string) {
 function priceIndex() {
 	if (index) return index;
 	const prices: PriceIndex["prices"] = new Map();
+	const models: PriceIndex["models"] = new Map();
 	const ids: PriceIndex["ids"] = new Map();
 	const names: PriceIndex["names"] = new Map();
 	for (const { id: provider } of builtinProviders()) {
-		for (const { id, name, cost } of getBuiltinModels(provider as BuiltinProvider)) {
+		for (const model of getBuiltinModels(provider as BuiltinProvider)) {
+			const { id, name, cost } = model;
 			if (![cost.input, cost.output].every(n => Number.isFinite(n) && n >= 0)) continue;
+			const list = models.get(id) ?? [];
+			list.push(model);
+			models.set(id, list);
 			const rows = prices.get(id) ?? [];
 			rows.push({ provider, input: cost.input, output: cost.output });
 			prices.set(id, rows);
@@ -53,11 +65,11 @@ function priceIndex() {
 			}
 		}
 	}
-	index = { prices, ids, names };
+	index = { prices, models, ids, names };
 	return index;
 }
 
-export function dshQuote(provider: string, id: string, name?: string): ModelCatalogEntry["dshQuote"] {
+function resolveQuote(provider: string, id: string, name?: string): (Quote & { resolved?: string }) | undefined {
 	if (provider === "deepseek-official" || provider === "deepseek-account") return;
 	const { prices: catalog, ids, names } = priceIndex();
 	const exact = catalog.get(id)?.find(row => row.provider === provider);
@@ -81,6 +93,22 @@ export function dshQuote(provider: string, id: string, name?: string): ModelCata
 			matches?.size === 1 ? matches.values().next().value : undefined;
 		if (!resolved) continue;
 		const quotes = catalog.get(resolved)?.filter(q => q.input > 0 || q.output > 0);
-		if (quotes?.length) return { source: "reference", quotes };
+		if (quotes?.length) return { source: "reference", quotes, resolved };
 	}
+}
+
+export function dshQuote(provider: string, id: string, name?: string): ModelCatalogEntry["dshQuote"] {
+	const match = resolveQuote(provider, id, name);
+	if (match) return { source: match.source, quotes: match.quotes };
+}
+
+/** A routed model's list price is an estimate. Require agreement on the
+ * entire tariff (including cached input, cache writes and context tiers).
+ * A picker label alone cannot identify the model of a historical turn. */
+export function dshReferenceModel(provider: string, id: string) {
+	const match = resolveQuote(provider, id);
+	if (!match?.resolved || match.source !== "reference") return;
+	const candidates = priceIndex().models.get(match.resolved)?.filter(m => m.cost.input > 0 || m.cost.output > 0);
+	const first = candidates?.[0];
+	if (first && candidates?.every(m => isDeepStrictEqual(m.cost, first.cost))) return first;
 }

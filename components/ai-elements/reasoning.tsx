@@ -19,6 +19,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -50,6 +51,8 @@ export type ReasoningProps = Omit<ComponentProps<typeof Collapsible>, "defaultOp
   isStreaming?: boolean;
   /** Preserve a manually expanded trace while the same DSH turn continues. */
   holdOpen?: boolean;
+  /** A provider may send a complete trace with its first prose or tool. */
+  arriving?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 };
@@ -60,6 +63,7 @@ export const Reasoning = memo(
   ({
     className,
     isStreaming = false,
+    arriving = false,
     holdOpen = false,
     open,
     onOpenChange,
@@ -68,7 +72,7 @@ export const Reasoning = memo(
   }: ReasoningProps) => {
     // Reveal the current DSH stream on first mount only. A later chunk
     // must never undo a manual collapse or a keyboard disclosure choice.
-    const [ownOpen, setOwnOpen] = useDisclosure("agentThinking", holdOpen && isStreaming);
+    const [ownOpen, setOwnOpen] = useDisclosure("agentThinking", arriving || (holdOpen && isStreaming));
     const expandByDefault = useAppearance().appearance.expandByDefault.agentThinking;
     const isOpen = open ?? ownOpen;
     const setIsOpen = useCallback(
@@ -78,7 +82,7 @@ export const Reasoning = memo(
       },
       [setOwnOpen, onOpenChange]
     );
-    const hasEverStreamedRef = useRef(isStreaming);
+    const hasEverStreamedRef = useRef(isStreaming || arriving);
     const [hasAutoClosed, setHasAutoClosed] = useState(false);
 
     // Auto-close when streaming ends (once only, and only if it ever
@@ -203,34 +207,82 @@ export type ReasoningContentProps = ComponentProps<
   typeof CollapsibleContent
 > & {
   children: string;
+  progressive?: boolean;
 };
 
 // Shares message.tsx's Streamdown config (math delimiters, dark mermaid,
 // remark-breaks) — reasoning renders the same contract as message text.
 
 /** Repairs unfinished Markdown only while the thinking streams (see MessageResponse). */
-function ReasoningMarkdown({ children }: { children: string }) {
+function ReasoningMarkdown({ children, revealing }: { children: string; revealing: boolean }) {
   const { isStreaming } = useReasoning();
+  const partial = isStreaming || revealing;
   return (
-    <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={isStreaming ? "streaming" : "static"} parseIncompleteMarkdown={isStreaming}>
+    <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={partial ? "streaming" : "static"} parseIncompleteMarkdown={partial}>
       {transformMathDelimiters(children)}
     </Streamdown>
   );
 }
 
+// Presentation only. Real deltas render immediately. A second delta, a
+// rollback, a manual collapse or a hidden document ends a one-shot reveal.
+// The transcript, prose, question and submit affordance never wait on it.
+function useTraceReveal(text: string, enabled: boolean) {
+  const previous = useRef<{ text: string; enabled: boolean } | undefined>(undefined);
+  const [prefix, setPrefix] = useState<{ source: string; value: string }>();
+  useLayoutEffect(() => {
+    const prior = previous.current;
+    previous.current = { text, enabled };
+    // A StrictMode effect replay sees identical input. It must be able to
+    // restart the cancelled first frame, unlike a new delta or a reopen.
+    if (!enabled || (prior?.text && (!prior.enabled || prior.text !== text)) ||
+        text.length < 16 || document.hidden || typeof Intl.Segmenter !== "function" ||
+        typeof requestAnimationFrame !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setPrefix(undefined);
+      return;
+    }
+    const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
+    const duration = Math.min(560, 160 + text.length * 3);
+    const frames = Math.min(14, Math.ceil(duration / 34));
+    const start = performance.now();
+    let frame = 0;
+    let shown = 0;
+    const advance = (now: number) => {
+      const step = 1 + Math.floor((now - start) / duration * frames);
+      if (step >= frames || document.hidden) {
+        setPrefix(undefined);
+        return;
+      }
+      if (step > shown) {
+        shown = step;
+        const end = segments.containing(Math.floor(text.length * step / frames));
+        if (end) setPrefix({ source: text, value: text.slice(0, end.index + end.segment.length) });
+      }
+      frame = requestAnimationFrame(advance);
+    };
+    advance(start);
+    return () => cancelAnimationFrame(frame);
+  }, [enabled, text]);
+  return prefix?.source === text && enabled ? prefix.value : text;
+}
+
 export const ReasoningContent = memo(
-  ({ className, children, ...props }: ReasoningContentProps) => (
-    <CollapsibleContent
-      className={cn(
-        "mt-4 text-sm",
-        "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-muted-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
-        className
-      )}
-      {...props}
-    >
-      <ReasoningMarkdown>{children}</ReasoningMarkdown>
-    </CollapsibleContent>
-  )
+  ({ className, children, progressive = false, ...props }: ReasoningContentProps) => {
+    const { isOpen } = useReasoning();
+    const shown = useTraceReveal(children, progressive && isOpen);
+    return (
+      <CollapsibleContent
+        className={cn(
+          "mt-4 text-sm",
+          "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-muted-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
+          className
+        )}
+        {...props}
+      >
+        <ReasoningMarkdown revealing={shown !== children}>{shown}</ReasoningMarkdown>
+      </CollapsibleContent>
+    );
+  }
 );
 
 Reasoning.displayName = "Reasoning";

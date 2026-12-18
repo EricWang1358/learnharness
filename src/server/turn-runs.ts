@@ -30,6 +30,7 @@
  */
 
 import type { PiTurnHandle } from "./pi/ui-stream.ts";
+import type { DshTurnDiagnostic } from "../core/contracts/dsh-classroom.ts";
 
 export interface NativeSettlementFailure {
 	messageId: string;
@@ -40,7 +41,7 @@ export interface NativeSettlementFailure {
 
 interface LhTurnRunsGlobal {
 	__lhTurnRuns?: Map<string, PiTurnHandle>;
-	__lhTurnFailures?: Map<string, { errorText: string; native?: readonly NativeSettlementFailure[] }>;
+	__lhTurnFailures?: Map<string, { errorText: string; native?: readonly NativeSettlementFailure[]; diagnostic?: DshTurnDiagnostic }>;
 }
 
 function runs(): Map<string, PiTurnHandle> {
@@ -55,8 +56,12 @@ function failures(): NonNullable<LhTurnRunsGlobal["__lhTurnFailures"]> {
 	return (g.__lhTurnFailures ??= new Map());
 }
 
-export function rememberTurnFailure(chatId: string, errorText: string, native?: readonly NativeSettlementFailure[]): void {
-	failures().set(chatId, { errorText, native });
+export function rememberTurnFailure(chatId: string, errorText: string, native?: readonly NativeSettlementFailure[], diagnostic?: DshTurnDiagnostic): void {
+	failures().set(chatId, { errorText, native, diagnostic });
+}
+
+export function turnDiagnostic(chatId: string) {
+	return failures().get(chatId)?.diagnostic;
 }
 
 export function turnFailure(chatId: string): string | undefined {
@@ -109,7 +114,7 @@ export function abortTurn(chatId: string): { ok: true } | { ok: false; reason: "
  *  protocol end to end. */
 export function settledTurnResponse(chatId?: string): Response {
 	const errorText = chatId ? turnFailure(chatId) : undefined;
-	const notice = errorText === undefined ? "" : `data: ${JSON.stringify({ type: "error", errorText })}\n\n`;
+	const notice = errorText === undefined ? "" : `data: ${JSON.stringify({ type: "error", errorText, diagnostic: chatId ? turnDiagnostic(chatId) : undefined })}\n\n`;
 	return new Response(`${notice}data: {"type":"turn-settled"}\n\ndata: [DONE]\n\n`, {
 		headers: {
 			"Content-Type": "text/event-stream",

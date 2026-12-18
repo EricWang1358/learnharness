@@ -405,7 +405,7 @@ async function assistantModel(record: ChatRecord, kind: AssistantKind): Promise<
 export function assistantQueue() {
 	if (!classroomDesktop()) throw profileUnavailable();
 	return shared.__lhDshAssistants ??= new AssistantQueue({ courses, read: id => stores.chatStore.getChat(id),
-		runtime: desktopClassroom, model: assistantModel, limits: async () => {
+		runtime: desktopClassroom, noteReceipt: taskId => desktopClassroom().noteReceipt(taskId), model: assistantModel, limits: async () => {
 			const { subagent } = await desktopClassroom().permissions();
 			if (!subagent) throw new CourseError("无法读取 DSH 子代理设置。");
 			return subagent;
@@ -459,7 +459,7 @@ export async function createWhilePaused(id: string, text: string) {
 	void classroom.interlude(id, { text, suspendedOwnerId: question.messageId, inputId: turn.id,
 		graphContext: "当前教学题暂停，按本次创造需求执行，不作答、判题、出新题或推进学习进度。\n" + (reports?.text ?? ""),
 	}, event => {
-		if (event.type === "retry") return;
+		if (event.type === "retry" || event.type === "activity") return;
 		const parts = live.apply(event);
 		if (parts) updateCreator(id, turn, parts);
 	}).then(result => {

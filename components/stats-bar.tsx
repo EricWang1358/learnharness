@@ -8,6 +8,7 @@ import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
+import { useUiText } from "./ui-language";
 
 export function formatContextMeasurement(tokens: number | null, limit: number | null): string {
 	const numerator = tokens === null ? "?" : formatTokens(tokens);
@@ -78,6 +79,7 @@ export function StatsBar({
 	leadingSlot?: ReactNode;
 }) {
 	const [open, setOpen] = useState(false);
+	const uiText = useUiText();
 	const [selectedModel, setSelectedModel] = useState<string | undefined>();
 	const modelChanged = useCallback((model: string | undefined) => {
 		setSelectedModel(model);
@@ -98,13 +100,21 @@ export function StatsBar({
 	const limit = contextLimitForModel(selectedModel, limits, cliContextWindow);
 	const contextLabel = formatContextMeasurement(contextTokens, limit);
 	const cacheHitRate = useMemo(() => sessionCacheHitRate({ turns }), [turns]);
+	const references = useMemo(() => new Set(pricing?.referenceTurns), [pricing?.referenceTurns]);
+	const dsh = process.env.LH_RELEASE_PREFIX === "dsh-" || references.size > 0;
+	const cache = useMemo(() => {
+		const steps = turns.flatMap(t => t.steps);
+		const known = steps.filter(s => s.cacheReadTokens !== undefined);
+		return { calls: steps.length, reported: known.length, read: known.reduce((n, s) => n + s.cacheReadTokens!, 0) };
+	}, [turns]);
 	const { cost = 0, unpriced = turns.length, subscription = 0 } = pricing ?? {};
 	// Honest cost: show dollars only when at least one turn priced;
 	// otherwise "—" (never a fake $0.0000).
 	const pricedCount = turns.length - unpriced - subscription;
 	const providers = pricing?.subscriptionProviders ?? subscriptionLabels(turns.map((turn) => turn.model));
 	const cliBilled = turns.some((turn) => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`));
-	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, cliBilled ? [...providers, "CLI"] : providers);
+	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, cliBilled ? [...providers, "CLI"] : providers,
+		references.size ? n => "≈$" + n.toFixed(4) : formatUsd);
 
 	return (
 		<div
@@ -151,11 +161,11 @@ export function StatsBar({
 						className="lh-stats-detail mb-1.5 rounded-xl border bg-card p-3 text-xs text-muted-foreground shadow-xl"
 					>
 						<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-							Session stats
+							{uiText("Session stats")}
 						</div>
 						<div className="flex flex-col gap-1 text-muted-foreground">
 							<div className="flex justify-between gap-2">
-								<span>Context (last call)</span>
+								<span>{uiText("Context (last call)")}</span>
 								<span className="tabular-nums text-card-foreground">
 									{contextLabel}
 								</span>
@@ -164,39 +174,47 @@ export function StatsBar({
 								<p>Window reported by {selectedModel.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? "Antigravity" : "Claude Code"}{selectedModel.startsWith(`${CLAUDE_CODE_PROVIDER}:`) ? "; may be lower for auto-compaction." : "."}</p>
 							)}
 							<div className="flex justify-between gap-2">
-								<span>{subscription ? "Usage" : "Total cost"}</span>
-								<span className="tabular-nums text-card-foreground">{costLabel}</span>
+								<span>{uiText(subscription && !pricedCount ? "Usage" : dsh ? (unpriced && pricedCount ? "Estimated cost (partial)" : "Estimated cost") : "Total cost")}</span>
+								<span className="tabular-nums text-card-foreground">{dsh && costLabel === "—" && unpriced > 0 ? uiText("No price available") : costLabel}</span>
 							</div>
-							{cacheHitRate !== null && (
+							{(cacheHitRate !== null || (dsh && cache.calls > 0)) && (
 								<div data-testid="stats-cache-hit-rate" className="flex justify-between gap-2">
-									<span>Cache hit rate</span>
-									<span className="tabular-nums text-card-foreground">{(cacheHitRate * 100).toFixed(1)}%</span>
+									<span>{uiText(dsh && cache.reported < cache.calls ? "Recorded cache hit rate" : "Cache hit rate")}</span>
+									<span className="tabular-nums text-card-foreground">{cacheHitRate !== null ? (cacheHitRate * 100).toFixed(1) + "%"
+										: cache.reported === cache.calls && cache.read === 0 ? "0.0%" : uiText("Not reported")}</span>
 								</div>
 							)}
+							{dsh && cache.calls > 0 && <div className="flex justify-between gap-2">
+								<span>{uiText("Calls reporting cache reads")}</span>
+								<span className="tabular-nums text-card-foreground">{cache.reported} / {cache.calls}</span>
+							</div>}
 							{providers.includes("ChatGPT") && <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer" className="underline underline-offset-2">Manage ChatGPT usage</a>}
 							{unpriced > 0 && (
 								<div className="flex justify-between gap-2">
-									<span>Unpriced turns</span>
+									<span>{uiText("Unpriced turns")}</span>
 									<span className="tabular-nums text-card-foreground">{unpriced}</span>
 								</div>
 							)}
+							{references.size > 0 && <p data-testid="stats-reference" className="mt-1 font-ui leading-relaxed">
+								{uiText("Turns at reference rates")} {references.size} / {turns.length} · {uiText("Actual charges depend on your provider.")}
+							</p>}
 						</div>
 						{turns.length > 0 && (
 							<>
 								<div className="mb-1 mt-2.5 border-t pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-									Turns
+									{uiText("Turns")}
 								</div>
 								<ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
 									{turns.map((turn, i) => {
 										const c = pricing?.turnCosts[turn.id] ?? null;
 										return (
 											<li key={`${turn.messageId}-${i}`} className="flex items-center justify-between gap-2">
-												<span className="truncate text-muted-foreground">
+												<span className="truncate text-muted-foreground" title={prettyModel(turn.model, true)}>
 													#{i + 1} · {prettyModel(turn.model, true)}
 												</span>
 												<span className="flex shrink-0 items-center gap-2 tabular-nums text-card-foreground">
-													<span className="text-muted-foreground">{turn.steps.length} steps</span>
-													<span>{(turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) ? "CLI" : subscriptionLabel(turn.model) ?? (c === null ? "—" : formatUsd(c))}</span>
+													<span className="text-muted-foreground">{turn.steps.length} {uiText(turn.steps.length === 1 ? "step" : "steps")}</span>
+													<span>{(turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) ? "CLI" : subscriptionLabel(turn.model) ?? (c === null ? (dsh ? uiText("Unpriced") : "—") : (references.has(turn.id) ? "≈" : "") + formatUsd(c))}</span>
 												</span>
 											</li>
 										);

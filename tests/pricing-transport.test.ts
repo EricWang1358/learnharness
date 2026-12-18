@@ -3,6 +3,7 @@ import test, { after } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { ChatRecord, TurnUsage } from "../src/core/contracts.ts";
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-pricing-transport-"));
 process.env.LH_DATA_DIR = scratch;
 process.env.LH_AUTH_FILE = path.join(scratch, "empty-auth.json");
@@ -35,6 +36,25 @@ test("chat GET supplies derived Pi costs without persisting dollars or changing 
 	assert.equal(stats.status, 200);
 	assert.deepEqual(await stats.json(), { turns: body.turns, pricing: body.pricing }, "the stats-only response must not contain transcript data");
 	assert.equal(fs.readFileSync(file, "utf8"), before, "read-time estimates must never rewrite the usage log");
+});
+
+test("historical DSH turns use one unambiguous tariff per call; missing, conflicting and non-DSH routes stay unpriced", () => {
+	const turns: TurnUsage[] = ["gpt-6.3-astra", "gpt-4o", "gpt-6.3-astra-unlisted", "gpt-6.3-astra", "gpt-6.3-astra"].map((id, i) =>
+		({ id: "turn" + i, messageId: "m" + i, model: "custom-route:" + id, at: "fixture", steps: [
+			{ inputTokens: 1000, outputTokens: 500, cacheReadTokens: 10000, cacheWriteTokens: undefined, reasoningTokens: undefined },
+			{ inputTokens: 300000, outputTokens: 1000, cacheReadTokens: 1000, cacheWriteTokens: undefined, reasoningTokens: undefined },
+		] }));
+	turns[4]!.steps[0]!.inputTokens = undefined;
+	const messages = turns.map((t, i) => ({ id: t.messageId, role: "assistant", api: i === 3 ? "other" : "dsh" })) as ChatRecord["messages"];
+	const before = JSON.stringify({ turns, messages });
+	const projected = sessionCost({ turns, messages });
+	assert.deepEqual(projected.referenceTurns, ["turn0"]);
+	assert.equal(projected.unpriced, 4);
+	assert.ok(Math.abs(projected.cost - (0.008 + 0.02 + 0.004 + 4.8 + 0.06 + 0.0008)) < 1e-9);
+	assert.equal(projected.turnCosts.turn0, projected.cost);
+	assert.deepEqual(Object.values(projected.turnCosts).slice(1), [null, null, null, null]);
+	assert.equal(sessionCost({ turns }).unpriced, turns.length);
+	assert.equal(JSON.stringify({ turns, messages }), before);
 });
 
 test("a stats-only read preserves the missing-session contract", async () => {

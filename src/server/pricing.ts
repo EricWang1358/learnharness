@@ -4,6 +4,7 @@
  */
 import { calculateCost, type Usage } from "@earendil-works/pi-ai";
 import { piModels } from "../agent/models.ts";
+import { dshReferenceModel } from "./dsh-prices.ts";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
@@ -19,7 +20,10 @@ function catalogModel(id: string) {
 }
 
 export function callCost(call: Partial<CallUsage>, modelId: string): number | null {
-	const model = catalogModel(modelId);
+	return costForModel(call, catalogModel(modelId));
+}
+
+function costForModel(call: Partial<CallUsage>, model: Parameters<typeof calculateCost>[0] | undefined): number | null {
 	if (!model || call.inputTokens === undefined || call.outputTokens === undefined) return null;
 	const input = call.inputTokens;
 	const output = call.outputTokens;
@@ -43,8 +47,27 @@ export function callCost(call: Partial<CallUsage>, modelId: string): number | nu
 export function turnCost(turn: TurnUsage): number | null {
 	return foldTurnCost(turn, callCost);
 }
-export function sessionCost(record: Pick<ChatRecord, "turns">) {
-	return foldSessionCost(record, callCost);
+export function sessionCost(record: Pick<ChatRecord, "turns"> & Partial<Pick<ChatRecord, "messages">>) {
+	const result = foldSessionCost(record, callCost);
+	if (!result.unpriced || !record.messages) return result;
+	const dsh = new Set(record.messages.filter(m => m.role === "assistant" && m.api === "dsh").map(m => m.id));
+	const routes = new Map<string, ReturnType<typeof dshReferenceModel>>();
+	for (const turn of record.turns ?? []) {
+		if (!dsh.has(turn.messageId) || result.turnCosts[turn.id] !== null || isSubscriptionModel(turn.model)) continue;
+		const split = turn.model.indexOf(":");
+		const provider = turn.model.slice(0, split);
+		if (split < 1 || [CLAUDE_CODE_PROVIDER, ANTIGRAVITY_PROVIDER].includes(provider) || catalogModel(turn.model)) continue;
+		if (!routes.has(turn.model)) routes.set(turn.model, dshReferenceModel(provider, turn.model.slice(split + 1)));
+		const model = routes.get(turn.model);
+		if (!model) continue;
+		const estimate = foldTurnCost(turn, step => costForModel(step, model));
+		if (estimate === null) continue;
+		result.cost += estimate;
+		result.unpriced--;
+		result.turnCosts[turn.id] = estimate;
+		(result.referenceTurns ??= []).push(turn.id);
+	}
+	return result;
 }
 export function jobCost(job: Pick<JobRecord, "usage">): number | null {
 	const usage = job.usage;

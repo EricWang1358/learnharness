@@ -9,7 +9,7 @@ import { QuizReview } from "../agent/tools/quiz-review.ts";
 import type { PluginManagedAgentRunner } from "../core/plugin-agents.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, questionStep } from "./dsh-questions.ts";
-import type { DshPanel, DshPermissionCatalog, DshProviderEdit, DshWorkspaceEvent } from "../core/contracts/dsh-classroom.ts";
+import type { DshNoteReceipt, DshPanel, DshPermissionCatalog, DshProviderEdit, DshWorkspaceEvent } from "../core/contracts/dsh-classroom.ts";
 import type {
 	Command, DshMarkdownLookup, DshMarkdownOutput, DshModel, FromApplication, FromHost, LegacyControl, LegacyLessonReservation, LessonOpenMode, LessonPrompt, LessonResult, LessonSpec, ManagedAgentEvent, ManagedAgentRequest, ManagedAgentToolResult,
 	InterludePrompt, PluginStreamRequest, PrivateBetaDshDefault, PrivateBetaDshDesktopEntry, QuestionBatch, StreamUpdate, TextRequest, TextResult,
@@ -17,7 +17,7 @@ import type {
 
 type Stream = (event: StreamUpdate) => void;
 type Tool = AgentTool<any>;
-type ResponseValue = LessonResult | DshMarkdownOutput | DshModel[] | DshPanel | DshPermissionCatalog | boolean | TextResult | PrivateBetaDshDefault | PrivateBetaDshDefault[] | string | undefined | null;
+type ResponseValue = LessonResult | DshNoteReceipt | DshMarkdownOutput | DshModel[] | DshPanel | DshPermissionCatalog | boolean | TextResult | PrivateBetaDshDefault | PrivateBetaDshDefault[] | string | undefined | null;
 type PermissionEdit = Extract<FromApplication, { type: "default-permission" | "approval-answer" }>;
 type PermissionCommand = Omit<Extract<PermissionEdit, { type: "default-permission" }>, "id">
 	| Omit<Extract<PermissionEdit, { type: "approval-answer" }>, "id">;
@@ -25,6 +25,7 @@ type Operation = Command | { type: "catalog" | "private-beta-default" } | { type
 	| { type: "product-choices" } | { type: "product-select"; choice: PrivateBetaDshDefault }
 	| { type: "providers"; edit: DshProviderEdit }
 	| { type: "permissions" } | PermissionCommand
+	| { type: "note-receipt"; taskId: string }
 	| { type: "markdown-output"; lookup: DshMarkdownLookup };
 interface Request {
 	resolve: (value: ResponseValue) => void;
@@ -283,9 +284,10 @@ export function startClassroom(options: {
 		else if (message.type === "permissions") pending.resolve(message.catalog);
 		else if (message.type === "approval-answer" || message.type === "default-permission") pending.resolve(message.ok);
 		else if (message.type === "markdown-output") pending.resolve(message.output);
+		else if (message.type === "note-receipt") pending.resolve(message.receipt);
 		else if (message.type === "desktop-entry") pending.resolve(message.url);
 		else if (message.type === "legacy-ack") pending.resolve(undefined);
-		else pending.reject(new Error(message.error));
+		else pending.reject(new Error(message.error, { cause: message.modelFailure }));
 	});
 
 	function request(command: LegacyControl): Promise<undefined>;
@@ -293,6 +295,7 @@ export function startClassroom(options: {
 	function request(command: { type: "catalog" }): Promise<DshModel[]>;
 	function request(command: { type: "providers"; edit: DshProviderEdit }): Promise<DshPanel>;
 	function request(command: { type: "permissions" }): Promise<DshPermissionCatalog>;
+	function request(command: { type: "note-receipt"; taskId: string }): Promise<DshNoteReceipt | undefined>;
 	function request(command: PermissionCommand): Promise<boolean>;
 	function request(command: { type: "markdown-output"; lookup: DshMarkdownLookup }, stream: undefined, signal: AbortSignal): Promise<DshMarkdownOutput | undefined>;
 	function request(command: { type: "desktop-entry"; workspaceRoot?: string; uiLanguage?: "zh" | "en" }): Promise<string>;
@@ -534,6 +537,7 @@ export function startClassroom(options: {
 		catalog: () => request({ type: "catalog" }),
 		providers: (edit: DshProviderEdit) => request({ type: "providers", edit }),
 		permissions: () => request({ type: "permissions" }),
+		noteReceipt: (taskId: string) => request({ type: "note-receipt", taskId }),
 		updateDefaultPermission: (value: string) => request({ type: "default-permission", value }),
 		async answerApproval(sessionId: string, requestId: string, allow: boolean) {
 			if (approvals.get(requestId) !== sessionId || !child.connected || typeof allow !== "boolean") return false;

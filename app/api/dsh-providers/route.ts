@@ -9,7 +9,15 @@ function allowed(request: Request) {
 
 export async function GET(request: Request) {
 	if (!allowed(request)) return new Response(null, { status: 403 });
-	try { return Response.json(await dshProviders({ action: "list" }), { headers }); }
+	try {
+		const query = new URL(request.url).searchParams;
+		const api = query.get("api"), id = query.get("model");
+		if (api && id) {
+			const panel = await dshProviders({ action: "list", lookup: { api, id } });
+			return Response.json(panel.discovered?.[0]?.reasoningOffer ?? null, { headers });
+		}
+		return Response.json(await dshProviders({ action: "list" }), { headers });
+	}
 	catch { return Response.json({ error: "Could not load DSH providers." }, { status: 503, headers }); }
 }
 

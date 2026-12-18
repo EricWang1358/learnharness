@@ -8,8 +8,8 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 
 type Call = { name: string; input: object; id?: string };
-type Delta = { reasoning_content?: string; content?: string };
-type Response = 429 | string | object[] | (Call & { text?: string; reasoning?: string }) | { calls: Call[]; text?: string } | { stream: AsyncIterable<Delta> } | undefined;
+type Delta = { reasoning_content?: string; content?: string; tool_calls?: { index: number; id?: string; type?: string; function: { name?: string; arguments: string } }[] };
+type Response = 401 | 429 | string | object[] | (Call & { text?: string; reasoning?: string }) | { calls: Call[]; text?: string } | { stream: AsyncIterable<Delta> } | undefined;
 
 /** A DSH session reminder may follow the learner's answer on the provider wire. */
 export function gradedMessage(messages: unknown[], expectedCount: number) {
@@ -84,12 +84,19 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 				choices: [{ index: 0, delta, finish_reason }],
 			}) + "\n\n");
 			chunk({ role: "assistant" });
+			let tools = false;
 			for await (const fragment of response.stream) {
 				if (res.destroyed) return;
+				if (fragment.tool_calls?.length) tools = true;
 				chunk(fragment);
 			}
-			chunk({}, "stop");
+			chunk({}, tools ? "tool_calls" : "stop");
 			res.end("data: [DONE]\n\n");
+			return;
+		}
+		if (response === 401) {
+			res.writeHead(401, { "Content-Type": "application/json" });
+			res.end(JSON.stringify({ error: { message: "Invalid API key. private-provider-fixture sk-fake-sensitive", code: "invalid_api_key" } }));
 			return;
 		}
 		if (response === 429) {

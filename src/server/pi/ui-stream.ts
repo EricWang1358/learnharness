@@ -1,4 +1,5 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
+import type { DshTurnDiagnostic } from "../../core/contracts/dsh-classroom.ts";
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
@@ -72,7 +73,7 @@ export type TurnWireEvent =
 	| AgentEvent
 	| { type: "message_update"; message: AgentMessage }
 	| { type: "dsh_retry"; waiting: boolean }
-	| { type: "error"; errorText: string };
+	| { type: "error"; errorText: string; diagnostic?: DshTurnDiagnostic };
 
 export interface PiTurnSpec {
 	/** Fresh reference cargo for an already-selected native run, including

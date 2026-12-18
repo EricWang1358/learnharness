@@ -115,7 +115,10 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// stored level shows the RESOLVED level — the ordering's first supported
 	// — because that is exactly what the engine build would run. Display-
 	// only: the record stays unset until a fresh pick populates it.
-	const effectiveLevel = storedLevel ?? (entry ? defaultOrderLevel(levels) : undefined);
+	// A legacy DSH "off" is omitted on routes which cannot turn thinking off.
+	// Leave the record untouched and show the provider default in that case.
+	const providerDefault = dsh && storedLevel === "off" && !!entry && !levels.includes("off");
+	const effectiveLevel = providerDefault ? undefined : storedLevel ?? (entry ? defaultOrderLevel(levels) : undefined);
 
 	// The intuitive dropdown contract (owner, stats-control round 1): any
 	// click outside the open menu — or an Esc keypress — closes it. The
@@ -301,7 +304,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						openMenu("thinking");
 					}}
 					aria-expanded={open === "thinking"}
-				>{effectiveLevel === undefined ? "—" : uiText(effectiveLevel)}</ModelPickerPill>
+				>{providerDefault ? uiText("默认") : effectiveLevel === undefined ? "—" : uiText(effectiveLevel)}</ModelPickerPill>
 			</Hint>
 
 			{/* The shared dropdown body (extracted 2026-09-20): the agent

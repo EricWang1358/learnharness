@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type { ChatInput, LessonSave, LhMessage, QuestionAnswerData } from "@/src/core";
-import { SessionModel, type SessionState } from "@/components/session-core";
+import { SessionModel, type SessionState, type SessionModelOptions } from "@/components/session-core";
 
 export interface UseChatSessionOptions {
 	managedDshBeta?: boolean;
@@ -26,18 +26,19 @@ export interface UseChatSessionOptions {
 	initialMessages: LhMessage[];
 	/** Transient settlement failure retained by the server, not the transcript. */
 	initialError?: string;
+	initialDiagnostic?: SessionModelOptions["initialDiagnostic"];
 	/** Reattach on mount: a turn is running server-side with no live view. */
 	initiallyInFlight?: boolean;
 	/** The effective conversation model reported by the model picker. */
 	selectedModel?: string;
 }
 
-export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, onFork, managedDshBeta, selectedModel }: UseChatSessionOptions) {
+export function useChatSession({ chatId, initialMessages, initialError, initialDiagnostic, initiallyInFlight, onFork, managedDshBeta, selectedModel }: UseChatSessionOptions) {
 	// The model is per-mount (chatId-keyed component); onChange forces the
 	// re-render. The ref pattern keeps it stable across renders.
 	const modelRef = useRef<SessionModel | null>(null);
 	if (modelRef.current === null) {
-		modelRef.current = new SessionModel({ chatId, initialMessages, initialError, onFork, managedDshBeta });
+		modelRef.current = new SessionModel({ chatId, initialMessages, initialError, initialDiagnostic, onFork, managedDshBeta });
 	}
 	const model = modelRef.current;
 	// The render VERSION — bumped by every model change, so the state memo
@@ -157,6 +158,10 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		status: state.status,
 		evaluating: state.evaluating,
 		dshRetrying: state.dshRetrying,
+		dshActivity: state.dshActivity,
+		dshProse: state.dshProse,
+		dshReplyId: state.dshReplyId,
+		dshRenderKeys: state.dshRenderKeys,
 		error: state.error,
 		steerQueue: state.steerQueue,
 		send,

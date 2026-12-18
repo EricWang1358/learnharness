@@ -37,10 +37,51 @@ export interface Flavor {
 	assistant?: AssistantModel;
 	roles?: Partial<Record<AssistantKind, AssistantModel>>;
 }
+/** Only completed model steps count. Prompt tokens include cached reads and
+ * writes once. Omitted usage and an explicit zero are different observations. */
+export interface AssistantUsage {
+	calls: number;
+	reported: number;
+	input: number;
+	output: number;
+	total: number;
+	cacheReports: number;
+	cacheRead: number;
+}
+
+export function sumAssistantUsage(items: readonly AssistantUsage[]): AssistantUsage {
+	const sum = { calls: 0, reported: 0, input: 0, output: 0, total: 0, cacheReports: 0, cacheRead: 0 };
+	for (const item of items) {
+		sum.calls += item.calls;
+		sum.reported += item.reported;
+		sum.input += item.input;
+		sum.output += item.output;
+		sum.total += item.total;
+		sum.cacheReports += item.cacheReports;
+		sum.cacheRead += item.cacheRead;
+	}
+	return sum;
+}
+
 export type AssistantInfo = {
 	id: string; course: string; title: string; kind: AssistantKind; status: AssistantStatus;
 	stage: string; created: number; updated: number; permission: AccessLevel; file?: string; summary?: string;
+	spaceId?: string; change?: string; usage?: AssistantUsage; unchanged?: boolean;
 };
+
+/** Preserve the caller's priority order. Only the course's running notebook
+ * is a shared artifact. An arbitrary task mentioning the file is independent. */
+export function assistantGroups(tasks: readonly AssistantInfo[]) {
+	const groups = new Map<string, AssistantInfo[]>();
+	for (const task of tasks) {
+		const key = task.kind === "notes" && task.file
+			? JSON.stringify([task.spaceId, task.course, task.file]) : task.id;
+		const group = groups.get(key);
+		if (group) group.push(task);
+		else groups.set(key, [task]);
+	}
+	return groups;
+}
 export interface WorkspaceApproval {
 	requestId: string; sessionId: string; tool: string; reason: string; callId?: string; task?: string;
 }

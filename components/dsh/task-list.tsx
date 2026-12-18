@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUpRight, ArrowUp, Bot, ChevronDown, ChevronRight, FileText, ListChecks, RotateCw, Square, Wrench } from "lucide-react";
 import { Streamdown } from "streamdown";
 import { useRouter } from "next/navigation";
-import { ACCESS_NAMES, assistantIntent, requestsHandout, type AssistantInfo, type AssistantKind, type AssistantModel, type WorkspaceFile, type WorkspaceTrace } from "@/src/core";
+import { ACCESS_NAMES, assistantGroups, assistantIntent, requestsHandout, sumAssistantUsage, type AssistantInfo, type AssistantKind, type AssistantModel, type WorkspaceFile, type WorkspaceTrace } from "@/src/core";
 import { VoiceDraftButton, joinDictation } from "../dictation";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 import { AccessControl, Approval } from "./course-controls";
@@ -47,10 +47,47 @@ export function TaskMarkdown({ text }: { text: string }) {
 	</article>;
 }
 
-function Job({ task: t, showCourse }: { task: AssistantInfo; showCourse: boolean }) {
+function TaskUsage({ tasks, detail = false }: { tasks: AssistantInfo[]; detail?: boolean }) {
+	const t = useUiText(), lang = useUiLanguage();
+	const n = (value: number) => value.toLocaleString(lang === "en" ? "en" : "zh-CN");
+	const { calls, reported, total, input, output, cacheReports, cacheRead } =
+		sumAssistantUsage(tasks.flatMap(job => job.usage ? [job.usage] : []));
+	const missing = tasks.some(job => job.status === "completed" && !job.usage);
+	if (!calls && !missing) return null;
+	return <div className="ds-note-usage" data-testid={detail ? "dsh-note-call" : "dsh-note-total"}>
+		{calls > 0 && <span>{t("调用 {count} 次").replace("{count}", n(calls))}</span>}
+		{reported > 0 && <span>{n(total)} Token</span>}
+		{(!reported || missing || reported < calls) && <span>{t(reported ? "部分用量未上报" : "用量未上报")}</span>}
+		{detail && reported > 0 && <>
+			<span>{t("输入")} {n(input)}</span><span>{t("输出")} {n(output)}</span>
+			<span>{cacheReports ? t("缓存读取") + " " + n(cacheRead) : t("缓存未上报")}
+				{cacheReports > 0 && cacheReports < calls && " (" + cacheReports + "/" + calls + ")"}</span>
+		</>}
+	</div>;
+}
+
+function CourseLink({ task: t }: { task: AssistantInfo }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
 	const router = useRouter();
+	const space = w.state?.spaces.find(s => s.id === (t.spaceId ?? w.state?.courses[t.course]?.spaceId));
+	return <button className="ds-link" onClick={async () => {
+		if (!space || !await w.act({ action: "switch", space: space.id })) return;
+		w.show({ tab: "tasks", course: t.course, task: t.id });
+		router.push("/chat/" + t.course);
+	}}>{space?.name} {uiText("· 返回课程")}<ArrowUpRight size={13} /></button>;
+}
+
+function Artifact({ task: t }: { task: AssistantInfo }) {
+	const w = useWorkspace()!;
+	if (!t.file) return null;
+	return <button className="ds-artifact" data-testid="dsh-task-output" title={t.file}
+		onClick={() => w.show({ tab: "files", course: t.course, path: t.file })}><FileText size={16} /><span>{t.file.split("/").at(-1)}</span><ArrowUpRight size={15} /></button>;
+}
+
+function Job({ task: t, showCourse, compact = false }: { task: AssistantInfo; showCourse: boolean; compact?: boolean }) {
+	const uiText = useUiText();
+	const w = useWorkspace()!;
 	const [open, set] = useState(w.panel?.task === t.id || t.status === "conflict");
 	const lang = useUiLanguage();
 	const [details, update] = useState<JobDetail>();
@@ -58,13 +95,7 @@ function Job({ task: t, showCourse }: { task: AssistantInfo; showCourse: boolean
 	const [busy, wait] = useState(false);
 	const [message, fail] = useState("");
 	const course = w.state?.courses[t.course];
-	const space = w.state?.spaces.find(s => s.id === course?.spaceId);
 	const approvals = w.state?.approvals.filter(a => a.task === t.id) ?? [];
-	const jump = async () => {
-		if (!space || !await w.act({ action: "switch", space: space.id })) return;
-		w.show({ tab: "tasks", course: t.course, task: t.id });
-		router.push("/chat/" + t.course);
-	};
 	useEffect(() => {
 		if (!open) return;
 		let live = true;
@@ -80,15 +111,21 @@ function Job({ task: t, showCourse }: { task: AssistantInfo; showCourse: boolean
 		if (!done) refresh(x => x + 1);
 	};
 	const cancellable = !["cancelled", "completed", "failed"].includes(t.status);
-	return <div className="ds-job" data-status={t.status} data-testid="dsh-task">
-		<button className="ds-job-head" title={t.title} aria-expanded={open} onClick={() => set(!open)}>
-			{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{t.title}</b><small>{approvals.length ? uiText("等待审批") : uiText(labels[t.status])}</small>
+	const title = compact ? new Date(t.updated).toLocaleString(lang === "en" ? "en" : "zh-CN", {
+		month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
+	}) : t.title;
+	return <div className={compact ? "ds-note-update" : "ds-job"} data-status={t.status} data-testid={compact ? "dsh-note-update" : "dsh-task"}>
+		<button className="ds-job-head" title={title} aria-expanded={open} onClick={() => set(!open)}>
+			{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{title}</b><small>{approvals.length ? uiText("等待审批") : uiText(labels[t.status])}</small>
 		</button>
-		{showCourse && <button className="ds-link" onClick={() => void jump()}>{space?.name} {uiText("· 返回课程")}<ArrowUpRight size={13} /></button>}
+		{showCourse && <CourseLink task={t} />}
 		{t.stage !== labels[t.status] && <p>{uiText(t.stage)}</p>}
-		{t.file && t.status === "completed" && <button className="ds-artifact" data-testid="dsh-task-output" title={t.file}
-			onClick={() => w.show({ tab: "files", course: t.course, path: t.file })}><FileText size={16} /><span>{t.file.split("/").at(-1)}</span><ArrowUpRight size={15} /></button>}
-		{t.summary && (open || t.kind === "work") && <TaskMarkdown text={t.kind === "work" ? (open && details?.summary || t.summary) : uiText(t.summary)} />}
+		{!compact && t.status === "completed" && <Artifact task={t} />}
+		{compact && <>
+			{(t.change || t.summary) && <p>{t.change || uiText(t.summary!)}</p>}
+			<TaskUsage tasks={[t]} detail />
+		</>}
+		{!compact && t.summary && (open || t.kind === "work") && <TaskMarkdown text={t.kind === "work" ? (open && details?.summary || t.summary) : uiText(t.summary)} />}
 		{approvals.map(a => <Approval key={a.requestId} approval={a} />)}
 		{open && <div className="ds-detail">
 			{message && <p className="ds-error">{message}</p>}
@@ -105,6 +142,28 @@ function Job({ task: t, showCourse }: { task: AssistantInfo; showCourse: boolean
 			{cancellable && <button className="ds-button" disabled={busy} onClick={() => void resolve("cancel")}><Square size={11} />{uiText("取消")}</button>}
 			{open && <button className="ds-icon" title={uiText("刷新详情")} onClick={() => refresh(n => n + 1)}><RotateCw size={14} /></button>}
 		</div>}
+	</div>;
+}
+
+const urgent = new Set(["conflict", "approval", "review"]);
+
+function NoteCard({ tasks, showCourse }: { tasks: AssistantInfo[]; showCourse: boolean }) {
+	const uiText = useUiText(), w = useWorkspace()!;
+	const head = tasks[0]!;
+	const saved = tasks.find(t => t.status === "completed" && !t.unchanged);
+	const focused = tasks.some(t => t.id === w.panel?.task);
+	const [open, setOpen] = useState(focused || urgent.has(head.status));
+	const visible = open ? tasks : tasks.filter(t => urgent.has(t.status) || t.status === "running" || t.status === "queued" ||
+		(t === head && t.status === "failed") || w.state?.approvals.some(a => a.task === t.id));
+	return <div className="ds-job ds-note" data-status={head.status} data-testid="dsh-task">
+		<button className="ds-job-head" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+			{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{uiText("课堂笔记")}</b><small>{uiText(labels[head.status])}</small>
+		</button>
+		{showCourse && <CourseLink task={head} />}
+		{!open && saved && <p className="ds-note-change">{saved.change || uiText(saved.summary || "已保存到工作区")}</p>}
+		<TaskUsage tasks={tasks} />
+		{saved && <Artifact task={saved} />}
+		{visible.map(t => <Job key={t.id} task={t} showCourse={false} compact />)}
 	</div>;
 }
 
@@ -153,7 +212,6 @@ export function Tasks({ course }: { course?: string }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
 	const jobs = (w.state?.tasks ?? []).filter(t => !course || t.course === course);
-	const urgent = new Set(["conflict", "approval", "review"]);
 	const sorted = jobs.sort((a,b) => Number(urgent.has(b.status)) - Number(urgent.has(a.status)) || b.updated - a.updated);
 	return <>
 		{course && <Delegate key={course} course={course} />}
@@ -163,6 +221,12 @@ export function Tasks({ course }: { course?: string }) {
 			{!course && w.current && <button className="ds-link" onClick={() => w.show({ tab: "tasks", course: w.current })}>{uiText("只看本课")}</button>}
 		</div>
 		{!jobs.length && <p>{uiText("暂无后台任务。助教完成后会把文件放在这里，课堂可以继续。")}</p>}
-		{sorted.map(t => <Job key={t.id} task={t} showCourse={!course} />)}
+		{Array.from(assistantGroups(sorted), ([key, tasks]) => {
+			const t = tasks[0]!;
+			const focus = tasks.find(item => item.id === w.panel?.task)?.id ?? "";
+			return t.kind === "notes" && t.file
+				? <NoteCard key={key + focus} tasks={tasks} showCourse={!course} />
+				: <Job key={key + focus} task={t} showCourse={!course} />;
+		})}
 	</>;
 }

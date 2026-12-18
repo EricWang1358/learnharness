@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, Download, Plus, Trash2 } from "lucide-react";
 import type { DshProviderModel, DshRetryPolicy } from "@/src/core";
 import { DshPicker } from "../dsh/picker";
@@ -21,8 +21,13 @@ function capacity(text?: string) {
 }
 
 export function modelValues(rows: Draft[]): Model[] {
-	return rows.map(row => ({ ...row, id: row.id.trim(), name: row.name?.trim() || undefined,
-		contextWindow: capacity(row.contextWindow), maxTokens: capacity(row.maxTokens) }));
+	return rows.map(row => {
+		const model: Model = { ...row, id: row.id.trim(), name: row.name?.trim() || undefined,
+			contextWindow: capacity(row.contextWindow), maxTokens: capacity(row.maxTokens) };
+		delete model.reasoningDisabled;
+		if (model.reasoningOffer?.source !== "provider") delete model.reasoningOffer;
+		return model;
+	});
 }
 
 export function modelProblem(rows: Draft[], gemini: boolean) {
@@ -39,16 +44,42 @@ export function modelProblem(rows: Draft[], gemini: boolean) {
 	}
 }
 
-function Reasoning({ row, change, gemini }: { row: Draft; change: (value: Partial<Draft>) => void; gemini: boolean }) {
+type OptionProps = { row: Draft; change: (value: Partial<Draft>) => void; gemini: boolean; api: string };
+
+function Reasoning({ row, change, gemini, api }: OptionProps) {
 	const t = useUiText();
 	const efforts = row.reasoningEfforts;
 	const mode = efforts === false ? "off" : efforts ? "map" : "inherit";
 	const levels = gemini ? ["minimal", "low", "medium", "high", "xhigh"] : ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+	const [lookup, setLookup] = useState<{ key: string; offer?: Model["reasoningOffer"] }>();
+	const key = !row.reasoningDisabled && !row.reasoningOffer && row.id.trim() ? new URLSearchParams({ api, model: row.id.trim() }).toString() : "";
+	useEffect(() => {
+		if (!key) return;
+		const controller = new AbortController();
+		const timer = setTimeout(() => {
+			void fetch("/api/dsh-providers?" + key, { cache: "no-store", signal: controller.signal })
+				.then(r => r.ok ? r.json() : null)
+				.then(offer => { if (!controller.signal.aborted) setLookup({ key, offer: offer ?? undefined }); })
+				.catch(() => { if (!controller.signal.aborted) setLookup({ key }); });
+		}, 200);
+		return () => { clearTimeout(timer); controller.abort(); };
+	}, [key]);
+	const offer = row.reasoningOffer ?? (lookup?.key === key ? lookup.offer : undefined);
+	const active = efforts ?? (row.reasoningDisabled ? false : offer?.efforts);
+	const source = efforts !== undefined || row.reasoningDisabled ? t("手动设置") : offer?.source === "provider" ? t("服务商声明") : offer ? t("本地模型目录") : "";
+	const available = active && levels.filter(l => Object.hasOwn(active, l));
 	return <>
 		<label>{t("思考强度")}<DshPicker label={t("思考强度")} value={mode} options={[
 			{ value: "inherit", label: t("跟随模型目录") }, { value: "off", label: t("禁用思考") },
 			{ value: "map", label: t("自定义强度映射") },
-		]} onChange={v => change({ reasoningEfforts: v === "inherit" ? undefined : v === "off" ? false : { medium: "medium" } })} /></label>
+		]} onChange={v => change({ reasoningEfforts: v === "inherit" ? undefined : v === "off" ? false :
+			{ ...(efforts || offer?.efforts || { medium: "medium" }) } })} /></label>
+		<div className="dsh-effort-list" data-testid="reasoning-offer" aria-live="polite">
+			{source && <small>{source}</small>}
+			{available && available.length ? available.map(l => <span key={l} title={l}>{t(l)}</span>)
+				: <small>{active === false ? t("不支持切换思考强度") : key && lookup?.key !== key ? t("正在加载…") :
+					t("未找到可用档位，沿用服务商默认设置。")}</small>}
+		</div>
 		{efforts && <div className="dsh-efforts">{levels.map(level => {
 			const checked = Object.hasOwn(efforts, level);
 			return <div key={level}>
@@ -67,7 +98,7 @@ function Reasoning({ row, change, gemini }: { row: Draft; change: (value: Partia
 	</>;
 }
 
-function ModelOptions({ row, change, gemini }: { row: Draft; change: (value: Partial<Draft>) => void; gemini: boolean }) {
+function ModelOptions({ row, change, gemini, api }: OptionProps) {
 	const t = useUiText();
 	const input = row.input ?? [];
 	return <div className="dsh-model-options">
@@ -84,7 +115,7 @@ function ModelOptions({ row, change, gemini }: { row: Draft; change: (value: Par
 				})} />{kind === "text" ? t("文本") : t("图片")}</label>)}
 			{!input.length && <small>{t("跟随模型目录")}</small>}
 		</div>
-		<Reasoning row={row} change={change} gemini={gemini} />
+		<Reasoning row={row} change={change} gemini={gemini} api={api} />
 	</div>;
 }
 
@@ -140,9 +171,15 @@ function Discovery({ fetchModels, rows, update }: {
 			? t("已获取模型：{count} 个。").replace("{count}", String(announcement.count)) : t("没有可获取的模型。")
 		: "";
 	const current = new Set(rows.map(m => m.id.trim()));
-	const listed = new Set(list?.map(m => m.id));
+	const listed = new Map(list?.map(m => [m.id, m]));
 	const added = list?.filter(m => selected.has(m.id) && !current.has(m.id)) ?? [];
-	const kept = rows.filter(m => m.id.trim() && (!listed.has(m.id.trim()) || selected.has(m.id.trim())));
+	let refreshed = 0;
+	const kept = rows.filter(m => m.id.trim() && (!listed.has(m.id.trim()) || selected.has(m.id.trim()))).map(m => {
+		const found = listed.get(m.id.trim());
+		if (!found || JSON.stringify(found.reasoningOffer) === JSON.stringify(m.reasoningOffer)) return m;
+		refreshed++;
+		return { ...m, reasoningOffer: found.reasoningOffer };
+	});
 	const removed = rows.filter(m => m.id.trim()).length - kept.length;
 	return <>
 		<div className="dsh-line"><strong>{t("模型列表")} · {rows.filter(m => m.id.trim()).length}</strong>
@@ -167,17 +204,17 @@ function Discovery({ fetchModels, rows, update }: {
 			</div>
 			<div className="dsh-actions">
 				<button type="button" className="dsh-button" onClick={e => closeDiscovery(e.currentTarget)}>{t("取消")}</button>
-				<button type="button" className="dsh-primary" disabled={!added.length && !removed || !kept.length && !added.length} onClick={e => {
+				<button type="button" className="dsh-primary" disabled={!added.length && !removed && !refreshed || !kept.length && !added.length} onClick={e => {
 					update([...kept, ...added.map(modelDraft)]);
 					closeDiscovery(e.currentTarget, true);
-				}}>{t("更新列表")} · +{added.length}{removed > 0 && " / −" + removed}</button>
+				}}>{t("更新列表")} · +{added.length}{removed > 0 && " / −" + removed}{refreshed > 0 && " / " + t("档位更新") + " " + refreshed}</button>
 			</div>
 		</div>}
 	</>;
 }
 
-export function ProviderModels({ rows, update, gemini, scope, fetchModels }: {
-	rows: Draft[]; update: (rows: Draft[]) => void; gemini: boolean; scope: string; fetchModels: () => Promise<Model[]>;
+export function ProviderModels({ rows, update, gemini, api = "openai-completions", scope, fetchModels }: {
+	rows: Draft[]; update: (rows: Draft[]) => void; gemini: boolean; api?: string; scope: string; fetchModels: () => Promise<Model[]>;
 }) {
 	const t = useUiText();
 	const [open, setOpen] = useState(-1);
@@ -190,13 +227,13 @@ export function ProviderModels({ rows, update, gemini, scope, fetchModels }: {
 			return <div key={i} className="dsh-model-row">
 				<div className="dsh-model-heading">
 					<input aria-label={"Model ID " + (i + 1)} placeholder="model-id" maxLength={160}
-						value={row.id} onChange={e => change({ id: e.target.value })} />
+						value={row.id} onChange={e => change({ id: e.target.value, reasoningOffer: undefined, reasoningDisabled: undefined })} />
 					<button type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? -1 : i)}>
 						{t("参数")}<ChevronDown size={15} /></button>
 					<button type="button" aria-label={t("删除模型") + " " + row.id}
 						onClick={() => { setOpen(-1); update(rows.filter((_, j) => j !== i)); }}><Trash2 size={16} /></button>
 				</div>
-				{expanded && <ModelOptions row={row} change={change} gemini={gemini} />}
+				{expanded && <ModelOptions row={row} change={change} gemini={gemini} api={api} />}
 			</div>;
 		})}
 		<div className="dsh-line">

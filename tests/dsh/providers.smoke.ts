@@ -379,12 +379,176 @@ test("packaged picker resolves the routed Flash model without changing its ID or
 	assert.equal(fixture.requests.length, 0);
 });
 
+if (process.env.LH_DSH_BROWSER_TEST === "1") test("packaged diagnostics, one-shot reasoning and live question preparation", { timeout: 120000 }, async t => {
+	const beginTool = Promise.withResolvers<void>(), finishTool = Promise.withResolvers<void>();
+	const trace = "判断题中可见信息并列出条件。".repeat(18) + "推理结束标记";
+	const args = JSON.stringify({ question: "四个点，两两一组，有几组？",
+		options: JSON.stringify([{ value: "two", label: "分成两组" }, { value: "one", label: "分成一组" }, { value: "four", label: "分成四组" }]),
+		correctAnswer: "two", explanation: "每组两个点。" });
+	async function* send() {
+		yield { reasoning_content: trace };
+		yield { content: "请按题意先预测。" };
+		await beginTool.promise;
+		yield { tool_calls: [{ index: 0, type: "function", id: "held", function: { name: "probe", arguments: args.slice(0, 20) } }] };
+		await finishTool.promise;
+		yield { tool_calls: [{ index: 0, function: { arguments: args.slice(20) } }] };
+	}
+	const fixture = await tutorFixture(t, n => n === 1 ? 401 : n === 2 ? { stream: send() } : "已记录");
+	const { api, base, headers } = await desktopFixture(t, fixture);
+	const provider = "fixture-efforts", model = "gpt-6.1-terra";
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	await api("/api/dsh-providers", { action: "add", provider, name: "Fixture", api: "openai-completions",
+		key: "local-fixture", baseURL: fixture.endpoint, models: [model], vision: false, revision });
+	await api("/api/settings/models", { strong: { model: { provider, id: model }, thinkingLevel: "high" } }, "PUT");
+	const { id } = await (await api("/api/chats", { title: "诊断与思考测试" })).json();
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({ headless: true, channel: "chrome", defaultViewport: { width: 1330, height: 900 } });
+	try {
+		const page = await browser.newPage();
+		page.setDefaultTimeout(14500);
+		await page.setRequestInterception(true);
+		page.on("request", req => {
+			if (new URL(req.url()).origin !== base) return void req.abort();
+			void req.continue({ headers: { ...req.headers(), ...headers } });
+		});
+		page.on("pageerror", e => t.diagnostic(String(e).slice(0, 180)));
+		const shot = async (name: string) => {
+			if (process.env.LH_DSH_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, name + ".png") as `${string}.png` });
+		};
+		const ask = async () => {
+			const editor = '[data-testid=composer] [contenteditable=true]';
+			await page.waitForSelector(editor, { visible: true });
+			await page.click(editor);
+			await page.keyboard.type("hi");
+			await page.keyboard.press("Enter");
+		};
+		await page.goto(base + "/chat/" + id);
+		await page.waitForNetworkIdle({ idleTime: 500, concurrency: 3 });
+		await ask();
+		const error = "[data-testid=dsh-turn-error]";
+		await page.waitForSelector(error, { visible: true });
+		assert.equal(fixture.requests.length, 1);
+		assert.equal(fixture.requests[0]?.reasoning_effort, "high");
+		await page.reload();
+		await page.waitForSelector(error, { visible: true });
+		await page.waitForNetworkIdle({ idleTime: 600, concurrency: 3 });
+		await page.evaluate(() => {
+			Object.defineProperty(navigator, "clipboard", { value: { async writeText(s: string) { document.body.dataset.copied = s; } } });
+		});
+		await page.locator(error + " summary").click();
+		await page.locator(error + " details button").click();
+		await wait(260);
+		await shot("diagnostics");
+		const copied = await page.evaluate(() => document.body.dataset.copied!);
+		assert.ok(copied, await page.$eval(error, el => el.textContent!));
+		assert.match(copied, /AUTH/);
+		assert.ok(copied.includes(model) && copied.includes(provider));
+		const saved = await (await api("/api/chats/" + id)).json();
+		assert.equal(saved.turnDiagnostic.saved, "message");
+		assert.equal(saved.turnDiagnostic.status, 401);
+		assert.equal(saved.turnDiagnostic.reason, "invalid_api_key");
+		assert.doesNotMatch(copied + JSON.stringify(saved), /private-provider-fixture|sk-fake-sensitive|local-fixture|127\.0\.0\.1/);
+		await page.evaluate(() => {
+			const observer = new MutationObserver(() => {
+				const text = document.body.innerText;
+				if (text.includes("判断题中") && !text.includes("推理结束标记") && text.includes("请按题意先预测。"))
+					document.body.dataset.progressive = "yes";
+			});
+			observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+		});
+		await ask();
+		await page.waitForFunction(() => document.body.innerText.includes("推理结束标记"));
+		assert.equal(await page.evaluate(() => document.body.dataset.progressive), "yes");
+		assert.equal(await page.$(error), null);
+		await page.waitForFunction(() => /正在处理|Processing/.test(document.querySelector("[data-testid=dsh-working]")?.textContent ?? ""));
+		beginTool.resolve();
+		await page.waitForFunction(() => /正在准备题目|Preparing a question/.test(document.querySelector("[data-testid=dsh-working]")?.textContent ?? ""));
+		assert.equal(await page.$("[data-testid=question-dock]"), null);
+		assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /四个点|correctAnswer/);
+		await shot("question-preparation");
+		finishTool.resolve();
+		await page.waitForSelector("[data-testid=question-dock]", { visible: true });
+		assert.equal(await page.$("[data-testid=dsh-working]"), null);
+		assert.equal((await (await api("/api/chats/" + id)).json()).turnDiagnostic, undefined);
+		await page.locator("[data-testid=stats-thinking]").click();
+		const menu = await page.waitForSelector("[data-testid=thinking-menu]", { visible: true });
+		assert.match(await menu!.evaluate(el => el.textContent!), /超高|xhigh/i);
+		await page.keyboard.press("Escape");
+		await page.locator("[data-testid=settings-entry]").click();
+		await page.locator("[data-testid=settings-nav-keys]").click();
+		await page.waitForSelector(".dsh-card .dsh-dot");
+		await page.$$eval(".dsh-card", cards => {
+			const card = cards.find(el => el.textContent?.includes("Fixture"))!;
+			Array.from(card.querySelectorAll("button")).find(b => /编辑|Edit/.test(b.textContent ?? ""))!.click();
+		});
+		await page.locator(".dsh-model-heading button[aria-expanded=false]").click();
+		const levels = "[data-testid=reasoning-offer]";
+		await page.waitForSelector(levels + " span");
+		assert.match(await page.$eval(levels, el => el.textContent!), /本地模型目录|Local model catalog/);
+		assert.deepEqual(await page.$$eval(levels + " span", els => els.map(el => el.getAttribute("title"))), ["off", "low", "medium", "high", "xhigh", "max"]);
+		await page.$eval(levels, el => el.scrollIntoView({ block: "center" }));
+		await shot("model-efforts");
+	} finally { beginTool.resolve(); finishTool.resolve(); await browser.close(); }
+});
+
+test("custom Chat effort defaults stay in sync with the catalog and the wire without changing a saved map", { timeout: 90000 }, async t => {
+	const { home, env, endpoint, requests } = await tutorFixture(t, () => "ok");
+	const root = resolve(process.env.LH_DSH_SMOKE_SERVER ?? ".next", "dsh");
+	const launch = () => startClassroom({ cwd: home, node: resolve(root, "node.exe"), entry: resolve(root, "worker.ts"),
+		env: { ...env, LH_DSH_DESKTOP_PROVIDERS: "1" } });
+	const provider = "compat-test", model = "gpt-6.1-terra", api = "openai-completions";
+	const models = [model, "gpt-6.3-astra", model + "-unlisted", "other"];
+	let app = launch();
+	try {
+		const { revision } = await app.providers({ action: "list" });
+		const route = { provider, name: "Fixture", api, baseURL: endpoint, vision: false, models };
+		const saved = await app.providers({ ...route, action: "add", key: "fixture-key", revision });
+		const details = saved.rows.find(r => r.id === provider)?.modelDetails;
+		assert.equal(details?.[0]?.reasoningOffer?.source, "catalog");
+		assert.equal(details?.[0]?.reasoningEfforts, undefined);
+		assert.equal(details?.[2]?.reasoningOffer, undefined);
+		const catalog = (await app.catalog()).filter(r => r.provider === provider);
+		assert.deepEqual(catalog.find(r => r.id === model)?.efforts, ["off", "low", "medium", "high", "xhigh", "max"]);
+		assert.deepEqual(catalog.find(r => r.id === models[1])?.efforts, ["low", "medium", "high", "xhigh", "max"]);
+		assert.deepEqual(catalog.find(r => r.id === models[2])?.efforts, []);
+		const generate = (effort: string) => app.generate({ sessionId: "wire", instructions: "Test",
+			model: { provider, model, reasoningEffort: effort }, turns: [{ role: "user", text: "test" }] }, new AbortController().signal, () => {});
+		assert.equal((await generate("xhigh")).outcome, "done");
+		assert.equal(requests.at(-1)?.reasoning_effort, "xhigh");
+		assert.equal((await generate("off")).outcome, "done");
+		assert.equal(requests.at(-1)?.reasoning_effort, "none");
+		const custom = await app.providers({ ...route, action: "edit", key: "", revision: saved.revision, modelDetails: [
+			{ id: model, reasoningEfforts: { high: "medium" } }, { id: models[1]!, reasoningEfforts: false },
+			{ id: models[2]! }, { id: "other", reasoningOffer: { source: "provider", efforts: { low: "low" } } },
+		] });
+		assert.equal(custom.rows.find(r => r.id === provider)?.modelDetails?.[1]?.reasoningEfforts, false);
+		await app.close();
+		app = launch();
+		const updated = (await app.catalog()).filter(r => r.provider === provider);
+		assert.deepEqual(updated.find(r => r.id === model)?.efforts, ["high"]);
+		assert.deepEqual(updated.find(r => r.id === models[1])?.efforts, []);
+		assert.deepEqual(updated.find(r => r.id === "other")?.efforts, ["low"]);
+		assert.equal((await generate("high")).outcome, "done");
+		assert.equal(requests.at(-1)?.reasoning_effort, "medium");
+	} finally { await app.close(); }
+});
+
 test("provider discovery and per-model settings survive a DSH restart", { timeout: 60000 }, async t => {
 	const { home, env } = await tutorFixture(t, () => undefined);
 	const calls: string[] = [];
+	let enhanced = false;
 	const server = createServer((req, res) => {
 		calls.push(req.url + " " + req.headers.authorization);
 		res.setHeader("Content-Type", "application/json");
+		if (enhanced) {
+			res.end(JSON.stringify({ data: [
+				{ id: "gpt-6.1-terra", supported_reasoning_efforts: [{ effort: "low" }, { effort: "high" }, { effort: "omit-me" }] },
+				{ id: "gpt-6.3-astra", reasoning: false },
+				{ id: "example", reasoning_efforts: ["medium", "high"] },
+				{ id: "test-only", reasoningEfforts: { off: "none", medium: "medium", ignored: "omit-me" } },
+			] }));
+			return;
+		}
 		res.end(JSON.stringify({ data: [{ id: "example", name: "Example", context_length: 128000, max_tokens: 8000, private: "omit-me" }] }));
 	}).listen(0, "127.0.0.1");
 	t.after(() => { server.close(); });
@@ -426,5 +590,21 @@ test("provider discovery and per-model settings survive a DSH restart", { timeou
 		await assert.rejects(app.providers({ ...update, modelDetails: [{ ...details[0]!, maxTokens: -1 }, details[1]!] }));
 		const reset = await app.providers({ ...update, retryPolicy: null });
 		assert.equal(reset.rows.find(r => r.id === route.provider)?.retryPolicy, undefined);
+		enhanced = true;
+		const fresh = await app.providers({ ...discovery, revision: reset.revision });
+		assert.equal(calls.length, 3, "discovery makes exactly one request");
+		assert.doesNotMatch(JSON.stringify(fresh), /fixture-key|omit-me/);
+		assert.deepEqual(fresh.discovered?.map(m => m.reasoningOffer), [
+			{ source: "provider", efforts: { low: "low", high: "high" } }, { source: "provider", efforts: false },
+			{ source: "provider", efforts: { medium: "medium", high: "high" } },
+			{ source: "provider", efforts: { off: "none", medium: "medium" } },
+		]);
+		const modelDetails = fresh.discovered!.map(m => m.id === "example" ? { ...m, reasoningEfforts: { high: "high" } } : m);
+		await app.providers({ ...update, revision: reset.revision, models: modelDetails.map(m => m.id), modelDetails });
+		const live = (await app.catalog()).filter(m => m.provider === route.provider);
+		assert.deepEqual(live.find(m => m.id === "gpt-6.1-terra")?.efforts, ["low", "high"]);
+		assert.deepEqual(live.find(m => m.id === "gpt-6.3-astra")?.efforts, []);
+		assert.deepEqual(live.find(m => m.id === "example")?.efforts, ["high"]);
+		assert.deepEqual(live.find(m => m.id === "test-only")?.efforts, ["off", "medium"]);
 	} finally { await app.close(); }
 });

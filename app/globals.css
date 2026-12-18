@@ -381,6 +381,41 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	animation: dock-variant-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+@media (prefers-reduced-motion: reduce) {
+	.dock-variant { animation: none; }
+}
+
+/* Keep native sizes and hit targets. Thin circular borders and curved
+   dashed strokes force a slow first raster on some Chromium GPU backends. */
+@supports (mask: linear-gradient(black, transparent)) {
+	@media (forced-colors: none) {
+		[data-question-layout] :is([data-kbdrow] > .rounded-full.border, [data-testid="confidence-rail"]) {
+			border-color: transparent;
+			outline: 1px solid var(--border);
+			outline-offset: -1px;
+		}
+		[data-question-layout] [data-kbdrow] > .rounded-full.border {
+			outline-color: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+		}
+		[data-question-layout] [data-kbdrow] > .rounded-full.bg-primary { outline-color: var(--primary); }
+		[data-question-layout] [data-kbdrow].border-dashed {
+			position: relative;
+			border-color: transparent;
+			--option-line: var(--border);
+		}
+		[data-question-layout] [data-kbdrow].border-dashed[aria-pressed="true"] { --option-line: var(--primary); }
+		[data-question-layout] [data-kbdrow].border-dashed::before {
+			content: "";
+			pointer-events: none;
+			position: absolute;
+			inset: -1px;
+			border-radius: inherit;
+			border: 1px solid var(--option-line);
+			mask: repeating-linear-gradient(45deg, #000 0 2.12px, transparent 2.12px 4.24px);
+		}
+	}
+}
+
 /* ============================================================
  * W3 — presentation fixes (appended 2026-08-22)
  * ============================================================ */

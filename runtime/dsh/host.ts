@@ -1,13 +1,14 @@
 import { lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { INSTALL_ANCHOR, runProfile } from "@deepseek-ai/dsh/profile-boot";
+import { initEfforts, syncEfforts } from "./model-efforts.ts";
 import { initProfile, loadLayeredEnv, loadOptionalPatches, loadProfileDirectory, PROFILE_PATCH_FILENAME, type Profile } from "@deepseek-ai/dsh-app-boot";
 import { brandString } from "@deepseek-ai/dsh-brand";
 import type { AgentHandle, AgentSetup, ModelSelection } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-agent-preset-registry";
 import type {} from "@deepseek-ai/dsh-llm-retry";
 import type { PromptContentPart } from "@deepseek-ai/dsh-attachment";
-import { BlockAssembler, createAssistantMessage, createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm";
+import { BlockAssembler, createAssistantMessage, createUserMessage, LLM_FAILURE_CODES, type ContentBlock, type LlmFailure } from "@deepseek-ai/dsh-llm";
 import { SessionLogOffset, SessionSeq, type SessionId, type TurnEndReason } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-store";
 import type {} from "@deepseek-ai/dsh-session-query";
@@ -20,10 +21,27 @@ import { runManagedAgent, type ManagedRun } from "./managed-agent.ts";
 import { captureMarkdownWorkspace, managedMarkdownOutput, markdownOutput } from "./markdown-artifact.ts";
 import { protectedCourseTools, type PrivateCourseTools } from "./private-course-tools.ts";
 import { prepareWorkspace, type WorkspaceBridge } from "./workspace.ts";
-import type { DshWorkspace, InterludePrompt } from "../../src/core/contracts/dsh-classroom.ts";
+import type { DshActivity, DshModelFailure, DshWorkspace, InterludePrompt } from "../../src/core/contracts/dsh-classroom.ts";
 import type { NativeLessonFiles, OwnedJsonlWriterLane, OwnedJsonlWriterProvider, OwnedJsonlWriterTurn } from "./lesson-writer.ts";
 
 type Stream = (event: StreamUpdate) => void;
+/** The provider can echo the entire request in its error. Extract fixed facts
+ * here, before the exception reaches IPC, logs or the classroom UI. */
+export class ClassroomModelError extends Error {
+	readonly failure: DshModelFailure;
+	constructor(error: LlmFailure) {
+		const code = Object.hasOwn(LLM_FAILURE_CODES, error.code) || /^HTTP_[45]\d\d$/.test(error.code) ? error.code : "UNKNOWN";
+		super("DSH request failed: " + code);
+		const status = error.status ?? (code.startsWith("HTTP_") ? Number(code.slice(5)) : undefined);
+		const invalidKey = (code === "AUTH" || status === 401) && /\binvalid[ _-]api[ _-]key\b/i.test(error.message);
+		this.failure = {
+			code,
+			...(status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599 && { status }),
+			...(invalidKey && { reason: "invalid_api_key" as const }),
+		};
+	}
+}
+
 type NativeTurn = (sessionId: string, busy: boolean, result?: LessonResult) => void;
 interface LessonInput {
 	parts: readonly LessonPart[];
@@ -263,7 +281,10 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 			...(protectedCourse ? [join(import.meta.dirname, "private-course-tools.patch.yml")] : []),
 			...(owned?.installedWriter ? [join(import.meta.dirname, "windows-product.patch.yml")] : [])],
 	});
-	if (bridge) bridge.observeCatalog(ctx);
+	if (bridge) {
+		await initEfforts(ctx);
+		bridge.observeCatalog(ctx);
+	}
 	if (protectedCourse && !nativeMarkdownCwd) {
 		await shutdown.shutdown(1);
 		throw new Error("Private classroom workspace is unavailable");
@@ -281,11 +302,12 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 	let closing: Promise<void> | undefined;
 
 	async function resolveSelection(model: ModelSelection) {
+		syncEfforts(ctx);
 		// LearnHarness stores "off" even for a model without reasoning controls.
 		// Such DSH routes require the field to be absent. Other selections must validate exactly.
 		if (model.reasoningEffort === "off") {
 			const info = await ctx.llm.resolveModelInfo(model.provider, model.model);
-			if (!info.reasoning) return { provider: model.provider, model: model.model };
+			if (!info.reasoning?.efforts.some(e => e.id === "off")) return { provider: model.provider, model: model.model };
 		}
 		return model;
 	}
@@ -597,6 +619,29 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 		return result;
 	}
 
+	/** Old note jobs each owned a single ta-<task> session. Read only the
+	 * matching completed input. Do not open an agent or replay a prompt. */
+	async function readNoteReceipt(taskId: string) {
+		if (!bridge || closing || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(taskId)) return;
+		const id = brandString<SessionId>("ta-" + taskId);
+		if (lessons.has(id) || ctx.agents.get(id)) return;
+		const persisted = await ctx.sessionPersistence.stat(id);
+		if (persisted?.formatStatus !== "current" || (persisted.sizeBytes ?? Infinity) > 4 * 1024 * 1024) return;
+		const { events } = await ctx.sessionQuery.readSession(id);
+		const starts = events.filter(e => e.type === "turn/start");
+		const end = events.find(e => e.type === "turn/end");
+		if (starts.length !== 1 || end?.type !== "turn/end" || end.data.reason.kind !== "completed") return;
+		const inputs = events.filter(e => e.type === "user/message" && e.data.source.kind === "user");
+		const input = inputs[0];
+		if (inputs.length !== 1 || input?.type !== "user/message" || input.seq >= end.seq ||
+			!("learnharnessInputId" in input.data.source) || input.data.source.learnharnessInputId !== taskId) return;
+		const replies = events.filter(e => e.type === "assistant/message").filter(e =>
+			e.data.turn === end.data.turn && e.seq > input.seq && e.seq < end.seq);
+		if (!replies.length) return;
+		const text = replies.flatMap(e => e.data.message.content.flatMap(b => b.type === "text" ? [b.text] : [])).join("\n");
+		return { text: text.slice(-64000), usage: replies.map(e => e.data.usage ?? null) };
+	}
+
 	async function readMarkdownOutput(lookup: DshMarkdownLookup) {
 		// The native route never loads a journal by pathname or falls back to
 		// saved text. It only asks the current in-process owner to read.
@@ -646,7 +691,7 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 		if (failures.length) throw new AggregateError(failures.map(result => result.reason), "DSH shutdown failed");
 	}
 	return {
-		ctx, openLesson, generate, reserveLegacy, discardLegacy, commitLegacy, recoverLegacy, readMarkdownOutput,
+		ctx, openLesson, generate, reserveLegacy, discardLegacy, commitLegacy, recoverLegacy, readMarkdownOutput, readNoteReceipt,
 		async managedAgent(input: Parameters<typeof runManagedAgent>[1], model: ModelSelection, run: ManagedRun) {
 			return runManagedAgent(ctx, input, await resolveSelection(model), run);
 		},
@@ -899,17 +944,30 @@ class ActiveLesson {
 			}
 		});
 		let attempt: string | undefined;
+		let activity: DshActivity | undefined;
 		const unstream = agent.ctx.on("agent/assistant-stream", payload => {
 			if (!stream || payload.agent !== agent || turn === undefined) return;
 			const { frame } = payload;
 			if (frame.type === "start" && frame.turn === turn) {
+				activity = undefined;
 				attempt = frame.attemptId;
 				stream({ type: "start", attempt });
 			} else if (frame.attemptId === attempt && frame.type === "chunk") {
 				// Forward user-visible model blocks only. Tool arguments, adapter
 				// metadata and credentials never cross this stream.
 				const chunk = frame.chunk;
-				if (chunk.type === "text-delta" || chunk.type === "reasoning-delta") {
+				if ((chunk.type === "block-start" && chunk.blockType === "tool-call") || chunk.type === "tool-call-delta" ||
+					(chunk.type === "block-end" && chunk.block.type === "tool-call")) {
+					// A tool can take hundreds of chunks. Send only changes, even
+					// when the adapter repeats its name on every fragment.
+					const name = chunk.type === "tool-call-delta" ? chunk.name
+						: chunk.type === "block-end" && chunk.block.type === "tool-call" ? chunk.block.name : undefined;
+					const next = name && ["probe", "quiz", "recall", "explain", "problem", "ask_user_question"].includes(name)
+						? "question" : activity ?? "working";
+					if (activity !== next) stream({ type: "activity", attempt, activity: next });
+					activity = next;
+				} else if (chunk.type === "text-delta" || chunk.type === "reasoning-delta") {
+					if (chunk.text) activity = undefined;
 					stream({ type: chunk.type === "text-delta" ? "text" : "reasoning", attempt, index: chunk.index, text: chunk.text });
 				} else if (chunk.type === "block-end" && (chunk.block.type === "text" || chunk.block.type === "reasoning")) {
 					// Some adapters only provide an assembled block, others also
@@ -969,7 +1027,7 @@ class ActiveLesson {
 			await Promise.race([agent.whenIdle(), queued.promise]);
 			await agent.ctx.sessions.flush(agent.session);
 			await this.log.sync(agent.session, through);
-			if (end?.kind === "error") throw new Error(`DSH request failed: ${end.error.code}`);
+			if (end?.kind === "error") throw new ClassroomModelError(end.error);
 			if (end?.kind !== "completed") throw new Error(`Lesson ended: ${end?.kind ?? "unknown"}`);
 			this.log.assertCommitted(turn);
 			const text = replies.join("");

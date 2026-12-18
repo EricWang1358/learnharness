@@ -120,6 +120,9 @@
 .dsh-model-heading button:last-child:hover { color: var(--warn); }
 .dsh-model-options { padding: 12px 3px 4px; margin-top: 8px; border-top: 1px solid var(--line); }
 .dsh-model-options input { min-width: 0; }
+.dsh-effort-list { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.dsh-effort-list small { color: var(--quiet); margin-right: 4px; }
+.dsh-effort-list span { font-size: 12px; padding: 2px 7px; background: var(--selected); border-radius: 6px; }
 .dsh-pair, .dsh-efforts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); gap: 10px; }
 .dsh-efforts > div { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .dsh-efforts .dsh-toggle { flex: none; flex-wrap: nowrap; }

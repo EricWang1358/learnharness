@@ -49,7 +49,7 @@ function Editor({ course, path }: { course: string; path: string }) {
 	const action = useRef(false);
 	const readOnly = w.state?.courses[course]?.permission === "read-only";
 	const dirty = !!doc && doc.text !== doc.base.text;
-	const latest = w.state?.tasks.find(t => t.course === course && t.file === path && t.status === "completed")?.updated;
+	const latest = w.state?.tasks.find(t => t.course === course && t.file === path && !t.unchanged && t.status === "completed")?.updated;
 	const replace = useCallback((value: Edit) => {
 		if (value.text === value.base.text) drafts.delete(id); else drafts.set(id, value);
 		docRef.current = value;
@@ -144,7 +144,7 @@ export function Files({ course }: { course: string }) {
 	const [items, list] = useState<FileEntry[]>();
 	const [error, fail] = useState("");
 	const [revision, reload] = useState(0);
-	const results = w.state?.tasks.filter(t => t.course === course && t.file && t.status === "completed") ?? [];
+	const results = w.state?.tasks.filter(t => t.course === course && t.file && !t.unchanged && t.status === "completed") ?? [];
 	useEffect(() => {
 		if (path) { setAt(parent(path)); return; }
 		if (!space) return;

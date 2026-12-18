@@ -4,8 +4,9 @@ import type { WebEntryUrl } from "@deepseek-ai/dsh-host-webserver";
 import type { DshModel, FromApplication, FromHost, LessonSpec, StreamUpdate, TeachingResult } from "../../src/core/contracts/dsh-classroom.ts";
 import { ManagedCheckpoints } from "./managed-checkpoints.ts";
 import type { ManagedRun } from "./managed-agent.ts";
-import { startHost } from "./host.ts";
+import { ClassroomModelError, startHost } from "./host.ts";
 import { providerSettings } from "./providers.ts";
+import { syncEfforts } from "./model-efforts.ts";
 import { permissionCatalog, updateDefaultPermission, WorkspaceBridge } from "./workspace.ts";
 import { readExplicitDefaultModel } from "./default-model.ts";
 import { randomUUID } from "node:crypto";
@@ -218,6 +219,11 @@ async function receive(message: FromApplication) {
 		managed.get(id)?.waiting.get(message.callId)?.resolve(message.result);
 		return;
 	}
+	if (type === "note-receipt") {
+		const receipt = await (await host).readNoteReceipt(message.taskId).catch(() => undefined);
+		send({ type, id, receipt });
+		return;
+	}
 	if (type === "markdown-output") {
 		try {
 			const output = await (await host).readMarkdownOutput(message.lookup);
@@ -286,6 +292,7 @@ async function receive(message: FromApplication) {
 		return;
 	}
 	if (type === "catalog") {
+		syncEfforts(ctx);
 		const models: DshModel[] = [];
 		for (const { id: provider } of ctx.llm.listProviders()) {
 			// One unavailable adapter should not hide other configured providers.
@@ -369,6 +376,7 @@ process.on("message", (message: FromApplication) => {
 		}
 		send({
 			type: "error", id: message.id, error: error instanceof Error ? error.message : "Classroom request failed",
+			...(error instanceof ClassroomModelError && { modelFailure: error.failure }),
 		});
 	});
 });

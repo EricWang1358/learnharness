@@ -5,6 +5,26 @@ import { projectView } from "../src/core/view.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { DshLiveReply } from "../src/server/dsh-live-reply.ts";
 
+test("tool activity survives validation, never leaks arguments, and stops on a retry or the next text", () => {
+	const live = new DshLiveReply();
+	const attempt = "question";
+	live.apply({ type: "start", attempt });
+	live.apply({ type: "text", attempt, index: 0, text: "intro" });
+	const content = live.apply({ type: "activity", attempt, activity: "question" });
+	assert.deepEqual(content, [{ type: "text", text: "intro" }]);
+	assert.equal(live.apply({ type: "activity", attempt, activity: "question" }), undefined);
+	live.apply({ type: "end", attempt, committed: true });
+	assert.equal(live.snapshot().activity, "question");
+	live.apply({ type: "start", attempt: "next" });
+	assert.equal(live.snapshot().activity, "working");
+	assert.equal(live.apply({ type: "activity", attempt, activity: "question" }), undefined);
+	live.apply({ type: "text", attempt: "next", text: "more" });
+	assert.equal(live.snapshot().activity, undefined);
+	live.apply({ type: "activity", attempt: "next", activity: "question" });
+	live.apply({ type: "end", attempt: "next", committed: false });
+	assert.deepEqual(live.snapshot(), { content, ends: [1], activity: undefined });
+});
+
 test("DSH live reasoning stays separate and preserves immutable full snapshots", () => {
 	const live = new DshLiveReply();
 	const attempt = "one";

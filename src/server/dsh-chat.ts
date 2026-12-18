@@ -31,7 +31,8 @@ import { evidenceForTeacher } from "./dsh-evidence.ts";
 import { recoverCreator } from "./dsh-interlude.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
-import { answerFailure } from "./dsh-answer-failure.ts";
+import { answerFailure, turnDiagnosticFor } from "./dsh-answer-failure.ts";
+import { privateDshBetaRequested } from "./desktop-access.ts";
 import { rememberTurnFailure, settledTurnResponse } from "./turn-runs.ts";
 import { persistTurn } from "./turn-service.ts";
 import { assertPracticeImageInput, assertPrivatePracticeResult, createPracticeLane, isPracticeInput, isPracticeMarker, practicePrompt, practiceToolResults, validatePracticeInput } from "./dsh-practice.ts";
@@ -345,6 +346,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 
 	const { classroom, model } = binding;
 	const activeBinding = binding;
+	let stage: "reply" | "sync" | "handoff" = "reply";
 	binding.turnTitle = record.title;
 	if (view) binding.active = { view, before: record, legacy: !!legacy };
 	const wire = createTurnStream();
@@ -365,8 +367,8 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	binding.handoff = undefined;
 	let live = new DshLiveReply();
 	let plan: DshLiveDraft["plan"];
-	const publish = ({ content, ends }: ReturnType<DshLiveReply["snapshot"]>) => {
-		wire.send({ type: "message_update", message: { ...draft, content, dshLive: { ends, plan } satisfies DshLiveDraft } as LhMessage });
+	const publish = ({ content, ends, activity }: ReturnType<DshLiveReply["snapshot"]>) => {
+		wire.send({ type: "message_update", message: { ...draft, content, dshLive: { ends, plan, activity } satisfies DshLiveDraft } as LhMessage });
 	};
 	// A native question may pause the turn before persistLesson. Put the
 	// saved map at its step boundary in every replayable draft until then.
@@ -408,6 +410,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			? await classroom.answer(chatId, merged, stream, prompt)
 			: await classroom.prompt(chatId, prompt, stream, record.messages);
 		if (!claim?.isCurrent() || (practice && cancelled)) return;
+		stage = "sync";
 		if (practice) assertPrivatePracticeResult(result, prompt.inputId);
 		if (legacy && (!legacy.isCurrent() || !result.receipt || !("inputId" in result.receipt) ||
 			result.receipt.inputId !== legacy.reservation.inputId || !result.steps.length ||
@@ -423,6 +426,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		if (binding?.nativeBefore) binding.nativeBefore.messages = [...merged, ...replies];
 		emitSteps(snapshots);
 		if (binding?.handoff && hasProbeDone(replies)) {
+			stage = "handoff";
 			const handoff = binding.handoff;
 			binding.handoff = undefined;
 			await classroom.release(chatId);
@@ -489,14 +493,15 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		if (disconnected || !claim.isCurrent() || cancelled) return;
 		if (process.env.LH_DSH_DEBUG === "1") {
 			console.error("[lh-dsh-chat] classroom turn failed", chatId, error instanceof Error ? error.stack ?? error.message : error);
-			const errorText = error instanceof Error ? `DSH could not complete this turn (${error.message}).` : "DSH could not complete this turn.";
-			rememberTurnFailure(chatId, errorText);
-			wire.send({ type: "error", errorText });
-			return;
 		}
 		const errorText = input.type === "answer" ? answerFailure(error) : "DSH could not complete this turn.";
-		rememberTurnFailure(chatId, errorText);
-		wire.send({ type: "error", errorText });
+		// The accepted input has already been written. A saved request is
+		// not evidence that its note or the subsequent reply was saved.
+		const saved = input.type === "answer" ? "answer" : input.type === "steers" ? "handoff"
+			: save || input.type !== "text" ? "request" : "message";
+		const diagnostic = privateDshBetaRequested() ? undefined : turnDiagnosticFor(error, model, saved, stage);
+		rememberTurnFailure(chatId, errorText, undefined, diagnostic);
+		wire.send({ type: "error", errorText, diagnostic });
 	}).finally(() => {
 		practice?.end();
 		binding.active = undefined;

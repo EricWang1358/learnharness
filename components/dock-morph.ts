@@ -1,8 +1,11 @@
-/** Private height-only WAAPI owner for DockOverlay. Content fades and plugin
- * animations are deliberately outside this controller's ownership. */
+/** Private WAAPI owner for DockOverlay. Plugin animations are independent. */
 const DURATION = 120;
 const EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 const EPSILON = 1;
+
+export function reducedDockMotion() {
+	return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+}
 
 /** An important inline height overrides WAAPI without cancelling it. Measuring
  * the actual shell preserves CSS max-height clamps, borders and all children.
@@ -21,19 +24,22 @@ export function naturalDockHeight(shell: HTMLElement) {
 
 export function createDockMorph() {
 	let previous: { shell: HTMLElement; key: string; height: number } | null = null;
+	let reveal: Animation | undefined;
 	let owned: {
 		shell: HTMLElement; key: string; animation: Animation; opening: boolean;
 		target: number; duration: number;
 	} | null = null;
 	const live = (animation: Animation) => animation.playState !== "finished" && animation.playState !== "idle";
 	const cancel = () => {
+		reveal?.cancel();
+		reveal = undefined;
 		owned?.animation.cancel();
 		owned = null;
 	};
 	return {
 		/** Offer natural block geometry before starting a transition. Initial
 		 * appearance is instant; same-key typing never animates. */
-		layout(shell: HTMLElement, key: string, opening: boolean, onNaturalLayout: () => void) {
+		layout(shell: HTMLElement, key: string, opening: boolean, onNaturalLayout: () => void, revealLayer?: HTMLElement | null) {
 			if (previous?.shell === shell && previous.key === key) {
 				if (owned && live(owned.animation)) return;
 				previous.height = shell.getBoundingClientRect().height;
@@ -43,7 +49,15 @@ export function createDockMorph() {
 			cancel();
 			const height = shell.getBoundingClientRect().height;
 			onNaturalLayout();
-			if (previous?.shell === shell && Math.abs(previous.height - height) > EPSILON) {
+			if (previous?.shell === shell && !reducedDockMotion() && opening && revealLayer) {
+				// Native question: the text wraps and the transcript reserves its
+				// final height once. Only the compositor moves the painted layer.
+				// A late editor or font resize naturally fits, without retargeting.
+				reveal = revealLayer.animate([
+					{ opacity: 0, transform: "translateY(12px)" },
+					{ opacity: 1, transform: "translateY(0)" },
+				], { duration: 160, easing: "cubic-bezier(0.22, 0.7, 0.3, 1)" });
+			} else if (previous?.shell === shell && !reducedDockMotion() && Math.abs(previous.height - height) > EPSILON) {
 				const animation = shell.animate([
 					{ height: `${previous.height}px` }, { height: `${height}px` },
 				], { duration: DURATION, easing: EASING });
@@ -99,14 +113,19 @@ export function createDockWidthMorph() {
 	let running: Animation | null = null;
 	const live = () => !!running && running.playState !== "finished" && running.playState !== "idle";
 	return {
-		layout(el: HTMLElement, width: number, onFinish: () => void) {
-			const from = live() ? Number.parseFloat(getComputedStyle(el).maxWidth) : painted?.el === el ? painted.width : NaN;
+		layout(el: HTMLElement, width: number, onFinish: () => void, instant = false) {
 			const changed = pending?.el !== el || Math.abs(pending.width - width) > EPSILON;
 			pending = { el, width };
 			if (!frame && typeof requestAnimationFrame === "function") {
 				frame = requestAnimationFrame(() => { frame = 0; painted = pending; });
 			}
+			if (instant || reducedDockMotion()) {
+				running?.cancel();
+				running = null;
+				return;
+			}
 			if (!changed) return;
+			const from = live() ? Number.parseFloat(getComputedStyle(el).maxWidth) : painted?.el === el ? painted.width : NaN;
 			running?.cancel();
 			running = null;
 			if (!Number.isFinite(from) || Math.abs(from - width) <= EPSILON) return;

@@ -339,11 +339,16 @@
 .ds-panel iframe { width: 100%; min-height: 60vh; background: white; border-radius: 8px; }
 .ds-panel .ds-group, .ds-delegate, .ds-job, .ds-evidence, .ds-recent, .ds-conflict, .ds-group { display: flex; flex-direction: column; gap: 10px; background: var(--ds-surface); border: 1px solid var(--ds-line); padding: 14px; border-radius: 15px; }
 .ds-job { gap: 6px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.ds-note-update { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; border-top: 1px solid var(--ds-line); padding-top: 8px; }
+.ds-note-update .ds-job-head b { font-size: 12px; font-weight: 500; }
+.ds-note .ds-note-change, .ds-note-update p { font-size: 13px; line-height: 1.55; margin: 0; }
+.ds-note-usage { display: flex; gap: 3px 12px; flex-wrap: wrap; font-variant-numeric: tabular-nums; color: var(--ds-muted); font-size: 12px; }
+.ds-note-usage span { white-space: nowrap; }
 .ds-job .ds-approval { margin: 6px 0; padding: 10px; }
 .ds-job .ds-job-head, .ds-attempt, .ds-traces summary { display: flex; align-items: center; gap: 6px; text-align: left; width: 100%; min-width: 0; cursor: pointer; border-radius: 7px; }
 .ds-job-head small, .ds-attempt time, .ds-traces summary small { margin-left: auto; white-space: nowrap; flex: none; }
-.ds-job[data-status=completed] .ds-job-head small { color: var(--ds-active); }
-.ds-job:is([data-status=approval],[data-status=conflict],[data-status=failed],[data-status=review]) .ds-job-head small { color: var(--ds-warn); }
+:is(.ds-job,.ds-note-update)[data-status=completed] > .ds-job-head small { color: var(--ds-active); }
+:is(.ds-job,.ds-note-update):is([data-status=approval],[data-status=conflict],[data-status=failed],[data-status=review]) > .ds-job-head small { color: var(--ds-warn); }
 .ds-job-actions, .ds-quick { flex-wrap: wrap; margin-top: 5px; }
 .ds-job > .ds-task-answer { min-width: 0; max-width: 100%; margin-block: 5px; font-size: 14px; line-height: 1.65; }
 .ds-job-head[aria-expanded=true] b { white-space: normal; overflow-wrap: anywhere; }

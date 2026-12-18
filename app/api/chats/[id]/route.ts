@@ -1,6 +1,6 @@
 import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver, projectNativePoseMessages, sideChats } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
-import { privateDshBetaMarkdownOutput, privateDshBetaMarkdownSnapshot, recoverDshReply } from "@/src/server";
+import { privateDshBetaMarkdownOutput, privateDshBetaMarkdownSnapshot, recoverDshReply, turnDiagnostic } from "@/src/server";
 import { privateDshBetaRequested, privateDshBetaRequestAuthorized } from "@/src/server";
 import { privateDshBetaApiMatches, privateDshBetaDenied, privateDshBetaHasCourseId, privateDshBetaOwnsCourse, privateDshBetaUnknownCourse } from "@/src/server";
 
@@ -86,6 +86,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 		turnInFlight: isTurnRunning(id),
 		// Also reaches idle views that missed the failing turn's stream.
 		turnError: turnFailure(id),
+		turnDiagnostic: turnDiagnostic(id),
 		compacting: compactionInFlight(id),
 		coverage: sessionCoverage(id),
 	});

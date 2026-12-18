@@ -1,3 +1,6 @@
+import type { DshModelFailure, DshTurnDiagnostic, LessonSpec } from "../core/contracts/dsh-classroom.ts";
+import { diagnosticDisplayId } from "../core/dsh-diagnostic.ts";
+
 /** Only fixed strings cross the classroom boundary. Provider errors can include private input. */
 export function answerFailure(error: unknown): string {
 	const reason = error instanceof Error ? error.message : "";
@@ -9,4 +12,39 @@ export function answerFailure(error: unknown): string {
 	if (/timed? ?out|ECONNRESET|fetch failed|ENOTFOUND|network error/i.test(reason))
 		return "Answer saved. Connection interrupted. Check your network and continue.";
 	return "Answer saved. Reply incomplete. Send ‘continue’ to resume.";
+}
+
+// A worker failure may outlive the request's route bundle. Use the structured
+// cause, never parse an arbitrary provider payload into the public notice.
+function failureFacts(error: unknown, stage: DshTurnDiagnostic["stage"]): DshModelFailure {
+	const message = error instanceof Error ? error.message : "";
+	const cause = error instanceof Error ? error.cause as Partial<DshModelFailure> | undefined : undefined;
+	const code = cause?.code;
+	if (typeof code === "string" && message === "DSH request failed: " + code && /^[A-Z][A-Z0-9_]{1,49}$/.test(code)) {
+		const status = cause?.status;
+		return {
+			code,
+			...(typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 && { status }),
+			...(cause?.reason === "invalid_api_key" && { reason: cause.reason }),
+		};
+	}
+	if (stage === "sync") return { code: "REPLY_SYNC" };
+	if (stage === "handoff") return { code: "LESSON_HANDOFF" };
+	if (/question batch|matching graded answer|question is not answerable|classroom question changed|lesson is not active|answer receipt/i.test(message))
+		return { code: "QUESTION_STATE" };
+	if (message === "Lesson ended: max-tokens") return { code: "OUTPUT_LIMIT" };
+	if (message === "Lesson ended: blocked") return { code: "BLOCKED" };
+	const http = message.match(/\b(401|403|429)\b/);
+	if (http) return { code: http[1] === "429" ? "RATE_LIMIT" : "AUTH", status: Number(http[1]) };
+	if (/credential|profile selection unavailable|unauthorized/i.test(message)) return { code: "AUTH" };
+	if (/rate.limit/i.test(message)) return { code: "RATE_LIMIT" };
+	if (/timed? ?out/i.test(message)) return { code: "TIMEOUT" };
+	if (/ECONNRESET|fetch failed|ENOTFOUND|network error/i.test(message)) return { code: "TRANSPORT" };
+	return { code: "UNKNOWN" };
+}
+
+export function turnDiagnosticFor(error: unknown, route: LessonSpec["model"],
+	saved: DshTurnDiagnostic["saved"], stage: DshTurnDiagnostic["stage"]): DshTurnDiagnostic {
+	return { ...failureFacts(error, stage), at: Date.now(), stage, saved,
+		provider: diagnosticDisplayId(route.provider), model: diagnosticDisplayId(route.model) };
 }

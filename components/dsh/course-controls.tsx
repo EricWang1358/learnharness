@@ -130,7 +130,7 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 	};
 	const tasks = state?.tasks.filter(t => t.course === course) ?? [];
 	const waiting = tasks.filter(t => !["completed", "cancelled"].includes(t.status)).length;
-	const latest = tasks.find(t => t.file && t.status === "completed");
+	const latest = tasks.find(t => t.file && !t.unchanged && t.status === "completed");
 	const traces = (course && state?.traces[course]) || [];
 	const working = traces.filter(t => t.phase !== "end");
 	const main = state?.approvals.filter(a => !a.task && a.sessionId === course);

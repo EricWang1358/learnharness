@@ -58,6 +58,9 @@ function Editor({ row, panel, busy, onCancel, save }: EditorProps) {
 	const [confirm, setConfirm] = useState(false);
 	const oldKey = row?.source === "stored";
 	const readonly = item?.source === "environment";
+	function resetOffers() {
+		setModels(rows => rows.map(m => ({ ...m, reasoningOffer: undefined, reasoningDisabled: undefined })));
+	}
 	const submit = () => {
 		if (custom) {
 			if (problem) return;
@@ -75,13 +78,13 @@ function Editor({ row, panel, busy, onCancel, save }: EditorProps) {
 		{custom && <>
 			<label>{uiText("名称")}<input value={name} maxLength={100} placeholder={uiText("例如 本机模型")} onChange={e => setName(e.target.value)} /></label>
 			<label>{uiText("标识符")}<input value={route} disabled={!!row} required pattern={"[a-z][a-z0-9_\\-]{0,47}"} placeholder={uiText("例如 local-model")} onChange={e => setRoute(e.target.value)} /></label>
-			<label>{uiText("API 协议")}<DshPicker label={uiText("API 协议")} value={api} onChange={setApi} options={[
+			<label>{uiText("API 协议")}<DshPicker label={uiText("API 协议")} value={api} onChange={v => { if (v !== api) resetOffers(); setApi(v); }} options={[
 				{ value: "openai-completions", label: "OpenAI Chat Completions" },
 				{ value: "openai-responses", label: "OpenAI Responses" },
 				{ value: "anthropic-messages", label: "Anthropic Messages" },
 				{ value: "google-generative-ai", label: "Google Gemini" },
 			]} /></label>
-			<label>{uiText("API 地址")}<input type="url" required value={url} placeholder="https://example.com/v1" onChange={e => setUrl(e.target.value)} /></label>
+			<label>{uiText("API 地址")}<input type="url" required value={url} placeholder="https://example.com/v1" onChange={e => { resetOffers(); setUrl(e.target.value); }} /></label>
 		</>}
 		{readonly ? <p>{uiText("此提供商使用环境变量中的密钥。修改后请重启应用。")}</p> : <>
 			<div className="dsh-typed-key"><label>{uiText("API 密钥")}<input type={showKey ? "text" : "password"} autoComplete="new-password" value={key} maxLength={4096}
@@ -94,7 +97,7 @@ function Editor({ row, panel, busy, onCancel, save }: EditorProps) {
 			{oldKey && url !== row?.baseURL && custom && <p>{uiText("更换服务地址后，请输入新地址对应的密钥。")}</p>}
 		</>}
 		{custom && <>
-			<ProviderModels rows={models} update={setModels} gemini={gemini} scope={JSON.stringify([url, route, api, keyVersion])}
+			<ProviderModels rows={models} update={setModels} gemini={gemini} api={api} scope={JSON.stringify([url, route, api, keyVersion])}
 				fetchModels={async () => (await request({ action: "discover", provider: route.trim(), api, baseURL: url.trim(),
 					revision: row?.revision ?? panel.revision, key, existing: !!row })).discovered ?? []} />
 			<RetryPolicy value={retry} change={setRetry} />

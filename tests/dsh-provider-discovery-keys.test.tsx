@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import type { DshProviderModel } from "../src/core/index.ts";
 import { installModalDom } from "./modal-dom.ts";
 import { parseHTML } from "linkedom";
-import { ProviderModels } from "../components/settings/dsh-model-editor.tsx";
+import { modelDraft, modelValues, ProviderModels } from "../components/settings/dsh-model-editor.tsx";
 import { LanguageProvider } from "../components/ui-language.tsx";
 
 test("provider discovery search does not implicitly submit the settings form", async t => {
@@ -55,7 +55,7 @@ test("provider discovery search does not implicitly submit the settings form", a
 });
 
 
-async function mountDiscovery(t: TestContext, fetchModels: () => Promise<DshProviderModel[]>) {
+async function mountDiscovery(t: TestContext, fetchModels: () => Promise<DshProviderModel[]>, initial: DshProviderModel[] = [{ id: "old-fixture" }]) {
 	const dom = parseHTML("<html><head></head><body><main></main></body></html>");
 	const { document, window } = dom;
 	const globals = { React, document, window, HTMLElement: window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true };
@@ -75,10 +75,11 @@ async function mountDiscovery(t: TestContext, fetchModels: () => Promise<DshProv
 		}
 	});
 	const drafts: string[][] = [];
+	const details: DshProviderModel[][] = [];
 	let saves = 0;
 	await act(async () => root.render(
 		<LanguageProvider initial="en"><form onSubmit={event => { event.preventDefault(); saves++; }}>
-			<ProviderModels rows={[{ id: "old-fixture" }]} update={rows => drafts.push(rows.map(row => row.id))}
+			<ProviderModels rows={initial.map(modelDraft)} update={rows => { drafts.push(rows.map(row => row.id)); details.push(modelValues(rows)); }}
 				gemini={false} scope="fixture" fetchModels={fetchModels} />
 			<button type="submit">Save fixture</button>
 		</form></LanguageProvider>,
@@ -89,8 +90,29 @@ async function mountDiscovery(t: TestContext, fetchModels: () => Promise<DshProv
 		assert.ok(node);
 		await act(async () => { node.click(); });
 	};
-	return { get, named, click, focused: () => document.activeElement, drafts, saves: () => saves };
+	return { get, named, click, focused: () => document.activeElement, drafts, details, saves: () => saves };
 }
+
+test("a form save never turns catalog guesses or native compatibility into manual settings", () => {
+	const [value] = modelValues([modelDraft({ id: "example", reasoningDisabled: true,
+		reasoningOffer: { source: "catalog", efforts: { high: "high" } } })]);
+	assert.equal(value?.reasoningOffer, undefined);
+	assert.equal(value?.reasoningDisabled, undefined);
+	assert.equal(value?.reasoningEfforts, undefined);
+});
+
+test("an effort-only discovery refreshes existing models and retains disabled, manual and capacity fields", async t => {
+	const offer = { source: "provider", efforts: { low: "low", high: "high" } } as const;
+	const initial = [{ id: "one", contextWindow: 10000, reasoningEfforts: false as const }, { id: "two", reasoningEfforts: { medium: "custom" } }];
+	const { named, click, details } = await mountDiscovery(t, async () => initial.map(m => ({ id: m.id, reasoningOffer: offer })), initial);
+	await click(named("Fetch models"));
+	const button = named("Update list");
+	assert.equal(button?.disabled, false);
+	await click(button);
+	assert.deepEqual(details[0]?.map(m => m.reasoningOffer), [offer, offer]);
+	assert.deepEqual(details[0]?.map(m => m.reasoningEfforts), [false, { medium: "custom" }]);
+	assert.equal(details[0]?.[0]?.contextWindow, 10000);
+});
 
 test("provider model discovery keeps keyboard focus and announces fetch and draft changes", async t => {
 	const response = Promise.withResolvers<DshProviderModel[]>();

@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { ChatRecord, GraphNode } from "../../src/core/contracts.ts";
-import { chooseLane, assistantIntent, backgroundRequest } from "../../src/core/dsh-workspace.ts";
+import { chooseLane, assistantGroups, sumAssistantUsage, assistantIntent, backgroundRequest } from "../../src/core/dsh-workspace.ts";
 import { mergeNote } from "../../src/core/dsh-merge.ts";
 import { browseWorkspace, writeNote, workspaceFile } from "../../src/server/dsh-files.ts";
 import { CourseDirectory, hashText, relativeName, resolveMember } from "../../src/server/dsh-workspaces.ts";
 import { AssistantQueue } from "../../src/server/dsh-assistants.ts";
-import { buildNote, lessonExcerpt, managedSection } from "../../src/server/dsh-task-context.ts";
+import { appendNote, buildNote, lessonExcerpt, managedSection, noteChange, taskUsage } from "../../src/server/dsh-task-context.ts";
 import { collectEvidence, planTopics, teachingAttempts } from "../../src/server/dsh-evidence.ts";
 
 function fixture(t: TestContext) {
@@ -183,6 +183,101 @@ async function settled(f: () => boolean) {
 	for (let i=0; i<100 && !f(); i++) await wait(20);
 	assert.ok(f());
 }
+test("note usage distinguishes unreported, partial and explicit cache zero; groups are scoped to course and file", () => {
+	const a = taskUsage([{ inputTokens: 8, outputTokens: 4, cacheReadTokens: 10, cacheWriteTokens: 3 }, null])!;
+	const b = taskUsage([{ inputTokens: 9, outputTokens: 1, cacheReadTokens: 0 }, { inputTokens: 3, outputTokens: 2, totalTokens: 7 }])!;
+	assert.deepEqual(sumAssistantUsage([a,b]), { calls: 4, reported: 3, input: 33, output: 7, total: 42, cacheReports: 2, cacheRead: 10 });
+	assert.equal(taskUsage([]), undefined);
+	assert.equal(taskUsage([null])?.reported, 0);
+	const info = { id: "a", kind: "notes", title: "notes", spaceId: "s", course: "c", file: "notes.md",
+		stage: "", status: "completed", permission: "workspace-write", created: 1, updated: 2 } as const;
+	const groups = assistantGroups([info, { ...info, id: "b", status: "conflict" }, { ...info, id: "c", course: "different" },
+		{ ...info, id: "d", spaceId: "different" }, { ...info, id: "e", kind: "work" }, { ...info, id: "f", file: "different" }]);
+	assert.deepEqual(Array.from(groups.values(), items => items.map(t => t.id)), [["a", "b"], ["c"], ["d"], ["e"], ["f"]]);
+	assert.equal(appendNote("先前", "先前\n\n新段落"), "先前\n\n新段落");
+	assert.equal(appendNote("先前\n\n新段落", "新段落"), "先前\n\n新段落");
+	assert.equal(appendNote("起点\r\n\r\n上节回顾", "上节回顾\n\n本课新增"), "起点\n\n上节回顾\n\n本课新增");
+	assert.equal(appendNote("清单\n- 重复", "- 重复\n- 新项目"), "清单\n- 重复\n\n- 重复\n- 新项目");
+	assert.equal(appendNote("先前", "先前\n\n<!-- no-change -->"), "先前");
+	assert.equal(appendNote("先前", "<!-- no-change -->"), "先前");
+	assert.equal(noteChange("原段落", "原段落\n## 切线\n- 斜率等于[导数](hidden)"), "切线 · 斜率等于导数");
+});
+
+test("automatic notes resume only a verified same-course receipt, append deltas and preserve outside edits across restart", async t => {
+	const { dir, math } = fixture(t);
+	const record = graded();
+	const add = (id: string) => record.messages.push({ role: "user", id, content: "增量 " + id } as ChatRecord["messages"][number]);
+	const prompts: { session: string; text: string; inputId: string }[] = [];
+	let model = "offline", differentTail = false;
+	const answers = ["第一段", "第二段", "<!-- no-change -->", "换模型", "另开会话", "补充段落"];
+	const deps = {
+		courses: dir, read: () => record, model: async () => ({provider: "test", model}),
+		runtime: () => ({
+			open: async (_: unknown, resume: boolean) => resume ?
+				{ receipt: { inputId: differentTail ? "not-the-request" : prompts.at(-1)?.inputId }, batch: { questions: [] } } : {},
+			release: async () => {},
+			prompt: async (session: string, value: { text: string; inputId: string }) => {
+				prompts.push({ session, ...value });
+				return { text: answers.shift(), steps: [{ response: { usage: { inputTokens: 10, outputTokens: 2 } } }] };
+			},
+		}),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0];
+	let q = new AssistantQueue(deps);
+	const turn = async (id: string) => {
+		add(id);
+		const task = q.add("class1", "notes", "记录新知识", true);
+		await settled(() => q.list().some(j => j.id === task && j.status === "completed"));
+		return q.list().find(j => j.id === task)!;
+	};
+	const first = await turn("one");
+	const path = join(math, first.file!);
+	fs.appendFileSync(path, "\n手写补充\n");
+	await q.pause();
+	q = new AssistantQueue(deps);
+	const second = await turn("two");
+	assert.equal(first.file, second.file);
+	assert.equal(prompts[0]!.session, prompts[1]!.session);
+	assert.equal(second.change, "第二段");
+	assert.equal(second.usage?.total, 12);
+	assert.match(prompts[1]!.text, /增量 two/);
+	assert.doesNotMatch(prompts[1]!.text, /第一段|手写|增量 one|上次的助教段落/);
+	const snapshot = fs.readFileSync(path, "utf8");
+	assert.match(snapshot, /第一段\s+第二段[\s\S]*手写补充/);
+	q.pendingReports("class1")!.acknowledge();
+	assert.equal((await turn("three")).unchanged, true);
+	assert.equal(q.pendingReports("class1"), undefined);
+	assert.equal(fs.readFileSync(path, "utf8"), snapshot);
+	model = "new-model";
+	await turn("four");
+	assert.notEqual(prompts[3]!.session, prompts[2]!.session);
+	assert.match(prompts[3]!.text, /第一段\s+第二段/);
+	differentTail = true;
+	await turn("five");
+	assert.notEqual(prompts[4]!.session, prompts[3]!.session);
+	differentTail = false;
+	fs.writeFileSync(path, fs.readFileSync(path, "utf8").replace("第一段", "我手动修订的第一段"));
+	await turn("six");
+	assert.notEqual(prompts[5]!.session, prompts[4]!.session);
+	assert.match(fs.readFileSync(path, "utf8"), /我手动修订的第一段[\s\S]*补充段落[\s\S]*手写补充/);
+	assert.equal(prompts.length, 6);
+});
+
+test("historical note summaries and tokens come only from receipts and do not rewrite the journal", async t => {
+	const { dir } = fixture(t);
+	const folder = join(dir.folder, "tasks");
+	fs.mkdirSync(folder, { recursive: true });
+	const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+	const rows = ids.map((id,i) => JSON.stringify({ id, session:"ta-" + id, course:"class1", kind:"notes", file:"a.md",
+		created:i, updated:i, status:"completed", checkpoint:"done", spaceId:"space" }));
+	ids.forEach((id,i) => fs.writeFileSync(join(folder,id+".json"),rows[i]!));
+	const queue = new AssistantQueue({ courses: dir, runtime: () => assert.fail("never re-run a note"),
+		noteReceipt: async (id: string) => ({ text: id === ids[0] ? "old" : "old\nnew", usage:[{ inputTokens:2, outputTokens:3 }] }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0]);
+	await settled(() => queue.list().every(t => !!t.usage));
+	assert.deepEqual(queue.list().map(t => [t.change, t.usage?.total]), [["new",5], ["old",5]]);
+	ids.forEach((id,i) => assert.equal(fs.readFileSync(join(folder,id+".json"),"utf8"),rows[i]));
+});
+
 test("assistant admission follows live DSH capacity per course and respects depth zero", async t => {
 	const { dir } = fixture(t);
 	const record = graded();

@@ -51,6 +51,7 @@ import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQ
 
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
 import { ClipboardImageDraft } from "./clipboard-images";
+import { diagnosticDisplayId, type DshActivity, type DshLiveDraft, type DshTurnDiagnostic } from "../src/core/index.ts";
 
 type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
 
@@ -59,10 +60,25 @@ export interface PluginProblemDraft { submission: PluginProblemSubmissionState; 
 export interface PluginQuestionAvailability { questionId: string; status: "available" | "unavailable" }
 type ManagedMarkdownReceipt = { id: string; name: string; view: "managed-dsh" };
 
+function notice(message: string, value?: unknown): NonNullable<SessionState["error"]> {
+	if (!value || typeof value !== "object") return { message };
+	const { code, status, reason, at, saved, stage, provider, model } = value as DshTurnDiagnostic;
+	if (typeof code !== "string" || !/^[A-Z][A-Z0-9_]{1,49}$/.test(code) ||
+		!Number.isSafeInteger(at) || !Number.isFinite(new Date(at).valueOf()) ||
+		!["message", "answer", "request", "handoff"].includes(saved) || !["reply", "sync", "handoff"].includes(stage)) return { message };
+	return { message, diagnostic: {
+		code, at, saved, stage,
+		...(typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 && { status }),
+		...(reason === "invalid_api_key" && { reason }),
+		provider: diagnosticDisplayId(provider), model: diagnosticDisplayId(model),
+	} };
+}
+
 export interface SessionRecordSnapshot {
 	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhMessage[];
 	turnError?: string;
+	turnDiagnostic?: DshTurnDiagnostic;
 	pluginQuestionAvailability?: PluginQuestionAvailability;
 	turnInFlight?: boolean;
 	turns?: TurnUsage[];
@@ -280,9 +296,13 @@ export interface SessionState {
 	/** Local submission with optional grading/processing, awaiting its POST response. */
 	evaluating: boolean;
 	dshRetrying?: boolean;
+	dshActivity?: DshActivity;
+	dshProse?: string;
+	dshReplyId?: string;
+	dshRenderKeys?: ReadonlyMap<string, string>;
 	reconciliation: "ready" | "syncing" | "failed";
 	pluginQuestionAvailability?: PluginQuestionAvailability;
-	error: { message: string } | null;
+	error: { message: string; diagnostic?: DshTurnDiagnostic } | null;
 	/** Steers sent but not yet drained (composer steering, 2026-10-03):
 	 *  the queued indicator's truth. An entry dies when its id lands in
 	 *  the messages (the drain's verbatim events upsert the real card) —
@@ -315,6 +335,7 @@ export interface SessionModelOptions extends SessionModelDeps {
 	initialMessages: LhMessage[];
 	/** Retained, memory-only server failure when reopening a session. */
 	initialError?: string;
+	initialDiagnostic?: DshTurnDiagnostic;
 	/** Fires on every state change (the hook re-renders). */
 	onChange?: () => void;
 	/** The reattach settled terminal (turn-settled): no turn running, the
@@ -378,11 +399,15 @@ export class SessionModel {
 	private incompleteUsageIds = new Set<string>();
 	/** The in-flight assistant message's client id (see applyWireEvent). */
 	private streamingMessageId: string | null = null;
+	// Keep the provisional React key when DSH commits its first live step.
+	// This prevents remounting the passage and reopening a folded trace.
+	private dshRenderKeys = new Map<string, string>();
+	private justCommittedDshId?: string;
 	private statusValue: SessionStatus = "ready";
 	/** Presentation only; never changes admission, persistence or turn ownership. */
 	private evaluationOwner: AbortController | null = null;
 	/** Request/loop failures are transient; provider failures derive from messages. */
-	private errorValue: { message: string } | null = null;
+	private errorValue: SessionState["error"] = null;
 	/** Dismissing a banner must not authorize an automatic replacement turn. */
 	private automaticContinuationBlocked = false;
 	/** A completed failure from THIS consume, not the previous attempt's record. */
@@ -410,7 +435,7 @@ export class SessionModel {
 		}
 		this.tail = copyImmutableData(this.tail);
 		if (pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) { this.reconciliationValue = "syncing"; this.readyRef = false; }
-		this.errorValue = opts.initialError === undefined ? null : { message: opts.initialError };
+		this.errorValue = opts.initialError === undefined ? null : notice(opts.initialError, opts.initialDiagnostic);
 		this.automaticContinuationBlocked = opts.initialError !== undefined;
 		// BOUND: the browser's native fetch is a Window method — storing it
 		// unbound makes every call throw "Illegal invocation" in the browser
@@ -455,9 +480,17 @@ export class SessionModel {
 		const view = projectView(messages, live);
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
+		const dsh = activeMessage?.role === "assistant" && activeMessage.api === "dsh" && activeMessage.stopReason === "pending"
+			? activeMessage as typeof activeMessage & { dshLive?: DshLiveDraft } : undefined;
+		const activity = dsh?.dshLive?.activity;
+		const last = dsh?.content.at(-1);
 		return {
 			messages: view,
-			activeMarkdownPartId: activeMarkdownPartId(activeMessage, view),
+			activeMarkdownPartId: activity ? undefined : activeMarkdownPartId(activeMessage, view),
+			dshActivity: activity,
+			dshProse: !activity && last?.type === "text" ? last.text : undefined,
+			dshReplyId: dsh?.id ?? this.justCommittedDshId,
+			dshRenderKeys: this.dshRenderKeys,
 			nativeMessages: messages,
 			canonicalMessages: this.base,
 			managedMarkdown: this.managedMarkdown,
@@ -491,6 +524,7 @@ export class SessionModel {
 	private setStatus(status: SessionStatus): void {
 		if (status !== "streaming") this.dshRetrying = false;
 		if (status === "submitted") {
+			this.justCommittedDshId = undefined;
 			this.liveFailureId = null;
 			if (this.managedMarkdown) this.managedMarkdown = null;
 			this.invalidateCanonicalReads();
@@ -500,8 +534,8 @@ export class SessionModel {
 		this.onChange?.();
 	}
 
-	private setError(message: string | null): void {
-		this.errorValue = message === null ? null : { message };
+	private setError(message: string | null, diagnostic?: unknown): void {
+		this.errorValue = message === null ? null : notice(message, diagnostic);
 		if (message !== null) this.automaticContinuationBlocked = true;
 		this.onChange?.();
 	}
@@ -558,7 +592,7 @@ export class SessionModel {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
 		} else if (mode === "replace") {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
-			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability, managedMarkdownFrom(record));
+			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability, managedMarkdownFrom(record), record.turnDiagnostic);
 		}
 		return record;
 	}
@@ -717,7 +751,7 @@ export class SessionModel {
 		if (event.type === "error") {
 			// Loop-level failure (agent.continue threw outside the stream) —
 			// raw text (owner ruling, Wave D): the banner shows exactly this.
-			this.setError(String(event.errorText ?? "An error occurred."));
+			this.setError(String(event.errorText ?? "An error occurred."), event.diagnostic);
 			return false;
 		}
 		const agent = event as unknown as AgentEvent;
@@ -777,6 +811,10 @@ export class SessionModel {
 					? this.streamingMessageId : null;
 				if (agent.type === "message_end") {
 					if (draftId) {
+						if (!this.base.some(m => m.id === id)) {
+							this.dshRenderKeys = new Map(this.dshRenderKeys).set(id, draftId);
+							this.justCommittedDshId = id;
+						}
 						this.incompleteUsageIds.delete(draftId);
 						this.streamingIds.delete(draftId);
 						this.streamingIds.add(id);
@@ -1368,7 +1406,7 @@ export class SessionModel {
 		this.replaceMessages(record, turnError, availability, problemAvailability);
 	}
 
-	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability, managedMarkdown?: ManagedMarkdownSelection): void {
+	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability, managedMarkdown?: ManagedMarkdownSelection, diagnostic?: DshTurnDiagnostic): void {
 		if (this.imagePostOwner) return;
 		record = copyImmutableData(record);
 		this.mutate(() => {
@@ -1379,7 +1417,7 @@ export class SessionModel {
 			const problemId = activeProblemOf(record)?.pluginProblem?.problemId;
 			for (const key of this.pluginProblemDrafts.keys()) if (key !== problemId) this.pluginProblemDrafts.delete(key);
 			if (turnError !== undefined) {
-				this.errorValue = { message: turnError };
+				this.errorValue = notice(turnError, diagnostic);
 				this.automaticContinuationBlocked = true;
 			}
 			this.forgetResolvedDrafts(record);

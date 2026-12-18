@@ -7,7 +7,7 @@ import { StatsBar } from "../components/stats-bar.tsx";
 import { InteractionLayersProvider, useInteractionLayer } from "../components/interaction-layers.tsx";
 import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
 import { INTERACTION_LAYER_Z_BASE } from "../components/host-dialog.tsx";
-import type { ModelCatalogResponse, TurnUsage } from "../src/core/index.ts";
+import type { ModelCatalogResponse, SessionPricing, TurnUsage } from "../src/core/index.ts";
 
 (globalThis as Record<string, unknown>).React = React;
 const dom = parseHTML("<html><body></body></html>");
@@ -20,11 +20,11 @@ function NewerView() {
 	return <div ref={ref} data-testid="newer-view" style={{ zIndex: INTERACTION_LAYER_Z_BASE + layer.order }}>Newer session view</div>;
 }
 
-function SessionStatsFixture({ turns, view }: { turns: TurnUsage[]; view: boolean }) {
+function SessionStatsFixture({ turns, view, pricing }: { turns: TurnUsage[]; view: boolean; pricing?: SessionPricing }) {
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const target = usePageSurfaceBoundary({ active: true, viewKey: "fixture", bodyRef });
 	return <div ref={bodyRef} data-testid="session-body">
-		<div data-testid="native-body"><StatsBar chatId="fixture" turns={turns} contextTokens={42_000} portalHostRef={bodyRef} /></div>
+		<div data-testid="native-body"><StatsBar chatId="fixture" turns={turns} pricing={pricing} contextTokens={42_000} portalHostRef={bodyRef} /></div>
 		<SurfaceRegion target={target}>{view && <NewerView />}</SurfaceRegion>
 	</div>;
 }
@@ -115,6 +115,21 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 		assert.equal(statsDetail(), null, "Escape closes the portal via the interaction layer");
 		assert(escape.defaultPrevented);
 		assert.equal(summary().getAttribute("aria-expanded"), "false");
+		const project = (turns: TurnUsage[]) => root.render(<InteractionLayersProvider><SessionStatsFixture turns={turns} view={false}
+			pricing={{ cost: 2.6449936, referenceTurns: ["turn"], unpriced: turns.length - 1, turnCosts: { turn: 2.6449936, missing: null } }} />
+		</InteractionLayersProvider>);
+		await act(async () => project([turn(undefined)]));
+		assert.ok(summary().textContent?.includes("≈$2.6450"));
+		await act(async () => summary().click());
+		assert.match(statsDetail()!.textContent!, /Estimated cost/);
+		assert.match(statsDetail()!.querySelector("[data-testid=stats-reference]")!.textContent!, /reference rates.*1 \/ 1/);
+		assert.match(cacheRow()!.textContent!, /Not reported/);
+		await act(async () => project([turn(0)]));
+		assert.match(cacheRow()!.textContent!, /0\.0%/);
+		await act(async () => project([turn(900), { ...turn(undefined), id: "missing" }]));
+		assert.match(cacheRow()!.textContent!, /Recorded cache hit rate81\.8%/);
+		assert.match(statsDetail()!.textContent!, /Calls reporting cache reads1 \/ 2/);
+		assert.match(statsDetail()!.textContent!, /Estimated cost \(partial\)/);
 	} finally {
 		await act(async () => root.unmount()); host.remove(); globalThis.fetch = originalFetch;
 	}

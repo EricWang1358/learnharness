@@ -5,6 +5,7 @@ export const DSH_RUNTIME_FILES = [
 	"worker.ts",
 	"host.ts",
 	"providers.ts",
+	"model-efforts.ts",
 	"desktop-import.ts",
 	"desktop-library.ts",
 	"workspace.ts",

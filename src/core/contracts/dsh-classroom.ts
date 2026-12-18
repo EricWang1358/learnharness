@@ -165,9 +165,13 @@ export interface Answer {
 	content: readonly LessonPart[];
 }
 
+/** UI hints only. Never expose tool names, IDs or arguments in a live draft. */
+export type DshActivity = "working" | "question";
+
 export type StreamUpdate =
 	| { type: "retry"; waiting: boolean }
 	| { type: "start"; attempt: string }
+	| { type: "activity"; attempt: string; activity: DshActivity }
 	| { type: "text"; attempt: string; text: string; index?: number }
 	| { type: "reasoning"; attempt: string; text: string; index: number }
 	| { type: "block"; attempt: string; kind: "text" | "reasoning"; text: string; index: number }
@@ -258,7 +262,11 @@ export type DshProviderModel = {
 	input?: ("text" | "image")[];
 	contextWindow?: number;
 	maxTokens?: number;
+	/** An explicit edit always wins over a discovered or catalog default. */
 	reasoningEfforts?: false | Record<string, string | null>;
+	/** Read-only projection of an existing adapter compatibility switch. */
+	reasoningDisabled?: true;
+	reasoningOffer?: { source: "provider" | "catalog"; efforts: false | Record<string, string | null> };
 };
 export type DshRetryPolicy = {
 	mode: "normal" | "always";
@@ -319,7 +327,8 @@ export type DshAdminEdit =
 
 export type DshProviderEdit =
 	| DshAdminEdit
-	| { action: "list" | "open" | "signin" | "signout" | "balance" | "cancel" }
+	| { action: "list"; lookup?: { api: string; id: string } }
+	| { action: "open" | "signin" | "signout" | "balance" | "cancel" }
 	| { action: "save"; provider: string; revision: number; key: string }
 	| { action: "discover"; provider: string; revision: number; key: string; api: string; baseURL: string; existing: boolean }
 	| { action: "add" | "edit"; modelDetails?: DshProviderModel[]; retryPolicy?: DshRetryPolicy | null; provider: string; revision: number; key: string; name: string; api: string; baseURL: string; models: string[]; vision: boolean }
@@ -406,7 +415,15 @@ export interface DshClarification {
 }
 export type DshReply = { id: string; selected: string[]; custom?: string }[];
 
+/** Internal read-only recovery for old, one-task note sessions. The renderer
+ * gets a short change description and counters only. */
+export interface DshNoteReceipt {
+	usage: (NonNullable<LessonResponse["usage"]> | null)[];
+	text: string;
+}
+
 export type FromApplication = { id: number } & (Command
+	| { type: "note-receipt"; taskId: string }
 	| { type: "approval-answer"; sessionId: string; requestId: string; allow: boolean }
 	| { type: "permissions" }
 	| { type: "default-permission"; value: string }
@@ -430,7 +447,24 @@ export type FromApplication = { id: number } & (Command
 	| { type: "tool-result"; result: TeachingResult }
 	| { type: "tool-error"; error: string });
 
+/** Bounded facts only. Never send the provider message, headers or request body. */
+export interface DshModelFailure {
+	code: string;
+	status?: number;
+	reason?: "invalid_api_key";
+}
+
+/** Transient diagnostics for the already accepted classroom input. */
+export interface DshTurnDiagnostic extends DshModelFailure {
+	at: number;
+	provider?: string;
+	model?: string;
+	saved: "message" | "answer" | "request" | "handoff";
+	stage: "reply" | "sync" | "handoff";
+}
+
 export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; result?: LessonResult } | { id: number } & (
+	| { type: "note-receipt"; receipt?: DshNoteReceipt }
 	| { type: "workspace-event"; event: DshWorkspaceEvent }
 	| { type: "catalog-changed" }
 	| { type: "permissions"; catalog: DshPermissionCatalog }
@@ -452,7 +486,7 @@ export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; 
 	| { type: "providers"; panel: DshPanel }
 	| { type: "result"; result: LessonResult }
 	| { type: "legacy-ack" }
-	| { type: "error"; error: string }
+	| { type: "error"; error: string; modelFailure?: DshModelFailure }
 	| { type: "stream"; event: StreamUpdate }
 	| { type: "execute"; sessionId: string; name: string; callId: string; input: unknown }
 	| { type: "abort" }
@@ -461,5 +495,6 @@ export type FromHost = { type: "native-turn"; sessionId: string; busy: boolean; 
 /** Wire-only. The host commits separate native messages for the same steps. */
 export interface DshLiveDraft {
 	ends: readonly number[];
+	activity?: DshActivity;
 	plan?: { after: number; data: import("./chat.ts").PlanBlockData & { version: number } };
 }

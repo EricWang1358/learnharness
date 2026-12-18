@@ -51,6 +51,8 @@ export * from "./compaction.ts";
 export * from "./input-events.ts";
 export { currentLessonReply, isLessonSave, type LessonSave } from "./dsh-lesson-save.ts";
 export type { DshClarification, DshReply, DshPanel, DshProviderModel, DshRetryPolicy, DshProviderEdit, DshProviderRow } from "./contracts/dsh-classroom.ts";
+export type { DshActivity, DshLiveDraft, DshTurnDiagnostic } from "./contracts/dsh-classroom.ts";
+export { diagnosticDisplayId } from "./dsh-diagnostic.ts";
 export * from "./dsh-workspace.ts";
 export { mergeNote } from "./dsh-merge.ts";
 export {

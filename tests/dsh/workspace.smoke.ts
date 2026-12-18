@@ -16,6 +16,72 @@ async function until(condition: () => Promise<boolean>, message: string, n = 160
 const quiz = { question: "曲线 y = x² 在 x = 2 处的切线斜率是多少？", explanation: "导函数为 2x，代入 2 得到 4。",
 	options: JSON.stringify([{ value: "four", label: "斜率是 4" }, { value: "two", label: "斜率是 2" }]), correctAnswer: "four" };
 
+test("packaged automatic notes · one file, one session and usage history across restart", { timeout: 120000 }, async t => {
+	const updates: string[] = [];
+	const fixture = await tutorFixture(t, n => {
+		const { messages } = fixture.requests[n - 1]!;
+		if (!JSON.stringify(messages).includes("持续维护同一份课堂笔记")) return "本次讲解 " + n;
+		updates.push(JSON.stringify(messages.filter(m => (m as { role: string }).role === "user").at(-1)));
+		return "## 新要点 " + updates.length + "\n\n助教记录 " + updates.length;
+	});
+	const { api, workspace, base, headers, restart, data, select } = await desktopFixture(t, fixture);
+	const folder = resolve(fixture.home, "数学");
+	await mkdir(folder);
+	await select(await realpath(folder));
+	const provider = "auto-notes";
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	await api("/api/dsh-providers", { action: "add", provider, name: "Fixture", baseURL: fixture.endpoint,
+		api: "openai-completions", models: ["tutor"], vision: false, revision, key: "local-fixture" });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const { id: course } = await (await api("/api/chats", { title: "笔记测试" })).json();
+	await workspace({ action: "course", course, permission: "workspace-write", notes: true });
+	const turn = async (n: number) => {
+		const response = await api("/api/chat", { chatId: course, input: { type: "text", text: "请讲解知识点 " + n } });
+		await response.text();
+		await until(async () => (await workspace()).tasks.filter(j => j.status === "completed" && j.kind === "notes").length === n,
+			"expected automatic update " + n);
+	};
+	await turn(1);
+	const task = (await workspace()).tasks[0]!;
+	const path = resolve(folder, task.file!);
+	await writeFile(path, (await readFile(path, "utf8")) + "\n这是手写笔记，不要删。\n");
+	await turn(2);
+	await restart();
+	await turn(3);
+	const { tasks } = await workspace();
+	assert.equal(tasks.length, 3);
+	assert.equal(new Set(tasks.map(job => job.file)).size, 1);
+	const journal = await Promise.all(tasks.map(async job => JSON.parse(await readFile(resolve(data, "dsh-learn/tasks", job.id + ".json"), "utf8"))));
+	assert.equal(new Set(journal.map(j => j.session)).size, 1);
+	assert.equal(journal.filter(j => j.generatedSection).length, 1);
+	assert.equal(updates.length, 3);
+	for (const text of updates.slice(1)) assert.doesNotMatch(text, /上次的助教段落|这是手写笔记|助教记录 1|请讲解知识点 1/);
+	assert.match(await readFile(path, "utf8"), /新要点 1[\s\S]*新要点 2[\s\S]*新要点 3[\s\S]*这是手写笔记/);
+	assert.equal(fixture.requests.length, 6);
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({ headless: true, channel: "chrome", defaultViewport: { width: 1150, height: 820 } });
+	try {
+		const page = await browser.newPage();
+		await page.setRequestInterception(true);
+		page.on("request", req => {
+			if (new URL(req.url()).origin !== base) return void req.abort();
+			void req.continue({ headers: { ...req.headers(), ...headers } });
+		});
+		await page.goto(base + "/chat/" + course);
+		await page.locator("[data-testid=dsh-tasks]").click();
+		await page.waitForSelector("[data-testid=dsh-note-total]");
+		assert.equal((await page.$$("[data-testid=dsh-task]")).length, 1);
+		assert.match(await page.$eval("[data-testid=dsh-task]", el => el.textContent!), /新要点 3/);
+		assert.match(await page.$eval("[data-testid=dsh-note-total]", el => el.textContent!), /3.*123 Token/);
+		await page.click("[data-testid=dsh-task] > .ds-job-head");
+		await page.waitForSelector("[data-testid=dsh-note-call]");
+		assert.equal((await page.$$("[data-testid=dsh-task-output]")).length, 1);
+		assert.equal((await page.$$("[data-testid=dsh-note-update]")).length, 3);
+		assert.match(await page.$eval("[data-testid=dsh-note-call]", el => el.textContent!), /32.*9.*(缓存未上报|Cache not reported)/);
+		if (process.env.LH_DSH_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, "notes-history.png") });
+	} finally { await browser.close(); }
+});
+
 test("packaged classroom · a single rewrite and a visible low-evidence result after restart", { timeout: 100000 }, async t => {
 	const fixture = await tutorFixture(t, n => n <= 2 ? [{
 		...quiz, options: [{ value: "two", label: "斜率是 2" }, { value: "four", label: n === 1 ? "斜率是 4，因为导数为 2x" : "斜率是 4，因为代入后得到 4" },

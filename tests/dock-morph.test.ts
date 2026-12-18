@@ -253,6 +253,46 @@ describe("dock opening height retargeting", () => {
 	});
 });
 
+describe("native question reveal", () => {
+	it("reserves final geometry before animating one compositor layer, with no height retargets", () => {
+		const f = fixture(), layer = fixture();
+		f.layout("composer", false);
+		f.natural = 440;
+		let calls = 0;
+		f.morph.layout(f.shell, "question:true", true, () => {
+			assert.equal(layer.animations.length, 0);
+			assert.equal(f.shell.getBoundingClientRect().height, 440);
+			calls++;
+		}, layer.shell);
+		assert.equal(calls, 1);
+		assert.equal(f.animations.length, 0);
+		assert.equal(layer.animations.length, 1);
+		const animation = layer.animations[0]!;
+		assert.deepEqual(animation.frames, [{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "translateY(0)" }]);
+		f.natural = 510;
+		f.morph.retarget("question:true");
+		f.morph.layout(f.shell, "question:true", true, () => {}, layer.shell);
+		assert.equal(layer.animations.length, 1);
+		assert.equal(animation.retargets, 0);
+		f.morph.dispose();
+		assert.equal(animation.cancelled, true);
+	});
+	it("honors reduced motion for both layout and reveal", () => {
+		const restore = Object.getOwnPropertyDescriptor(globalThis, "window");
+		Object.defineProperty(globalThis, "window", { configurable: true, value: { matchMedia: () => ({ matches: true }) } });
+		try {
+			const f = fixture(), layer = fixture();
+			f.layout("composer", false);
+			f.natural = 440;
+			f.morph.layout(f.shell, "question:true", true, () => {}, layer.shell);
+			assert.equal(f.animations.length + layer.animations.length, 0);
+		} finally {
+			if (restore) Object.defineProperty(globalThis, "window", restore);
+			else Reflect.deleteProperty(globalThis, "window");
+		}
+	});
+});
+
 describe("natural shell measurement", () => {
 	for (const original of [null, { value: "52px", priority: "" }, { value: "auto", priority: "important" }]) {
 		it(`restores the exact inline height and priority: ${JSON.stringify(original)}`, () => {
