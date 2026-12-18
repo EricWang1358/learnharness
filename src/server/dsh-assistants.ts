@@ -254,7 +254,15 @@ export class AssistantQueue {
 			(p.type === "text" && p.text.trim()) || (p.type === "toolCall" && ["probe","quiz","recall","explain","problem"].includes(p.name)))),
 			"本课还没有可以整理的内容。", 409);
 		const task = this.find(this.add(course, "notes", noteInstructions.closing, true));
-		return { task: task.id, current: task.status === "completed" };
+		const current = task.status === "completed";
+		if (current) {
+			// A matching transcript cursor is not proof that the saved note still exists.
+			// Just verify its metadata; do not read the note or regenerate it.
+			const file = task.file && resolveMember(this.space(task), task.file);
+			requireCourse(file && fs.lstatSync(file, { throwIfNoEntry: false })?.isFile(),
+				"未找到上次保存的课堂笔记，未重新生成。请恢复原文件后重试。", 409);
+		}
+		return { task: task.id, current };
 	}
 	refreshLimits() { this.pump(); }
 	private pump() {

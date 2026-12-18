@@ -1017,6 +1017,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"助教增量更新同一份笔记，模型调用可能计费。": "The assistant updates one notebook incrementally. Model fees may apply.",
 		"结课整理": "Wrap up notes",
 		"课堂笔记已是最新版本": "Lesson notes are up to date",
+		"未找到上次保存的课堂笔记，未重新生成。请恢复原文件后重试。": "The saved lesson note is missing. Nothing was regenerated. Restore the original file and try again.",
 		"请等老师回复完成后再整理。": "Wait for the teacher to finish replying before wrapping up.",
 		"本课还没有可以整理的内容。": "There is no lesson content to summarize yet.",
 		"笔记所在工作区": "Notes workspace",

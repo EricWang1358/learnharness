@@ -191,9 +191,13 @@ function Delegate({ course }: { course: string }) {
 	const wrapUp = async () => {
 		if (busy) return;
 		wait(true);
-		const result = await w.act<{ current: boolean }>({ action: "wrap-up-notes", course });
-		wait(false);
-		if (result?.current) w.notice(uiText("课堂笔记已是最新版本"));
+		try {
+			const result = await workspaceRequest<{ current: boolean }>({ action: "wrap-up-notes", course });
+			await w.reload();
+			if (result.current) w.notice(uiText("课堂笔记已是最新版本"));
+		} catch (e) {
+			w.notice(uiText(errorText(e)), true);
+		} finally { wait(false); }
 	};
 	const send = async (preset?: AssistantKind) => {
 		if (!prefs?.spaceId) { w.manage(course); return; }
