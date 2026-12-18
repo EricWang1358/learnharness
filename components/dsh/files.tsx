@@ -3,15 +3,15 @@ import { useUiLanguage, useUiText } from "../ui-language";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUp, AtSign, Check, Eye, File, FileText, Folder, FolderOpen, Pencil, RefreshCw, Save } from "lucide-react";
 import { Streamdown } from "streamdown";
-import { mergeNote, type FileEntry, type WorkspaceFile } from "@/src/core";
+import { mergeNote, movedPath, type FileEntry, type WorkspaceFile } from "@/src/core";
+import { useServerEvent } from "@/components/server-events";
+import { drafts, type Edit } from "./file-drafts";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
 const parent = (path: string) => path.split("/").slice(0, -1).join("/");
 const md = (path: string) => /\.(?:md|markdown)$/iu.test(path);
 const preview = (path: string) => /\.(?:png|jpe?g|gif|webp|pdf)$/iu.test(path);
-type Edit = { base: WorkspaceFile; text: string };
 type Write = { ok: true; file: WorkspaceFile; merged: boolean } | { ok: false; current: WorkspaceFile; incoming: string };
-const drafts = new Map<string, Edit>();
 
 export function Conflict({ current, incoming, busy, onSave, onKeep }: {
 	current: WorkspaceFile; incoming: string; busy: boolean; onSave: (text: string) => void; onKeep: () => void;
@@ -144,6 +144,11 @@ export function Files({ course }: { course: string }) {
 	const [items, list] = useState<FileEntry[]>();
 	const [error, fail] = useState("");
 	const [revision, reload] = useState(0);
+	useServerEvent("workspace-changed", ({ folderChange }) => {
+		if (folderChange?.course !== course) return;
+		setAt(folder => movedPath(folder, folderChange));
+		reload(n => n + 1);
+	});
 	const results = w.state?.tasks.filter(t => t.course === course && t.file && !t.unchanged && t.status === "completed") ?? [];
 	useEffect(() => {
 		if (path) { setAt(parent(path)); return; }

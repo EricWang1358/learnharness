@@ -3,13 +3,45 @@ import { DshPicker } from "./picker";
 import { useUiText } from "../ui-language";
 import { useEffect, useState } from "react";
 import { FolderOpen, FolderPlus, ShieldCheck } from "lucide-react";
-import { workspaceNotePath, type AssistantModel, type LearningSpace } from "@/src/core";
+import { workspaceNotePath, type AssistantModel, type FolderPreview, type LearningSpace } from "@/src/core";
 import { AccessControl, ModeChoice } from "./course-controls";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
 import { SubagentSettings, type AssistantCatalog as Models } from "./subagent-settings";
 const roles = [["assistant","默认助教"], ["notes","笔记助教"], ["handout","讲义助教"], ["work","其他交付"]] as const;
 const selected = (m?: AssistantModel) => m ? JSON.stringify([m.provider, m.model]) : "";
+function SyncFolders({ space }: { space: string }) {
+	const w = useWorkspace()!;
+	const uiText = useUiText();
+	const [rows, setRows] = useState<FolderPreview[]>();
+	const [error, fail] = useState("");
+	const [busy, setBusy] = useState(false);
+	const refresh = async (row?: FolderPreview) => {
+		if (busy) return;
+		fail(""); setBusy(true);
+		try {
+			if (row?.revision) await w.act({ action: "sync-folder", course: row.course, revision: row.revision }, uiText("已同步目录名"));
+			setRows(await workspaceRequest<FolderPreview[]>({ action: "preview-folders", space }));
+		} catch (e) { fail(errorText(e)); }
+		finally { setBusy(false); }
+	};
+	return <div className="ds-sync-folders" aria-busy={busy}>
+		<div className="ds-row">
+			<button type="button" className="ds-button" data-testid="dsh-preview-folders" aria-expanded={!!rows}
+				disabled={busy} onClick={() => rows ? setRows(undefined) : void refresh()}>{rows ? uiText("收起预览") : uiText("同步目录名")}</button>
+			<small>{uiText("改课名后会同步笔记目录。旧课可先预览，再逐个确认。")}</small>
+		</div>
+		{error && <p role="alert" className="ds-error">{error}</p>}
+		{rows && (!rows.length ? <p role="status">{uiText("当前工作区没有待同步的目录。")}</p> : <>
+			<p>{uiText("整个目录会一起改名，外部链接可能失效。文件内容保持不变。")}</p>
+			{rows.map(row => <div className="ds-sync-row" key={row.course} data-testid="dsh-folder-change">
+				<div><small>{row.from}</small><p>→ {row.to}</p>{row.blocked && <small>{uiText(row.blocked)}</small>}</div>
+				{row.revision && <button type="button" className="ds-button" data-testid="dsh-sync-folder"
+					aria-label={uiText("确认改名") + " · " + row.to} disabled={busy} onClick={() => void refresh(row)}>{uiText("确认改名")}</button>}
+			</div>)}
+		</>)}
+	</div>;
+}
 function OutputDirectory({ space }: { space: LearningSpace }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
@@ -28,6 +60,7 @@ function OutputDirectory({ space }: { space: LearningSpace }) {
 		<p data-testid="dsh-note-path">{preview}</p>
 		<div className="ds-row"><button className="ds-button" onClick={() => w.openFolder(space.id, space.output + (course?.folder ? "/" + course.folder : ""))}><FolderOpen size={15} />{uiText("打开笔记目录")}</button>
 			<small>{uiText("首次写入时创建，改路径不移动已有文件。")}</small></div>
+		{output === space.output && <SyncFolders key={space.output} space={space.id} />}
 	</div>;
 }
 export function FlavorSettings() {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { ChatRecord, GraphNode } from "../../src/core/contracts.ts";
-import { subscribe, type ServerEvent } from "../../src/core/events.ts";
+import { emit, subscribe, type ServerEvent } from "../../src/core/events.ts";
 import { chooseLane, assistantGroups, sumAssistantUsage, assistantIntent, backgroundRequest } from "../../src/core/dsh-workspace.ts";
 import { mergeNote } from "../../src/core/dsh-merge.ts";
 import { browseWorkspace, writeNote, workspaceFile } from "../../src/server/dsh-files.ts";
@@ -498,6 +498,114 @@ test("safe restart points never regenerate or rewrite a confirmed document", asy
 	assert.equal(fs.readFileSync(file,"utf8"),"用户重新写了文件。");
 	assert.equal(calls,1);
 	await uncertain.pause();
+});
+
+test("a title edit waits for the writer, moves the whole verified folder and rebases durable receipts", async t => {
+	const { dir, math, a } = fixture(t);
+	const record = graded();
+	const waitForNote = Promise.withResolvers<string>();
+	let calls = 0;
+	let speaking = false;
+	const deps = {
+		courses: dir, read: () => record, courseBusy: () => speaking,
+		model: async () => ({ provider: "test", model: "test" }),
+		runtime: () => ({ open: async () => ({}), release: async () => {}, cancel: async () => {},
+			prompt: async () => ({ text: ++calls === 1 ? await waitForNote.promise : "课堂要点\n补充段落" }) }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0];
+	const queue = new AssistantQueue(deps);
+	t.after(() => queue.pause());
+	const task = queue.add(record.id, "notes", "第一次笔记");
+	await settled(() => calls === 1);
+	const oldPath = queue.detail(task).file!;
+	const first = record.title;
+	const rename = (title: string) => {
+		record.title = title;
+		emit("chats-changed", { renamed: { id: record.id, title } });
+	};
+	rename("第一次改名");
+	rename("新 / 课名");
+	assert.equal(dir.read().courses.class1?.folder, first);
+	fs.mkdirSync(join(math, a.output, "新 课名"), { recursive: true });
+	fs.writeFileSync(join(math, a.output, "新 课名", "手写.md"), "同名目录");
+	waitForNote.resolve("课堂要点");
+	await settled(() => dir.read().courses.class1?.folder === "新 课名 (2)");
+	const moved = "DSHLearn/新 课名 (2)/课堂笔记.md";
+	assert.equal(queue.detail(task).file, moved);
+	assert.ok(!workspaceFile(a, oldPath).exists);
+	assert.equal(fs.readFileSync(join(math, a.output, "新 课名", "手写.md"), "utf8"), "同名目录");
+	assert.equal(JSON.parse(fs.readFileSync(join(math, ".DSHLearn", "tasks", task + ".json"), "utf8")).path, moved);
+	assert.match(queue.results(record.id), /新 课名 \(2\)/);
+	assert.deepEqual(queue.folders.preview(a.id), []);
+	fs.appendFileSync(join(math, moved), "\n我的手写内容\n");
+	fs.writeFileSync(join(math, a.output, "新 课名 (2)", "随笔.md"), "随笔");
+	speaking = true;
+	rename("短标题");
+	assert.equal(queue.detail(task).file, moved);
+	speaking = false;
+	emit("turn-settled", { chatId: record.id });
+	const final = "DSHLearn/短标题/课堂笔记.md";
+	assert.equal(queue.detail(task).file, final);
+	assert.equal(fs.readFileSync(join(math, a.output, "短标题", "随笔.md"), "utf8"), "随笔");
+	assert.match(workspaceFile(a, final).text, /我的手写内容/);
+	await queue.pause();
+	const resumed = new AssistantQueue(deps);
+	t.after(() => resumed.pause());
+	assert.equal(resumed.detail(task).file, final);
+	const next = resumed.add(record.id, "notes", "第二次笔记");
+	await settled(() => resumed.list().find(t => t.id === next)?.status === "completed");
+	assert.equal(resumed.detail(next).file, final);
+	assert.match(workspaceFile(a, final).text, /补充段落[\s\S]*我的手写内容/);
+	assert.equal(assistantGroups(resumed.list()).size, 1);
+	assert.equal(calls, 2);
+});
+
+test("old folders require an exact preview, reject changed sources and recover a move interrupted after rename", async t => {
+	const { dir, math, a } = fixture(t);
+	const record = graded();
+	const deps = {
+		courses: dir, read: () => record, model: async () => ({ provider: "test", model: "test" }),
+		runtime: () => ({ open: async () => ({}), release: async () => {}, cancel: async () => {},
+			prompt: async () => ({ text: "知识点" }) }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0];
+	const initial = new AssistantQueue(deps);
+	const task = initial.add(record.id, "notes", "原件");
+	await settled(() => initial.list()[0]?.status === "completed");
+	const before = initial.detail(task).file!;
+	await initial.pause();
+	record.title = "新名";
+	const preview = new AssistantQueue(deps);
+	assert.equal(preview.detail(task).file, before);
+	const [row] = preview.folders.preview(a.id);
+	assert.ok(row?.revision);
+	assert.equal(workspaceFile(a, before).exists, true);
+	fs.writeFileSync(join(math, row.to), "占用名字的文件");
+	assert.throws(() => preview.folders.apply(record.id, row.revision!));
+	dir.edit(i => { i.courses.class1!.permission = "read-only"; });
+	assert.match(preview.folders.preview(a.id)[0]!.blocked!, /仅查看/);
+	dir.edit(i => { i.courses.class1!.permission = "workspace-write"; });
+	const file = join(math, before);
+	const text = fs.readFileSync(file, "utf8");
+	fs.writeFileSync(file, "无法核实的原件");
+	assert.ok(!preview.folders.preview(a.id)[0]!.revision);
+	fs.writeFileSync(file, text);
+	const approved = preview.folders.preview(a.id)[0]!;
+	assert.equal(approved.to, "DSHLearn/新名 (2)");
+	preview.folders.apply(record.id, approved.revision!);
+	assert.equal(preview.detail(task).file, approved.to + "/课堂笔记.md");
+	assert.equal(fs.readFileSync(join(math, row.to), "utf8"), "占用名字的文件");
+	await preview.pause();
+	const source = join(math, approved.to);
+	const stat = fs.statSync(source, { bigint: true });
+	record.title = "重启恢复";
+	dir.edit(i => { i.moving = { class1: { space: a.id, output: a.output, from: "新名 (2)", to: record.title, identity: String(stat.dev) + ":" + stat.ino } }; });
+	assert.throws(() => dir.output(record.id, record.title));
+	fs.renameSync(source, join(math, a.output, record.title));
+	const repaired = new AssistantQueue(deps);
+	assert.equal(repaired.detail(task).file, "DSHLearn/重启恢复/课堂笔记.md");
+	assert.equal(workspaceFile(a, repaired.detail(task).file!).text, text);
+	assert.equal(dir.read().courses.class1?.folder, record.title);
+	assert.equal(dir.read().moving?.class1, undefined);
+	await repaired.pause();
 });
 
 test("the common ancestor protects manual edits made before regeneration and only delivered reports are acknowledged", async t => {

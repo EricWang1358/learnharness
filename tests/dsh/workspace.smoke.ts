@@ -43,9 +43,12 @@ test("packaged automatic notes · one file, one session and usage history across
 	};
 	await turn(1);
 	const task = (await workspace()).tasks[0]!;
-	const path = resolve(folder, task.file!);
-	await writeFile(path, (await readFile(path, "utf8")) + "\n这是手写笔记，不要删。\n");
+	const initial = resolve(folder, task.file!);
+	await writeFile(initial, (await readFile(initial, "utf8")) + "\n这是手写笔记，不要删。\n");
 	await turn(2);
+	await api("/api/chats/" + course, { title: "改名后的课堂" }, "PUT");
+	const path = resolve(folder, "DSHLearn/改名后的课堂/课堂笔记.md");
+	await until(async () => existsSync(path) && !existsSync(initial), "Expected the managed folder to follow the course title");
 	await restart();
 	await turn(3);
 	const { tasks } = await workspace();
@@ -84,7 +87,143 @@ test("packaged automatic notes · one file, one session and usage history across
 		assert.equal((await page.$$("[data-testid=dsh-note-update]")).length, 3);
 		assert.match(await page.$eval("[data-testid=dsh-note-call]", el => el.textContent!), /32.*9.*(缓存未上报|Cache not reported)/);
 		if (process.env.LH_DSH_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, "notes-history.png") });
+		const { createdFolderId } = await (await api("/api/graph/sources", { action: "create-folder", parentId: null, name: "数学课" })).json();
+		await api("/api/graph/sources", { action: "move", kind: "source", id: course, parentId: createdFolderId });
+		assert.ok(existsSync(path), "organizing the sidebar must not relocate files");
+		// Simulate an existing pre-upgrade title change without publishing a new rename event.
+		await page.goto("about:blank");
+		const file = resolve(data, "chats", course + ".json");
+		const lesson = JSON.parse(await readFile(file, "utf8"));
+		await writeFile(file, JSON.stringify({ ...lesson, title: "微积分入门" }));
+		await restart();
+		await page.goto(base + "/chat/" + course);
+		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await page.locator("[data-testid=settings-entry]").click();
+		await page.locator("[data-testid=settings-nav-flavor]").click();
+		await page.locator("[data-testid=dsh-preview-folders]").click();
+		await page.waitForSelector("[data-testid=dsh-sync-folder]");
+		assert.match(await page.$eval("[data-testid=dsh-folder-change]", el => el.textContent!), /改名后的课堂.*微积分入门/);
+		assert.ok(existsSync(path), "preview is read-only");
+		if (process.env.LH_DSH_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, "preview-folders.png") });
+		await page.locator("[data-testid=dsh-sync-folder]").click();
+		await until(async () => (await workspace()).tasks.every(t => t.file === "DSHLearn/微积分入门/课堂笔记.md"), "tasks were not updated");
+		assert.match(await readFile(resolve(folder, "DSHLearn/微积分入门/课堂笔记.md"), "utf8"), /这是手写笔记/);
+		assert.ok(!existsSync(path));
+		assert.equal(fixture.requests.length, 6);
 	} finally { await browser.close(); }
+});
+
+test("packaged classroom · ask the current teacher twice, resume a draft, skip silently, filter the answers", { timeout: 130000 }, async t => {
+	const fixture = await tutorFixture(t, n => {
+		if (n === 1) return { name: "probe", input: quiz, text: "试试这道关于切线斜率的题。" };
+		if (n === 2) return "提示一：先考虑函数的变化率。";
+		if (n === 3) return "提示二：求出导函数后再代入横坐标。";
+		if (n === 4) return { name: "probe", input: { ...quiz, question: "再试一次，2x 在 x = 2 处等于多少？" }, text: "答对了，请继续。" };
+		return "收到，先聊别的。";
+	});
+	const { api, base, headers, workspace, select, data, send, workspacePath } = await desktopFixture(t, fixture);
+	const folder = resolve(fixture.home, "微积分");
+	await mkdir(folder);
+	const space = await select(await realpath(folder));
+	const provider = "local-teacher";
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	await api("/api/dsh-providers", { action: "add", provider, name: "本机课堂", baseURL: fixture.endpoint,
+		api: "openai-completions", revision, models: ["tutor"], vision: false, key: "local-fixture" });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const { id } = await (await api("/api/chats", { title: "导数基础" })).json();
+	const post = async (text: string) => (await api("/api/chat", { chatId: id, input: { type: "text", text } })).text();
+	await post("请先出一道题。");
+	const record = async () => JSON.parse(await readFile(resolve(data, "chats", id + ".json"), "utf8")) as import("../../src/core/contracts.ts").ChatRecord;
+	const original = await record();
+	const owner = original.messages.at(-1)!;
+	const stale = { action: "ask-teacher", course: id, messageId: owner.id, toolCallId: "missing", text: "stale" };
+	assert.equal((await send(workspacePath, stale)).status, 409);
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({ headless: true, channel: "chrome", defaultViewport: { width: 1270, height: 875 } });
+	const page = await browser.newPage();
+	const shots = process.env.LH_DSH_SCREENSHOTS;
+	const capture = async (name: string) => { if (shots) await page.screenshot({ path: resolve(shots, name + ".png") }); };
+	const click = (name: string) => page.locator("[data-testid=" + name + "]").click();
+	const draft = '[data-testid=thinking-field] [contenteditable=true]';
+	const input = "[data-testid=dsh-teacher-input]";
+	const submit = '[data-testid=question-dock] button[type=submit]:enabled';
+	const errors: string[] = [];
+	page.on("pageerror", error => errors.push(String(error).slice(0, 120)));
+	try {
+		page.setDefaultTimeout(18000);
+		await page.setRequestInterception(true);
+		page.on("request", req => {
+			if (new URL(req.url()).origin !== base) return void req.abort();
+			void req.continue({ headers: { ...req.headers(), ...headers } });
+		});
+		await page.goto(base + "/chat/" + id);
+		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await page.waitForSelector(draft, { visible: true });
+		await page.$$eval("[data-question-options] [data-kbdrow]", rows => (rows.find(r => r.textContent?.includes("斜率是 4")) as HTMLElement).click());
+		await page.click(draft);
+		await page.keyboard.type("我的未提交草稿");
+		await page.waitForSelector(submit);
+		const order = await page.$eval("[data-question-options]", el => el.textContent);
+		await click("dsh-ask-teacher");
+		for (const [i, text] of ["请给我一个提示。", "然后怎么用这个提示？"].entries()) {
+			await page.locator(input).fill(text);
+			await page.keyboard.press("Enter");
+			await page.waitForFunction(n => document.querySelectorAll('[data-testid=dsh-interlude][data-status=completed]').length === n, {}, i + 1);
+			assert.equal(await page.$eval(input, el => (el as HTMLTextAreaElement).value), "");
+		}
+		assert.equal(fixture.requests.length, 3);
+		assert.match(JSON.stringify(fixture.requests[2]!.messages), /给我一个提示.*提示一.*怎么用这个提示/);
+		assert.doesNotMatch(JSON.stringify(fixture.requests[2]!.messages), /我的未提交草稿|optionOrder|dismissed/);
+		assert.deepEqual((await record()).messages, original.messages);
+		assert.equal((await workspace()).tasks.length, 0);
+		await capture("teacher-follow-up");
+		await page.locator(input).fill("暂存的追问");
+		await page.keyboard.press("Escape");
+		await page.waitForSelector(input, { hidden: true });
+		assert.ok(!await page.$("[data-testid=abort-turn-dialog]"));
+		await click("dsh-ask-teacher");
+		await page.waitForSelector(input);
+		assert.equal(await page.$eval(input, el => (el as HTMLTextAreaElement).value), "暂存的追问");
+		await click("dsh-resume-question");
+		assert.equal(await page.$eval("[data-question-options]", el => el.textContent), order);
+		assert.equal(await page.$eval(draft, el => el.textContent), "我的未提交草稿");
+		await page.locator(submit).click();
+		await page.waitForFunction(() => document.body.innerText.includes("再试一次"));
+		assert.match(JSON.stringify(fixture.requests[3]!.messages), /提示二.*我的未提交草稿/);
+		assert.ok(fixture.requests[3]!.tools.some(x => x.function.name === "probe"));
+		await page.setViewport({ width: 690, height: 760 });
+		await page.waitForSelector("[data-testid=dsh-skip-question]:enabled", { visible: true });
+		await click("dsh-skip-question");
+		await click("abort-turn-cancel");
+		await click("dsh-skip-question");
+		await page.waitForSelector("[data-testid=abort-turn-dialog]");
+		assert.match(await page.$eval("[data-testid=abort-turn-line]", el => el.textContent!), /不会记错/);
+		await capture("skip-question");
+		await click("abort-turn-confirm");
+		await until(async () => (await record()).messages.filter(m => m.role === "toolResult").length === 2, "skip missing");
+		const grades = (await record()).messages.flatMap(m => m.role === "toolResult" ? [m.details as { correct?: boolean; dismissed?: boolean }] : []);
+		assert.equal(grades[0]?.correct, true);
+		assert.equal(grades[1]?.dismissed, true);
+		assert.equal(grades[1]?.correct, undefined);
+		assert.equal(fixture.requests.length, 4);
+		await post("先聊别的。");
+		assert.match(JSON.stringify(fixture.requests[4]!.messages), /dismissed.*先聊别的/);
+		const { createdFolderId } = await (await api("/api/graph/sources", { action: "create-folder", parentId: null, name: "导数" })).json();
+		await api("/api/graph/sources", { action: "move", kind: "source", id, parentId: createdFolderId });
+		const graph = await (await api("/api/graph?space=" + space.id)).json();
+		assert.equal(graph.courseTopics["course/" + id + "/quiz"].length, 1);
+		await page.setViewport({ width: 1270, height: 875 });
+		await page.goto(base + "/");
+		await page.locator(".ds-scope .ds-picker").click();
+		await page.locator('button[role=menuitemradio][value="' + space.id + '"]').click();
+		await click("graph-folder-filter");
+		await page.locator("[data-testid=graph-folder-option-" + createdFolderId + "] input").click();
+		await page.waitForSelector("[data-testid=graph-folder-filter-name]");
+		assert.equal(await page.$eval("[data-testid=graph-folder-filter-name]", el => el.textContent), "导数");
+		await capture("graph-subset");
+		assert.deepEqual(errors, []);
+	} catch (error) { await capture("question-check-failed"); throw error; }
+	finally { await browser.close(); }
 });
 
 test("packaged classroom · a single rewrite and a visible low-evidence result after restart", { timeout: 100000 }, async t => {

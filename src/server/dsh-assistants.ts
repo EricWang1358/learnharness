@@ -2,8 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ChatRecord } from "../core/contracts.ts";
-import { emit } from "../core/events.ts";
-import { sumAssistantUsage, type AccessLevel, type AssistantInfo, type AssistantKind, type AssistantModel, type LearningSpace, type WorkspaceFile } from "../core/dsh-workspace.ts";
+import { emit, subscribe } from "../core/events.ts";
+import { movedPath, sumAssistantUsage, type AccessLevel, type AssistantInfo, type AssistantKind, type AssistantModel, type LearningSpace, type WorkspaceFile } from "../core/dsh-workspace.ts";
+import { CourseFolderSync } from "./dsh-course-folders.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { activity, changed } from "./dsh-activity.ts";
@@ -24,6 +25,7 @@ type Task = AssistantInfo & {
 };
 type Dependencies = {
 	courses: CourseDirectory;
+	courseBusy?: (id: string) => boolean;
 	read(id: string): ChatRecord | null;
 	runtime(): Pick<Classroom, "open" | "prompt" | "release" | "cancel">;
 	noteReceipt?: Classroom["noteReceipt"];
@@ -39,6 +41,8 @@ const uniqueSession = () => "ta-" + randomUUID();
 /** A durable, phase-aware queue. No side job appends a teacher turn.
  * Only 'idle' and 'generated' are safe automatic resume points. */
 export class AssistantQueue {
+	readonly folders: CourseFolderSync;
+	private readonly unsubscribe?: () => void;
 	private readonly dir: string;
 	private readonly deps: Dependencies;
 	private readonly tasks = new Map<string, Task>();
@@ -48,8 +52,26 @@ export class AssistantQueue {
 	constructor(deps: Dependencies) {
 		this.deps = deps;
 		this.dir = path.join(/* turbopackIgnore: true */ deps.courses.folder, "tasks");
-		if (!fs.existsSync(this.dir)) return;
-		for (const file of fs.readdirSync(this.dir)) {
+		this.folders = new CourseFolderSync({
+			courses: deps.courses,
+			title: id => deps.read(id)?.title,
+			busy: id => this.paused || !!deps.courseBusy?.(id) ||
+				this.jobs(id).some(t => this.running.has(t.id) || !terminal.has(t.status)),
+			outputs: id => this.jobs(id),
+			relocate: (space, change) => {
+				for (const task of this.jobs(change.course)) {
+					if (task.spaceId !== space.id) continue;
+					const directory = movedPath(task.directory, change);
+					const file = task.file && movedPath(task.file, change);
+					if (task.directory === directory && task.file === file) continue;
+					const next = { ...task, directory, file, base: task.base && { ...task.base, path: movedPath(task.base.path, change) } };
+					this.persist(next);
+					Object.assign(task, next);
+					if (task.status === "completed" && task.file?.startsWith(change.to + "/")) this.portableReceipt(task);
+				}
+			},
+		});
+		for (const file of fs.existsSync(this.dir) ? fs.readdirSync(this.dir) : []) {
 			if (!/^[a-f0-9-]{36}\.json$/u.test(file)) continue;
 			try {
 				const t: Task = JSON.parse(fs.readFileSync(path.join(/* turbopackIgnore: true */ this.dir, file), "utf8"));
@@ -67,6 +89,11 @@ export class AssistantQueue {
 				if (t) this.save(t, "review", "请检查工作区是否可用");
 			}
 		}
+		this.folders.resume();
+		if (deps.courseBusy) this.unsubscribe = subscribe(event => {
+			if (event.type === "chats-changed" && event.renamed) this.folders.renamed(event.renamed.id);
+			if (event.type === "turn-settled") this.folders.settled(event.chatId);
+		});
 		queueMicrotask(() => this.pump());
 		if (deps.noteReceipt) void this.readOldNotes(deps.noteReceipt);
 	}
@@ -96,6 +123,7 @@ export class AssistantQueue {
 		Object.assign(t, { status, stage, updated: Date.now() });
 		this.persist(t);
 		changed();
+		if (terminal.has(status)) queueMicrotask(() => this.folders.settled(t.course));
 	}
 	private persist(t: Task) {
 		fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -252,7 +280,7 @@ export class AssistantQueue {
 				if (task.checkpoint === "inference" || task.checkpoint === "writing") {
 					this.save(task, "review", task.checkpoint === "inference" ? "生成中断，重试可能产生额外费用" : "文件状态不确定，请核对");
 				} else this.save(task, "failed", error instanceof CourseError ? error.message : "助教未能完成，请检查目录和模型后重试");
-			}).finally(() => { this.running.delete(task.id); this.pump(); });
+			}).finally(() => { this.running.delete(task.id); this.folders.settled(task.course); this.pump(); });
 		}
 	}
 	// A queued worker may lose access while waiting for a slot or model.
@@ -415,6 +443,9 @@ export class AssistantQueue {
 				try { this.persist(prior); } catch { /* The new snapshot is already durable. */ }
 			}
 		}
+		this.portableReceipt(t);
+	}
+	private portableReceipt(t: Task) {
 		if (t.unchanged || t.permission === "read-only" || !t.file || this.deps.courses.read().courses[t.course]?.permission === "read-only") return;
 		try {
 			const file = resolveMember(this.space(t), "tasks/" + t.id + ".json", { createParents: true, internal: true });
@@ -466,6 +497,7 @@ export class AssistantQueue {
 	}
 	async pause() {
 		this.paused = true;
+		this.unsubscribe?.();
 		for (const id of this.running) {
 			const t = this.find(id);
 			if (t.status !== "running") continue;

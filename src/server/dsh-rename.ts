@@ -10,7 +10,7 @@ export function renameCourseTool(chatId: string, store: Pick<ChatStore, "getChat
 	expectedTitle: () => string | undefined): AgentTool<any> {
 	return {
 		name: "rename_course", label: "重命名当前课程",
-		description: "Change only the current LearnHarness course title at the learner's request. This does not move or rename files, folders or other sessions.",
+		description: "Change the current LearnHarness course title at the learner's request. The app synchronizes its managed notes folder when safe. Do not rename files or other sessions yourself.",
 		parameters: Type.Object({
 			title: Type.String({ minLength: 1, description: "The new single-line display title." }),
 		}, { additionalProperties: false }),

@@ -24,6 +24,10 @@ export interface SpaceIndex {
 	spaces: LearningSpace[];
 	flavor: Flavor;
 	courses: Record<string, CoursePrefs>;
+	/** Only explicit title edits made while the course was busy are retried. */
+	pendingTitles?: Record<string, string>;
+	/** Write-ahead record for a directory rename and its task references. */
+	moving?: Record<string, { space: string; output: string; from: string; to: string; identity: string }>;
 }
 
 /** Global course navigation is local to this installation. A navigation
@@ -88,6 +92,22 @@ export function spaceById(index: SpaceIndex, id?: string) {
 export function spaceForCourse(index: SpaceIndex, id: string) {
 	requireCourse(validId(id), "课程编号无效。");
 	return spaceById(index, index.courses[id]?.spaceId);
+}
+
+/** Reserve names across both the course registry and the physical folder.
+ * A regular file or an inaccessible link with the desired name also counts. */
+export function availableCourseFolder(index: SpaceIndex, space: LearningSpace, title: string, current?: string) {
+	const name = folderTitle(title);
+	const occupied = new Set(Object.entries(index.courses)
+		.filter(([id, c]) => id !== current && c.spaceId === space.id).map(([, c]) => c.folder?.toLowerCase()));
+	const root = resolveMember(space, space.output, { directory: true });
+	if (fs.existsSync(root)) for (const entry of fs.readdirSync(root)) {
+		if (!current || entry !== index.courses[current]?.folder) occupied.add(entry.toLowerCase());
+	}
+	for (const move of Object.values(index.moving ?? {})) if (move.space === space.id) occupied.add(move.to.toLowerCase());
+	let next = name;
+	for (let i = 2; occupied.has(next.toLowerCase()); i++) next = name + " (" + i + ")";
+	return next;
 }
 
 export class CourseDirectory {
@@ -168,20 +188,13 @@ export class CourseDirectory {
 			});
 		} };
 	}
-	/** Allocate a stable human-readable name lazily after the title is known. */
+	/** A task never implicitly relocates an existing output. */
 	output(id: string, title: string) {
 		return this.edit(index => {
 			const space = spaceForCourse(index, id);
 			const course = index.courses[id]!;
-			if (!course.folder) {
-				const name = folderTitle(title);
-				const used = new Set(Object.values(index.courses).filter(c => c.spaceId === space.id).map(c => c.folder?.toLowerCase()));
-				let i = 1, next = name;
-				while (used.has(next.toLowerCase()) || fs.existsSync(resolveMember(space, space.output + "/" + next, { directory: true }))) {
-					next = name + " (" + ++i + ")";
-				}
-				course.folder = next;
-			}
+			requireCourse(!index.moving?.[id], "笔记目录尚未同步完成，请先在设置中复核。", 409);
+			course.folder ??= availableCourseFolder(index, space, title);
 			return { space, course, directory: space.output + "/" + course.folder };
 		});
 	}

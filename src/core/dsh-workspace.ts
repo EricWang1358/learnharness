@@ -25,6 +25,17 @@ export interface LearningSpace {
 	root: string;
 	output: string;
 }
+export type FolderPreview = {
+	course: string;
+	from: string;
+	to: string;
+	revision?: string;
+	blocked?: string;
+};
+export type FolderChange = Pick<FolderPreview, "course" | "from" | "to">;
+export function movedPath(file: string, change: FolderChange) {
+	return file === change.from || file.startsWith(change.from + "/") ? change.to + file.slice(change.from.length) : file;
+}
 export interface CoursePrefs {
 	spaceId?: string;
 	mode: DshMode;

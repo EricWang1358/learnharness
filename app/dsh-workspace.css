@@ -415,6 +415,13 @@
 .ds-flavor { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; border-top: 1px solid var(--ds-line); }
 .ds-flavor .ds-group, .ds-security { background: transparent; gap: 13px; border-radius: 17px; padding: 17px; }
 .ds-flavor .ds-group > .ds-group { padding: 12px 0 0; border: 0; border-radius: 0; border-top: 1px solid var(--ds-line); }
+.ds-sync-folders { display: grid; gap: 10px; min-width: 0; }
+.ds-sync-folders .ds-row { flex-wrap: wrap; }
+.ds-sync-folders .ds-row small { flex: 1 1 180px; }
+.ds-sync-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--ds-line); padding-top: 10px; }
+.ds-sync-row > div { min-width: 0; overflow-wrap: anywhere; }
+.ds-sync-row button { flex: none; }
+.ds-sync-row p { color: var(--ds-ink); }
 .ds-flavor p, .ds-security p { font-size: 13px; margin: 0; }
 .ds-flavor strong, .ds-security strong { font-size: 15px; }
 .ds-flavor .ds-subagents { display: block; }

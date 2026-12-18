@@ -74,6 +74,11 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		return ok();
 	}
 	if (action === "legacy") return respond(oldCourses());
+	if (action === "preview-folders") return respond(assistantQueue().folders.preview(checkedString(b.space)));
+	if (action === "sync-folder") {
+		assistantQueue().folders.apply(courseId(course), checkedString(b.revision));
+		return ok();
+	}
 	if (action === "legacy-view") {
 		const row = oldCourses(new Set([checkedString(b.key)]))[0];
 		requireCourse(row, "没有找到旧课程。", 404);
@@ -90,6 +95,7 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		requireCourse(!output.split("/").some(p => p.startsWith(".")), "请指定可见的笔记目录。");
 		courses.edit(index => {
 			const space = spaceById(index, checkedString(b.space));
+			requireCourse(!Object.values(index.moving ?? {}).some(m => m.space === space.id), "请先复核未完成的目录同步。", 409);
 			resolveMember(space, output, { directory: true });
 			space.output = output;
 		});

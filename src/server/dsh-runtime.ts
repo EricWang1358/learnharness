@@ -226,7 +226,10 @@ function createRuntime(directory: string, privatePractice = false): Runtime {
 			delete runtime.catalog;
 			emit("workspace-changed", { catalog: true });
 		} : undefined,
-		onNativeTurn: privatePractice ? undefined : (id, busy, result) => nativeTurnChanged(classroom, id, busy, result),
+		onNativeTurn: privatePractice ? undefined : (id, busy, result) => {
+			nativeTurnChanged(classroom, id, busy, result);
+			if (!busy) shared.__lhDshAssistants?.folders.settled(id);
+		},
 	});
 	const runtime: Runtime = {
 		classroom, exactPrivateBeta, sessions: new Map(), opening: new Set(),
@@ -405,6 +408,7 @@ async function assistantModel(record: ChatRecord, kind: AssistantKind): Promise<
 export function assistantQueue() {
 	if (!classroomDesktop()) throw profileUnavailable();
 	return shared.__lhDshAssistants ??= new AssistantQueue({ courses, read: id => stores.chatStore.getChat(id),
+		courseBusy: id => isTurnRunning(id) || nativeTurnRunning(id),
 		runtime: desktopClassroom, noteReceipt: taskId => desktopClassroom().noteReceipt(taskId), model: assistantModel, limits: async () => {
 			const { subagent } = await desktopClassroom().permissions();
 			if (!subagent) throw new CourseError("无法读取 DSH 子代理设置。");

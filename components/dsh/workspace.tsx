@@ -5,9 +5,10 @@ import { usePathname } from "next/navigation";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { NativeDictation } from "./native-dictation";
+import { moveDrafts } from "./file-drafts";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { useServerEvent, useServerResync } from "@/components/server-events";
-import { ACCESS_NAMES, isAccess, type AccessLevel, type DshMode, type LearningSpace, type WorkspaceView } from "@/src/core";
+import { ACCESS_NAMES, isAccess, movedPath, type AccessLevel, type DshMode, type LearningSpace, type WorkspaceView } from "@/src/core";
 
 export const isDsh = process.env.LH_RELEASE_PREFIX === "dsh-";
 export type QuestionTarget = { messageId: string; toolCallId: string };
@@ -84,6 +85,12 @@ function Desktop({ children }: { children: ReactNode }) {
 	useServerEvent("workspace-changed", event => {
 		schedule();
 		if (event.catalog) notifySettingsSaved("keys");
+		const move = event.folderChange;
+		if (move) {
+			moveDrafts(move);
+			show(p => p?.tab === "files" && p.course === move.course && p.path
+				? { ...p, path: movedPath(p.path, move) } : p);
+		}
 		if (event.assistantReportsFor && event.assistantReportsFor === current && !loadError) {
 			const text = uiText("助教摘要已随本课消息发送");
 			setFeedback(previous => previous?.error ? previous : { text, error: false, course: current });
