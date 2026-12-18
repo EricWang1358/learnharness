@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import type { FolderChange, FolderPreview, LearningSpace } from "../core/dsh-workspace.ts";
 import { emit } from "../core/events.ts";
 import { workspaceFile } from "./dsh-files.ts";
@@ -33,7 +34,9 @@ export class CourseFolderSync {
 	/** Run after loading task journals, before allowing new writes. Existing
 	 * mismatches without an explicit rename request are preview-only. */
 	resume() {
-		const index = this.deps.courses.read();
+		let index: SpaceIndex;
+		try { index = this.deps.courses.read(); }
+		catch { return; } // Do not prevent startup or replace an unreadable index.
 		for (const id of Object.keys(index.moving ?? {})) {
 			try { this.recover(id); } catch { /* An ambiguous move blocks new writes until reviewed. */ }
 		}
@@ -59,15 +62,18 @@ export class CourseFolderSync {
 		this.automatic(id);
 	}
 	private automatic(id: string) {
+		let expected: string | undefined;
 		try {
 			const index = this.deps.courses.read();
-			const expected = index.pendingTitles?.[id];
+			expected = index.pendingTitles?.[id];
 			if (expected && expected !== index.courses[id]?.folder) return;
 			const plan = this.plan(index, id);
 			if (plan?.revision) this.apply(id, plan.revision);
 		} catch { /* The lesson title was saved independently. Offer another preview in Settings. */ }
 		finally {
-			if (this.deps.courses.read().pendingTitles?.[id]) this.deps.courses.edit(i => { delete i.pendingTitles?.[id]; });
+			if (expected) try {
+				this.deps.courses.edit(i => { if (i.pendingTitles?.[id] === expected) delete i.pendingTitles?.[id]; });
+			} catch { /* Keep a pending entry for recovery if the index is temporarily unavailable. */ }
 		}
 	}
 	preview(space: string): FolderPreview[] {
@@ -130,7 +136,10 @@ export class CourseFolderSync {
 		// side owns the original directory even between individual task writes.
 		directory.edit(i => { (i.moving ??= {})[id] = move; });
 		try {
-			requireCourse(identity(source) === move.identity && !fs.lstatSync(target, { throwIfNoEntry: false }),
+			// A case-insensitive volume can report the source under both
+			// spellings. Only the very same directory may be renamed in place.
+			const sameEntry = from.toLowerCase() === move.to.toLowerCase() && identity(target) === move.identity;
+			requireCourse(identity(source) === move.identity && (sameEntry || !fs.lstatSync(target, { throwIfNoEntry: false })),
 				"目录已改变，请重新预览。", 409);
 			fs.renameSync(source, target);
 		} catch (e) {
@@ -148,11 +157,13 @@ export class CourseFolderSync {
 		requireCourse(space.id === move.space && space.output === move.output && prefs.folder === move.from &&
 			prefs.permission !== "read-only", "课程目录设置已改变。", 409);
 		const source = child(space, move.from), target = child(space, move.to);
-		if (identity(source) === move.identity && !fs.existsSync(target)) {
+		const names = move.from.toLowerCase() === move.to.toLowerCase() ? fs.readdirSync(path.dirname(source)) : null;
+		if (identity(source) === move.identity && (names ? names.includes(move.from) && !names.includes(move.to) : !fs.existsSync(target))) {
 			this.deps.courses.edit(i => { delete i.moving?.[id]; });
 			return;
 		}
-		requireCourse(!fs.existsSync(source) && identity(target) === move.identity, "无法确认原目录的位置。", 409);
+		requireCourse((names ? !names.includes(move.from) && names.includes(move.to) : !fs.existsSync(source)) &&
+			identity(target) === move.identity, "无法确认原目录的位置。", 409);
 		const change = { course: id, from: move.output + "/" + move.from, to: move.output + "/" + move.to };
 		this.deps.relocate(space, change);
 		this.deps.courses.edit(i => {

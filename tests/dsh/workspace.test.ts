@@ -605,6 +605,15 @@ test("old folders require an exact preview, reject changed sources and recover a
 	assert.equal(workspaceFile(a, repaired.detail(task).file!).text, text);
 	assert.equal(dir.read().courses.class1?.folder, record.title);
 	assert.equal(dir.read().moving?.class1, undefined);
+	for (const title of ["mcp 工具", "MCP 工具"]) {
+		record.title = title;
+		repaired.folders.renamed(record.id);
+		assert.equal(dir.read().courses.class1?.folder, title);
+		assert.ok(fs.readdirSync(join(math, a.output)).includes(title));
+		assert.equal(repaired.detail(task).file, "DSHLearn/" + title + "/课堂笔记.md");
+		assert.equal(workspaceFile(a, repaired.detail(task).file!).text, text);
+		assert.equal(dir.read().moving?.class1, undefined);
+	}
 	await repaired.pause();
 });
 

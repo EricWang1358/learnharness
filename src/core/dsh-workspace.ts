@@ -25,14 +25,12 @@ export interface LearningSpace {
 	root: string;
 	output: string;
 }
-export type FolderPreview = {
+export type FolderChange = {
 	course: string;
 	from: string;
 	to: string;
-	revision?: string;
-	blocked?: string;
 };
-export type FolderChange = Pick<FolderPreview, "course" | "from" | "to">;
+export type FolderPreview = FolderChange & { revision?: string; blocked?: string };
 export function movedPath(file: string, change: FolderChange) {
 	return file === change.from || file.startsWith(change.from + "/") ? change.to + file.slice(change.from.length) : file;
 }

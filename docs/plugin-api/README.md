@@ -254,6 +254,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [PlanEdge](contracts-plan.md#planedge) — `contracts-plan`
 - [PlanNode](contracts-plan.md#plannode) — `contracts-plan`
 - [PlanTree](contracts-plan.md#plantree) — `contracts-plan`
+- [FolderChange](dsh-workspace.md#folderchange) — `dsh-workspace`
 - [MasteryEntry](dsh-workspace.md#masteryentry) — `dsh-workspace`
 - [PRACTICE_RESULTS](dsh-workspace.md#practice_results) — `dsh-workspace`
 - [ServerEvent](events.md#serverevent) — `events`
@@ -294,4 +295,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **175 public types**, **59 supporting declarations**, **1078 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **175 public types**, **60 supporting declarations**, **1083 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

@@ -50,6 +50,8 @@ export interface ServerEvents {
     };
     "workspace-changed": {
         catalog?: true;
+        assistantReportsFor?: string;
+        folderChange?: import("./dsh-workspace.ts").FolderChange;
     };
     "activity-changed": Record<string, never>;
     "chats-changed": {
@@ -81,6 +83,8 @@ export interface ServerEvents {
 }
 ```
 
+**Related types:** [FolderChange](dsh-workspace.md#folderchange).
+
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - ["turn-started"](#serverevents-turn-started)
@@ -91,6 +95,8 @@ export interface ServerEvents {
 - ["jobs-changed".chatId](#serverevents-jobs-changedchatid)
 - ["workspace-changed"](#serverevents-workspace-changed)
 - ["workspace-changed".catalog](#serverevents-workspace-changedcatalog)
+- ["workspace-changed".assistantReportsFor](#serverevents-workspace-changedassistantreportsfor)
+- ["workspace-changed".folderChange](#serverevents-workspace-changedfolderchange)
 - ["activity-changed"](#serverevents-activity-changed)
 - ["chats-changed"](#serverevents-chats-changed)
 - ["chats-changed".renamed](#serverevents-chats-changedrenamed)
@@ -170,6 +176,8 @@ Workspace, DSH approval, or assistant progress. Never triggers a teacher turn.
 ```ts
 "workspace-changed": {
     catalog?: true;
+    assistantReportsFor?: string;
+    folderChange?: import("./dsh-workspace.ts").FolderChange;
 };
 ```
 
@@ -177,6 +185,18 @@ Workspace, DSH approval, or assistant progress. Never triggers a teacher turn.
 
 ```ts
 catalog?: true;
+```
+
+### ServerEvents "workspace-changed".assistantReportsFor
+
+```ts
+assistantReportsFor?: string;
+```
+
+### ServerEvents "workspace-changed".folderChange
+
+```ts
+folderChange?: import("./dsh-workspace.ts").FolderChange;
 ```
 
 ### ServerEvents "activity-changed"

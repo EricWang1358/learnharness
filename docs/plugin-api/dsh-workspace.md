@@ -4,8 +4,45 @@
 
 [API index](README.md) · [Data access and host boundaries](../plugin-authoring.md#backend-and-data)
 
+- [FolderChange](#folderchange) — supporting declaration
 - [MasteryEntry](#masteryentry) — supporting declaration
 - [PRACTICE_RESULTS](#practice_results) — supporting declaration
+
+## FolderChange
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+export type FolderChange = {
+    course: string;
+    from: string;
+    to: string;
+};
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [course](#folderchange-course)
+- [from](#folderchange-from)
+- [to](#folderchange-to)
+
+### FolderChange course
+
+```ts
+course: string;
+```
+
+### FolderChange from
+
+```ts
+from: string;
+```
+
+### FolderChange to
+
+```ts
+to: string;
+```
 
 ## MasteryEntry
 
