@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiLanguage, useUiText } from "./ui-language";
-import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useOptimistic, useRef, useState } from "react";
+import { createContext, startTransition, useCallback, useContext, useEffect, useId, useMemo, useOptimistic, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
@@ -393,19 +393,27 @@ export function SessionRow({
 	);
 }
 
-/** The inline-rename row (wave 6): same geometry as SessionRow, but the
- *  title line becomes a text input — select-all on entry (the click means
- *  "replace", the header rename's rule), Enter/blur commits, Esc discards.
- *  The row retains the list's density mid-edit. */
-export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false }: { chat: ChatListItem; onCommit: (next: string) => void; onCancel: () => void; depth?: number; compact?: boolean }) {
+type RenamePhase = "editing" | "saving" | "failed";
+type SidebarRename = { id: string; phase: RenamePhase; draft?: string };
+
+/** Select all on entry, then Enter/blur commits and Esc discards.
+ *  After a refused write, only a fresh Enter retries the retained draft. */
+export function RenameRow({ chat, onCommit, onCancel, phase = "editing", retainedDraft, depth = 0, compact = false }: {
+	chat: ChatListItem; onCommit: (next: string) => void; onCancel: () => void;
+	phase?: RenamePhase; retainedDraft?: string; depth?: number; compact?: boolean;
+}) {
 	const chinese = (useUiLanguage() ?? (isDsh ? "zh" : "en")) === "zh";
 	const uiText = useUiText();
-	const [draft, setDraft] = useState(chat.title);
+	const [draft, setDraft] = useState(retainedDraft ?? chat.title);
+	const feedbackId = useId();
+	const feedback = phase === "saving" ? uiText("Saving title…")
+		: phase === "failed" ? uiText("Rename failed. Press Enter to try again.") : "";
 	const interactions = useOptionalInteractionLayers();
 	const inputRef = useRef<HTMLInputElement | null>(null);
+	const focusOnMount = useRef(phase === "editing");
 	useEffect(() => {
 		const el = inputRef.current;
-		if (el) {
+		if (el && focusOnMount.current) {
 			el.focus();
 			el.select();
 		}
@@ -413,7 +421,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 	return (
 		<div
 			data-testid="session-rename-row"
-			className={cn("relative flex w-full items-center bg-accent pr-3", compact ? SIDEBAR_COMPACT_ROW : "py-2")}
+			className={cn("relative flex w-full items-center bg-accent pr-3", compact ? (feedback ? "min-h-8 py-1" : SIDEBAR_COMPACT_ROW) : "py-2")}
 			style={{ paddingLeft: sidebarRowBox(depth).paddingLeft - (isDsh ? 6 : 0) }}
 		>
 			{/* NOTHING MOVES (owner, polish round): an idle row renders no
@@ -428,22 +436,34 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 					ref={inputRef}
 					value={draft}
 					spellCheck={false}
-					onChange={(e) => setDraft(e.target.value)}
-					onBlur={() => onCommit(draft)}
+					readOnly={phase === "saving"}
+					onChange={(e) => { if (phase !== "saving") setDraft(e.target.value); }}
+					onBlur={() => { if (phase === "editing") onCommit(draft); }}
 					onKeyDown={(e) => {
-						if (e.key === "Enter") e.currentTarget.blur();
+						if (e.key === "Enter" && phase === "editing") e.currentTarget.blur();
+						if (e.key === "Enter" && phase === "failed") {
+							// Retrying is a new explicit activation, not leaving the failed field.
+							if (e.nativeEvent.isComposing || e.keyCode === 229 ||
+								(interactions && !interactions.isElementEligible(e.currentTarget))) return;
+							e.preventDefault();
+							onCommit(draft);
+						}
 						if (e.key === "Escape") {
 							if (interactions && !interactions.isElementEligible(e.currentTarget)) return;
 							interactions?.claimEscape(e);
 							e.stopPropagation(); // discard, not also the sidebar/chat chains
-							onCancel();
+							if (phase !== "saving") onCancel();
 						}
 					}}
 					aria-label={uiText("Rename session")}
+					aria-describedby={feedback ? feedbackId : undefined}
 					data-testid="session-rename-input"
 					className={cn("w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 text-foreground outline-none", compact ? sidebarNameFont(true) : "lh-input")}
 				/>
-				{!compact && <span className="block truncate text-xs text-muted-foreground">{sessionMeta(chat, uiText, chinese)}</span>}
+				{!feedback && !compact && <span className="block truncate text-xs text-muted-foreground">{sessionMeta(chat, uiText, chinese)}</span>}
+				<span id={feedbackId} data-testid="sidebar-rename-status" role="status" aria-atomic="true" className={cn(
+					feedback ? "block text-xs" : "sr-only", phase === "failed" ? "text-destructive" : "text-muted-foreground",
+				)}>{feedback}</span>
 			</span>
 		</div>
 	);
@@ -650,7 +670,12 @@ function SessionsSidebar() {
 	   shell measures it on its first (hidden) pass. */
 	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
-	const [renamingId, setRenamingId] = useState<string | null>(null);
+	const [renameEdit, setRenameEdit] = useState<SidebarRename | null>(null);
+	const renameRef = useRef<SidebarRename | null>(null);
+	const replaceRenameEdit = useCallback((next: SidebarRename | null) => {
+		renameRef.current = next;
+		setRenameEdit(next);
+	}, []);
 	const [deleting, setDeleting] = useState<ChatListItem | null>(null);
 
 	const openContext = (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => {
@@ -677,15 +702,15 @@ function SessionsSidebar() {
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [ctxChatId, interactions]);
 
-	// Inline rename (owner ruling, wave 6): the row swaps to a text input;
-	// commit rides the SAME plumbing as the header rename — PUT the title,
-	// then lh:chat-renamed patches every listener (this sidebar's own
-	// listener patches the snapshot instantly; an open chat header hears
-	// it too). Esc discards; empty commit discards (the header's rules).
-	const commitRename = useCallback(async (id: string, next: string) => {
-		setRenamingId(null);
+	// Keep the ordinary title PUT and announce only accepted titles. Refusal
+	// belongs to this edit, not a session the user has since started renaming.
+	const commitRename = useCallback(async (edit: SidebarRename, next: string) => {
+		if (renameRef.current !== edit || edit.phase === "saving") return;
 		const t = next.trim();
-		if (t === "") return;
+		if (t === "") { replaceRenameEdit(null); return; }
+		const { id } = edit;
+		const attempt: SidebarRename = { id, phase: "saving", draft: next };
+		replaceRenameEdit(attempt);
 		try {
 			const res = await fetch(`/api/chats/${id}`, {
 				method: "PUT",
@@ -693,11 +718,13 @@ function SessionsSidebar() {
 				body: JSON.stringify({ title: t }),
 			});
 			if (!res.ok) throw new Error(`rename failed: ${res.status}`);
+			if (renameRef.current === attempt) replaceRenameEdit(null);
 			window.dispatchEvent(new CustomEvent("lh:chat-renamed", { detail: { id, title: t } }));
 		} catch (err) {
-			console.error("rename failed:", err); // keep the old title
+			console.error("rename failed:", err); // keep the old saved title
+			if (renameRef.current === attempt) replaceRenameEdit({ ...attempt, phase: "failed" });
 		}
-	}, []);
+	}, [replaceRenameEdit]);
 
 	// Delete success: patch the list instantly (the poll is the backstop),
 	// navigate home if the open session died (the chat view unmounts —
@@ -811,16 +838,19 @@ function SessionsSidebar() {
 		if (node.type === "session") {
 			const c = node.session;
 			const placedIn = organization ? placementOf(organization, c.id)?.folderId ?? null : null;
+			const edit = renameEdit?.id === c.id ? renameEdit : null;
 			return (
-				<SourceDragRow key={c.id} kind="source" id={c.id} name={c.title} enabled={Boolean(organization) && renamingId !== c.id}
+				<SourceDragRow key={c.id} kind="source" id={c.id} name={c.title} enabled={Boolean(organization) && !edit}
 					className="relative" style={{ marginLeft: sidebarRowBox(depth).marginLeft }} {...folderDrop.dropProps(placedIn)}>
-					{renamingId === c.id ? (
+					{edit ? (
 						<RenameRow
 							chat={c}
 							depth={depth}
 							compact={compactSessionList}
-							onCommit={(next) => void commitRename(c.id, next)}
-							onCancel={() => setRenamingId(null)}
+							phase={edit.phase}
+							retainedDraft={edit.draft}
+							onCommit={(next) => void commitRename(edit, next)}
+							onCancel={() => { if (renameRef.current === edit && edit.phase !== "saving") replaceRenameEdit(null); }}
 						/>
 					) : (
 						<SessionRow
@@ -1136,7 +1166,7 @@ function SessionsSidebar() {
 							type="button"
 							data-testid="ctx-rename"
 							onClick={() => {
-								setRenamingId(ctxChatId);
+								replaceRenameEdit({ id: ctxChatId, phase: "editing" });
 								setCtxChatId(null);
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
