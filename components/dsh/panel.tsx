@@ -6,77 +6,94 @@ import { ArrowUp, ArrowUpRight, Bot, Check, CircleHelp, FolderOpen, Network, Spa
 import { useRouter } from "next/navigation";
 import { Streamdown } from "streamdown";
 import { backgroundRequest, chooseLane, PRACTICE_RESULTS, type CreatorTurn, type MasteryEntry } from "@/src/core";
-import { errorText, useWorkspace, workspaceRequest, type Panel } from "./workspace";
+import { errorText, useWorkspace, workspaceRequest, type Panel, type QuestionTarget } from "./workspace";
 import { AccessControl, Approval } from "./course-controls";
 import { Tasks, Traces } from "./task-list";
 import { Files } from "./files";
-import { VoiceDraftButton, joinDictation } from "../dictation";
+import { DictationBar, useDictation, joinDictation } from "../dictation";
 
 const tabs = {
 	tasks: { name: "助教任务", icon: Bot }, files: { name: "文件", icon: FolderOpen },
 	tools: { name: "工具过程", icon: Workflow }, create: { name: "临时工作", icon: Sparkles },
+	question: { name: "问主老师", icon: CircleHelp },
 	mastery: { name: "掌握证据", icon: Network },
 };
 const inProgress = new Map<string,string>();
-function Creator({ course }: { course: string }) {
+function Creator({ course, question }: { course: string; question?: QuestionTarget }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
 	const c = w.state?.courses[course];
 	const revision = w.state?.creator?.[course] ?? 0;
 	const [turns, setTurns] = useState<CreatorTurn[]>([]);
-	const [text, update] = useState(inProgress.get(course) ?? "");
+	const draftKey = question ? JSON.stringify([course, question.messageId, question.toolCallId]) : course;
+	const [text, update] = useState(inProgress.get(draftKey) ?? "");
 	const [pending, setPending] = useState(false);
 	const [error, fail] = useState("");
 	const box = useRef<HTMLTextAreaElement>(null);
 	const tail = useRef<HTMLDivElement>(null);
-	const change = (s: string) => { update(s); if (s) inProgress.set(course, s); else inProgress.delete(course); };
+	const change = (s: string) => { update(s); if (s) inProgress.set(draftKey, s); else inProgress.delete(draftKey); };
+	const owner = question?.messageId;
+	const call = question?.toolCallId;
 	useEffect(() => {
 		let live = true;
-		void workspaceRequest<CreatorTurn[]>({ action: "creator-read", course }).then(r => { if (live) setTurns(r); })
+		void workspaceRequest<CreatorTurn[]>({ action: "creator-read", course }).then(r => {
+			if (live) setTurns(r.filter(t => t.questionCallId === call && (!owner || owner === t.owner)));
+		})
 			.catch(e => { if (live) fail(errorText(e)); });
 		return () => { live = false; };
-	}, [revision, course]);
+	}, [revision, course, owner, call]);
 	useEffect(() => { if (w.panel?.focus) box.current?.focus(); }, [course, w.panel?.focus]);
 	const last = turns.at(-1);
 	const running = last?.status === "running";
-	const busy = running || pending;
+	const busy = running || pending || w.state?.interludeRunning?.includes(course);
+	const voice = useDictation({ destination: "explicit", disabled: running, enabled: !!question || !!c?.spaceId,
+		append: s => change(joinDictation(inProgress.get(draftKey) ?? "", s)) });
 	useEffect(() => {
 		if (last && tail.current) tail.current.scrollTop = tail.current.scrollHeight;
 	}, [last]);
-	if (!c?.spaceId) return <button className="ds-button" onClick={() => w.manage(course)}>{uiText("先为本课指定工作区")}</button>;
-	const lane = chooseLane(c, text, true);
-	const request = backgroundRequest(c, text);
-	const side = lane === "learn" || !!request;
+	if (!question && !c?.spaceId) return <button className="ds-button" onClick={() => w.manage(course)}>{uiText("先为本课指定工作区")}</button>;
+	const request = !question ? backgroundRequest(c, text) : undefined;
+	const side = !question && c && (chooseLane(c, text, true) === "learn" || !!request);
 	const send = async () => {
-		if (busy || !text.trim()) return;
+		if (busy || (!text.trim() && !voice.active)) return;
 		setPending(true);
 		fail("");
-		const result = side
-			? await w.act({ action: "delegate", course, kind: request?.kind ?? "work", request: text, fromConversation: true, handout: request?.handout }, uiText("已派发后台任务，原题保留"))
-			: await w.act({ action: "creator", course, text });
-		if (result) change("");
-		setPending(false);
+		try {
+			await voice.finish();
+			const message = inProgress.get(draftKey);
+			if (!message?.trim() || !box.current?.isConnected) return;
+			const request = !question ? backgroundRequest(c, message) : undefined;
+			const delegate = !question && c && (chooseLane(c, message, true) === "learn" || !!request);
+			const result = question
+				? await w.act({ action: "ask-teacher", course, text: message, ...question })
+				: delegate
+					? await w.act({ action: "delegate", course, kind: request?.kind ?? "work", request: message, fromConversation: true, handout: request?.handout }, uiText("已派发后台任务，原题保留"))
+					: await w.act({ action: "creator", course, text: message });
+			if (result && inProgress.get(draftKey) === message) change("");
+		} catch (e) { fail(errorText(e)); }
+		finally { setPending(false); }
 	};
 	return <div className="ds-creator">
-		<p>{uiText("答题时可以暂时处理其他工作。原题和草稿留在左侧，关闭此栏即可继续。")}</p>
+		<p>{question ? uiText("原题和草稿已保留。可以继续问老师，这里的消息不算作答。") : uiText("答题时可以暂时处理其他工作。原题和草稿留在左侧，关闭此栏即可继续。")}</p>
 		<div ref={tail} className="ds-thread">
 			{turns.map(t => <div key={t.id} className="ds-interlude" data-testid="dsh-interlude" data-status={t.status}>
 				<b>{t.request}</b>
 				{t.parts.map((p,i) => p.type === "thinking" ? <details key={i} open={t.status === "running"}><summary>{uiText("思考过程")}</summary><pre>{p.thinking}</pre></details>
 					: <Streamdown key={i} isAnimating={t.status === "running"} components={{ img: () => null }}>{p.text}</Streamdown>)}
-				{t.status === "running" && <small>{uiText("主代理处理中…")}</small>}
-				{t.status === "interrupted" && <p>{uiText("上一次请求中断，请检查工具记录和文件后再决定是否重做。")}</p>}
+				{t.status === "running" && <small role="status">{question ? uiText("老师正在回复…") : uiText("主代理处理中…")}</small>}
+				{t.status === "interrupted" && <p>{question ? uiText("回复已中断，原题仍保留。") : uiText("上一次请求中断，请检查工具记录和文件后再决定是否重做。")}</p>}
 			</div>)}
 		</div>
 		{error && <p className="ds-error">{error}</p>}
-		<div className="ds-row"><strong>{side ? uiText("交给后台助教") : uiText("主代理直接处理")}</strong><AccessControl course={course} /></div>
-		<textarea ref={box} aria-label={uiText("临时工作要求")} data-testid="dsh-creator-input" rows={3} placeholder={uiText("暂停讲课，一起改刚才的网页…")} value={text} maxLength={32000}
+		{!question && <div className="ds-row"><strong>{side ? uiText("交给后台助教") : uiText("主代理直接处理")}</strong><AccessControl course={course} /></div>}
+		<textarea ref={box} aria-label={question ? uiText("问主老师") : uiText("临时工作要求")} data-testid={question ? "dsh-teacher-input" : "dsh-creator-input"}
+			rows={3} placeholder={question ? uiText("例如，能给我一点提示吗？") : uiText("暂停讲课，一起改刚才的网页…")} value={text} maxLength={32000}
 			onChange={e => change(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
 		<div className="ds-row">
-			<button className="ds-button" onClick={() => w.show()}>{uiText("回到原题")}</button>
-			<VoiceDraftButton onText={s => change(joinDictation(inProgress.get(course) ?? "", s))} disabled={busy} />
+			<button className="ds-button" data-testid={question ? "dsh-resume-question" : undefined} onClick={() => w.show()}>{question ? uiText("继续答题") : uiText("回到原题")}</button>
+			<DictationBar dictation={voice} disabled={busy} compact />
 			{running ? <button className="ds-button" onClick={() => void fetch("/api/activity/abort", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "turn", id: course }) })}><Square size={12} />{uiText("停止")}</button>
-				: <button className="ds-button primary" data-testid="dsh-creator-send" disabled={busy || !text.trim()} onClick={() => void send()}><ArrowUp size={15} />{side ? uiText("派发") : uiText("发送")}</button>}
+				: <button className="ds-button primary" data-testid={question ? "dsh-teacher-send" : "dsh-creator-send"} disabled={busy || (!text.trim() && !voice.active)} onClick={() => void send()}><ArrowUp size={15} />{side ? uiText("派发") : uiText("发送")}</button>}
 		</div>
 	</div>;
 }
@@ -133,8 +150,8 @@ export function WorkspacePanel() {
 	const Icon = tabs[tab].icon;
 	const session = course || w.current;
 	const traces = session && w.state?.traces[session] || [];
-	const jump = (v: Panel["tab"]) => w.show({ tab: v, course: session });
-	return <aside aria-label={uiText(tabs[tab].name)} className="ds ds-panel" style={{ width }} data-testid="dsh-panel">
+	const jump = (v: Exclude<Panel["tab"], "question">) => w.show({ tab: v, course: session });
+	return <aside aria-label={uiText(tabs[tab].name)} className="ds ds-panel" style={{ width }} data-testid="dsh-panel" data-right-panel="">
 		<div className="ds-grip" role="separator" aria-label={uiText("调整右栏宽度")} aria-orientation="vertical" onPointerDown={e => {
 			e.currentTarget.setPointerCapture(e.pointerId);
 		}} onPointerMove={e => {
@@ -143,12 +160,13 @@ export function WorkspacePanel() {
 		<header className="ds-head"><Icon size={17} /><h2>{uiText(tabs[tab].name)}</h2>
 			<button className="ds-icon" onClick={() => w.show()} title={uiText("关闭右栏")} aria-label={uiText("关闭右栏")} data-testid="dsh-close-panel"><X size={18} /></button>
 		</header>
-		{session && <nav>{(["tasks","files","tools","mastery"] as const).map(v => <button key={v} onClick={() => jump(v)} aria-pressed={tab === v}>{uiText(tabs[v].name)}</button>)}</nav>}
+		{session && tab !== "question" && <nav>{(["tasks","files","tools","mastery"] as const).map(v => <button key={v} onClick={() => jump(v)} aria-pressed={tab === v}>{uiText(tabs[v].name)}</button>)}</nav>}
 		<div className="ds-scroll">
 			{tab === "tasks" && <Tasks course={course} />}
 			{tab === "mastery" && <Mastery />}
 			{course && tab === "files" && <Files key={course} course={course} />}
 			{course && tab === "create" && <Creator key={course} course={course} />}
+			{w.panel.tab === "question" && <Creator key={JSON.stringify([course, w.panel.question])} course={w.panel.course} question={w.panel.question} />}
 			{course && tab === "tools" && <>
 				<div className="ds-row"><strong>{uiText("当前会话")}</strong><AccessControl course={course} /></div>
 				<button className="ds-button" onClick={() => w.permissionCommand("/permission", course)}>{uiText("查看沙箱和审批规则 · /permission")}</button>

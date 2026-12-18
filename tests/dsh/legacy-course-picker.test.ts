@@ -13,6 +13,7 @@ test("legacy import keeps visible history offline and makes validated lesson pla
 	const { initialGraphContext } = await import("../../src/server/dsh-legacy-history.ts");
 	const { projectView } = await import("../../src/core/view.ts");
 	const { classroomGraph, pickerGraph, practicePicker } = await import("../../src/server/graph.ts");
+	const { classroomTopics } = await import("../../src/server/dsh-evidence.ts");
 	const { stores } = await import("../../src/server/stores.ts");
 	const { createPluginLearningData } = await import("../../src/server/plugin-learning.ts");
 	const dir = path.join(home, "LearnHarness", "data", "chats");
@@ -58,4 +59,36 @@ test("legacy import keeps visible history offline and makes validated lesson pla
 	assert.equal(stores.chatStore.getChat(bad)?.tree, undefined);
 	assert.match(JSON.stringify(projectView(stores.chatStore.getChat(bad)!.messages)), /仍有文字/);
 	assert.deepEqual(practicePicker(new Set([bad])).propositions, []);
+
+	await t.test("a graded but unplanned course is one selectable read-only topic until the plan arrives", () => {
+		const course = stores.chatStore.createChat("MCP", undefined);
+		const topics = () => practicePicker(new Set([course.id])).propositions;
+		const results = [true, false, true, true].flatMap((correct, i) => [
+			{ role: "assistant", id: "ask" + i, content: [{ type: "toolCall", name: "probe", id: "q" + i,
+				arguments: { question: "test", correctAnswer: "do-not-project" } }] },
+			{ role: "toolResult", id: "grade" + i, toolName: "probe", toolCallId: "q" + i, isError: false, timestamp: i + 1,
+				content: [{ type: "text", text: "{}" }], details: { kind: "quiz", correct, confidence: 70 } },
+		]) as unknown as typeof course.messages;
+		const skipped = structuredClone(results.slice(0, 2));
+		Object.assign(skipped[1]!, { details: { kind: "quiz", dismissed: true } });
+		stores.chatStore.saveMessages(course.id, skipped);
+		assert.deepEqual(topics(), []);
+		Object.assign(skipped[1]!, { isError: true, details: { correct: false } });
+		stores.chatStore.saveMessages(course.id, skipped);
+		assert.deepEqual(topics(), []);
+		stores.chatStore.saveMessages(course.id, results);
+		const prior = stores.chatStore.getChat(course.id);
+		const key = "course/" + course.id + "/quiz";
+		const graph = classroomGraph(new Set([course.id]));
+		assert.deepEqual(topics().map(n => n.id), [key]);
+		assert.deepEqual(graph.propositions, []);
+		assert.deepEqual(graph.edges, []);
+		assert.deepEqual(graph.nodeSessions[key], [course.id]);
+		assert.deepEqual(graph.courseTopics?.[key]?.map(a => a.correct), [true, true, false, true]);
+		assert.doesNotMatch(JSON.stringify(graph), /do-not-project/);
+		assert.ok(!practicePicker(new Set([id])).propositions.some(n => n.id === key));
+		assert.deepEqual(stores.chatStore.getChat(course.id), prior);
+		assert.deepEqual(classroomTopics([prior!], [{ ...topics()[0]!, id: "extracted" }]), []);
+		assert.deepEqual(classroomTopics([{ ...prior!, tree: saved.tree }], []).map(n => n.id), ["plan:" + course.id + ":add"]);
+	});
 });

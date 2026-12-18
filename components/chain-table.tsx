@@ -67,7 +67,7 @@ import {
 	ListTreeIcon,
 	SearchIcon,
 } from "lucide-react";
-import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
+import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel, isCourseAnswer } from "@/src/core";
 import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
@@ -458,6 +458,7 @@ export function ChainTableBody({
 									? <EditableSourceName name={group.label ?? ""} muted={empty} onSave={(name) => onOrganizationChange({ action: "rename-source", id: group.birth!, name })} />
 									: <span className={`min-w-0 flex-1 truncate text-sm font-medium${empty ? " text-muted-foreground/60" : ""}`}>{group.label ?? <span className="text-muted-foreground/60">{uiText("unlabeled")}</span>}</span>}
 								{selectMode && group.nodeIds.some(id => id.startsWith("plan:")) && <span className="shrink-0 rounded border px-1.5 text-xs text-muted-foreground">{uiText("Lesson plan")}</span>}
+								{selectMode && group.nodeIds.some(isCourseAnswer) && <span className="shrink-0 rounded border px-1.5 text-xs text-muted-foreground">{uiText("课堂作答")}</span>}
 								{group.kind === "notes" && <span className="text-[11px] uppercase tracking-widest text-muted-foreground/60">{uiText("notes")}</span>}
 								<TreeCell widthClassName="w-14" align="right" className="text-xs tabular-nums text-muted-foreground">
 									{group.nodeIds.length}

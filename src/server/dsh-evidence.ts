@@ -1,7 +1,7 @@
 import type { ChatRecord, GraphNode } from "../core/contracts.ts";
 import type { QuestionAnswerData } from "../core/question-core.ts";
 import { weakQuizEvidence } from "../core/quiz-quality.ts";
-import { PRACTICE_RESULTS, type MasteryEntry } from "../core/dsh-workspace.ts";
+import { courseAnswerId, PRACTICE_RESULTS, type MasteryEntry } from "../core/dsh-workspace.ts";
 import { projectSessionEvidence } from "../core/session-evidence.ts";
 import { stripModelValueDebris } from "../core/value-debris.ts";
 import { getGraph } from "../core/graph.ts";
@@ -88,7 +88,7 @@ export function collectEvidence(nodes: GraphNode[], records: Iterable<ChatRecord
 			}
 			if (!ids.size) {
 				const name = plan?.title || record.title || "课堂练习";
-				ids.add(ensure("course/" + record.id + "/" + (plan?.id ?? "quiz"), name, record.id).id);
+				ids.add(ensure(plan ? "course/" + record.id + "/" + plan.id : courseAnswerId(record.id), name, record.id).id);
 			}
 			for (const id of ids) entries.get(id)!.attempts.push({
 				course: record.id, time, correct: a.dontKnow ? null : a.correct!,
@@ -115,6 +115,22 @@ export function planTopics(course: ChatRecord): GraphNode[] {
 	})) ?? [];
 }
 
+/** A guided lesson can finish in the probe phase. A real grade can stand
+ * for that course as a whole, never for inferred concepts or prerequisites.
+ * Use the same evidence rule as the mastery panel, even for older records. */
+export function classroomTopics(records: ChatRecord[], propositions: GraphNode[]) {
+	const represented = new Set(propositions.flatMap(n => n.provenance.map(p => p.chatId)));
+	return records.flatMap(record => {
+		const plan = planTopics(record);
+		if (plan.length || record.kind === "practice" || represented.has(record.id)) return plan;
+		const id = courseAnswerId(record.id);
+		const grade = collectEvidence([], [record]).find(e => e.id === id && e.attempts.length);
+		if (!grade) return [];
+		return [{ id, name: grade.name, statement: grade.name, createdAt: record.createdAt,
+			aliases: [], provenance: [{ chatId: record.id, messageId: "" }] }];
+	});
+}
+
 export function mastery(spaceId?: string) {
 	const index = courses.read();
 	if (spaceId) spaceById(index, spaceId);
@@ -122,7 +138,7 @@ export function mastery(spaceId?: string) {
 	const catalog = getGraph(stores.graphStore).nodes;
 	const nodes = catalog.map(n => ({ ...n, provenance: n.provenance.filter(p => allowed(p.chatId)) }));
 	const records = [...readRecords(stores.chatStore.listChats().map(c => c.id).filter(allowed))];
-	const topics = records.flatMap(planTopics);
+	const topics = classroomTopics(records, catalog);
 	return collectEvidence([...nodes, ...topics], records, [...catalog, ...topics]);
 }
 

@@ -9,6 +9,9 @@ export const isAccess = (v: unknown): v is AccessLevel => v === "read-only" || v
 export type AssistantKind = "notes" | "handout" | "work";
 export type AssistantModel = { provider: string; model: string; reasoningEffort?: string };
 export type AssistantStatus = "queued" | "running" | "approval" | "conflict" | "review" | "completed" | "failed" | "cancelled";
+/** Same ID as the course-wide grading evidence. It does not identify a plan node. */
+export const courseAnswerId = (id: string) => "course/" + id + "/quiz";
+export const isCourseAnswer = (id: string) => /^course\/[^/]+\/quiz$/u.test(id);
 export type CreatorTurn = {
 	id: string; owner: string; time: number; request: string; status: "running" | "completed" | "interrupted";
 	/** Present only for a conversation about an unanswered classroom question. */

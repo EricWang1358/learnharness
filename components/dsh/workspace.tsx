@@ -10,7 +10,11 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import { ACCESS_NAMES, isAccess, type AccessLevel, type DshMode, type LearningSpace, type WorkspaceView } from "@/src/core";
 
 export const isDsh = process.env.LH_RELEASE_PREFIX === "dsh-";
-export type Panel = { tab: "tasks" | "files" | "tools" | "mastery" | "create"; course?: string; path?: string; task?: string; focus?: boolean };
+export type QuestionTarget = { messageId: string; toolCallId: string };
+export type Panel = { course?: string; path?: string; task?: string; focus?: boolean } & (
+	| { tab: "tasks" | "files" | "tools" | "mastery" | "create" }
+	| { tab: "question"; course: string; question: QuestionTarget }
+);
 export type Birth = { mode?: DshMode; permission?: AccessLevel; space?: string | null; confirmed?: boolean };
 type Payload = Record<string, unknown>;
 type Feedback = { text: string; error: boolean; course?: string };

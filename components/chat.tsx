@@ -91,7 +91,7 @@ import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/comp
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
-import { QuestionDock } from "@/components/question-dock";
+import { QuestionDock, type QuestionDockProps } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
 import { PluginQuestionPart, pluginQuestionTranscript } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
@@ -533,12 +533,17 @@ export function Chat({
 	// the plan popup, or the setup dialog over a pending question must not
 	// dismiss the question underneath.
 	const [abortAsk, setAbortAsk] = useState<AbortMode | null>(null);
+	const workspace = useWorkspace();
+	const showPanel = workspace?.show;
+	const discussion = workspace?.panel?.tab === "question" && workspace.panel.course === chatId ? workspace.panel.question : undefined;
+	const interludeRunning = !!workspace?.state?.interludeRunning?.includes(chatId);
+	const skipTarget = useRef<string | null>(null);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
 	const pluginDismissal = useRef({ canonicalMessages, reconciliation, stop, dismissPluginQuestion });
 	pluginDismissal.current = { canonicalMessages, reconciliation, stop, dismissPluginQuestion };
-	const closeAbortAsk = useCallback(() => { pluginAbortTarget.current = null; setAbortAsk(null); }, []);
+	const closeAbortAsk = useCallback(() => { pluginAbortTarget.current = null; skipTarget.current = null; setAbortAsk(null); }, []);
 	useEffect(() => {
 		const onAbort = () => {
 			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
@@ -554,7 +559,13 @@ export function Chat({
 				busy: busyRef.current,
 			});
 			if (target === "side-thread") closeSideThreadRef.current();
-			else if (target === "question") { pluginAbortTarget.current = pluginQuestion; setAbortAsk("question"); }
+			else if (target === "question") {
+				if (discussion) { showPanel?.(); return; }
+				if (interludeRunning) return;
+				pluginAbortTarget.current = pluginQuestion;
+				skipTarget.current = pendingRef.current?.key ?? null;
+				setAbortAsk("question");
+			}
 			else if (target === "problem") setAbortAsk("problem");
 			else if (target === "turn") setAbortAsk("turn");
 			else if (target === "mermaid") setMermaidFocus(null);
@@ -563,11 +574,13 @@ export function Chat({
 		};
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
 		return () => window.removeEventListener("lh:kbd-abort-turn", onAbort);
-	}, [controller]);
+	}, [controller, discussion, interludeRunning, showPanel]);
 	const confirmAbort = useCallback(
 		(mode: AbortMode) => {
 			const pluginQuestion = pluginAbortTarget.current;
+			const expected = skipTarget.current;
 			closeAbortAsk();
+			if (mode === "question" && !pluginQuestion && (interludeRunning || !expected || pendingRef.current?.key !== expected)) return;
 			if (mode === "question" && pluginQuestion) {
 				confirmPluginQuestionDismissal(pluginQuestion, pluginDismissal.current);
 				return;
@@ -607,7 +620,7 @@ export function Chat({
 				if (busyRef.current) abortInFlightTurn();
 			}
 		},
-		[abortInFlightTurn, dismissQuestion, dismissProblem, closeAbortAsk],
+		[abortInFlightTurn, dismissQuestion, dismissProblem, closeAbortAsk, interludeRunning],
 	);
 	// Mount continuation: if the stored transcript ends with a fulfilled tool
 	// (a job result landed while no client was open), resume the lesson — the
@@ -644,6 +657,11 @@ export function Chat({
 	// listener is mount-scoped; the value it needs is render-scoped).
 	const pendingRef = useRef(pending);
 	pendingRef.current = pending;
+	const classroomQuestion = !!workspace && !managedDshBeta && !pluginOwnsDock && kind !== "practice" && !!pending &&
+		nativeMessages.some(m => m.id === pending.messageId && m.role === "assistant" && m.api === "dsh");
+	useEffect(() => {
+		if (discussion && (!classroomQuestion || discussion.messageId !== pending?.messageId || discussion.toolCallId !== pending?.toolCallId)) showPanel?.();
+	}, [discussion, classroomQuestion, pending?.messageId, pending?.toolCallId, showPanel]);
 
 	// THE ACTIVE PRACTICE PROBLEM (practice sessions, 2026-10-04): the
 	// same dock-ownership rule as a pending question — an active problem
@@ -897,7 +915,6 @@ export function Chat({
 			}, attempt.accepted, undefined, attempt.refused);
 		});
 	};
-	const workspace = useWorkspace();
 	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string) => boolean, captureImages?: CaptureClipboardSubmission) => {
 		const target = textTarget();
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
@@ -2326,6 +2343,22 @@ export function Chat({
 					viewReader={inputViewReader}
 					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 					pending={pending}
+					classroomActions={classroomQuestion && pending ? {
+						paused: !!discussion,
+						busy: interludeRunning || busy,
+						ask: () => {
+							if (discussion) { showPanel?.(); return; }
+							void finishDictation().then(() => {
+								if (pendingRef.current?.key === pending.key) showPanel?.({ tab: "question", course: chatId, focus: true,
+									question: { messageId: pending.messageId, toolCallId: pending.toolCallId } });
+							}, () => {});
+						},
+						skip: () => {
+							if (busy || interludeRunning || pendingRef.current?.key !== pending.key) return;
+							skipTarget.current = pending.key;
+							setAbortAsk("question");
+						},
+					} : undefined}
 					onPrepareBuiltin={prepareBuiltin}
 					answerImageDraft={pending ? questionImageDraft(pending.key) : undefined}
 					practiceDraftKey={activeProblemOccurrence ? nativeSubmissionDraftKey(nativeMessages, activeProblemOccurrence) : undefined}
@@ -2701,6 +2734,7 @@ export function DockOverlay({
 	managedDshBeta = false,
 	composer,
 	onSubmitAnswer,
+	classroomActions,
 	chatId,
 	onModelChange,
 	onReserve,
@@ -2767,6 +2801,7 @@ export function DockOverlay({
 	managedDshBeta?: boolean;
 	composer: React.ReactNode;
 	onSubmitAnswer: (output: QuestionAnswerData) => void;
+	classroomActions?: QuestionDockProps["classroomActions"];
 	/** The model control's pass-through (the stats bar hosts it). */
 	chatId: string;
 	onModelChange: (model: string | undefined) => void;
@@ -3297,6 +3332,7 @@ export function DockOverlay({
 									phase={phase}
 									onExpand={expandAndReveal}
 									onSubmit={onSubmitAnswer}
+									classroomActions={classroomActions}
 									onPrepareSubmission={managedDshBeta ? undefined : onPrepareBuiltin}
 									imageDraft={answerImageDraft}
 									hasPendingInput={onBuiltinPendingInput}

@@ -17,6 +17,7 @@ import { ChatInputError, dismissAppends, inputAppends, type TurnInput } from "..
 import { asAgentMessages, isNeutralTailMarker, hasProbeDone, nativeInlineImageContent, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, pendingQuestionOf, type LhMessage } from "../core/native-messages.ts";
 import { toolQuestionKind } from "../core/pending.ts";
 import { dismissedAnswer } from "../core/question-core.ts";
+import { isCourseAnswer } from "../core/dsh-workspace.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
 import { dshCourseHistoryKind, dshOwned, dshTextInputId, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import { dshResponse, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
@@ -184,7 +185,8 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 	const seed = record.messages[0];
 	const picks = privatePractice && desktop && seed?.role === "custom" && seed.customType === "graph-context"
 		? (seed.details as { propositions?: Array<{ id: string; name: string }> })?.propositions : undefined;
-	const topics = Array.isArray(picks) ? picks.filter(p => typeof p?.id === "string" && p.id.startsWith("plan:") && typeof p.name === "string") : [];
+	const topics = Array.isArray(picks) ? picks.filter(p => typeof p?.id === "string" &&
+		(p.id.startsWith("plan:") || isCourseAnswer(p.id)) && typeof p.name === "string") : [];
 	const binding: Binding = {
 		classroom, model, desktop, ready: false, legacyProvisioning: !!legacy,
 		practice: privatePractice ? createPracticeLane(() => [...stores.graphStore.readNodes(), ...topics]) : undefined,
@@ -403,7 +405,11 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			let evidence = "";
 			try { evidence = evidenceForTeacher({ ...record, messages: merged }, prompt.text); }
 			catch { /* An unreadable graph must not block a lesson. */ }
-			prompt.graphContext = [prompt.graphContext, evidence, reports?.text].filter(Boolean).join("\n") || undefined;
+			const handoff = !practice && activeBinding.desktop.workspace.mode === "learn" && input.type === "answer" &&
+				!hasProbeDone(merged) && merged.filter(m => m.role === "toolResult" && !m.isError &&
+					(m.toolName === "probe" || m.toolName === "recall") && m.details && !(m.details as { dismissed?: boolean }).dismissed).length >= 2
+				? "已有多次摸底作答。若已明确学习目标和起点，请用 probe_done 交接给正式教学阶段建立课程计划，避免在摸底阶段连续讲课。只解答单个问题时尊重学生的范围。" : undefined;
+			prompt.graphContext = [prompt.graphContext, evidence, reports?.text, handoff].filter(Boolean).join("\n") || undefined;
 		}
 		practice?.begin(merged, () => !cancelled && claim?.isCurrent() === true);
 		const result = input.type === "answer"

@@ -188,6 +188,7 @@ export interface QuestionDockProps {
 	reveal?: boolean;
 	onExpand: () => void;
 	onSubmit: (output: QuestionAnswerData) => void;
+	classroomActions?: { paused: boolean; busy: boolean; ask: () => void; skip: () => void };
 	onPrepareSubmission?: PrepareBuiltinSubmission;
 	imageDraft?: ClipboardImageDraft;
 	hasPendingInput?: (question: QuestionData) => boolean;
@@ -232,6 +233,7 @@ export function QuestionDock({
 	reveal = false,
 	onExpand,
 	onSubmit,
+	classroomActions,
 	onPrepareSubmission,
 	imageDraft,
 	hasPendingInput,
@@ -301,8 +303,9 @@ export function QuestionDock({
 					toolCallId={toolCallId}
 					input={parsed}
 					phase={phase}
-					active={expanded}
+					active={expanded && !classroomActions?.paused}
 					onSubmit={onSubmit}
+					classroomActions={classroomActions}
 					onPrepareSubmission={onPrepareSubmission}
 					imageDraft={imageDraft}
 					hasPendingInput={hasPendingInput}
@@ -400,6 +403,7 @@ function QuestionDockForm({
 	phase = "probe",
 	active,
 	onSubmit,
+	classroomActions,
 	onPrepareSubmission,
 	imageDraft,
 	hasPendingInput,
@@ -543,7 +547,7 @@ function QuestionDockForm({
 			? text.trim().length > 0 || clipboard.images.length > 0
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
-	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
+	const canSubmit = !classroomActions?.paused && !classroomActions?.busy && (nativeCanSubmit || hasPendingInput?.(qd) === true);
 	const currentQuestion = useRef(qd); currentQuestion.current = qd;
 	const mounted = useRef(true);
 	useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -1141,8 +1145,20 @@ function QuestionDockForm({
 							)}
 						/>
 					)}
-					<div className="flex items-center justify-between gap-2 p-1">
-						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
+					<div className="flex flex-wrap items-center justify-between gap-1 p-1 @container">
+						{classroomActions && <div className="flex items-center gap-0.5" onKeyDown={e => {
+							if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+						}}>
+							<Button type="button" variant="ghost" data-testid="dsh-ask-teacher" className="h-9 px-2 text-sm text-primary"
+								disabled={preparing || compactionRunning} onClick={classroomActions.ask}>
+								{classroomActions.paused ? uiText("继续答题") : uiText("先问老师")}
+							</Button>
+							<Button type="button" variant="ghost" data-testid="dsh-skip-question" className="h-9 px-2 text-sm text-muted-foreground"
+								disabled={preparing || compactionRunning || classroomActions.busy} onClick={classroomActions.skip}>
+								{uiText("跳过本题")}
+							</Button>
+						</div>}
+						<span aria-hidden className={cn("pl-1.5 text-xs text-muted-foreground", classroomActions && "hidden @min-[500px]:inline")}>
 								{dshCourse ? compactionRunning ? uiText("整理上下文…") : uiText("↵ 提交 · ⇧↵ 换行") : compactionRunning ? uiText("compacting session…") : uiText("↵ submits · ⇧↵ newline")}
 						</span>
 						<Button

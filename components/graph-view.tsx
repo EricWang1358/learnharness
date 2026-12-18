@@ -1,7 +1,7 @@
 "use client";
 import { useUiText } from "./ui-language";
 import { isDsh, useWorkspace } from "./dsh/workspace";
-import { PRACTICE_RESULTS } from "@/src/core";
+import { isCourseAnswer, PRACTICE_RESULTS } from "@/src/core";
 import { GraphScope } from "./dsh/course-controls";
 
 /**
@@ -1718,7 +1718,8 @@ export function GraphView({
 					// over home.tsx's drag surface (2026-09-17).
 					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
 				>
-					{selectedAttempts && <div className="mb-2 text-xs text-muted-foreground">{uiText("Lesson plan")} · {uiText("先修关系")}</div>}
+					{selectedAttempts && <div className="mb-2 text-xs text-muted-foreground">{isCourseAnswer(selected.node.id)
+						? uiText("课堂作答") : <>{uiText("Lesson plan")} · {uiText("先修关系")}</>}</div>}
 					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
 					{selectedAttempts && <div data-testid="graph-topic-evidence" className="mt-3 grid gap-1 border-t pt-2 text-xs">
 						{!selectedAttempts.length && <span className="text-muted-foreground">{uiText("未测")}</span>}
