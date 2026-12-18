@@ -1,7 +1,7 @@
 "use client";
 import { DshPicker } from "./picker";
 import { useUiText } from "../ui-language";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Bot, CirclePlus, FolderOpen, FolderPlus, LibraryBig, Network, Search, PanelsTopLeft, X } from "lucide-react";
 import type { ChatListItem, LegacyCourse } from "@/src/core";
@@ -94,6 +94,7 @@ function Library({ selected }: { selected: string }) {
 	const previewIntent = useRef(0);
 	const [busy, setBusy] = useState(false);
 	const assigning = useRef(false);
+	const actionStatusId = useId();
 	const [err, setActionError] = useState<{ action: "preview" | "assign"; detail: string }>();
 	const setError = (detail: string) => setActionError(detail ? { action: "preview", detail } : undefined);
 	const [refresh, bump] = useState(0);
@@ -154,6 +155,8 @@ function Library({ selected }: { selected: string }) {
 		if (legacyView?.course) setLegacyView({ opener: legacyView.opener });
 	};
 	const open = async (row: Row, control: PreviewControl) => {
+		// Assignment owns this view until its result; don't lose its status or navigate behind it.
+		if (assigning.current) return;
 		// Only a preview read may be superseded. A switch still owns its
 		// original write and navigation, but invalidates earlier previews.
 		const intent = ++previewIntent.current;
@@ -196,6 +199,7 @@ function Library({ selected }: { selected: string }) {
 			setBusy(false);
 		}
 	};
+	const openAvailability = { "aria-disabled": busy || undefined, "aria-describedby": busy ? actionStatusId : undefined };
 	const actionStatus = busy ? uiText("正在归入所选课程…") : err
 		? [uiText(err.action === "assign" ? "无法完成所选课程的归入，请重试。" : "无法预览这节旧课，请重试。"), uiText(err.detail)].filter(Boolean).join(" ")
 		: "";
@@ -224,16 +228,16 @@ function Library({ selected }: { selected: string }) {
 				<p role="status" className={loadStatus ? undefined : "sr-only"}>{loadStatus}</p>
 				{filtered.map(r => <div className="ds-course" key={r.id}>
 					{r.space ? <FolderOpen size={17} /> : <input type="checkbox" aria-label={uiText("选择") + " " + r.title} checked={picked.includes(r.id)} onChange={e => setPicked(e.target.checked ? [...picked, r.id] : picked.filter(id => id !== r.id))} />}
-					<button ref={returnTo?.id === r.id && returnTo.control === "title" ? openerRef : undefined}
+					<button {...openAvailability} ref={returnTo?.id === r.id && returnTo.control === "title" ? openerRef : undefined}
 						onClick={() => void open(r, "title")}><strong>{r.title}</strong><small>{r.path || uiText("待归入工作区") + (r.origin ? " · " + r.origin.source + " " + uiText("· 只读预览") : "")}</small></button>
 					<time>{new Date(r.updated).toLocaleDateString("zh-CN")}</time>
-					<button ref={returnTo?.id === r.id && returnTo.control === "icon" ? openerRef : undefined}
+					<button {...openAvailability} ref={returnTo?.id === r.id && returnTo.control === "icon" ? openerRef : undefined}
 						className="ds-icon" aria-label={uiText("打开") + " " + r.title} onClick={() => void open(r, "icon")}><ArrowUpRight size={16} /></button>
 				</div>)}
 			</div>
 			<footer>
 				{archive.length > 0 && <p>{uiText("导入所选旧课的可见对话，续课时使用最近 32,000 字的上下文。原始课程保留在原处。")}</p>}
-				<p role="status" aria-atomic="true" className={!actionStatus ? "sr-only" : busy ? undefined : "ds-error"}>{actionStatus}</p>
+				<p id={actionStatusId} role="status" aria-atomic="true" className={!actionStatus ? "sr-only" : busy ? undefined : "ds-error"}>{actionStatus}</p>
 				<div className="ds-row">
 					<DshPicker label={uiText("目标工作区")} value={target} onChange={setTarget} options={[
 						{ value: "", label: uiText("选择目标工作区") },

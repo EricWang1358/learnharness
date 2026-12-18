@@ -19,6 +19,7 @@ else process.env.LH_RELEASE_PREFIX = previousPrefix;
 
 const lesson = { key: "old-fixture", title: "Legacy fixture", source: "archive fixture", updated: "2026-01-01" };
 const target = { id: "target-fixture", root: "Workspace fixture", name: "Workspace fixture" };
+const localLesson = { id: "local-course-fixture", title: "Local fixture", updatedAt: "2026-01-01" };
 const dialog = '[data-testid="dsh-library-dialog"]';
 const statusSelector = dialog + ' footer [role="status"]';
 
@@ -33,7 +34,7 @@ function PresetOpener() {
 	return <button data-testid="fixture-opener" onClick={() => w?.manage(lesson.key)}>Choose fixture</button>;
 }
 
-async function mount(t: TestContext, language: "en" | "zh", selected: boolean, post: (payload: { action: string }) => Promise<Response>) {
+async function mount(t: TestContext, language: "en" | "zh", selected: boolean, post: (payload: { action: string }) => Promise<Response>, includeLocal = false) {
 	const dom = parseHTML('<html><head></head><body><main id="root"></main></body></html>');
 	const globals = {
 		React, window: dom.window, document: dom.document,
@@ -42,9 +43,11 @@ async function mount(t: TestContext, language: "en" | "zh", selected: boolean, p
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
 			const url = String(input);
-			if (url === "/api/chats") return Response.json({ chats: [] });
+			if (url === "/api/chats") return Response.json({ chats: includeLocal ? [localLesson] : [] });
 			assert.equal(url, "/api/dsh-workspace", "all workspace requests use synthetic replies");
-			if (init?.method !== "POST") return Response.json({ active: target.id, spaces: [target], approvals: [], tasks: [], courses: {} });
+			if (init?.method !== "POST") return Response.json({ active: target.id, spaces: [target], approvals: [], tasks: [],
+				courses: includeLocal ? { [localLesson.id]: { spaceId: target.id } } : {},
+			});
 			const payload = JSON.parse(String(init.body)) as { action: string };
 			if (payload.action === "legacy") return Response.json([lesson]);
 			return post(payload);
@@ -66,7 +69,8 @@ async function mount(t: TestContext, language: "en" | "zh", selected: boolean, p
 			}
 		}
 	});
-	const router = { bfcacheId: "course-actions", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} };
+	const navigation: string[] = [];
+	const router = { bfcacheId: "course-actions", back() {}, forward() {}, refresh() {}, push(href: string) { navigation.push(href); }, replace() {}, prefetch() {} };
 	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
 	await act(async () => root.render(
 		<InteractionLayersProvider><AppRouterContext.Provider value={router}>
@@ -81,7 +85,7 @@ async function mount(t: TestContext, language: "en" | "zh", selected: boolean, p
 		assert.ok(open);
 		open.click();
 	});
-	return { get, focused: () => dom.document.activeElement, count: (selector: string) => dom.document.querySelectorAll(selector).length };
+	return { get, navigation, focused: () => dom.document.activeElement, count: (selector: string) => dom.document.querySelectorAll(selector).length };
 }
 
 test("legacy preview failure is announced in the existing footer while focus stays on Open", async t => {
@@ -175,5 +179,86 @@ for (const late of ["success", "failure"] as const) {
 		await act(async () => { assign.click(); });
 		assert.equal(attempts, 2);
 		assert.equal(get(dialog), null);
+	});
+}
+
+for (const kind of ["legacy preview", "current lesson"] as const) {
+	test("new " + kind + " Opens stay disabled only while assigning", async t => {
+		const held = deferredResponse();
+		const calls: unknown[] = [];
+		const isLegacy = kind === "legacy preview";
+		const { get, focused, navigation } = await mount(t, "en", true, async payload => {
+			calls.push(payload);
+			if (payload.action === "legacy-view") return Response.json({ ...lesson, excerpt: "Synthetic preview after refusal" });
+			assert.deepEqual(payload, { action: "import", keys: [lesson.key], space: target.id });
+			return held.promise;
+		}, !isLegacy);
+
+		if (!isLegacy) {
+			const filter = get<HTMLButtonElement>('button[aria-label^="Filter lessons"]');
+			assert.ok(filter);
+			await act(async () => { filter.click(); });
+			const all = get<HTMLButtonElement>('button[role="menuitemradio"][value="all"]');
+			assert.ok(all);
+			await act(async () => { all.click(); });
+		}
+
+		const iconSelector = 'button[aria-label="Open ' + (isLegacy ? lesson.title : localLesson.title) + '"]';
+		const icon = get<HTMLButtonElement>(iconSelector);
+		const title = icon?.closest(".ds-course")?.querySelector<HTMLButtonElement>("button:not(.ds-icon)");
+		const assign = get<HTMLButtonElement>(dialog + ' [data-testid="dsh-bind"]');
+		const status = get(statusSelector);
+		assert.ok(icon && title && assign && status);
+		const assignment = { action: "import", keys: [lesson.key], space: target.id };
+
+		await act(async () => {
+			assign.focus();
+			assign.click();
+			title.click();
+			icon.click(); // React has not committed busy yet.
+		});
+		assert.deepEqual(calls, [assignment], "no new preview can start in the same commit");
+		assert.deepEqual(navigation, [], "a same-folder course cannot navigate behind the assigning modal");
+		assert.ok(focused() === assign);
+		assert.ok(get(statusSelector) === status);
+		assert.equal(status.textContent, "Assigning selected lessons…");
+
+		for (const control of [title, icon]) {
+			assert.equal(control.getAttribute("aria-disabled"), "true");
+			assert.equal(control.disabled, false, "the disabled state must not remove keyboard focus");
+			assert.ok(status.id && control.getAttribute("aria-describedby") === status.id);
+		}
+		await act(async () => {
+			icon.focus();
+			icon.click();
+			const escape = Object.assign(new Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" });
+			icon.dispatchEvent(escape);
+		});
+		assert.ok(focused() === icon);
+		assert.ok(get(dialog) && get(statusSelector) === status, "Escape remains blocked during Assign");
+		assert.deepEqual(calls, [assignment]);
+		assert.deepEqual(navigation, []);
+
+		await act(async () => { held.resolve(Response.json({ error: "Synthetic refusal" }, { status: 503 })); });
+		assert.match(status.textContent ?? "", /Synthetic refusal/);
+		assert.ok(get(iconSelector) === icon && focused() === icon, "the refusal does not change focus");
+		for (const control of [title, icon]) {
+			assert.equal(control.getAttribute("aria-disabled"), null);
+			assert.equal(control.getAttribute("aria-describedby"), null);
+		}
+		await act(async () => { icon.click(); });
+		if (isLegacy) {
+			assert.deepEqual(calls, [assignment, { action: "legacy-view", key: lesson.key }]);
+			assert.equal(get(dialog + " pre")?.textContent, "Synthetic preview after refusal");
+			const back = get<HTMLButtonElement>(dialog + " header .ds-button");
+			assert.ok(back && focused() === back, "the merged preview focus policy still works");
+			await act(async () => { back.click(); });
+			assert.ok(focused() === get(iconSelector), "Back restores the original row Open affordance");
+			assert.deepEqual(navigation, []);
+		} else {
+			assert.deepEqual(calls, [assignment], "a same-folder Open is still only navigation");
+			assert.deepEqual(navigation, ["/chat/" + localLesson.id]);
+			assert.equal(get(dialog), null);
+		}
 	});
 }
