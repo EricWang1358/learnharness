@@ -7,12 +7,21 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      standalone:
+        description: "Forks only — also build and smoke-test Windows, macOS and Linux"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Keep rapid updates to a PR or main in one group. A fork's requested
+  # packaging run must survive the next push and a manual checks-only run.
+  group: >-
+    ci-${{ github.event.repository.fork && github.event_name == 'workflow_dispatch' &&
+    (inputs.standalone && 'manual-full-' || 'manual-checks-') || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -22,8 +31,11 @@ env:
 
 jobs:
   scope:
-    name: Classify pull request changes
-    if: github.event_name == 'pull_request'
+    name: ${{ github.event_name == 'push' && github.event.repository.fork && 'Classify main changes' || 'Classify pull request changes' }}
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.event.repository.fork &&
+      !github.event.forced && !github.event.created && !github.event.deleted)
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -31,14 +43,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          # PRs only need the merge and its parents. For fork pushes, get
+          # enough history for small batches, but no application file bodies.
+          fetch-depth: ${{ github.event_name == 'push' && 32 || 2 }}
+          sparse-checkout: ${{ github.event_name == 'push' && '/.github/workflows/ci.yml' || '' }}
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Select docs-only or full CI
         id: classify
         env:
+          FORK_REPOSITORY: "${{ github.event.repository.fork }}"
+          CHECKOUT_SHA: "${{ github.sha }}"
+          PUSH_BEFORE: "${{ github.event.before }}"
+          PUSH_AFTER: "${{ github.event.after }}"
+          PUSH_FORCED: "${{ github.event.forced }}"
           PR_BASE_SHA: "${{ github.event.pull_request.base.sha }}"
           PR_HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
-          PR_MERGE_SHA: "${{ github.sha }}"
         run: |
           node --input-type=module <<'NODE'
           import { execFileSync } from "node:child_process";
@@ -51,25 +71,38 @@ jobs:
           }
 
           function docsOnly(env) {
-            const { GITHUB_EVENT_NAME, PR_BASE_SHA: base, PR_HEAD_SHA: head, PR_MERGE_SHA: merge } = env;
-            if (GITHUB_EVENT_NAME !== "pull_request" || ![base, head, merge].every(id => /^[a-f0-9]{40}$/.test(id ?? ""))) {
+            const push = env.GITHUB_EVENT_NAME === "push";
+            const base = push ? env.PUSH_BEFORE : env.PR_BASE_SHA;
+            const target = env.CHECKOUT_SHA;
+            const valid = id => /^[a-f0-9]{40}$/.test(id ?? "") && !/^0+$/.test(id);
+            if (!valid(base) || !valid(target) || base === target) return false;
+            const parents = git("rev-list", "--parents", "-n", "1", "HEAD").trim().split(/\s+/);
+            if (parents[0] !== target) return false;
+            if (push) {
+              if (env.FORK_REPOSITORY !== "true" || env.GITHUB_REF !== "refs/heads/main" ||
+                  env.PUSH_FORCED !== "false" || env.PUSH_AFTER !== target) return false;
+              // Compare the entire push, never just HEAD~1. Missing ancestry
+              // (including a shallow boundary) makes this command throw.
+              git("merge-base", "--is-ancestor", base, target);
+            } else if (env.GITHUB_EVENT_NAME !== "pull_request" || !valid(env.PR_HEAD_SHA) ||
+                       parents.length !== 3 || parents[1] !== base || parents[2] !== env.PR_HEAD_SHA) {
               return false;
             }
-            // Check the actual proposed merge tree, not a moving PR API file list.
-            // If the checkout is shallow in a different way, ref data is stale,
-            // or Git cannot prove both parents, stay on the full lane.
-            const parents = git("rev-list", "--parents", "-n", "1", "HEAD").trim().split(/\s+/);
-            if (parents.length !== 3 || parents[0] !== merge || parents[1] !== base || parents[2] !== head) return false;
             const rows = git("diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff",
-              "--no-textconv", base, merge, "--").split("\0");
+              "--no-textconv", base, target, "--").split("\0");
             if (rows.pop() !== "" || rows.length === 0 || rows.length % 2 !== 0) return false;
             const prose = /^(?:(?:README|CONTRIBUTING|SECURITY)\.md|docs\/(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.md)$/;
+            // Forks omit whole jobs for prose changes. Limit that shortcut
+            // to known guides and archived notes. Packaged docs, skills and
+            // teaching prompts are application inputs even when written in Markdown.
+            const forkProse = /^(?:(?:README|CONTRIBUTING|SECURITY)|docs\/(?:README|architecture|desktop-release|development|discord-progress|getting-started|keyboard|themes|archive\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*))\.md$/;
+            const allowed = env.FORK_REPOSITORY === "true" ? forkProse : prose;
             for (let i = 0; i < rows.length; i += 2) {
               // Only regular-file additions/edits. A rename contributes a
               // deletion too; deletions, mode changes, links and unknowns
               // stay full, including for required authoring inputs.
               const row = /^:(000000|100644) 100644 [a-f0-9]{40} [a-f0-9]{40} ([AM])$/.exec(rows[i]);
-              if (!row || (row[1] === "000000") !== (row[2] === "A") || !prose.test(rows[i + 1])) return false;
+              if (!row || (row[1] === "000000") !== (row[2] === "A") || !allowed.test(rows[i + 1])) return false;
             }
             return true;
           }
@@ -82,18 +115,18 @@ jobs:
             // that the change is prose-only.
           }
           appendFileSync(process.env.GITHUB_OUTPUT, "docs_only=" + docs + "\n");
-          console.log(docs ? "Docs-only PR: validate generated references, the authoring bundle and contributor setup." : "Full CI: code, deletion, or an unknown diff.");
+          console.log(docs ? "Docs-only changes: validate generated references, the authoring bundle and contributor setup." : "Run code checks for code, deletions or an uncertain diff.");
           NODE
 
-  # Keep the original eight check names, including every matrix cell. On a
-  # prose-only PR the cheap skip steps leave existing required checks present;
-  # a workflow-level path filter, or a job-level if before matrix expansion,
-  # could leave a required check pending. A failed/missing scope result,
-  # main push, merge queue and manual dispatch all run the full lanes.
+  # Upstream retains the original eight check names, including every matrix
+  # cell on docs PRs. On a fork only proven docs changes skip DSH and the test
+  # matrix. A skipped, failed or inconclusive classifier still runs both.
   dsh:
     name: DSH host and session recovery
     needs: scope
-    if: "${{ !cancelled() }}"
+    if: >-
+      ${{ !cancelled() && !(github.event.repository.fork &&
+      needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -144,7 +177,9 @@ jobs:
   tests:
     name: Application tests (${{ matrix.shard }}/3)
     needs: scope
-    if: "${{ !cancelled() }}"
+    if: >-
+      ${{ !cancelled() && !(github.event.repository.fork &&
+      needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -218,7 +253,11 @@ jobs:
   standalone:
     name: Standalone (${{ matrix.platform }})
     needs: scope
-    if: "${{ !cancelled() }}"
+    # Gate before expanding the matrix so ordinary fork events allocate
+    # no desktop runners. Merge queues always exercise all three platforms.
+    if: >-
+      ${{ !cancelled() && (!github.event.repository.fork || github.event_name == 'merge_group' ||
+      (github.event_name == 'workflow_dispatch' && inputs.standalone)) }}
     env:
       CI_SCOPE: "${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true' && 'docs' || 'full' }}"
     strategy:

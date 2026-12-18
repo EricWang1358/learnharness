@@ -21,6 +21,9 @@ env:
 jobs:
   quality:
     name: Release gates
+    # Importing upstream v* tags on a fork must not start signing, create
+    # a release draft or upload assets. Manual unsigned rehearsals still work.
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'amosblomqvist/learnharness'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

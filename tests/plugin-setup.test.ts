@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { setupPlugins } from "../scripts/setup-plugins.mjs";
 
 function fixture(run: (root: string, plugin: (id: string, sdk?: boolean, lock?: boolean) => void) => void) {
@@ -63,7 +64,7 @@ test("plugin setup stops at a failed locked install", () => {
 	});
 });
 
-type WorkflowStep = { id?: string; run?: string; if?: string; uses?: string; with?: Record<string, unknown> };
+type WorkflowStep = { id?: string; run?: string; if?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> };
 type WorkflowJob = {
 	name?: string;
 	"runs-on"?: string;
@@ -152,10 +153,15 @@ test("the contributor guide documents the exact plugin-setup command", () => {
 	}
 });
 
-test("the CI classifier proves docs-only against an exact merge tree and defaults otherwise", () => {
+test("the CI classifier proves docs-only against the proposed merge or the entire fork push", () => {
 	const repo = path.resolve(import.meta.dirname, "..");
 	const workflow = yaml.load(readFileSync(path.join(repo, ".github", "workflows", "ci.yml"), "utf8"));
 	const classify = workflow.jobs.scope?.steps?.find(step => step.id === "classify");
+	assert.equal(classify?.env?.FORK_REPOSITORY, "${{ github.event.repository.fork }}");
+	assert.equal(classify?.env?.CHECKOUT_SHA, "${{ github.sha }}");
+	assert.equal(classify?.env?.PUSH_BEFORE, "${{ github.event.before }}");
+	assert.equal(classify?.env?.PUSH_AFTER, "${{ github.event.after }}");
+	assert.equal(classify?.env?.PUSH_FORCED, "${{ github.event.forced }}");
 	const program = classify?.run?.match(/^node --input-type=module <<'NODE'\n([\s\S]+)\nNODE\s*$/)?.[1];
 	assert.ok(program, "exercise the actual inline GitHub CI classifier");
 
@@ -200,13 +206,13 @@ test("the CI classifier proves docs-only against an exact merge tree and default
 			const head = git("rev-parse", "HEAD");
 			const merge = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", base, "-p", head, "-m", "fixture merge");
 			git("checkout", "--quiet", "--detach", merge);
-			return { PR_BASE_SHA: base, PR_HEAD_SHA: head, PR_MERGE_SHA: merge };
+			return { PR_BASE_SHA: base, PR_HEAD_SHA: head, CHECKOUT_SHA: merge };
 		}
-		function decide(refs: ReturnType<typeof mergeFixture>, event = "pull_request") {
+		function decide(refs: Record<string, string>, event = "pull_request", fork = false) {
 			writeFileSync(output, "");
 			const run = spawnSync(process.execPath, ["--input-type=module", "-"], {
 				cwd: checkout,
-				env: { ...cleanEnv, ...refs, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output },
+				env: { ...cleanEnv, ...refs, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output, FORK_REPOSITORY: String(fork) },
 				input: program, encoding: "utf8",
 			});
 			assert.equal(run.status, 0, run.stderr);
@@ -218,9 +224,32 @@ test("the CI classifier proves docs-only against an exact merge tree and default
 			put("docs/plugin-api/reference.md", "generated reference");
 		});
 		assert.equal(decide(docs), "docs_only=true\n");
+		assert.equal(decide(docs, "pull_request", true), full, "forks test generated API changes");
 		assert.equal(decide({ ...docs, PR_BASE_SHA: docs.PR_HEAD_SHA }), full, "wrong parent");
-		assert.equal(decide({ ...docs, PR_MERGE_SHA: "" }), full, "missing merge ref");
+		assert.equal(decide({ ...docs, CHECKOUT_SHA: "" }), full, "missing merge ref");
 		for (const event of ["workflow_dispatch", "push", "merge_group"]) assert.equal(decide(docs, event), full, event);
+		const guides = mergeFixture(() => {
+			put("README.md", "new prose");
+			put("docs/development.md", "setup guide");
+			put("docs/archive/vision.md", "historical notes");
+		});
+		assert.equal(decide(guides, "pull_request", true), "docs_only=true\n");
+		const push = (before: string, after: string) => ({
+			GITHUB_REF: "refs/heads/main", PUSH_BEFORE: before, PUSH_AFTER: after, CHECKOUT_SHA: after, PUSH_FORCED: "false",
+		});
+		const merged = push(base, guides.CHECKOUT_SHA);
+		assert.equal(decide(merged, "push", true), "docs_only=true\n", "a merged docs PR");
+		assert.equal(decide(merged, "push"), full, "upstream pushes are never classified as docs");
+		const unrelated = git("commit-tree", git("rev-parse", base + "^{tree}"), "-m", "unrelated history with the same tree");
+		for (const fields of [
+			{ PUSH_FORCED: "true" }, { PUSH_FORCED: "" }, { GITHUB_REF: "refs/heads/other" },
+			{ PUSH_BEFORE: unrelated }, { PUSH_BEFORE: "0".repeat(40) }, { PUSH_BEFORE: "invalid" },
+			{ PUSH_AFTER: guides.PR_HEAD_SHA }, { ...push(base, guides.PR_HEAD_SHA) },
+		]) assert.equal(decide({ ...merged, ...fields }, "push", true), full, JSON.stringify(fields));
+		for (const file of ["skills/learnharness-plugins/SKILL.md", "src/agent/prompts/prompt.md", "docs/plugin-authoring.md",
+			"docs/dialog-overlay-contract.md", "docs/compaction-accounting.md", "docs/parakeet-model.md", "docs/unknown.md"]) {
+			assert.equal(decide(mergeFixture(() => put(file, "changed")), "pull_request", true), full, file);
+		}
 		for (const file of ["src/lesson.ts", "src/agent/prompts/prompt.md", ".github/workflows/ci.yml",
 			"package-lock.json", "runtime/dsh/package-lock.json", "docs/new-image.svg", "docs/unexpected name.md"]) {
 			assert.equal(decide(mergeFixture(() => {
@@ -234,18 +263,51 @@ test("the CI classifier proves docs-only against an exact merge tree and default
 			git("update-index", "--add", "--cacheinfo", "120000," + git("hash-object", "-w", "docs/guide.md") + ",docs/linked.md");
 		})), full, "an added symlink is not a prose file");
 		assert.equal(decide(mergeFixture(() => {})), full, "empty diff");
+
+		// A docs-only tip must not hide an earlier code change in the push.
+		git("checkout", "--quiet", "--detach", base);
+		function commit(file: string) {
+			put(file, "updated " + file);
+			git("add", file);
+			git("commit", "-qm", "update " + file);
+			return git("rev-parse", "HEAD");
+		}
+		const code = commit("src/lesson.ts");
+		const first = commit("README.md");
+		assert.equal(decide(push(code, first), "push", true), "docs_only=true\n", "single commit");
+		const tip = commit("docs/development.md");
+		assert.equal(decide(push(code, tip), "push", true), "docs_only=true\n", "two guide commits");
+		assert.equal(decide(push(base, tip), "push", true), full, "mixed push with a prose-only tip");
+		// Even when both trees are present, a shallow boundary can hide ancestry.
+		writeFileSync(path.join(checkout, ".git", "shallow"), first + "\n");
+		assert.equal(decide(push(code, tip), "push", true), full, "insufficient history");
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("CI retains required names and full gates; only successful prose classification skips heavy steps", () => {
+test("CI retains upstream check names and full gates with an optional desktop matrix for forks", () => {
 	const root = path.resolve(import.meta.dirname, "..");
 	const workflow = yaml.load(readFileSync(path.join(root, ".github", "workflows", "ci.yml"), "utf8"));
 	assert.deepEqual(workflow.on, {
-		push: { branches: ["main"] }, pull_request: null, merge_group: { types: ["checks_requested"] }, workflow_dispatch: null,
+		push: { branches: ["main"] }, pull_request: null, merge_group: { types: ["checks_requested"] },
+		workflow_dispatch: { inputs: { standalone: {
+			description: "Forks only — also build and smoke-test Windows, macOS and Linux", type: "boolean", default: false,
+		} } },
 	});
 	assert.deepEqual(workflow.permissions, { contents: "read" });
-	assert.equal(workflow.jobs.scope?.if, "github.event_name == 'pull_request'");
-	assert.equal(workflow.jobs.scope?.steps?.[0]?.with?.["fetch-depth"], 2);
+	const scope = workflow.jobs.scope!;
+	function classify(event_name: string, fork: boolean, flags = {}) {
+		return runInNewContext(condition(scope), { github: { event_name, event: { repository: { fork }, ...flags } } });
+	}
+	for (const fork of [true, false]) {
+		assert.equal(classify("pull_request", fork), true);
+		assert.equal(classify("push", fork), fork);
+		for (const event of ["merge_group", "workflow_dispatch"]) assert.equal(classify(event, fork), false);
+	}
+	for (const flag of ["forced", "created", "deleted"]) assert.equal(classify("push", true, { [flag]: true }), false);
+	const fetch = scope.steps?.[0]?.with;
+	assert.equal(fetch?.["fetch-depth"], "${{ github.event_name == 'push' && 32 || 2 }}");
+	assert.equal(fetch?.["sparse-checkout"], "${{ github.event_name == 'push' && '/.github/workflows/ci.yml' || '' }}");
+	assert.equal(fetch?.["sparse-checkout-cone-mode"], false);
 	const names = {
 		dsh: "DSH host and session recovery",
 		tests: "Application tests (${{ matrix.shard }}/3)",
@@ -256,7 +318,7 @@ test("CI retains required names and full gates; only successful prose classifica
 		const job = workflow.jobs[id]!;
 		assert.equal(job.name, name, id);
 		assert.equal(job.needs, "scope", id);
-		assert.equal(job.if, "${{ !cancelled() }}", id + ": do not require a successful or present scope job");
+		assert.ok(job.if?.includes("!cancelled()"), id + ": do not require a successful or present scope job");
 		assert.equal(job.env?.CI_SCOPE,
 			"${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true' && 'docs' || 'full' }}", id);
 		if (id !== "quality") {
@@ -264,6 +326,30 @@ test("CI retains required names and full gates; only successful prose classifica
 			for (const step of job.steps?.slice(1) ?? []) assert.match(step.if ?? "", /^env\.CI_SCOPE != 'docs'(?:$| && )/, id);
 		}
 	}
+	// These job conditions use only boolean operators and string equality.
+	// Evaluate the actual guards for each trigger, including indeterminate scope.
+	function scheduled(event: string, { fork = true, standalone = false, docs = false, cancelled = false,
+		result = classify(event, fork) ? "success" : "skipped" } = {}) {
+		const context = {
+			github: { event_name: event, event: { repository: { fork } } }, inputs: { standalone },
+			needs: { scope: { result, outputs: { docs_only: String(docs) } } }, cancelled: () => cancelled,
+		};
+		return Object.keys(names).filter(id => runInNewContext(condition(workflow.jobs[id]!), context));
+	}
+	const checks = ["dsh", "tests", "quality"];
+	const all = [...checks, "standalone"];
+	for (const event of ["push", "pull_request", "merge_group", "workflow_dispatch"]) {
+		assert.deepEqual(scheduled(event, { fork: false }), all, "upstream " + event);
+		assert.deepEqual(scheduled(event, { cancelled: true }), [], "cancelled " + event);
+		assert.deepEqual(scheduled(event), event === "merge_group" ? all : checks, "fork " + event);
+	}
+	assert.deepEqual(scheduled("pull_request", { fork: false, docs: true }), all);
+	for (const event of ["pull_request", "push"]) {
+		assert.deepEqual(scheduled(event, { docs: true }), ["quality"]);
+		assert.deepEqual(scheduled(event, { docs: true, result: "failure" }), checks);
+		assert.deepEqual(scheduled(event, { result: "skipped" }), checks);
+	}
+	assert.deepEqual(scheduled("workflow_dispatch", { standalone: true }), all);
 	assert.deepEqual(workflow.jobs.tests?.strategy, { "fail-fast": false, matrix: { shard: [1, 2, 3] } });
 	assert.deepEqual(workflow.jobs.standalone?.strategy, {
 		"fail-fast": false,
@@ -293,4 +379,17 @@ test("CI retains required names and full gates; only successful prose classifica
 			if (step.uses === "actions/checkout@v7") assert.equal(step.with?.["persist-credentials"], false);
 		}
 	}
+});
+
+test("an imported upstream tag cannot start a desktop release on a fork", () => {
+	const release = yaml.load(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
+	const guard = release.jobs.quality?.if;
+	assert.ok(guard);
+	const enabled = (repository: string, event: string) => runInNewContext(guard, { github: { repository, event_name: event } });
+	assert.equal(enabled("example/learnharness", "push"), false);
+	assert.equal(enabled("example/learnharness", "workflow_dispatch"), true);
+	assert.equal(enabled("amosblomqvist/learnharness", "push"), true);
+	assert.equal(release.jobs.draft?.needs, "quality");
+	assert.deepEqual(release.jobs.package?.needs, ["quality", "draft"]);
+	assert.equal(release.jobs.verify?.needs, "package");
 });
