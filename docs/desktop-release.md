@@ -54,12 +54,18 @@ npx electron-builder --linux --x64 --publish never # Linux
 
 ## CI and release modes
 
-[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, and Linux. Its `macos-15` job does not compile the release icon.
+[CI](../.github/workflows/ci.yml) separates Ubuntu application checks from the native `Standalone` matrix for Windows, macOS, and Linux.
+
+- **DSH fork PRs and pushes to `main`:** Code changes run the Ubuntu application, DSH, and quality gates, including the shipped Core-plugin tests. Proven guide-only changes run the reduced checks. These events deliberately skip `Standalone` before allocating its platform runners. A skipped matrix is expected; a green Ubuntu run does not show that the native Standalone checks passed.
+- **Native checks on the fork:** Open [CI in the fork's Actions tab](https://github.com/EricWang1358/learnharness/actions/workflows/ci.yml), choose **Run workflow**, select the branch under test, and enable `standalone` (`standalone=true`). Leaving it off runs the Ubuntu checks without the native matrix. Merge-queue checks also enable the matrix, whose Windows job includes installer/staging and native-window checks. If you do not have [write access to run the workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow), ask a maintainer or report the relevant [local checks](#build-pipeline) you performed on the target OS.
+- **Upstream:** Native Standalone checks still run by default for code changes. Its `macos-15` job does not compile the release icon.
+
+For the fork's Windows installer and update qualification, use [Windows DSH build and verification](dsh-windows-installer.md#构建与验证). The separate Desktop release rehearsal below is not verification of an installed DSH fork release.
 
 [Desktop release](../.github/workflows/release.yml) has two modes:
 
-- **Manual dispatch:** unsigned rehearsal installers retained as workflow artifacts for seven days. No signing secrets, release creation, or publication. macOS notarization is skipped; these are not production installers.
-- **Matching `v<package.json version>` tag:** preflight requires the workflow repository to match the single GitHub draft target configured in `electron-builder.yml` before any draft or upload job. A fork with the upstream publish config may use manual dispatch, not tagged releases. A passing run prepares one draft, packages and uploads across three OS jobs (including native DSH window checks on Windows), then verifies the draft. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS must sign/notarize. **The workflow never publishes the draft.**
+- **Manual dispatch (including forks):** unsigned Electron rehearsal installers retained as workflow artifacts for seven days. No signing secrets, release creation, or publication. macOS notarization is skipped; these are not production installers.
+- **Upstream matching `v<package.json version>` tag:** automatic tag gates run only upstream. Importing a `v*` tag into a fork does not start signing, draft creation, or asset uploads. Upstream preflight requires the workflow repository to match the single GitHub draft target configured in `electron-builder.yml` before any draft or upload job. A passing run prepares one draft, packages and uploads across three OS jobs (including native DSH window checks on Windows), then verifies the draft. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS must sign/notarize. **The workflow never publishes the draft.**
 
 ### Draft verification
 

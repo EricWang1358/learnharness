@@ -44,6 +44,8 @@ Run relevant checks and add regression coverage where useful. Briefly describe w
 
 See the [development guide](docs/development.md) for setup and check commands, and the [architecture reference](docs/architecture.md) for runtime boundaries.
 
+For changes that affect the DSH desktop app, see [fork CI and desktop verification](docs/desktop-release.md#ci-and-release-modes) for which platform checks run automatically and what to verify separately.
+
 ## Bug reports
 
 Include the app version and relevant environment, what you did, what you expected, and what happened. Add the provider/model when relevant and a minimal example, screenshot, or redacted error if possible. Note whether the problem repeats and any workaround you found. You do not need to know the root cause.
