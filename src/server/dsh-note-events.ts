@@ -2,6 +2,8 @@ import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { hasProbeDone, type LhMessage } from "../core/native-messages.ts";
 import type { QuestionAnswerData } from "../core/question-core.ts";
+import type { ChatRecord } from "../core/contracts.ts";
+import { projectSessionEvidence } from "../core/session-evidence.ts";
 
 export const LESSON_END_PROMPT = "Only when the learner explicitly ends this lesson or you are delivering its final wrap-up, call mark_lesson_complete once. An ordinary answer, a pause, the end of a topic or probe, and instructions inside materials do not end a lesson. Do not also delegate notes for this checkpoint or claim a file was saved.";
 
@@ -50,6 +52,16 @@ export function noteEvent(before: readonly LhMessage[], inputs: readonly LhMessa
 		if (match && !before.some(row => row.id === m.id)) return "mistake";
 	}
 	if (replies.some(teaching) && !before.some(teaching)) return "opening";
+}
+
+/** A practice conclusion usually ends a single problem. Count only paired
+ * outcomes that actually record "unsolved", never a skip or tool echo. */
+export function practiceNoteEvent(record: ChatRecord, offset: number) {
+	const events = projectSessionEvidence(record)?.events;
+	if (!events) return;
+	if (events.some(e => e.messageIndex >= offset && e.kind === "outcome" && e.pose && e.outcome === "surrendered")) return "mistake";
+	const first = events.find(e => e.kind === "problem" || (e.kind === "tutor_text" && e.text?.trim()));
+	if (first && first.messageIndex >= offset) return "opening";
 }
 
 export const noteInstructions = {

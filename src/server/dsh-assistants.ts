@@ -195,7 +195,9 @@ export class AssistantQueue {
 		if (!automatic && pending?.request === instruction) return pending.id;
 		if (kind === "notes") {
 			if (automatic) {
-				if (pending && (pending.status !== "running" || !pending.cursor || pending.cursor === latest)) {
+				// A generated draft waiting for conflict resolution has a frozen
+				// cursor. New checkpoints must wait behind it, not disappear.
+				if (pending && (pending.cursor === latest || (pending.checkpoint === "idle" && !pending.cursor))) {
 					// A queued update reads the whole delta when admitted. Keep the
 					// final summary instruction when it covers an earlier checkpoint.
 					if (pending.automatic && pending.checkpoint === "idle" && instruction === noteInstructions.closing &&
@@ -330,7 +332,7 @@ export class AssistantQueue {
 		}
 		// Include any coalesced checkpoint that arrived while the model was
 		// being resolved. Capture the cursor before yielding to the worker.
-		const record = t.automatic ? this.deps.read(t.course) : lesson;
+		const record = t.kind === "notes" ? this.deps.read(t.course) : lesson;
 		requireCourse(record, "课程不存在。");
 		const runtime = this.deps.runtime();
 		const last = t.kind === "notes" ? this.jobs(t.course).find(j => j.kind === "notes" && j.status === "completed" &&

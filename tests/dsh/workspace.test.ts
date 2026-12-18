@@ -11,7 +11,7 @@ import { mergeNote } from "../../src/core/dsh-merge.ts";
 import { browseWorkspace, writeNote, workspaceFile } from "../../src/server/dsh-files.ts";
 import { CourseDirectory, hashText, relativeName, resolveMember } from "../../src/server/dsh-workspaces.ts";
 import { AssistantQueue } from "../../src/server/dsh-assistants.ts";
-import { noteEvent } from "../../src/server/dsh-note-events.ts";
+import { noteEvent, practiceNoteEvent } from "../../src/server/dsh-note-events.ts";
 import { appendNote, buildNote, lessonExcerpt, managedSection, noteChange, taskUsage } from "../../src/server/dsh-task-context.ts";
 import { collectEvidence, planTopics, teachingAttempts } from "../../src/server/dsh-evidence.ts";
 
@@ -383,6 +383,52 @@ test("workers respect course downgrades during model selection and session openi
 	assert.equal(prompts, 1);
 });
 
+test("long note batches keep early answers, the final mistake and visible teaching within one prompt", () => {
+	const record = graded();
+	record.messages = [];
+	for (let i = 1; i <= 12; i++) {
+		record.messages.push(...([
+			{ id:"teacher" + i, role:"assistant", content:[
+				{ type:"thinking", thinking:"private thought" },
+				{ type:"text", text:"例子" + i + "。".repeat(6000) },
+				{ type:"toolCall", name:"probe", id:"q"+i, arguments:{ question:"第"+i+"题", correctAnswer:"secret" } },
+			] },
+			{ id:"grade"+i, role:"toolResult", toolCallId:"q"+i, toolName:"probe", isError:false, details:{ text:"解法"+i, correct:i<12 } },
+		] as unknown as ChatRecord["messages"]));
+	}
+	const excerpt = lessonExcerpt(record);
+	assert.ok(excerpt.length <= 32000);
+	assert.equal(excerpt.match(/正确/g)?.length, 11);
+	assert.match(excerpt, /例子1[\s\S]*第1题　解法1　正确[\s\S]*例子12[\s\S]*第12题　解法12　错误/);
+	assert.doesNotMatch(excerpt, /private thought|secret/);
+	assert.doesNotMatch(lessonExcerpt(record, "grade6"), /解法6/);
+	assert.match(lessonExcerpt(record, "grade6"), /解法7/);
+	assert.ok(lessonExcerpt(record, undefined, 160).length <= 160);
+	assert.equal(lessonExcerpt(record, undefined, 0), "");
+});
+
+test("practice notes use only the first problem and a new, paired unresolved outcome", () => {
+	const record = graded();
+	record.kind = "practice";
+	const call = (name: string, args: object, isError = false) => ([
+		{ role:"assistant", id:"a-"+name, content:[{ type:"toolCall", id:name, name, arguments:args }] },
+		{ role:"toolResult", id:"r-"+name, toolName:name, toolCallId:name, isError },
+	] as unknown as ChatRecord["messages"]);
+	const problem = call("problem", { statement:"计算", modelSolution:"hidden" });
+	record.messages = problem;
+	assert.equal(practiceNoteEvent(record, 0), "opening");
+	for (const outcome of ["solved","solvedWithHints","movedOn","dismissed","surrendered"]) {
+		record.messages = [...problem,...call("conclude", { outcome })];
+		assert.equal(practiceNoteEvent(record, 2), outcome === "surrendered" ? "mistake" : undefined);
+		assert.equal(practiceNoteEvent(record, 4), undefined);
+		assert.doesNotMatch(lessonExcerpt(record), /hidden/);
+	}
+	record.messages = [...problem,...call("conclude", { outcome:"surrendered" }, true)];
+	assert.equal(practiceNoteEvent(record, 2), undefined);
+	record.messages = call("conclude", { outcome:"surrendered" });
+	assert.equal(practiceNoteEvent(record, 0), undefined);
+});
+
 test("automatic notes use new lesson events, not a chat turn count or words in a transcript", () => {
 	const messages = (rows: unknown[]) => rows as ChatRecord["messages"];
 	const first = messages([{ role:"assistant", id:"opening", content:[{ type:"text", text:"课前说明" },
@@ -401,6 +447,7 @@ test("automatic notes use new lesson events, not a chat turn count or words in a
 		assert.equal(noteEvent(first, result(details), next), undefined);
 	}
 	const wrong = result({ correct:false });
+	assert.equal(noteEvent(first, wrong, []), "mistake", "partial batch with another question pending");
 	assert.equal(noteEvent(first, wrong, next), "mistake");
 	assert.equal(noteEvent(first, result({dontKnow:true}), next), "mistake");
 	assert.equal(noteEvent(first, result({correct:false}, "other"), next), undefined);
@@ -455,6 +502,28 @@ test("a manual wrap-up is one off and coalesces with a pending checkpoint before
 	assert.match(prompts[1]!, /结课整理[\s\S]*最后的小结/);
 	assert.equal(new AssistantQueue(deps).wrapUp(record.id).current, true);
 	assert.equal(calls, 2);
+});
+
+test("a checkpoint arriving while a manual update resolves its model joins the same request", async t => {
+	const { dir } = fixture(t);
+	const record = graded();
+	const prepared = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+	const prompts: string[] = [];
+	const q = new AssistantQueue({
+		courses:dir, read:() => structuredClone(record), model:async () => {
+			prepared.resolve(); await resume.promise; return { provider:"test", model:"test" };
+		},
+		runtime:() => ({ open:async () => ({}), release:async () => {},
+			prompt:async (_: string, input: {text:string}) => { prompts.push(input.text); return { text:"新增" }; } }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0]);
+	const task = q.add(record.id, "notes", "记录这次的解题思路");
+	await prepared.promise;
+	record.messages.push({ role:"user", id:"later", content:"补充新例题", timestamp:Date.now() } as ChatRecord["messages"][number]);
+	assert.equal(q.advance(record.id,"mistake"), task);
+	resume.resolve();
+	await settled(() => q.list()[0]?.status === "completed");
+	assert.equal(prompts.length, 1);
+	assert.match(prompts[0]!, /记录这次的解题思路[\s\S]*补充新例题/);
 });
 
 test("assistant approvals, conflict decisions, crash recovery and isolated paths", async t => {

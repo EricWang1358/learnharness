@@ -26,7 +26,7 @@ import { DshLiveReply } from "./dsh-live-reply.ts";
 import type { AssistantQueue } from "./dsh-assistants.ts";
 import { RENAME_PROMPT, renameCourseTool } from "./dsh-rename.ts";
 import { DELEGATION_PROMPT, delegationTool } from "./dsh-delegate.ts";
-import { LESSON_END_PROMPT, markLessonComplete, noteEvent } from "./dsh-note-events.ts";
+import { LESSON_END_PROMPT, markLessonComplete, noteEvent, practiceNoteEvent } from "./dsh-note-events.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { evidenceForTeacher } from "./dsh-evidence.ts";
@@ -340,6 +340,14 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		if (!legacy) stores.chatStore.saveMessages(chatId, merged, practice || save ? { requireAtomic: true } : undefined);
 		if (input.type === "steers") noteSteersDurable(chatId, merged);
 		if (hasUnresolvedQuestion(merged)) {
+			// In a batch the first answers settle without a teacher request.
+			// Only consider this newly persisted answer, never the whole batch.
+			if (!legacy && input.type === "answer" && binding.desktop?.workspace.mode === "learn") {
+				try {
+					const checkpoint = noteEvent(record.messages, merged.slice(record.messages.length), []);
+					if (checkpoint) binding.desktop.tasks.advance(chatId, checkpoint);
+				} catch { /* A note failure must not invalidate a saved answer. */ }
+			}
 			emit("record-changed", { chatId });
 			claim.finish();
 			return settledTurnResponse();
@@ -474,14 +482,16 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			} else void deliverJobResult(handoff);
 		}
 		wire.send({ type: "agent_end", messages: asAgentMessages(replies) });
-		if (activeBinding.desktop && input.type !== "steers" && !save && !legacy && !practice &&
+		if (activeBinding.desktop && input.type !== "steers" && !save && !legacy &&
 			activeBinding.desktop.workspace.mode === "learn") {
 			// A successful explicit note request already enabled ongoing notes
 			// and started the writer. Settling this same turn must not bill it twice.
 			const startedNotes = replies.some(m => m.role === "toolResult" && m.toolName === "delegate_to_assistant" &&
 				!m.isError && (m.details as { kind?: string } | undefined)?.kind === "notes");
 			try {
-				const event = !startedNotes && noteEvent(record.messages, merged.slice(record.messages.length), replies);
+				const event = !startedNotes && (practice
+					? practiceNoteEvent({ ...record, messages: [...merged, ...replies] }, merged.length)
+					: noteEvent(record.messages, merged.slice(record.messages.length), replies));
 				if (event) activeBinding.desktop.tasks.advance(chatId, event);
 			}
 			catch { /* An unavailable note folder must not invalidate a committed lesson. */ }

@@ -56,7 +56,43 @@ export function lessonExcerpt(record: ChatRecord, since?: string, limit = 32000)
 				(weakQuizEvidence(prompt.tool, prompt.input, d) ? "，选项有提示，仅供参考" : typeof d.confidence === "number" ? "，自评把握度 " + d.confidence : ""));
 		}
 	}
-	return items.join("\n").slice(-limit);
+	return boundedExcerpt(items, limit);
+}
+
+// A checkpoint can now span a long streak of correct answers. Share the
+// budget across the delta, retaining the problem and the grade at opposite
+// ends of a long answer. Only learner-visible strings reach this function.
+function boundedExcerpt(items: string[], limit: number) {
+	if (limit <= 0) return "";
+	if (items.reduce((n, s) => n + s.length + 1, -1) <= limit) return items.join("\n");
+	const grade = (s: string) => /^(答题|练习结果) /u.test(s);
+	// When even short summaries cannot all fit, prefer recent grades and
+	// fill remaining slots with recent context, always in transcript order.
+	const capacity = Math.max(1, Math.floor(limit / 48));
+	if (items.length > capacity) {
+		const keep = new Set<number>();
+		for (const priority of [true, false]) {
+			for (let i = items.length - 1; i >= 0 && keep.size < capacity; i--)
+				if (grade(items[i]!) === priority) keep.add(i);
+		}
+		items = items.filter((_, i) => keep.has(i));
+	}
+	let available = limit - items.length + 1;
+	const weights = items.map(s => grade(s) ? 3 : 1);
+	let weight = weights.reduce<number>((n, w) => n + w, 0);
+	const result = [...items];
+	// Short items release their unused space for the longer ones.
+	const order = items.map((_, i) => i).sort((a, b) => items[a]!.length / weights[a]! - items[b]!.length / weights[b]!);
+	for (const i of order) {
+		const text = items[i]!, share = Math.floor(available * weights[i]! / weight);
+		if (text.length > share) {
+			const head = Math.ceil((share - 1) * 0.6);
+			result[i] = text.slice(0, head) + "…" + text.slice(text.length - (share - 1 - head));
+		}
+		available -= result[i]!.length;
+		weight -= weights[i]!;
+	}
+	return result.join("\n");
 }
 
 const start = "<!-- DSHLearn:begin -->", end = "<!-- DSHLearn:end -->";
