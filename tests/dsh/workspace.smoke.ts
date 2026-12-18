@@ -8,6 +8,8 @@ import { desktopFixture } from "./desktop-fixture.ts";
 import { tutorFixture } from "./upstream.ts";
 import { synthesizeWindowsSpeech } from "./speech-fixture.ts";
 import type { CreatorTurn, MasteryEntry, LegacyCourse } from "../../src/core/dsh-workspace.ts";
+import { buildAnswer, questionDisplayOptions, resolveCorrect } from "../../src/core/question-core.ts";
+import { pendingQuestionOf } from "../../src/core/native-messages.ts";
 
 async function until(condition: () => Promise<boolean>, message: string, n = 160) {
 	for (let i = 0; i < n; i++) { if (await condition()) return; await wait(150); }
@@ -18,9 +20,15 @@ const quiz = { question: "曲线 y = x² 在 x = 2 处的切线斜率是多少�
 
 test("packaged automatic notes · one file, one session and usage history across restart", { timeout: 120000 }, async t => {
 	const updates: string[] = [];
+	let teacher = 0;
 	const fixture = await tutorFixture(t, n => {
 		const { messages } = fixture.requests[n - 1]!;
-		if (!JSON.stringify(messages).includes("持续维护同一份课堂笔记")) return "本次讲解 " + n;
+		if (!JSON.stringify(messages).includes("持续维护同一份课堂笔记")) {
+			teacher++;
+			if (teacher === 2 || teacher === 3) return { name: "probe", input: quiz, text: "本次讲解 " + teacher };
+			if (teacher === 6) return { name: "mark_lesson_complete", input: {} };
+			return "本次讲解 " + teacher;
+		}
 		updates.push(JSON.stringify(messages.filter(m => (m as { role: string }).role === "user").at(-1)));
 		return "## 新要点 " + updates.length + "\n\n助教记录 " + updates.length;
 	});
@@ -35,22 +43,41 @@ test("packaged automatic notes · one file, one session and usage history across
 	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
 	const { id: course } = await (await api("/api/chats", { title: "笔记测试" })).json();
 	await workspace({ action: "course", course, permission: "workspace-write", notes: true });
-	const turn = async (n: number) => {
-		const response = await api("/api/chat", { chatId: course, input: { type: "text", text: "请讲解知识点 " + n } });
+	const turn = async (input: unknown, n: number) => {
+		const response = await api("/api/chat", { chatId: course, input });
 		await response.text();
+		assert.match(await (await api("/api/chats/" + course + "/stream")).text(), /\[DONE\]/);
 		await until(async () => (await workspace()).tasks.filter(j => j.status === "completed" && j.kind === "notes").length === n,
 			"expected automatic update " + n);
+		assert.equal((await workspace()).tasks.length, n, "ordinary teaching must not even enqueue a note");
 	};
-	await turn(1);
+	const answer = async (value: string) => {
+		const pending = pendingQuestionOf(JSON.parse(await readFile(resolve(data, "chats", course + ".json"), "utf8")).messages);
+		assert.ok(pending);
+		const { toolCallId, messageId, contentIndex, tool } = pending;
+		const { options, optionOrder } = questionDisplayOptions(JSON.parse(quiz.options), "quiz", false, toolCallId);
+		const result = buildAnswer({ id: toolCallId, question: quiz.question, kind: "quiz", mode: "single-select", options, optionOrder,
+			correctIndices: resolveCorrect(quiz.correctAnswer, options).indices, explanation: quiz.explanation, createdAt: new Date().toISOString(),
+		}, { values: [value], confidence: 70 }, tool);
+		return { type: "answer", toolCallId, answer: result, occurrence: { messageId, contentIndex, toolCallId, toolName: tool } };
+	};
+	await turn({ type: "text", text: "请讲解知识点 1" }, 1);
 	const task = (await workspace()).tasks[0]!;
 	const initial = resolve(folder, task.file!);
 	await writeFile(initial, (await readFile(initial, "utf8")) + "\n这是手写笔记，不要删。\n");
-	await turn(2);
+	await turn({ type: "text", text: "请讲解知识点 2" }, 1);
+	await turn(await answer("four"), 1);
+	await turn(await answer("two"), 2);
+	assert.match(updates[1]!, /本次讲解 2.*正确.*错误/);
 	await api("/api/chats/" + course, { title: "改名后的课堂" }, "PUT");
 	const path = resolve(folder, "DSHLearn/改名后的课堂/课堂笔记.md");
 	await until(async () => existsSync(path) && !existsSync(initial), "Expected the managed folder to follow the course title");
 	await restart();
-	await turn(3);
+	await turn({ type: "text", text: "再举例" }, 2);
+	await turn({ type: "text", text: "这节课结束了，请小结。" }, 3);
+	assert.match(updates[2]!, /结课整理.*再举例/);
+	assert.equal(teacher, 7);
+	assert.ok(fixture.requests.some(r => r.tools.some(x => x.function.name === "mark_lesson_complete")));
 	const { tasks } = await workspace();
 	assert.equal(tasks.length, 3);
 	assert.equal(new Set(tasks.map(job => job.file)).size, 1);
@@ -80,6 +107,9 @@ test("packaged automatic notes · one file, one session and usage history across
 		assert.deepEqual(await reports(), ["摘要待随本课消息发送"]);
 		assert.ok(!await page.evaluate(() => document.body.innerText.includes("助教摘要已随本课消息发送")));
 		assert.match(await page.$eval("[data-testid=dsh-note-total]", el => el.textContent!), /3.*123 Token/);
+		await page.locator("[data-testid=dsh-wrap-up-notes]").click();
+		await page.waitForFunction(() => document.body.innerText.includes("课堂笔记已是最新版本"));
+		assert.equal((await workspace()).tasks.length, 3);
 		await page.click("[data-testid=dsh-task] > .ds-job-head");
 		await page.waitForSelector("[data-testid=dsh-note-call]");
 		assert.deepEqual(await reports(), ["摘要待随本课消息发送", "摘要已随本课消息发送", "摘要已随本课消息发送"]);
@@ -109,7 +139,7 @@ test("packaged automatic notes · one file, one session and usage history across
 		await until(async () => (await workspace()).tasks.every(t => t.file === "DSHLearn/微积分入门/课堂笔记.md"), "tasks were not updated");
 		assert.match(await readFile(resolve(folder, "DSHLearn/微积分入门/课堂笔记.md"), "utf8"), /这是手写笔记/);
 		assert.ok(!existsSync(path));
-		assert.equal(fixture.requests.length, 6);
+		assert.equal(fixture.requests.length, 10);
 	} finally { await browser.close(); }
 });
 

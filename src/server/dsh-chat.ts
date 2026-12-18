@@ -26,6 +26,7 @@ import { DshLiveReply } from "./dsh-live-reply.ts";
 import type { AssistantQueue } from "./dsh-assistants.ts";
 import { RENAME_PROMPT, renameCourseTool } from "./dsh-rename.ts";
 import { DELEGATION_PROMPT, delegationTool } from "./dsh-delegate.ts";
+import { LESSON_END_PROMPT, markLessonComplete, noteEvent } from "./dsh-note-events.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { evidenceForTeacher } from "./dsh-evidence.ts";
@@ -107,7 +108,9 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 		delegationTool(chatId, desktop.tasks),
 		renameCourseTool(chatId, stores.chatStore, () => binding.turnTitle ?? binding.nativeBefore?.title),
 	] : [];
-	const desktopPrompt = DELEGATION_PROMPT + " " + RENAME_PROMPT;
+	const canCloseLesson = !binding.practice && desktop?.workspace.mode === "learn";
+	if (canCloseLesson) desktopTools.push(markLessonComplete);
+	const desktopPrompt = [DELEGATION_PROMPT, RENAME_PROMPT, canCloseLesson && LESSON_END_PROMPT].filter(Boolean).join(" ");
 	if (binding.practice) return {
 		...(desktop ? { workspace: desktop.workspace } : { practice: true as const }),
 		sessionId: chatId, instructions: !desktop ? composeInstructions("practice", agent.prompts)
@@ -471,12 +474,16 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			} else void deliverJobResult(handoff);
 		}
 		wire.send({ type: "agent_end", messages: asAgentMessages(replies) });
-		if (activeBinding.desktop && input.type !== "steers") {
+		if (activeBinding.desktop && input.type !== "steers" && !save && !legacy && !practice &&
+			activeBinding.desktop.workspace.mode === "learn") {
 			// A successful explicit note request already enabled ongoing notes
 			// and started the writer. Settling this same turn must not bill it twice.
 			const startedNotes = replies.some(m => m.role === "toolResult" && m.toolName === "delegate_to_assistant" &&
 				!m.isError && (m.details as { kind?: string } | undefined)?.kind === "notes");
-			try { if (!startedNotes) activeBinding.desktop.tasks.advance(chatId); }
+			try {
+				const event = !startedNotes && noteEvent(record.messages, merged.slice(record.messages.length), replies);
+				if (event) activeBinding.desktop.tasks.advance(chatId, event);
+			}
 			catch { /* An unavailable note folder must not invalidate a committed lesson. */ }
 		}
 	}

@@ -188,6 +188,13 @@ function Delegate({ course }: { course: string }) {
 	const input = useRef<HTMLTextAreaElement>(null);
 	useEffect(() => { if (w.panel?.focus) input.current?.focus(); }, [w.panel]);
 	const change = (s: string) => { set(s); if (s) taskDrafts.set(course, s); else taskDrafts.delete(course); };
+	const wrapUp = async () => {
+		if (busy) return;
+		wait(true);
+		const result = await w.act<{ current: boolean }>({ action: "wrap-up-notes", course });
+		wait(false);
+		if (result?.current) w.notice(uiText("课堂笔记已是最新版本"));
+	};
 	const send = async (preset?: AssistantKind) => {
 		if (!prefs?.spaceId) { w.manage(course); return; }
 		const text = request.trim();
@@ -213,8 +220,10 @@ function Delegate({ course }: { course: string }) {
 				disabled={busy || (!request.trim() && (kind === "auto" || kind === "work"))} onClick={() => void send()}><ArrowUp size={16} />{uiText("派发")}</button>
 		</div>
 		{!request && <div className="ds-row ds-quick"><button className="ds-button" data-testid="dsh-take-notes" disabled={busy} onClick={() => void send("notes")}><FileText size={14} />{prefs.notes ? uiText("更新笔记") : uiText("开始记笔记")}</button>
+			<button className="ds-button" data-testid="dsh-wrap-up-notes" disabled={busy} onClick={() => void wrapUp()}>{uiText("结课整理")}</button>
 			<button className="ds-button" disabled={busy} onClick={() => void send("handout")}><ListChecks size={14} />{uiText("生成讲义")}</button></div>}
 		<label className="ds-check"><input type="checkbox" checked={prefs.notes} onChange={e => void w.act({ action: "course", course, notes: e.target.checked })} />{uiText("持续更新本课笔记")}</label>
+		{prefs.notes && <small>{uiText("开课、摸底结束、答错、选「我还不会」或结课时更新。答对的题和讲解会一起补上。")}</small>}
 	</div>;
 }
 

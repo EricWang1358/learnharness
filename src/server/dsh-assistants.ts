@@ -5,6 +5,7 @@ import type { ChatRecord } from "../core/contracts.ts";
 import { emit, subscribe } from "../core/events.ts";
 import { movedPath, sumAssistantUsage, type AccessLevel, type AssistantInfo, type AssistantKind, type AssistantModel, type LearningSpace, type WorkspaceFile } from "../core/dsh-workspace.ts";
 import { CourseFolderSync } from "./dsh-course-folders.ts";
+import { noteInstructions } from "./dsh-note-events.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { activity, changed } from "./dsh-activity.ts";
@@ -194,7 +195,16 @@ export class AssistantQueue {
 		if (!automatic && pending?.request === instruction) return pending.id;
 		if (kind === "notes") {
 			if (automatic) {
-				if (pending && (pending.status !== "running" || pending.cursor === latest)) return pending.id;
+				if (pending && (pending.status !== "running" || !pending.cursor || pending.cursor === latest)) {
+					// A queued update reads the whole delta when admitted. Keep the
+					// final summary instruction when it covers an earlier checkpoint.
+					if (pending.automatic && pending.checkpoint === "idle" && instruction === noteInstructions.closing &&
+						pending.request !== instruction) {
+						pending.request = instruction;
+						this.save(pending, pending.status, pending.stage);
+					}
+					return pending.id;
+				}
 				if (previous && previous.cursor === latest) return previous.id;
 			} else if (pending?.checkpoint === "idle" && (pending.status === "queued" || pending.status === "approval")) {
 				// Coalesce only before inference. Additional learner instructions
@@ -209,7 +219,7 @@ export class AssistantQueue {
 			}
 		}
 		const { space, course: prefs, directory } = this.deps.courses.output(course, record.title);
-		if (kind === "notes" && !prefs.notes) this.deps.courses.edit(index => { index.courses[course]!.notes = true; });
+		if (kind === "notes" && !automatic && !prefs.notes) this.deps.courses.edit(index => { index.courses[course]!.notes = true; });
 		const id = randomUUID();
 		const t: Task = {
 			id, course, spaceId: space.id, kind, title: kind === "work" ? request.slice(0, 48) : roleNames[kind],
@@ -228,12 +238,21 @@ export class AssistantQueue {
 		queueMicrotask(() => this.pump());
 		return id;
 	}
-	advance(course: string) {
+	advance(course: string, event: keyof typeof noteInstructions) {
 		const info = this.deps.courses.read().courses[course];
 		if (!info?.notes || !info.spaceId) return;
+		return this.add(course, "notes", noteInstructions[event], true);
+	}
+	/** A one-off wrap-up also works with ongoing notes off. It neither
+	 * subscribes the course nor charges again for an unchanged transcript. */
+	wrapUp(course: string) {
+		requireCourse(!this.deps.courseBusy?.(course), "请等老师回复完成后再整理。", 409);
 		const record = this.deps.read(course);
-		if (!record || !record.messages.some(m => m.role === "assistant" && m.content.some(p => p.type === "text" && p.text.trim()))) return;
-		this.add(course, "notes", "根据这节课的新知识和已提交的作答增量更新课堂笔记。", true);
+		requireCourse(record?.messages.some(m => m.role === "assistant" && m.content.some(p =>
+			(p.type === "text" && p.text.trim()) || (p.type === "toolCall" && ["probe","quiz","recall","explain","problem"].includes(p.name)))),
+			"本课还没有可以整理的内容。", 409);
+		const task = this.find(this.add(course, "notes", noteInstructions.closing, true));
+		return { task: task.id, current: task.status === "completed" };
 	}
 	refreshLimits() { this.pump(); }
 	private pump() {
@@ -292,8 +311,8 @@ export class AssistantQueue {
 	}
 	private async run(t: Task) {
 		const active = () => t.status !== "cancelled" && !this.paused;
-		const record = this.deps.read(t.course);
-		requireCourse(record, "课程不存在。");
+		const lesson = this.deps.read(t.course);
+		requireCourse(lesson, "课程不存在。");
 		const space = this.space(t);
 		t.permission = this.effectivePermission(t);
 		if (t.kind !== "work" && t.permission === "read-only") {
@@ -302,13 +321,17 @@ export class AssistantQueue {
 		}
 		if (t.text !== undefined && t.base) return this.publish(t, space);
 		this.save(t, "running", "正在准备课堂资料");
-		t.model ??= await this.deps.model(record, t.kind);
+		t.model ??= await this.deps.model(lesson, t.kind);
 		if (!active()) return;
 		t.permission = this.effectivePermission(t);
 		if (t.kind !== "work" && t.permission === "read-only") {
 			this.save(t, "approval", "仅查看 · 等待本课允许写入");
 			return;
 		}
+		// Include any coalesced checkpoint that arrived while the model was
+		// being resolved. Capture the cursor before yielding to the worker.
+		const record = t.automatic ? this.deps.read(t.course) : lesson;
+		requireCourse(record, "课程不存在。");
 		const runtime = this.deps.runtime();
 		const last = t.kind === "notes" ? this.jobs(t.course).find(j => j.kind === "notes" && j.status === "completed" &&
 			j.spaceId === t.spaceId && j.file === t.file) : undefined;

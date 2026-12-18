@@ -213,6 +213,7 @@ async function handle(req: Request, b: Record<string, unknown>) {
 	}) });
 	const index = courses.read();
 	const space = spaceForCourse(index, id);
+	if (action === "wrap-up-notes") return ok(assistantQueue().wrapUp(id));
 	if (action === "delegate") {
 		const kind = b.kind;
 		const request = checkedString(b.request, 8000);

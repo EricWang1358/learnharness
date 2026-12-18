@@ -11,6 +11,7 @@ import { mergeNote } from "../../src/core/dsh-merge.ts";
 import { browseWorkspace, writeNote, workspaceFile } from "../../src/server/dsh-files.ts";
 import { CourseDirectory, hashText, relativeName, resolveMember } from "../../src/server/dsh-workspaces.ts";
 import { AssistantQueue } from "../../src/server/dsh-assistants.ts";
+import { noteEvent } from "../../src/server/dsh-note-events.ts";
 import { appendNote, buildNote, lessonExcerpt, managedSection, noteChange, taskUsage } from "../../src/server/dsh-task-context.ts";
 import { collectEvidence, planTopics, teachingAttempts } from "../../src/server/dsh-evidence.ts";
 
@@ -382,6 +383,80 @@ test("workers respect course downgrades during model selection and session openi
 	assert.equal(prompts, 1);
 });
 
+test("automatic notes use new lesson events, not a chat turn count or words in a transcript", () => {
+	const messages = (rows: unknown[]) => rows as ChatRecord["messages"];
+	const first = messages([{ role:"assistant", id:"opening", content:[{ type:"text", text:"课前说明" },
+		{ type:"toolCall", id:"q1", name:"probe", arguments:{} }] }]);
+	const next = messages([{ role:"assistant", id:"next", content:[{ type:"text", text:"资料中有「结课」两个字。" }] }]);
+	const result = (details: object, id = "q1", isError = false) =>
+		messages([{ role:"toolResult", toolName:"probe", id:"grade", toolCallId:id, details, isError }]);
+	const marker = (name: string, ok = true) => messages([
+		{ role:"assistant", id:name, content:[{type:"toolCall", id:"call", name, arguments:{}}] },
+		{ role:"toolResult", id:name + "-result", toolName:name, toolCallId:"call", details:{ok} },
+	]);
+	const handoff = marker("probe_done"), end = marker("mark_lesson_complete");
+	assert.equal(noteEvent([], [], first), "opening");
+	assert.equal(noteEvent(first, [], next), undefined);
+	for (const details of [{correct:true}, {correct:true, weakEvidence:true}, {dismissed:true, correct:false}, {}]) {
+		assert.equal(noteEvent(first, result(details), next), undefined);
+	}
+	const wrong = result({ correct:false });
+	assert.equal(noteEvent(first, wrong, next), "mistake");
+	assert.equal(noteEvent(first, result({dontKnow:true}), next), "mistake");
+	assert.equal(noteEvent(first, result({correct:false}, "other"), next), undefined);
+	assert.equal(noteEvent(first, result({correct:false}, "q1", true), next), undefined);
+	assert.equal(noteEvent([...first, ...wrong], wrong, next), undefined);
+	assert.equal(noteEvent([...first, ...wrong], [], next), undefined);
+	assert.equal(noteEvent(first, wrong, handoff), "handoff");
+	assert.equal(noteEvent(first, [], marker("probe_done", false)), undefined);
+	assert.equal(noteEvent([...first, ...handoff], [], handoff), undefined);
+	assert.equal(noteEvent(first, wrong, end), "closing");
+	assert.equal(noteEvent(first, [], end.slice(1)), undefined);
+	assert.equal(noteEvent(first, [], marker("mark_lesson_complete", false)), undefined);
+	assert.equal(noteEvent([...first, ...end], [], end), undefined);
+});
+
+test("a manual wrap-up is one off and coalesces with a pending checkpoint before dispatch", async t => {
+	const { dir } = fixture(t);
+	const record = graded();
+	let calls = 0, busy = true;
+	const model = Promise.withResolvers<{ provider: string; model: string }>();
+	const prompts: string[] = [];
+	const deps = {
+		courses: dir, read: () => structuredClone(record), courseBusy: () => busy, model: () => model.promise,
+		runtime: () => ({ open: async () => ({}), release: async () => undefined,
+			prompt: async (_: string, input: {text: string}) => { prompts.push(input.text); return { text: "整理 " + ++calls }; } }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0];
+	const q = new AssistantQueue(deps);
+	assert.equal(q.advance(record.id, "opening"), undefined);
+	assert.throws(() => q.wrapUp(record.id), /老师回复/);
+	busy = false;
+	const first = q.wrapUp(record.id);
+	assert.equal(q.wrapUp(record.id).task, first.task);
+	assert.equal(dir.read().courses[record.id]?.notes, false);
+	model.resolve({ provider:"test", model:"offline" });
+	await settled(() => q.list()[0]?.status === "completed");
+	assert.equal(q.wrapUp(record.id).current, true);
+	assert.equal(calls, 1);
+	assert.equal(q.advance(record.id, "closing"), undefined);
+	dir.edit(i => { i.courses[record.id]!.notes = true; i.courses[record.id]!.permission = "read-only"; });
+	record.messages.push({ ...record.messages[0]!, id:"more" });
+	const queued = q.advance(record.id, "mistake");
+	assert.ok(queued);
+	assert.equal(q.list()[0]?.status, "approval");
+	record.messages.push({ role:"user", id:"last", content:"最后的小结", timestamp:Date.now() } as ChatRecord["messages"][number]);
+	assert.equal(q.advance(record.id, "closing"), queued);
+	assert.equal(q.wrapUp(record.id).task, queued);
+	assert.equal(q.list().length, 2);
+	dir.edit(i => { i.courses[record.id]!.permission = "workspace-write"; });
+	q.allow(record.id);
+	await settled(() => q.list()[0]?.status === "completed");
+	assert.equal(calls, 2);
+	assert.match(prompts[1]!, /结课整理[\s\S]*最后的小结/);
+	assert.equal(new AssistantQueue(deps).wrapUp(record.id).current, true);
+	assert.equal(calls, 2);
+});
+
 test("assistant approvals, conflict decisions, crash recovery and isolated paths", async t => {
 	const { dir, math, other } = fixture(t);
 	const record = graded();
@@ -413,7 +488,7 @@ test("assistant approvals, conflict decisions, crash recovery and isolated paths
 	assert.match(queue.results("class1"),/课堂笔记/);
 	assert.equal(queue.results("class2"),"");
 	assert.equal(fs.readdirSync(join(math,".DSHLearn","tasks")).length,1);
-	queue.advance("class1");
+	queue.advance("class1", "mistake");
 	await wait(25); assert.equal(calls,1);
 	const another = queue.add("class1","notes","补充一段");
 	await settled(() => calls===2);
