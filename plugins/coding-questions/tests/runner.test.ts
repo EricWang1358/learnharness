@@ -37,6 +37,29 @@ function assertDead(pid: number) {
   assert.fail(`Process ${pid} is still running`);
 }
 
+// Only the 30-second ordinary timeout case allows a short observation
+// window: a group signal can be delivered before each descendant exits.
+async function expectFixturePidToStop(pid: number) {
+  if (process.platform === "win32") return;
+  assert.ok(Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fff_ffff, "Expected a positive fixture PID");
+  const deadline = performance.now() + 1000;
+  for (;;) {
+    try { process.kill(pid, 0); }
+    catch (error) { assert.equal((error as NodeJS.ErrnoException).code, "ESRCH"); return; }
+    let state: string | undefined;
+    if (process.platform === "linux") {
+      const observation = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", timeout: 100 });
+      state = observation.stdout?.trim();
+      if (state?.startsWith("Z")) return;
+    }
+    // An empty ps result is not confirmation; recheck the PID via signal 0.
+    if (performance.now() >= deadline) {
+      assert.fail(`Process ${pid} is still running${state ? ` (last state: ${state})` : ""}`);
+    }
+    await delay(20);
+  }
+}
+
 async function waitForFile(file: string): Promise<string> {
   for (let attempt = 0; attempt < 200; attempt++) {
     try { return await readFile(file, "utf8"); }
@@ -313,9 +336,10 @@ test("fixed 30 second timeout settles with ordinary and escaped inherited-pipe d
       assert.ok(Date.now() - started >= 29_900);
       assert.equal(result.status, "error");
       assert.match(result.message!, /30 second timeout/);
-      for (const pid of JSON.parse(result.stdout)) assertDead(pid);
       assert.equal(await readFile(marker, "utf8"), result.stdout);
       await assertEmptyWorkspace(f.dataDirectory, f.questionId);
+      const pids: number[] = JSON.parse(result.stdout);
+      await Promise.all(pids.map(expectFixturePidToStop));
     }),
     t.test("settles independently of EOF from an escaped descendant", { skip: process.platform === "win32" }, async (t) => {
       const f = await fixture(t);
