@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
@@ -135,6 +137,12 @@ test("native voice pins a single editable DSH session and emits only a plain-tex
 	assert.equal(accept("6", "4", "replay"), false);
 	assert.deepEqual(inserted, [["paste", "text/plain", " 语音草稿"]]);
 	assert.equal(scope.window.lh, undefined);
+});
+
+test("Main checks package identity, contents and use before pruning old builds", { skip: process.platform !== "win32" }, () => {
+	const result = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", join(import.meta.dirname, "dsh-main-retention.ps1")],
+		{ encoding: "utf8", windowsHide: true });
+	assert.match(result, /Main retention verified/);
 });
 
 test("Main can require full classroom validation before updating its shortcuts", () => {

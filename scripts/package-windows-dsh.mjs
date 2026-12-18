@@ -97,13 +97,19 @@ async function main() {
 		const app = join(directory, "win-unpacked");
 		const exe = join(app, "LearnHarness DSH Main.exe");
 		const server = join(app, "resources", "server");
+		const linkMain = (...args) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-File",
+			join(root, "scripts/link-dsh-main.ps1"), exe, id, ...args], { windowsHide: true, stdio: "inherit" });
+		// Record only the freshly packed payload. No shortcuts or cleanup
+		// until the checks finish, including for manually activated builds.
+		linkMain("-RecordOnly");
 		// Run isolated integration tests against the new binaries before switching shortcuts.
 		execFileSync(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=1", ...mainChecks(process.env)], {
 			cwd: root, stdio: "inherit", env: { ...process.env, LH_DSH_SMOKE_SERVER: server, LH_DSH_SMOKE_ELECTRON: exe },
 		});
-		if (process.env.LH_MAIN_STAGE_ONLY !== "1") writeFileSync(join(directory, ".main-managed"), id, { flag: "wx" });
-		if (process.env.LH_MAIN_STAGE_ONLY !== "1") execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", join(root, "scripts/link-dsh-main.ps1"), exe, id],
-			{ windowsHide: true, stdio: "inherit" });
+		if (process.env.LH_MAIN_STAGE_ONLY !== "1") {
+			writeFileSync(join(directory, ".main-managed"), id, { flag: "wx" });
+			linkMain();
+		}
 		console.log("LearnHarness DSH Main ready", exe);
 		return;
 	}
