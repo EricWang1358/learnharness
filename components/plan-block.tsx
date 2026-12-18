@@ -661,7 +661,9 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 		const el = viewportRef.current;
 		if (!el) return;
 		const measure = () => {
-			const w = el.clientWidth, h = el.clientHeight;
+			// Keep an unmeasurable viewport at the initial zero size. Panning
+			// and zooming before its first resize still need finite coordinates.
+			const w = el.clientWidth || 0, h = el.clientHeight || 0;
 			setSize(old => old.w === w && old.h === h ? old : { w, h });
 		};
 		measure();
