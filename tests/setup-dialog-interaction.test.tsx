@@ -167,7 +167,12 @@ describe("setup polish interactions", () => {
 		assert.equal(document.querySelector('[data-testid="setup-menu-strong"]'), null);
 		await click(element('[data-testid="setup-trigger-strong"]'));
 		await click(element('[data-testid="model-option-fixture-text"]'));
-		await click(element('[data-testid="setup-thinking-strong"]'));
+		const model = element('[data-testid="setup-trigger-strong"]');
+		const thinking = element('[data-testid="setup-thinking-strong"]');
+		assert.equal(model.getAttribute("aria-label"), "Strong model");
+		assert.equal(thinking.getAttribute("aria-label"), "Strong thinking");
+		assert.equal(thinking.querySelector("span")?.textContent, "off");
+		await click(thinking);
 		assert.ok(document.querySelector('[data-testid="setup-thinking-menu-strong"]'));
 		await click(element('[data-testid="setup-dialog"] h2'));
 		assert.equal(document.querySelector('[data-testid="setup-thinking-menu-strong"]'), null);
