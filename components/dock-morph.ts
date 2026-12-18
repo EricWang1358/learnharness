@@ -2,7 +2,7 @@
 const DURATION = 120;
 const EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 const EPSILON = 1;
-const TRANSITION = { duration: 220, easing: "cubic-bezier(0.24, 0.56, 0.32, 1)" };
+const TRANSITION = { duration: 260, easing: "cubic-bezier(0.29, 0.2, 0.3, 1)" };
 
 export function reducedDockMotion() {
 	return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
@@ -15,12 +15,20 @@ export function moveTranscript(column: HTMLElement, scroll: HTMLElement, delta: 
 	const move = column.animate([
 		{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" },
 	], TRANSITION);
-	const cancel = () => move.cancel();
+	const cancel = () => {
+		// On an intervening gesture, transfer the visible position to the
+		// scroll offset before handing control to the reader.
+		if (typeof DOMMatrixReadOnly !== "undefined" && move.playState === "running") {
+			const transform = getComputedStyle(column).transform;
+			if (transform && transform !== "none") scroll.scrollTop -= new DOMMatrixReadOnly(transform).m42;
+		}
+		move.cancel();
+	};
 	const events = ["wheel", "touchstart", "pointerdown", "keydown"];
 	const release = () => { for (const event of events) scroll.removeEventListener(event, cancel); };
 	for (const event of events) scroll.addEventListener(event, cancel, { passive: true });
 	move.onfinish = move.oncancel = release;
-	return () => { release(); cancel(); };
+	return () => { release(); move.cancel(); };
 }
 
 /** An important inline height overrides WAAPI without cancelling it. Measuring

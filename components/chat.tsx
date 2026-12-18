@@ -7,7 +7,7 @@ import { LegacyCourseArchive } from "./dsh/legacy-course-archive";
 import { useWorkspace } from "./dsh/workspace";
 import { composerText, parkComposer } from "./dsh/drafts";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { missingCheckPassage, reasoningGroups } from "./dsh-lesson-display";
@@ -294,6 +294,111 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 			<BrailleSpinner label={evaluating ? uiText("Evaluating") : uiText("Thinking")} />
 			<Shimmer duration={1}>{process.env.LH_RELEASE_PREFIX === "dsh-" ? evaluating ? uiText("批改中…") : uiText("思考中…") : evaluating ? uiText("EVALUATING…") : uiText("THINKING…")}</Shimmer>
 		</span>
+	);
+}
+
+type ReserveDock = (height: number, exitFloor?: number, question?: string) => void;
+
+// The overlay and transcript have different parents. Keep spacer updates
+// here so measuring a card doesn't render the entire lesson a second time.
+function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContextRef, transcriptElement, reclaimDockExit }: {
+	children: ReactNode;
+	reserve: RefObject<ReserveDock | null>;
+	transcriptColumnRef: RefObject<HTMLDivElement | null>;
+	scrollContextRef: RefObject<StickToBottomContext | null>;
+	transcriptElement: HTMLElement | null;
+	reclaimDockExit: boolean;
+}) {
+	// 208 ≈ gradient(96) + composer block(~112): the SSR/pre-hydration
+	// guess so the static paint has a sane tail. The first layout effect
+	// replaces it with the measured truth before paint.
+	const [dockReserve, setDockReserve] = useState(208);
+	const [dockExitFloor, setDockExitFloor] = useState(0);
+	const previousDock = useRef<{ height: number; question?: string } | null>(null);
+	const dockGrowth = useRef(0);
+	const retreatFrom = useRef<number | null>(null);
+	const reportDockReserve = useCallback((height: number, exitFloor?: number, question?: string) => {
+		const previous = previousDock.current;
+		if (previous && question && question !== previous.question && height > previous.height) {
+			dockGrowth.current = height - previous.height;
+		}
+		previousDock.current = { height, question };
+		setDockReserve(height);
+		if (exitFloor !== undefined) setDockExitFloor(floor => Math.max(floor, exitFloor));
+	}, []);
+	// Align the actual scrollbar with the new spacer before paint. The
+	// transcript and question can then move together on the compositor,
+	// instead of a second spring chasing a card that already finished.
+	useIsoLayoutEffect(() => {
+		const growth = dockGrowth.current;
+		dockGrowth.current = 0;
+		const from = retreatFrom.current;
+		retreatFrom.current = null;
+		const column = transcriptColumnRef.current;
+		const context = scrollContextRef.current;
+		if (!column || !transcriptElement || !context || context.state.escapedFromLock) return;
+		if (growth && context.state.isAtBottom) {
+			const top = transcriptElement.scrollTop;
+			const target = context.state.calculatedTargetScrollTop;
+			// Don't animate a history load, a jump to a search hit or an
+			// explicitly scrolled-up page as if it were a new question.
+			if (target <= top || target - top > growth + 64) return;
+			context.state.scrollTop = target;
+			return moveTranscript(column, transcriptElement, transcriptElement.scrollTop - top);
+		}
+		if (from !== null && !dockExitFloor) return moveTranscript(column, transcriptElement, transcriptElement.scrollTop - from);
+	}, [dockReserve, dockExitFloor, transcriptElement, transcriptColumnRef, scrollContextRef]);
+	useImperativeHandle(reserve, () => reportDockReserve, [reportDockReserve]);
+	// Release without moving the viewport as soon as growth, scrolling, or
+	// a resize makes it safe. At settle, only a learner actually at the
+	// bottom should move with the remainder of an undersized reply's floor.
+	useIsoLayoutEffect(() => {
+		const column = transcriptColumnRef.current;
+		const content = column?.parentElement;
+		if (!dockExitFloor || !transcriptElement || !column || !content) return;
+		const clearFloor = () => setDockExitFloor(0);
+		const bottomTolerance = 2; // The library targets scrollHeight - clientHeight - 1.
+		const updateFloor = () => {
+			const { scrollTop, scrollHeight, clientHeight } = transcriptElement;
+			const viewportEnd = Math.ceil(scrollTop + clientHeight);
+			const naturalHeight = column.getBoundingClientRect().height + dockReserve;
+			// Use physical distance, not stick-to-bottom's near-bottom zone.
+			const reading = reclaimDockExit && scrollHeight - viewportEnd > bottomTolerance;
+			if (reading) {
+				// The library can reattach on a shrink near the bottom. Keep it
+				// from following our own floor adjustment over the reader's input.
+				scrollContextRef.current?.stopScroll();
+			}
+			if (scrollTop <= 0 || naturalHeight >= viewportEnd) { clearFloor(); return; }
+			if (!reclaimDockExit) return;
+			if (reading) {
+				// Leave a few pixels beyond the reader so trimming the floor
+				// can't masquerade as the learner returning to the bottom.
+				const retainedFloor = viewportEnd + bottomTolerance + 1;
+				if (retainedFloor < dockExitFloor) setDockExitFloor(retainedFloor);
+				return;
+			}
+			retreatFrom.current = scrollTop;
+			clearFloor();
+		};
+		const observer = new ResizeObserver(updateFloor);
+		observer.observe(column);
+		observer.observe(transcriptElement);
+		if (reclaimDockExit) observer.observe(content);
+		transcriptElement.addEventListener("scroll", updateFloor, { passive: true });
+		updateFloor();
+		return () => {
+			observer.disconnect();
+			transcriptElement.removeEventListener("scroll", updateFloor);
+		};
+	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement, transcriptColumnRef, scrollContextRef]);
+	return (
+		<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
+			<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
+				{children}
+			</div>
+			<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
+		</ConversationContent>
 	);
 }
 
@@ -1512,93 +1617,9 @@ export function Chat({
 	const [pricing, setPricing] = useState<SessionPricing | undefined>();
 	// The per-chat model control state (model-picker writes via PUT; the
 	// record is the source of truth, lifted here so the stats bar re-renders).
-	// The dock's reserved tail height (DockOverlay reports it; the spacer at
-	// the end of the transcript renders it). Lives here because the spacer is
-	// inside the scroller while the dock overlays OUTSIDE it — two parents.
-	// 208 ≈ gradient(96) + composer block(~112): the SSR/pre-hydration
-	// guess so the static paint has a sane tail. The first layout effect
-	// replaces it with the measured truth before paint.
-	const [dockReserve, setDockReserve] = useState(208);
-	const [dockExitFloor, setDockExitFloor] = useState(0);
 	const transcriptColumnRef = useRef<HTMLDivElement>(null);
-	const previousDock = useRef<{ height: number; question?: string } | null>(null);
-	const dockGrowth = useRef(0);
-	const retreatFrom = useRef<number | null>(null);
-	const reportDockReserve = useCallback((height: number, exitFloor?: number, question?: string) => {
-		const previous = previousDock.current;
-		if (previous && question && question !== previous.question && height > previous.height) {
-			dockGrowth.current = height - previous.height;
-		}
-		previousDock.current = { height, question };
-		setDockReserve(height);
-		if (exitFloor !== undefined) setDockExitFloor(floor => Math.max(floor, exitFloor));
-	}, []);
-	// Align the actual scrollbar with the new spacer before paint. The
-	// transcript and question can then move together on the compositor,
-	// instead of a second spring chasing a card that already finished.
-	useIsoLayoutEffect(() => {
-		const growth = dockGrowth.current;
-		dockGrowth.current = 0;
-		const from = retreatFrom.current;
-		retreatFrom.current = null;
-		const column = transcriptColumnRef.current;
-		const context = scrollContextRef.current;
-		if (!column || !transcriptElement || !context || context.state.escapedFromLock) return;
-		if (growth && context.state.isAtBottom) {
-			const top = transcriptElement.scrollTop;
-			const target = context.state.calculatedTargetScrollTop;
-			// Don't animate a history load, a jump to a search hit or an
-			// explicitly scrolled-up page as if it were a new question.
-			if (target <= top || target - top > growth + 64) return;
-			context.state.scrollTop = target;
-			return moveTranscript(column, transcriptElement, transcriptElement.scrollTop - top);
-		}
-		if (from !== null && !dockExitFloor) return moveTranscript(column, transcriptElement, transcriptElement.scrollTop - from);
-	}, [dockReserve, dockExitFloor, transcriptElement]);
-	const reclaimDockExit = (!localStream && !turnInFlight) || status === "error";
-	// Release without moving the viewport as soon as growth, scrolling, or
-	// a resize makes it safe. At settle, only a learner actually at the
-	// bottom should move with the remainder of an undersized reply's floor.
-	useIsoLayoutEffect(() => {
-		const column = transcriptColumnRef.current;
-		const content = column?.parentElement;
-		if (!dockExitFloor || !transcriptElement || !column || !content) return;
-		const clearFloor = () => setDockExitFloor(0);
-		const bottomTolerance = 2; // The library targets scrollHeight - clientHeight - 1.
-		const updateFloor = () => {
-			const { scrollTop, scrollHeight, clientHeight } = transcriptElement;
-			const viewportEnd = Math.ceil(scrollTop + clientHeight);
-			const naturalHeight = column.getBoundingClientRect().height + dockReserve;
-			// Use physical distance, not stick-to-bottom's near-bottom zone.
-			const reading = reclaimDockExit && scrollHeight - viewportEnd > bottomTolerance;
-			if (reading) {
-				// The library can reattach on a shrink near the bottom. Keep it
-				// from following our own floor adjustment over the reader's input.
-				scrollContextRef.current?.stopScroll();
-			}
-			if (scrollTop <= 0 || naturalHeight >= viewportEnd) { clearFloor(); return; }
-			if (!reclaimDockExit) return;
-			if (reading) {
-				// Leave a few pixels beyond the reader so trimming the floor
-				// can't masquerade as the learner returning to the bottom.
-				const retainedFloor = viewportEnd + bottomTolerance + 1;
-				if (retainedFloor < dockExitFloor) setDockExitFloor(retainedFloor);
-				return;
-			}
-			retreatFrom.current = scrollTop;
-			clearFloor();
-		};
-		const observer = new ResizeObserver(updateFloor);
-		observer.observe(column);
-		observer.observe(transcriptElement);
-		if (reclaimDockExit) observer.observe(content);
-		transcriptElement.addEventListener("scroll", updateFloor, { passive: true });
-		updateFloor();
-		return () => {
-			observer.disconnect();
-			transcriptElement.removeEventListener("scroll", updateFloor);
-		};
-	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement]);
+	const dockReporter = useRef<ReserveDock | null>(null);
+	const reportDockReserve = useCallback<ReserveDock>((...args) => dockReporter.current?.(...args), []);
 	const statsRequest = useRef<AbortController | null>(null);
 	const syncTurns = useCallback(async () => {
 		statsRequest.current?.abort();
@@ -2146,8 +2167,9 @@ export function Chat({
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
-						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
+					<LessonTranscript reserve={dockReporter} transcriptColumnRef={transcriptColumnRef}
+						scrollContextRef={scrollContextRef} transcriptElement={transcriptElement}
+						reclaimDockExit={(!localStream && !turnInFlight) || status === "error"}>
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title={workspace ? uiText("新会话") : uiText("New session")}
@@ -2355,15 +2377,7 @@ export function Chat({
 									)}
 								</div>
 							)}
-						</div>
-
-						{/* The dock's reserved tail (DockOverlay reports its height):
-						    keeps at-rest transcript content scrolling fully clear of
-						    the overlay — the flow-space replacement for the old
-						    sticky dock. Zero only pre-measurement (the first layout
-						    effect reports before paint). */}
-						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
-				</ConversationContent>
+					</LessonTranscript>
 				{/* The dock: an overlay sibling of the scroller (the
 				    use-stick-to-bottom pattern). The scroll-down button lives
 				    INSIDE the overlay now (owner refinement round, 2026-09-24):
@@ -2841,7 +2855,7 @@ export function DockOverlay({
 	/** Reports the dock's settled height (block + gradient), and on a
 	 *  shrinking exit from a docked question/problem, the current viewport's
 	 *  lower edge in transcript coordinates. */
-	onReserve: (height: number, exitFloor?: number, question?: string) => void;
+	onReserve: ReserveDock;
 	/** The plan marginalia's content (the bare diagram) — rendered only
 	 *  while a question owns the band. Null until a plan exists. */
 	plan?: React.ReactNode;
