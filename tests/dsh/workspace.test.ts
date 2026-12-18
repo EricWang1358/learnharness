@@ -11,7 +11,7 @@ import { browseWorkspace, writeNote, workspaceFile } from "../../src/server/dsh-
 import { CourseDirectory, hashText, relativeName, resolveMember } from "../../src/server/dsh-workspaces.ts";
 import { AssistantQueue } from "../../src/server/dsh-assistants.ts";
 import { buildNote, lessonExcerpt, managedSection } from "../../src/server/dsh-task-context.ts";
-import { collectEvidence, planTopics } from "../../src/server/dsh-evidence.ts";
+import { collectEvidence, planTopics, teachingAttempts } from "../../src/server/dsh-evidence.ts";
 
 function fixture(t: TestContext) {
 	const root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), "lh-workspace-")));
@@ -154,6 +154,29 @@ test("evidence is associated with an actual exchange, never applied course-wide"
 	assert.equal(managedSection(note)?.content, "第一个要点");
 	assert.match(buildNote(note,"新要点","导数"),/^手写段落/);
 	assert.equal(collectEvidence([], [record])[0]?.name,"导数和切线");
+});
+
+test("cue-prone history keeps the grade but gives priority to clean transfer evidence", () => {
+	const record = graded();
+	const pose = record.messages[1]!;
+	assert.ok(pose.role === "assistant");
+	const call = pose.content[2]!;
+	assert.ok(call.type === "toolCall");
+	call.arguments = { question: "切点斜率？", options: [{ label: "1" }, { label: "2" }, { label: "3，因为代入后为三" }],
+		correctAnswer: "3，因为代入后为三", explanation: "secret explanation" };
+	const baseline = JSON.stringify(record);
+	const entry = collectEvidence([], [record])[0]!;
+	const weak = entry.attempts[0]!;
+	assert.deepEqual(weak, { course: "class1", time: Date.parse("2026-12-16T10:00:00Z"), correct: false, confidence: "80%", weakEvidence: true });
+	assert.match(teachingAttempts(entry)[0]!, /错误.*仅供参考.*复测/);
+	assert.doesNotMatch(teachingAttempts(entry)[0]!, /80%/);
+	assert.match(lessonExcerpt(record), /错误，选项有提示/);
+	assert.doesNotMatch(lessonExcerpt(record), /secret|因为代入|自评把握度/);
+	assert.equal(JSON.stringify(record), baseline);
+	for (let i = 1; i <= 3; i++) entry.attempts.push({ course: "class1", time: weak.time - i, correct: true, confidence: "75%" });
+	assert.equal(teachingAttempts(entry).length, 3);
+	assert.ok(teachingAttempts(entry).every(text => text.includes("正确（自评 75%）")));
+	assert.equal(entry.attempts[0], weak, "student history keeps chronological order");
 });
 
 async function settled(f: () => boolean) {

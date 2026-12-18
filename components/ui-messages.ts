@@ -996,6 +996,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"打开对应课程": "Open lesson",
 		"不会": "Unsure",
 		"自评": "Confidence",
+		"选项有提示，仅供参考": "Possible answer cue · limited evidence",
 		"调整右栏宽度": "Resize panel",
 		"关闭右栏": "Close panel",
 		"当前会话": "Current session",

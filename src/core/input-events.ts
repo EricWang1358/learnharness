@@ -29,6 +29,7 @@
  */
 
 import type { QuestionAnswerData } from "./question-core.ts";
+import { weakQuizEvidence } from "./quiz-quality.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { validatePluginSubmissionImageArray, validatePluginSubmissionImages, type PluginSubmissionImages, type PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import type { LhMessage } from "./native-messages.ts";
@@ -317,7 +318,11 @@ export function inputAppends(
 			if (!pending || pending.toolCallId !== input.toolCallId) {
 				throw new ChatInputError("answer input targets no pending question call");
 			}
-			return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
+			const { weakEvidence: _clientHint, ...answer } = input.answer;
+			if (weakQuizEvidence(pending.tool, pending.input, answer)) {
+				return [newAnswerResult(input.toolCallId, pending.tool, { ...answer, weakEvidence: true })];
+			}
+			return [newAnswerResult(input.toolCallId, pending.tool, answer)];
 		}
 		case "continue":
 			return dismissalConclusion(record);

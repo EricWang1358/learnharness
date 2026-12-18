@@ -90,10 +90,10 @@ const problemLines = (r?: AgentToolResult<{ tool: string; problems: string[] }>)
 	r?.details.problems ?? [];
 
 describe("teachQuizToolFor: the dynamic plan-nodeId validation (position signal)", () => {
-	it("answer cues and uneven options remain guidance only for probe, predict and check", async () => {
-		const chatId = newChat("Soft quiz guidance");
+	it("production probe, predict and check registries each allow one rewrite without weakening grading", async () => {
+		const chatId = newChat("Quiz quality");
 		chatStore.saveTree(chatId, { nodes: [{ id: "retry", title: "Retries" }], edges: [], version: 1 });
-		const quiz = teachQuizToolFor({ chatId, chatStore });
+		const ctx = { chatId, chatStore, jobStore, spawn: () => {}, deliver: () => {} };
 		const item = {
 			question: "Why retry only the timeout and not the revocation?",
 			options: [
@@ -103,9 +103,19 @@ describe("teachQuizToolFor: the dynamic plan-nodeId validation (position signal)
 			],
 			correctAnswer: "timeout", explanation: "Only the timeout may be transient.",
 		};
-		assert.ok((await boundaryParse(probeQuizTool, item)).success);
-		for (const type of ["predict", "check"]) {
-			assert.ok((await boundaryParse(quiz, { ...item, nodeId: "retry", type })).success, type);
+		for (const type of ["probe", "predict", "check"]) {
+			const tool = type === "probe" ? createProberTools(ctx).probe! : createTeacherTools(ctx).quiz!;
+			const draft = type === "probe" ? item : { ...item, nodeId: "retry", type };
+			const invalid = { ...draft, correctAnswer: "missing" };
+			assert.match(problemLines((await boundaryParse(tool, invalid)).error).join(" "), /does not match/);
+			if (type !== "probe") {
+				assert.match(problemLines((await boundaryParse(tool, { ...draft, nodeId: "unknown" })).error).join(" "), /matches no node/);
+			}
+			const rejected = await boundaryParse(tool, draft);
+			assert.equal(rejected.success, false, type);
+			assert.match(problemLines(rejected.error).join(" "), /Rewrite this item once/);
+			assert.match(problemLines((await boundaryParse(tool, invalid)).error).join(" "), /does not match/);
+			assert.ok((await boundaryParse(tool, draft)).success, "a valid rewrite cannot loop on quality");
 		}
 	});
 

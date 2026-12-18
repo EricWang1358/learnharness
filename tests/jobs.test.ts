@@ -1540,6 +1540,9 @@ describe("prompt composition", () => {
 			assert.match(prompt, /warm-ups and immediate checks easy/);
 			assert.match(prompt, /retest.*related wrong choice.*thinking.*confident miss/);
 			assert.match(prompt, /One silent glance.*in place and ask/);
+			assert.match(prompt, /specific plausible mistake for each alternative/);
+			assert.match(prompt, /retest, change one decisive fact so a different choice becomes correct/);
+			assert.match(prompt, /weakEvidence: true.*do not infer mastery/);
 			assert.doesNotMatch(prompt, /regenerate — don't patch/);
 			assert.ok(prompt.includes("TRANSCRIBED SPEECH"), `${name} reads dictated thinking leniently`);
 			assert.ok(prompt.includes("thinkingWhileReading"), `${name} knows the reading channel`);

@@ -65,7 +65,7 @@ export type FileEntry = { path: string; name: string; folder: boolean; bytes: nu
 export type LegacyCourse = { key: string; source: string; title: string; updated: string; count: number; importedId?: string };
 export const PRACTICE_RESULTS = { solved: "独立完成", solvedWithHints: "提示后完成", movedOn: "暂时跳过", surrendered: "未解决" } as const;
 export type MasteryEntry = { id: string; name: string; sources: string[]; attempts: {
-	course: string; time: number; correct: boolean | null; confidence?: string; practice?: keyof typeof PRACTICE_RESULTS;
+	course: string; time: number; correct: boolean | null; confidence?: string; weakEvidence?: true; practice?: keyof typeof PRACTICE_RESULTS;
 }[] };
 
 // A negated pause ("不要暂停讲课", "don't pause the lesson") is

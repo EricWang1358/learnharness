@@ -5,6 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { emit } from "../core/events.ts";
 import { validateToolArguments, type AssistantMessageEvent, type JsonObject, type JsonValue, type Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { QuizReview } from "../agent/tools/quiz-review.ts";
 import type { PluginManagedAgentRunner } from "../core/plugin-agents.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { dshAnswers, questionStep } from "./dsh-questions.ts";
@@ -120,7 +121,7 @@ export function startClassroom(options: {
 	const peerLost = new AbortController();
 	let native: { desktopEntry(workspaceRoot?: string, uiLanguage?: "zh" | "en"): Promise<string>; close(): Promise<void>; peerLost: AbortSignal } | undefined;
 	const requests = new Map<number, Request>();
-	const lessons = new Map<string, { tools: Map<string, Tool>; batch: QuestionBatch }>();
+	const lessons = new Map<string, { tools: Map<string, Tool>; batch: QuestionBatch; review: QuizReview }>();
 	const cards = new Map<string, Extract<FromHost, { type: "clarification" }>>();
 	const approvals = new Map<string, string>();
 	const executions = new Map<number, AbortController>();
@@ -232,6 +233,7 @@ export function startClassroom(options: {
 		}
 		if (message.type === "native-turn") {
 			const lesson = lessons.get(message.sessionId);
+			if (message.busy && !message.result) lesson?.review.reset();
 			if (lesson && message.result) lesson.batch = message.result.batch;
 			return options.onNativeTurn?.(message.sessionId, message.busy, message.result);
 		}
@@ -382,6 +384,7 @@ export function startClassroom(options: {
 		const sessionId = "lesson" in command ? command.lesson.sessionId : command.sessionId;
 		const lesson = lessons.get(sessionId);
 		if (!lesson) throw new Error("Lesson is not active");
+		lesson.review.reset();
 		const result = await request(command, stream);
 		const { batch } = result;
 		lesson.batch = batch;
@@ -514,7 +517,8 @@ export function startClassroom(options: {
 		command: (spec: LessonSpec, tools: Extract<Command, { type: "open" }>["tools"]) => Extract<Command, { type: "open" | "commit-legacy" }>,
 	) {
 		if (lessons.has(lesson.sessionId)) throw new Error("Lesson is already active");
-		const entry = { tools: new Map(registry.map(tool => [tool.name, tool])), batch: { questions: [], companions: [] } };
+		const review = new QuizReview();
+		const entry = { review, tools: new Map(registry.map(tool => [tool.name, review.wrap(tool)])), batch: { questions: [], companions: [] } };
 		lessons.set(lesson.sessionId, entry);
 		try {
 			return await run(command(lesson, registry.map(({ name, description, parameters }) => ({ name, description, parameters }))));

@@ -386,7 +386,7 @@
 .ds-traces details[open] > summary { color: var(--ds-ink); }
 .ds-traces time { font-size: 11px; color: var(--ds-muted); }
 .ds-traces pre { max-height: 300px; overflow: auto; }
-.ds-attempt { padding: 6px 0; font-size: 13px; }
+.ds-attempt { padding: 6px 0; font-size: 13px; flex-wrap: wrap; }
 .ds-attempt span { color: var(--ds-muted); }
 .ds-creator { display: flex; flex-direction: column; gap: 10px; min-height: 100%; }
 .ds-thread { display: flex; flex: 1; flex-direction: column; gap: 20px; overflow: auto; min-height: 170px; max-height: calc(100dvh - 430px); }

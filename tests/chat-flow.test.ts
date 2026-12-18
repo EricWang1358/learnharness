@@ -736,6 +736,23 @@ describe("teacher chat flow (scripted model)", () => {
 		assert.deepEqual(pending?.input, QUIZ_INPUT);
 	});
 
+	it("a cue-heavy quiz gets a single rewrite before becoming answerable", async () => {
+		const draft = { ...QUIZ_INPUT, options: [{ label: "Venus" }, { label: "Mercury because it orbits closest to the Sun", value: "Mercury" }, { label: "Mars" }] };
+		const { engine, calls } = scriptedTeacher(trace => [draft, QUIZ_INPUT].map((input, i) => context => {
+			trace.push(context.messages.map(m => JSON.stringify(m.content)));
+			return fauxAssistantMessage([fauxToolCall("quiz", input, { id: "candidate-" + i })], { stopReason: "toolUse" });
+		}));
+		const chat = createConfiguredChat("Quiz rewrite");
+		createdChats.push(chat.id);
+		const events = eventsOf(await drainTurn(post(chat.id, { type: "text", text: "quiz me" }), agentFactory(engine)));
+		assert.equal(calls.length, 2);
+		assert.match(calls[1]!.join(" "), /Rewrite this item once/);
+		assert.deepEqual(events.filter(e => e.type === "tool_execution_end").map(e => e.isError), [true, false]);
+		const pending = danglingQuestionOf(chatStore.getChat(chat.id)!.messages);
+		assert.equal(pending?.toolCallId, "candidate-1");
+		assert.deepEqual(pending?.input, QUIZ_INPUT);
+	});
+
 	it("structurally invalid quiz input (unhealable garbage) never reaches the dock and retries clean", async () => {
 		// The two-tier world (owner, 2026-10-09 — the universal argument
 		// heal): a JSON-ENCODED stand-in for the schema shape (the live

@@ -16,6 +16,59 @@ async function until(condition: () => Promise<boolean>, message: string, n = 160
 const quiz = { question: "曲线 y = x² 在 x = 2 处的切线斜率是多少？", explanation: "导函数为 2x，代入 2 得到 4。",
 	options: JSON.stringify([{ value: "four", label: "斜率是 4" }, { value: "two", label: "斜率是 2" }]), correctAnswer: "four" };
 
+test("packaged classroom · a single rewrite and a visible low-evidence result after restart", { timeout: 100000 }, async t => {
+	const fixture = await tutorFixture(t, n => n <= 2 ? [{
+		...quiz, options: [{ value: "two", label: "斜率是 2" }, { value: "four", label: n === 1 ? "斜率是 4，因为导数为 2x" : "斜率是 4，因为代入后得到 4" },
+			{ value: "eight", label: "斜率是 8" }],
+	}] : "作答已记录");
+	const { api, select, workspace, headers, base, restart } = await desktopFixture(t, fixture);
+	const root = resolve(fixture.home, "课堂");
+	await mkdir(root);
+	const space = await select(await realpath(root));
+	const provider = "local-quality";
+	const initial = await (await api("/api/dsh-providers")).json();
+	await api("/api/dsh-providers", { action: "add", provider, name: "本机测试模型", baseURL: fixture.endpoint,
+		api: "openai-completions", models: ["tutor"], vision: false, revision: initial.revision, key: "local-fixture" });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const { id } = await (await api("/api/chats", { title: "斜率" })).json();
+	await (await api("/api/chat", { chatId: id, input: { type: "text", text: "测一测导数。" } })).body?.cancel();
+	const stream = await (await api("/api/chats/" + id + "/stream")).text();
+	assert.match(stream, /\[DONE\]/);
+	assert.equal(fixture.requests.length, 2);
+	assert.match(JSON.stringify(fixture.requests[1]!.messages), /Rewrite this item once/);
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({ headless: true, channel: "chrome", defaultViewport: { width: 1120, height: 850 } });
+	try {
+		const page = await browser.newPage();
+		page.setDefaultTimeout(18000);
+		await page.setRequestInterception(true);
+		page.on("request", req => {
+			if (new URL(req.url()).origin !== base) return void req.abort();
+			void req.continue({ headers: { ...req.headers(), ...headers } });
+		});
+		await page.goto(base + "/chat/" + id);
+		const options = "[data-question-options] [data-kbdrow]";
+		await page.waitForSelector(options, { visible: true });
+		assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /因为导数为|Rewrite this item|仅供参考/);
+		await page.$$eval(options, rows => (rows.find(el => el.textContent?.includes("因为代入后")) as HTMLButtonElement).click());
+		await page.locator('[data-testid="question-dock"] button[type="submit"]:enabled').click();
+		await page.waitForFunction(() => document.body.innerText.includes("作答已记录"));
+		assert.equal(fixture.requests.length, 3);
+		assert.match(JSON.stringify(fixture.requests[2]!.messages), /weakEvidence.*true/);
+		await page.goto("about:blank");
+		await restart();
+		const evidence = await workspace<MasteryEntry[]>({ action: "mastery", space: space.id });
+		assert.deepEqual(evidence.flatMap(e => e.attempts.map(a => [a.correct, a.weakEvidence])), [[true, true]]);
+		await page.goto(base + "/chat/" + id);
+		await page.locator('[data-testid="dsh-tools"]').click();
+		await page.waitForSelector(".ds-panel nav button");
+		await page.$eval(".ds-panel nav", nav => Array.from(nav.querySelectorAll("button")).find(b => b.textContent === "掌握证据")!.click());
+		await page.waitForSelector(".ds-attempt");
+		assert.match(await page.$eval(".ds-attempt", el => el.textContent ?? ""), /正确.*自评.*选项有提示，仅供参考/);
+		assert.ok(await page.$eval(".ds-attempt", el => el.scrollWidth <= el.clientWidth + 1));
+	} finally { await browser.close(); }
+});
+
 test("packaged classroom · workspace, quiz, background writer, merge, Creator, restart and retest", { timeout: 240000 }, async t => {
 	let notes = 0, teacher = 0, creator = 0;
 	const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];

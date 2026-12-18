@@ -34,6 +34,7 @@ import type { SessionMemory } from "../core/session-evidence.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
+import { QuizReview } from "./tools/quiz-review.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
@@ -510,7 +511,7 @@ export function bareQuestionTools(): Record<string, AgentTool<any>> {
 	// the bare quiz carried NO prepareArguments at all — not even the
 	// options-unwrap; now it gets the full standard heal like every tool.
 	return healToolRecord({
-		quiz,
+		quiz: new QuizReview().wrap(quiz),
 		ask_user_question: askUserQuestionTool,
 	});
 }

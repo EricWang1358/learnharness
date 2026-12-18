@@ -1,12 +1,13 @@
 import type { ChatRecord } from "../core/contracts.ts";
 import { PRACTICE_RESULTS, type AssistantKind } from "../core/dsh-workspace.ts";
 import { projectSessionEvidence } from "../core/session-evidence.ts";
+import { weakQuizEvidence } from "../core/quiz-quality.ts";
 
 /** Explicitly select visible text, asked questions and actual grades only.
  * Do not serialize model reasoning, tool payloads, attachments or hidden keys. */
 export function lessonExcerpt(record: ChatRecord, since?: string, limit = 32000) {
 	const from = since ? record.messages.findIndex(m => m.id === since) + 1 : 0;
-	const prompts = new Map<string, string>();
+	const prompts = new Map<string, { question: string; tool: string; input: unknown }>();
 	const items: string[] = [];
 	// A practice tool's acknowledgement is not a grade. Use the same
 	// paired, committed evidence as the mastery panel, without revealText.
@@ -29,7 +30,7 @@ export function lessonExcerpt(record: ChatRecord, since?: string, limit = 32000)
 					const input = part.arguments as { question?: string; problem?: string; statement?: string };
 					const question = input.question ?? input.problem ?? input.statement;
 					if (typeof question === "string") {
-						if (part.name !== "problem") prompts.set(part.id, question);
+						if (part.name !== "problem") prompts.set(part.id, { question, tool: part.name, input });
 						if (i >= from) items.push("题目 " + question);
 					}
 				}
@@ -48,9 +49,10 @@ export function lessonExcerpt(record: ChatRecord, since?: string, limit = 32000)
 			if (!d || d.dismissed) continue;
 			const selected = Array.isArray(d.answers) ? d.answers.map(a => a?.label).filter(v => typeof v === "string").join("、") : "";
 			const response = d.dontKnow ? "不会" : selected || (typeof d.text === "string" ? d.text : typeof d.answer === "string" ? d.answer : "");
-			items.push("答题 " + prompts.get(m.toolCallId) + "　" + response + "　" +
+			const prompt = prompts.get(m.toolCallId)!;
+			items.push("答题 " + prompt.question + "　" + response + "　" +
 				(d.correct === true ? "正确" : d.correct === false ? "错误" : "未评分") +
-				(typeof d.confidence === "number" ? "，自评把握度 " + d.confidence : ""));
+				(weakQuizEvidence(prompt.tool, prompt.input, d) ? "，选项有提示，仅供参考" : typeof d.confidence === "number" ? "，自评把握度 " + d.confidence : ""));
 		}
 	}
 	return items.join("\n").slice(-limit);

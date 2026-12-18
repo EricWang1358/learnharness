@@ -1722,9 +1722,10 @@ export function GraphView({
 					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
 					{selectedAttempts && <div data-testid="graph-topic-evidence" className="mt-3 grid gap-1 border-t pt-2 text-xs">
 						{!selectedAttempts.length && <span className="text-muted-foreground">{uiText("未测")}</span>}
-						{selectedAttempts.slice(0, 3).map((a, i) => <div key={i} className="flex items-center gap-2">
+						{selectedAttempts.slice(0, 3).map((a, i) => <div key={i} className="flex flex-wrap items-center gap-2">
 							<span>{a.practice ? uiText(PRACTICE_RESULTS[a.practice]) : a.correct === null ? uiText("不会") : a.correct ? uiText("正确") : uiText("错误")}</span>
 							{a.confidence && <span>{uiText("自评")} {a.confidence}</span>}
+							{a.weakEvidence && <span>{uiText("选项有提示，仅供参考")}</span>}
 							<time className="ml-auto text-muted-foreground">{new Date(a.time).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
 						</div>)}
 					</div>}

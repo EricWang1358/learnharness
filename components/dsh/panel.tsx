@@ -117,6 +117,7 @@ function Mastery() {
 			{e.attempts.map((a,i) => <button className="ds-attempt" key={i} onClick={() => void open(a.course)} title={uiText("打开对应课程")}>
 				{a.correct ? <Check size={15} /> : a.correct === null ? <CircleHelp size={15}/> : <X size={15} />}
 				{a.practice ? PRACTICE_RESULTS[a.practice] : a.correct === null ? uiText("不会") : a.correct ? uiText("正确") : uiText("错误")}{a.confidence && <span>{uiText("自评")} {a.confidence}</span>}
+				{a.weakEvidence && <span>{uiText("选项有提示，仅供参考")}</span>}
 				<time>{new Date(a.time).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}</time><ArrowUpRight size={14} />
 			</button>)}
 		</section>)}
