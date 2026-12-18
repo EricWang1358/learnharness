@@ -249,6 +249,22 @@ jobs:
       - run: python3 -B -m unittest discover -s tests/skills -v
       - if: env.CI_SCOPE != 'docs'
         run: npm run lint
+      - name: Test the shipped Core plugins
+        if: env.CI_SCOPE != 'docs'
+        timeout-minutes: 3
+        env:
+          NODE_ENV: test
+        run: |
+          node --input-type=module <<'NODE'
+          import { spawnSync } from "node:child_process";
+          import { readCoreCatalog } from "./scripts/build-core-plugins.mjs";
+
+          for (const id of readCoreCatalog(process.cwd())) {
+            const result = spawnSync("npm", ["test", "--prefix", `plugins/${id}`], { stdio: "inherit" });
+            if (result.error) throw result.error;
+            if (result.status !== 0) process.exit(result.status ?? 1);
+          }
+          NODE
 
   standalone:
     name: Standalone (${{ matrix.platform }})
