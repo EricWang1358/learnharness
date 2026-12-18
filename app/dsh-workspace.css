@@ -426,7 +426,8 @@
 .ds-course:hover { background: var(--ds-hover); border-radius: 9px; }
 .ds-library footer { border-top: 1px solid var(--ds-line); padding: 14px 20px; }
 .ds-library footer p { margin-bottom: 10px; }
-.ds.ds-library .ds-button.primary[aria-disabled="true"] { opacity: .5; cursor: wait; }
+.ds.ds-library .ds-button.primary[aria-disabled="true"],
+.ds.ds-library .ds-course > button[aria-disabled="true"] { opacity: .5; cursor: wait; }
 .ds-flavor { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; border-top: 1px solid var(--ds-line); }
 .ds-flavor .ds-group, .ds-security { background: transparent; gap: 13px; border-radius: 17px; padding: 17px; }
 .ds-flavor .ds-group > .ds-group { padding: 12px 0 0; border: 0; border-radius: 0; border-top: 1px solid var(--ds-line); }
