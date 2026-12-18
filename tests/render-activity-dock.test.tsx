@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { ActivitySection, formatElapsed, toBlobs, type ActivityFeed, type FeedExtraction } from "../components/activity-dock.tsx";
 import { formatTokens, formatUsd } from "../components/usage-format.ts";
 import { jobCost } from "../src/server/pricing.ts";
+import { LanguageProvider } from "../components/ui-language.tsx";
 import { installModalDom } from "./modal-dom.ts";
 
 // The section's pure layer: folds, formatting, and blob order — then the SSR
@@ -280,6 +281,46 @@ describe("activity section render", () => {
 		// (pi-ai 1.10.0 glm-5.3-flash: 0.105/0.34 per 1M)
 		assert.match(html, /activity-total-cost[^>]*>\$0\.0028</);
 	});
+
+
+	for (const [lang, wholeTitle, partialTitle, suffix] of [
+		["en", "Total running cost (inferred)", "Estimated cost (partial)", "(partial)"],
+		["zh", "估算总费用", "预估费用（部分）", "（部分估算）"],
+	] as const) {
+		it("marks mixed activity estimates as partial without changing billing labels (" + lang + ")", () => {
+			const usage = {
+				model: "custom:fixture", inputTokens: 100, outputTokens: 20, cacheReadTokens: 0,
+				cacheWriteTokens: 0, reasoningTokens: undefined, steps: 1,
+			};
+			const knownZero = { ...job({ id: "priced-zero" }), costUsd: 0 };
+			const knownOther = { ...job({ id: "priced-other" }), costUsd: 0.125 };
+			const unknown = { ...job({ id: "unknown" }), costUsd: null, usage };
+			const plan = { ...job({ id: "plan" }), costUsd: null, usage: { ...usage, model: "chatgpt:fixture" } };
+			const extractions: FeedExtraction[] = [{ id: "fixture-extraction", chatId: "fixture-chat", title: "Fixture extraction", phase: "auditing", startedAt: NOW }];
+			const unknownWorker: NonNullable<ActivityFeed["pluginWorkers"]>[number] = {
+				id: "fixture:worker", taskId: "worker", pluginId: "fixture", definitionId: "report",
+				status: "running", title: "Synthetic worker", model: { provider: "custom", id: "fixture" },
+				createdAt: new Date(NOW - 1000).toISOString(), updatedAt: new Date(NOW).toISOString(),
+				costUsd: null, contextLimit: null, usage,
+			};
+			const total = (jobs: ActivityFeed["jobs"], extras: Partial<Pick<ActivityFeed, "extractions" | "pluginWorkers">> = {}) => {
+				const html = renderToStaticMarkup(
+					<LanguageProvider initial={lang}><ActivitySection feed={{ jobs, extractions: [], ...extras }} /></LanguageProvider>,
+				);
+				const summary = parseHTML(html).document.querySelector('[data-testid="activity-total-cost"]');
+				assert.ok(summary);
+				return { text: summary.textContent, title: summary.getAttribute("title") };
+			};
+			assert.deepEqual(total([knownZero, unknown]), { text: "$0.0000 " + suffix, title: partialTitle });
+			assert.deepEqual(total([knownZero, knownOther, plan], { pluginWorkers: [unknownWorker] }), {
+				text: "$0.1250 + ChatGPT " + suffix, title: partialTitle,
+			});
+			assert.deepEqual(total([knownZero, knownOther, plan], { extractions }), { text: "$0.1250 + ChatGPT", title: wholeTitle });
+			assert.deepEqual(total([knownZero]), { text: "$0.0000", title: wholeTitle });
+			assert.deepEqual(total([unknown]), { text: "—", title: wholeTitle });
+			assert.deepEqual(total([plan, unknown]), { text: "ChatGPT", title: wholeTitle });
+		});
+	}
 
 	it("expanded card: END stays on the face row, the title isn't repeated (#450)", async () => {
 		const dom = parseHTML("<html><body><div id='root'></div></body></html>");

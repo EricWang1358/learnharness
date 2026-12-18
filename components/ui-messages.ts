@@ -72,6 +72,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Plugin worker": "插件任务",
 		"Background agents": "后台任务",
 		"Total running cost (inferred)": "估算总费用",
+		"(partial)": "（部分估算）",
 		"Abort failed — try again": "停止失败，请重试",
 		"End this background process": "结束后台任务",
 		"Retry stopping this background process": "重试停止后台任务",
