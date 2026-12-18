@@ -12,6 +12,72 @@ import { buildAnswer, questionDisplayOptions, resolveCorrect } from "../../src/c
 import { parseQuizInput } from "../../src/core/tool-parts.ts";
 import { tutorFixture } from "./upstream.ts";
 
+test("guided questions without a folder allow multiple same-teacher follow-ups and a normal answer after restart", {
+	timeout: 90_000,
+}, async t => {
+	let runtime: ReturnType<typeof startClassroom> | undefined;
+	const quiz = {
+		question: "How many wheels on two bicycles?", explanation: "Two pairs.",
+		options: JSON.stringify([{ value: "four", label: "4" }, { value: "five", label: "5" }]), correctAnswer: "four",
+	};
+	const { home, env, requests } = await tutorFixture(t, n => {
+		if (n === 1) return { name: "probe", input: quiz };
+		if (n === 2) return "Count the pairs.";
+		if (n === 3) return "Each bicycle has two wheels.";
+		return "That is correct.";
+	}, () => runtime?.close());
+	const open = async (resume: boolean) => {
+		runtime = startClassroom({ node: process.execPath, entry: resolve("runtime/dsh/worker.ts"),
+			cwd: home, env: { ...env, LH_DSH_DESKTOP_PROVIDERS: "1" } });
+		return runtime.open({ sessionId: "geometry", instructions: "Guide the learner.", model: { provider: "classroom", model: "tutor" },
+			tools: [withArgumentHeal(probeQuizTool)], workspace: { mode: "learn", permission: "read-only" } }, resume);
+	};
+	await open(false);
+	const first = runtime!;
+	const posed = await first.prompt("geometry", "Let's try a problem.");
+	const { message, results } = questionStep(posed.batch);
+	const history = [message, ...results];
+	const pending = pendingQuestionOf(history)!;
+	const base = { suspendedOwnerId: message.id, inputId: "first-hint", text: "Any hints?" };
+	const hint = { ...base, purpose: "question" as const };
+	await assert.rejects(first.prompt("geometry", base.text));
+	await assert.rejects(first.interlude("geometry", base));
+	await assert.rejects(first.interlude("geometry", { ...hint, suspendedOwnerId: "stale" }));
+	assert.equal(requests.length, 1);
+	const reply = await first.interlude("geometry", hint);
+	assert.deepEqual(reply.batch, posed.batch);
+	assert.equal(reply.text, "Count the pairs.");
+	assert.equal(reply.suspendedOwnerId, message.id);
+	assert.deepEqual(reply.receipt, { inputId: hint.inputId });
+	await first.close();
+	const reopened = await open(true);
+	assert.deepEqual(reopened.batch, posed.batch);
+	assert.deepEqual(reopened.receipt, reply.receipt);
+	const second = runtime!;
+	const next = await second.interlude("geometry", { ...hint, inputId: "more", text: "What is a pair here?" });
+	assert.equal(next.text, "Each bicycle has two wheels.");
+	assert.deepEqual(next.batch, posed.batch);
+	assert.match(JSON.stringify(requests[2]!.messages), /Any hints.*Count the pairs.*What is a pair here/);
+	for (const request of requests.slice(1)) {
+		assert.ok(!request.tools.some(t => ["probe", "quiz", "write"].includes(t.function.name)));
+		assert.doesNotMatch(JSON.stringify(request.messages), /optionOrder|dismissed/);
+	}
+	const { options, optionOrder } = questionDisplayOptions(quiz.options, "quiz", false, pending.toolCallId);
+	const answer = buildAnswer({ id: pending.toolCallId, kind: "quiz", mode: "single-select", options, optionOrder,
+		createdAt: new Date().toISOString(), question: quiz.question, correctIndices: resolveCorrect(quiz.correctAnswer, options).indices },
+		{ values: ["four"], confidence: 75 });
+	const { messageId, contentIndex, toolCallId, tool: toolName } = pending;
+	const messages = [...history, ...inputAppends({ messages: history }, { type: "answer", toolCallId, answer,
+		occurrence: { messageId, contentIndex, toolCallId, toolName } })];
+	const graded = await second.answer("geometry", messages);
+	assert.equal(graded.text, "That is correct.");
+	assert.equal(graded.batch.questions.length, 0);
+	assert.ok(requests[3]!.tools.some(t => t.function.name === "probe"));
+	assert.match(JSON.stringify(requests[3]!.messages), /Each bicycle has two wheels.*optionOrder/);
+	await assert.rejects(second.interlude("geometry", hint));
+	assert.equal(requests.length, 4);
+});
+
 test("same-session Creator interludes survive restart with the original graded question and its sibling intact", {
 	timeout: 90_000,
 }, async t => {

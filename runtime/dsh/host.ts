@@ -43,6 +43,7 @@ export class ClassroomModelError extends Error {
 }
 
 type NativeTurn = (sessionId: string, busy: boolean, result?: LessonResult) => void;
+type InterludeState = { paused: boolean; allowCreation: boolean };
 interface LessonInput {
 	parts: readonly LessonPart[];
 	suspendedOwnerId?: string;
@@ -445,8 +446,8 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 		}, bridge) : undefined;
 		const preset = privatePractice ? undefined : workspace ? workspace.preset
 			: legacy?.prepared.preset ?? (mode === false ? (await ctx.agentPresets.resolve()).id : cut?.preset);
-		const creator = workspace && lesson.workspace?.mode === "create" && lesson.workspace.role !== "assistant"
-			? { paused: false } : undefined;
+		const interludes = workspace && lesson.workspace && !background
+			? { paused: false, allowCreation: lesson.workspace.mode === "create" } : undefined;
 		const setup: AgentSetup = async (scope, agent) => {
 			if (privatePractice) scope.tools.restrict({ allow: [] });
 			else await ctx.agentPresets.mount(scope, workspace?.preset ?? ctx.agentPresets.presetForSession(agent.session) ?? preset);
@@ -470,14 +471,14 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 			for (const tool of lesson.tools ?? []) {
 				if (scope.tools.get(tool.name, privatePractice || ownedScope || workspace ? agent : undefined)) throw new Error(`Tool already registered: ${tool.name}`);
 				const entry = teachingTool(tool, explanation);
-				if (!creator || tool.name === "delegate_to_assistant" || tool.name === "rename_course") {
+				if (!interludes || tool.name === "delegate_to_assistant" || tool.name === "rename_course") {
 					scope.tools.register(entry);
 				} else {
 					// Hide the classroom definitions at both declaration and dispatch.
-					// A Creator interlude must never issue another pending batch.
+					// Neither an explanation nor a separate task may replace the pending batch.
 					scope.tools.include({
-						get: name => !creator.paused && name === entry.name ? entry : undefined,
-						getAll: () => creator.paused ? [] : [entry],
+						get: name => !interludes.paused && name === entry.name ? entry : undefined,
+						getAll: () => interludes.paused ? [] : [entry],
 					});
 				}
 			}
@@ -565,7 +566,7 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 			return new ActiveLesson(handle, log, () => {
 				lessons.delete(sessionId);
 				courseScopes.delete(sessionId);
-			}, onNativeTurn, legacy?.first, practiceImageInput, ownedScope, observed, creator);
+			}, onNativeTurn, legacy?.first, practiceImageInput, ownedScope, observed, interludes);
 		} catch (error) {
 			await handle.dispose();
 			throw error;
@@ -734,11 +735,11 @@ class ActiveLesson {
 	private readonly practiceImageInput?: PracticeImageInput;
 	private readonly ownedScope?: PrivateCourseTools;
 	private readonly observed?: OwnedLane;
-	private readonly creator?: { paused: boolean };
+	private readonly interludes?: InterludeState;
 	private saveRequest?: AbortController;
 
 	constructor(handle: AgentHandle, log: QuestionLog, released: () => void, onNativeTurn?: NativeTurn, legacy?: LegacyFirstStep,
-		practiceImageInput?: PracticeImageInput, ownedScope?: PrivateCourseTools, observed?: OwnedLane, creator?: { paused: boolean }) {
+		practiceImageInput?: PracticeImageInput, ownedScope?: PrivateCourseTools, observed?: OwnedLane, interludes?: InterludeState) {
 		this.handle = handle;
 		this.log = log;
 		this.released = released;
@@ -746,14 +747,14 @@ class ActiveLesson {
 		this.practiceImageInput = practiceImageInput;
 		this.ownedScope = ownedScope;
 		this.observed = observed;
-		this.creator = creator;
+		this.interludes = interludes;
 		const { agent } = handle;
 		// A native delegation can finish after a question or interlude. Park
 		// that notice in DSH's durable next-step queue instead of asking the
 		// model to start a new turn while the learner is still answering.
-		let waiting = creator && log.batch.questions.length > 0;
-		if (creator) agent.ctx.on("agent/pre-step", async ({ step, messages }, next) => {
-			if (!waiting || (step > 1 && creator.paused) || !messages.length ||
+		let waiting = interludes && log.batch.questions.length > 0;
+		if (interludes) agent.ctx.on("agent/pre-step", async ({ step, messages }, next) => {
+			if (!waiting || (step > 1 && interludes.paused) || !messages.length ||
 				!messages.every(m => childNotice(m.source.kind))) return next();
 			for (const m of messages) {
 				const source = { ...m.source, learnharnessParked: true };
@@ -765,7 +766,7 @@ class ActiveLesson {
 		// insertion so a branch never replays the still-unclaimed user message.
 		agent.ctx.on("session/event", (session, event) => {
 			if (session !== agent.session || this.closing || (this.legacy && !this.legacy.finished)) return;
-			if (creator && event.type === "tool/result" && !event.data.message.isError && event.data.meta === pendingMarker) waiting = true;
+			if (interludes && event.type === "tool/result" && !event.data.message.isError && event.data.meta === pendingMarker) waiting = true;
 			if (event.type === "user/message" && event.data.source.kind === "learnharness-answer") waiting = false;
 			if (event.type === "agent/inbox/spliced" && event.data.inserted.some(m => m.source.kind === "user")
 				&& !this.pending && this.nativeCut === undefined && event.seq > 0) {
@@ -836,7 +837,9 @@ class ActiveLesson {
 	}
 
 	interlude(input: InterludePrompt, stream?: Stream) {
-		if (!this.creator || this.legacy || typeof input.suspendedOwnerId !== "string" || !input.suspendedOwnerId ||
+		if (!this.interludes || this.legacy ||
+			(input.purpose === "question" ? !this.log.batch.questions.length : input.purpose !== undefined || !this.interludes.allowCreation) ||
+			typeof input.suspendedOwnerId !== "string" || !input.suspendedOwnerId ||
 			typeof input.inputId !== "string" || !input.inputId || input.inputId.length > 256 ||
 			typeof input.text !== "string" || (!input.text.trim() && !input.images?.length) || input.saveMarkdown !== undefined) {
 			throw new Error("Invalid classroom interlude");
@@ -868,7 +871,7 @@ class ActiveLesson {
 		this.cancelled = false;
 		this.settled = undefined;
 		this.beforeInput = SessionSeq(this.handle.agent.session.seq - 1);
-		if (this.creator) this.creator.paused = input.suspendedOwnerId !== undefined;
+		if (this.interludes) this.interludes.paused = input.suspendedOwnerId !== undefined;
 		this.pending = this.run(input, stream);
 		try {
 			return await this.pending;
@@ -876,7 +879,7 @@ class ActiveLesson {
 			this.pending = undefined;
 			this.classroomTurn = undefined;
 			this.beforeInput = undefined;
-			if (this.creator) this.creator.paused = false;
+			if (this.interludes) this.interludes.paused = false;
 		}
 	}
 

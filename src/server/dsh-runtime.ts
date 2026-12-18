@@ -432,32 +432,42 @@ async function courseWorkspace(record: ChatRecord, input?: TurnInput) {
 	} };
 }
 
-/** A foreground Creator request borrows the existing lesson, preserving its
- * unanswered batch. Do not simulate an answer or append unpaired tool calls. */
-export async function createWhilePaused(id: string, text: string) {
+/** Borrow the original lesson without simulating an answer. A discussion
+ * must match the displayed call (including local aliases for repeated IDs).
+ * Unlike a Creator request, it never consumes the next smart-mode override. */
+export async function runWhilePaused(id: string, text: string, discussion?: { messageId: string; toolCallId: string }) {
 	const record = stores.chatStore.getChat(id);
 	const prefs = courses.read().courses[id];
 	const owner = (r: ChatRecord) => r.kind === "practice" ? activeProblemOccurrenceOf(r.messages) : pendingQuestionOf(r.messages);
 	const question = record && owner(record);
-	if (!classroomDesktop() || !record || !question || !prefs?.spaceId || !text.trim()) throw new CourseError("请在有待答题的工作区课程中使用。", 409);
-	if (chooseLane(prefs, text, true) !== "create") throw new CourseError("当前分工是教学，可交给后台助教或切换到创造模式。");
-	const error = await prepareDshChat(record, { type: "text", text });
-	if (error) throw new CourseError("未能切换到创造模式，请检查模型或等待主讲完成。", error.status);
+	if (!classroomDesktop() || !record || !question || !text.trim() || compactionInFlight(id)) throw new CourseError("请在原题待答时重试。", 409);
+	if (discussion) {
+		if (!supportsDshCourse(record) || !dshOwned(record) || question.messageId !== discussion.messageId ||
+			question.toolCallId !== discussion.toolCallId) throw new CourseError("原题已改变，请刷新。", 409);
+	} else {
+		if (!prefs?.spaceId) throw new CourseError("请在有待答题的工作区课程中使用。", 409);
+		if (chooseLane(prefs, text, true) !== "create") throw new CourseError("当前分工是教学，可交给后台助教或切换到创造模式。");
+	}
+	const error = await prepareDshChat(record, discussion ? undefined : { type: "text", text });
+	if (error) throw new CourseError(discussion ? "暂时无法提问，请检查模型或等待老师完成回复。" : "未能切换到创造模式，请检查模型或等待主讲完成。", error.status);
 	const classroom = desktopClassroom();
 	const current = stores.chatStore.getChat(id);
-	if (!current || owner(current)?.messageId !== question.messageId ||
+	if (!current || current.createdAt !== record.createdAt || owner(current)?.messageId !== question.messageId || compactionInFlight(id) ||
 		!isDeepStrictEqual(record.messages, current.messages) || nativeTurnRunning(id)) throw new CourseError("原题已改变，请刷新。", 409);
 	const claim = claimPreparingTurn(id);
 	if (!claim) throw new CourseError("主代理正在处理上一轮。", 409);
 	let turn;
-	try { turn = startCreator(id, question.messageId, text); }
+	try { turn = startCreator(id, question.messageId, text, discussion?.toolCallId); }
 	catch (e) { claim.finish(); throw e; }
 	const abort = () => { void classroom.cancel(id).catch(() => undefined); };
 	claim.signal.addEventListener("abort", abort, { once: true });
 	const live = new DshLiveReply();
 	const reports = assistantQueue().pendingReports(id);
+	const guidance = discussion
+		? "学生暂时保留原题，正在直接向你提问。这条消息不作为答案。结合本课上下文回应，优先解释疑点或给提示，除非明确要求，不要透露答案。不要判分、另出题或推进学习进度。"
+		: "当前教学题暂停，按本次创造需求执行，不作答、判题、出新题或推进学习进度。";
 	void classroom.interlude(id, { text, suspendedOwnerId: question.messageId, inputId: turn.id,
-		graphContext: "当前教学题暂停，按本次创造需求执行，不作答、判题、出新题或推进学习进度。\n" + (reports?.text ?? ""),
+		...(discussion && { purpose: "question" as const }), graphContext: guidance + "\n" + (reports?.text ?? ""),
 	}, event => {
 		if (event.type === "retry" || event.type === "activity") return;
 		const parts = live.apply(event);

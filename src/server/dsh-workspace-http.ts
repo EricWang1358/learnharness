@@ -1,11 +1,11 @@
 import { desktopAPIAuthorized } from "./desktop-access.ts";
-import { assistantQueue, createWhilePaused, desktopClassroom, defaultCoursePermission, dshPickerModels, dshProviders } from "./dsh-runtime.ts";
+import { assistantQueue, runWhilePaused, desktopClassroom, defaultCoursePermission, dshPickerModels, dshProviders } from "./dsh-runtime.ts";
 import { classroomDesktop, courses, CourseError, relativeName, requireCourse, resolveMember,
 	spaceById, spaceForCourse, validId } from "./dsh-workspaces.ts";
 import { browseWorkspace, workspaceFile, workspaceFolder, workspacePreview, writeNote } from "./dsh-files.ts";
 import { activity, changed } from "./dsh-activity.ts";
 import { mastery } from "./dsh-evidence.ts";
-import { creatorHistory, creatorRevisions } from "./dsh-interlude.ts";
+import { creatorHistory, creatorRevisions, interludesRunning } from "./dsh-interlude.ts";
 import { importCourses, oldCourses } from "./dsh-legacy-courses.ts";
 import { chooseLane, isAccess, isDshMode, type AssistantModel, type WorkspaceFile, type WorkspaceView } from "../core/dsh-workspace.ts";
 import { stores } from "./stores.ts";
@@ -30,6 +30,7 @@ export async function dshWorkspaceGet(req: Request) {
 		const state: WorkspaceView = {
 			active, spaces, courses: prefs, flavor, tasks: queue.list(),
 			creator: creatorRevisions(),
+			interludeRunning: interludesRunning(),
 			defaultPermission: isAccess(catalog.defaultPreset) ? catalog.defaultPreset : "read-only",
 			permissions: catalog.options.filter(o => isAccess(o.value)),
 			defaultPermissions: catalog.defaultOptions.filter(o => isAccess(o.value)),
@@ -195,7 +196,10 @@ async function handle(req: Request, b: Record<string, unknown>) {
 	}
 	const id = courseId(course);
 	if (action === "creator-read") return respond(creatorHistory(id));
-	if (action === "creator") return ok({ turn: await createWhilePaused(id, checkedString(b.text, 32000)) });
+	if (action === "creator") return ok({ turn: await runWhilePaused(id, checkedString(b.text, 32000)) });
+	if (action === "ask-teacher") return ok({ turn: await runWhilePaused(id, checkedString(b.text, 32000), {
+		messageId: checkedString(b.messageId, 1024), toolCallId: checkedString(b.toolCallId, 1024),
+	}) });
 	const index = courses.read();
 	const space = spaceForCourse(index, id);
 	if (action === "delegate") {

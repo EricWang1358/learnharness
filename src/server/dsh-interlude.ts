@@ -11,6 +11,7 @@ interface Live { active: Map<string, CreatorTurn>; revisions: Map<string, number
 const shared = globalThis as typeof globalThis & { __lhDshInterlude?: Live };
 const live = shared.__lhDshInterlude ??= { active: new Map<string, CreatorTurn>(), revisions: new Map<string, number>(), timers: new Map<string, ReturnType<typeof setTimeout>>() };
 export const creatorRevisions = () => Object.fromEntries(live.revisions);
+export const interludesRunning = () => Array.from(live.active.keys());
 const filename = (id: string) => {
 	requireCourse(validId(id), "课程编号无效。");
 	return path.join(/* turbopackIgnore: true */ courses.folder, "creator", id + ".json");
@@ -42,9 +43,9 @@ export function creatorHistory(id: string) {
 	const active = live.active.get(id);
 	return read(id).map(t => active?.id === t.id ? active : t.status === "running" ? { ...t, status: "interrupted" as const } : t);
 }
-export function startCreator(id: string, owner: string, request: string) {
+export function startCreator(id: string, owner: string, request: string, questionCallId?: string) {
 	requireCourse(!live.active.has(id), "主代理正在处理上一轮请求。", 409);
-	const turn: CreatorTurn = { id: randomUUID(), owner, request, time: Date.now(), status: "running", parts: [] };
+	const turn: CreatorTurn = { id: randomUUID(), owner, request, time: Date.now(), status: "running", parts: [], questionCallId };
 	live.active.set(id, turn);
 	try { persist(id, turn); } catch (e) { live.active.delete(id); throw e; }
 	return turn;
@@ -59,7 +60,7 @@ export function endCreator(id: string, turn: CreatorTurn, result?: LessonResult)
 	live.active.delete(id);
 	const verified = result && result.suspendedOwnerId === turn.owner && result.receipt && "inputId" in result.receipt
 		&& result.receipt.inputId === turn.id && (result.suspendedPractice
-			? !result.batch.questions.length : result.batch.questions[0]?.owner.id === turn.owner);
+			? !turn.questionCallId && !result.batch.questions.length : result.batch.questions[0]?.owner.id === turn.owner);
 	if (verified) {
 		const parts: CreatorTurn["parts"] = [];
 		for (const step of result.steps) for (const part of step.response.parts) {

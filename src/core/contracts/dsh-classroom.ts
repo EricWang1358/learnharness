@@ -147,7 +147,12 @@ export interface LessonPrompt {
 }
 
 /** The host supplies the exact unanswered batch, never a model-generated ID. */
-export type InterludePrompt = LessonPrompt & { suspendedOwnerId: string; inputId: string };
+export type InterludePrompt = LessonPrompt & {
+	suspendedOwnerId: string;
+	inputId: string;
+	/** Only a question discussion may borrow a guided lesson. Older callers are Creator work. */
+	purpose?: "question";
+};
 
 /** Only content is model-facing. The remaining fields restore the delivery ledger on recovery. */
 export interface SideUpdate {

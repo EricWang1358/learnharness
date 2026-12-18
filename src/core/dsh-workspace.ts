@@ -11,6 +11,8 @@ export type AssistantModel = { provider: string; model: string; reasoningEffort?
 export type AssistantStatus = "queued" | "running" | "approval" | "conflict" | "review" | "completed" | "failed" | "cancelled";
 export type CreatorTurn = {
 	id: string; owner: string; time: number; request: string; status: "running" | "completed" | "interrupted";
+	/** Present only for a conversation about an unanswered classroom question. */
+	questionCallId?: string;
 	parts: ({ type: "thinking"; thinking: string } | { type: "text"; text: string })[];
 };
 
@@ -100,6 +102,7 @@ export interface WorkspaceView {
 	approvals: WorkspaceApproval[];
 	traces: Record<string, WorkspaceTrace[]>;
 	creator: Record<string, number>;
+	interludeRunning?: string[];
 }
 export type WorkspaceFile = { path: string; text: string; revision: string; exists: boolean };
 export type FileEntry = { path: string; name: string; folder: boolean; bytes: number };
