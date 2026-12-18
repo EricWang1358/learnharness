@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createDockMorph, moveTranscript, naturalDockHeight } from "../components/dock-morph.ts";
+import { createDockMorph, moveTranscript, naturalDockHeight, questionScrollOrigin } from "../components/dock-morph.ts";
 
 // Deterministic CSS/WAAPI geometry seam; browser frame verification is separate.
 function fixture() {
@@ -254,6 +254,17 @@ describe("dock opening height retargeting", () => {
 });
 
 describe("native question reveal", () => {
+	it("keeps the first frame still when the preparation row disappears before the question spacer grows", () => {
+		const target = 112302;
+		const previous = 111970;
+		for (const top of [previous, previous - 31]) {
+			assert.equal(target - questionScrollOrigin(top, target, previous), 332);
+		}
+		assert.equal(questionScrollOrigin(510, 820), 510);
+		assert.equal(questionScrollOrigin(510, 820, 498), 510);
+		assert.equal(questionScrollOrigin(510, 820, 821), 510);
+		assert.equal(questionScrollOrigin(510, 820, 820), 820);
+	});
 	it("reserves final geometry before animating one compositor layer, with no height retargets", () => {
 		const f = fixture(), layer = fixture();
 		f.layout("composer", false);

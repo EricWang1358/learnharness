@@ -56,7 +56,7 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
-import { reducedDockMotion, createDockMorph, createDockWidthMorph, moveTranscript } from "@/components/dock-morph";
+import { reducedDockMotion, createDockMorph, createDockWidthMorph, moveTranscript, questionScrollOrigin } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
@@ -347,8 +347,9 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 			// Don't animate a history load, a jump to a search hit or an
 			// explicitly scrolled-up page as if it were a new question.
 			if (target <= top || target - top > growth + 64) return;
+			const origin = questionScrollOrigin(top, target, context.state.ignoreScrollToTop ?? context.state.lastScrollTop);
 			context.state.scrollTop = target;
-			return moveTranscript(column, transcriptElement, transcriptElement.scrollTop - top);
+			return moveTranscript(column, transcriptElement, transcriptElement.scrollTop - origin);
 		}
 		if (from !== null && !dockExitFloor) return moveTranscript(column, transcriptElement, transcriptElement.scrollTop - from);
 	}, [dockReserve, dockExitFloor, transcriptElement, transcriptColumnRef, scrollContextRef]);

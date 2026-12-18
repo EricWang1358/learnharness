@@ -4,6 +4,13 @@ const EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 const EPSILON = 1;
 const TRANSITION = { duration: 260, easing: "cubic-bezier(0.29, 0.2, 0.3, 1)" };
 
+/** Removing the preparation row can clamp the scroll offset before the
+ * larger question spacer is measured in the same paint. Start at the last
+ * visible position, ignoring stale offsets outside this movement. */
+export function questionScrollOrigin(top: number, target: number, previous = top) {
+	return previous > top && previous <= target ? previous : top;
+}
+
 export function reducedDockMotion() {
 	return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }
