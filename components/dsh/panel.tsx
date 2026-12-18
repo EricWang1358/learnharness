@@ -1,6 +1,7 @@
 "use client";
 import { DshPicker } from "./picker";
 import { useUiText } from "../ui-language";
+import { useOptionalInteractionLayers } from "../interaction-layers";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ArrowUpRight, Bot, Check, CircleHelp, FolderOpen, Network, Sparkles, Square, Workflow, X } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -10,7 +11,7 @@ import { errorText, useWorkspace, workspaceRequest, type Panel, type QuestionTar
 import { AccessControl, Approval } from "./course-controls";
 import { Tasks, Traces } from "./task-list";
 import { Files } from "./files";
-import { DictationBar, useDictation, joinDictation } from "../dictation";
+import { DictationBar, isDictationActive, useDictation, joinDictation } from "../dictation";
 
 const tabs = {
 	tasks: { name: "助教任务", icon: Bot }, files: { name: "文件", icon: FolderOpen },
@@ -144,6 +145,7 @@ function Mastery() {
 export function WorkspacePanel() {
 	const uiText = useUiText();
 	const w = useWorkspace();
+	const layers = useOptionalInteractionLayers();
 	const [width, resize] = useState(420);
 	if (!w?.panel) return null;
 	const { course, tab } = w.panel;
@@ -151,7 +153,16 @@ export function WorkspacePanel() {
 	const session = course || w.current;
 	const traces = session && w.state?.traces[session] || [];
 	const jump = (v: Exclude<Panel["tab"], "question">) => w.show({ tab: v, course: session });
-	return <aside aria-label={uiText(tabs[tab].name)} className="ds ds-panel" style={{ width }} data-testid="dsh-panel" data-right-panel="">
+	return <aside aria-label={uiText(tabs[tab].name)} className="ds ds-panel" style={{ width }} data-testid="dsh-panel"
+		data-right-panel={tab === "question" ? "" : undefined} onKeyDown={event => {
+			if (tab !== "question" || event.key !== "Escape" || event.defaultPrevented ||
+				event.nativeEvent.isComposing || layers?.isEscapeOwned(event)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			layers?.claimEscape(event);
+			if (isDictationActive()) window.dispatchEvent(new CustomEvent("lh:kbd-cancel-dictation"));
+			else w.show();
+		}}>
 		<div className="ds-grip" role="separator" aria-label={uiText("调整右栏宽度")} aria-orientation="vertical" onPointerDown={e => {
 			e.currentTarget.setPointerCapture(e.pointerId);
 		}} onPointerMove={e => {

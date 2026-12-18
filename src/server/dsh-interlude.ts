@@ -6,6 +6,8 @@ import type { CreatorTurn } from "../core/dsh-workspace.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { courses, requireCourse, validId } from "./dsh-workspaces.ts";
 import { changed } from "./dsh-activity.ts";
+import { lessonUsage } from "./dsh-questions.ts";
+import { stores } from "./stores.ts";
 
 interface Live { active: Map<string, CreatorTurn>; revisions: Map<string, number>; timers: Map<string, ReturnType<typeof setTimeout>> }
 const shared = globalThis as typeof globalThis & { __lhDshInterlude?: Live };
@@ -71,6 +73,10 @@ export function endCreator(id: string, turn: CreatorTurn, result?: LessonResult)
 	}
 	turn.status = verified ? "completed" : "interrupted";
 	persist(id, turn);
+	if (verified) {
+		const usage = lessonUsage(result, turn.owner);
+		if (usage) stores.chatStore.appendTurnUsage(id, usage);
+	}
 }
 /** On a restart, recover only a committed reply matched by both identifiers.
  * Unknown outcomes stay visible for review and never trigger a second call. */

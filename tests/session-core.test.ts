@@ -126,6 +126,45 @@ function assistantMsg(id: string, text: string): LhMessage {
 	} as unknown as LhMessage;
 }
 
+it("a 409 steer racing the final stream sends once after sync, never across a question or a detached view", async () => {
+	for (const outcome of ["text", "question", "detach"] as const) {
+		let finish!: () => void;
+		const stream = new ReadableStream<Uint8Array>({ start(controller) {
+			const enc = new TextEncoder();
+			controller.enqueue(enc.encode(sse(partial([{ type: "text", text: "almost done" }]))));
+			finish = () => { controller.enqueue(enc.encode(sse("[DONE]"))); controller.close(); };
+		} });
+		let sends = 0, accepts = 0, deliveries = 0;
+		const final = outcome === "question" ? { ...assistantMsg("a", ""), content: [
+			{ type: "toolCall", id: "q", name: "quiz", arguments: { question: "Q?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "ok" } },
+		] } : assistantMsg("a", "complete");
+		const model = new SessionModel({ chatId: "chat", initialMessages: [], fetch: async (url, init) => {
+			if (String(url).endsWith("/steer")) return new Response("settled", { status: 409 });
+			if (String(url).endsWith("/stream")) return sends ? sseResponse("[DONE]") : new Response(stream);
+			if (url === "/api/chat") {
+				sends++;
+				assert.equal(JSON.parse(String(init?.body)).input.text, "continue");
+				return Response.json({ accepted: true });
+			}
+			return Response.json({ messages: [final] });
+		} });
+		const first = model.resumeStream(false);
+		await new Promise<void>(resolve => setImmediate(resolve));
+		assert.equal(model.status, "streaming");
+		const second = model.steer("continue", undefined, () => { accepts++; }, () => { deliveries++; });
+		await new Promise<void>(resolve => setImmediate(resolve));
+		assert.equal(sends, 0);
+		assert.equal(deliveries, 0);
+		if (outcome === "detach") model.stop();
+		finish();
+		await first;
+		assert.equal(await second, outcome === "text");
+		assert.equal(sends, outcome === "text" ? 1 : 0);
+		assert.equal(accepts, sends);
+		assert.equal(deliveries, 1);
+	}
+});
+
 /** A streaming assistant partial (pi events carry the FULL partial — and
  * NO message.id: the id exists only once the server's persistTurn stamps
  * the record; the client tracks the in-flight message by slot). */

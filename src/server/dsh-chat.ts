@@ -20,7 +20,7 @@ import { dismissedAnswer } from "../core/question-core.ts";
 import { isCourseAnswer } from "../core/dsh-workspace.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
 import { dshCourseHistoryKind, dshOwned, dshTextInputId, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
-import { dshResponse, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
+import { dshResponse, lessonUsage, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
 import { createTurnStream } from "./pi/ui-stream.ts";
 import { DshLiveReply } from "./dsh-live-reply.ts";
 import type { AssistantQueue } from "./dsh-assistants.ts";
@@ -598,14 +598,7 @@ function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult
 	const messages = asAgentMessages([...merged, ...replies]);
 	persistTurn(stores.chatStore, chatId, merged.length, messages, false);
 	const response = replies.find(m => m.role === "assistant");
-	const measured = result.steps.flatMap(({ response: step }) => step.usage ? [{
-		inputTokens: step.usage.inputTokens, outputTokens: step.usage.outputTokens,
-		cacheReadTokens: step.usage.cacheReadTokens, cacheWriteTokens: step.usage.cacheWriteTokens,
-		reasoningTokens: step.usage.reasoningTokens,
-	}] : []);
-	if (response && measured.length) stores.chatStore.appendTurnUsage(chatId, {
-		id: response.id, messageId: response.id, at: new Date(response.timestamp).toISOString(),
-		model: `${response.provider}:${response.model}`, steps: measured,
-	});
+	const usage = response && lessonUsage(result, response.id);
+	if (usage) stores.chatStore.appendTurnUsage(chatId, usage);
 	return { replies, snapshots };
 }

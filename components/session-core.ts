@@ -376,6 +376,7 @@ export class SessionModel {
 	private pluginQuestionAvailability?: PluginQuestionAvailability;
 	private reconciliationTask: Promise<boolean> | null = null;
 	private reconciliationOwner: AbortController | null = null;
+	private activeStream?: { owner: AbortController; done: Promise<void> };
 	// Effect reconnections may have no stream owner on either side of stop().
 	// Their read tasks still belong to distinct connections, unlike data epochs
 	// whose invalidation can legitimately require a current terminal retry.
@@ -1012,7 +1013,10 @@ export class SessionModel {
 			const res = await this.fetchView(`/api/chats/${encodeURIComponent(this.chatId)}/stream`, controller.signal, !allowRecovery);
 			if (this.consumeAbort !== controller) return;
 			if (!res.ok) throw new Error((await res.text()) || "Failed to attach to the running turn.");
-			await this.consumeStream(res, controller, allowRecovery);
+			const stream = { owner: controller, done: this.consumeStream(res, controller, allowRecovery) };
+			this.activeStream = stream;
+			try { await stream.done; }
+			finally { if (this.activeStream === stream) this.activeStream = undefined; }
 		} catch (err) {
 			if (this.consumeAbort !== controller || controller.signal.aborted) return; // intentionally cancelled
 			this.retireImagePreview(this.imagePreview?.owner ?? null);
@@ -1251,6 +1255,7 @@ export class SessionModel {
 		this.invalidateCanonicalReads();
 		const id = `steer_${localId()}`;
 		const generation = this.connectionGeneration;
+		const owner = this.consumeAbort;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
 		this.onChange?.();
 		const dropSteer = () => {
@@ -1276,7 +1281,21 @@ export class SessionModel {
 				return true;
 			}
 			if (res.status === 409) {
+				// The server may finish before the last SSE bytes and the canonical
+				// record reach this view. Wait only for that exact turn, never a
+				// replacement, and retain the draft if it ended on a question.
+				const stream = this.activeStream;
+				if (stream && stream.owner === owner && !this.readyRef) {
+					const timer = new AbortController();
+					try { await Promise.race([stream.done, delay(5000, AbortSignal.any([timer.signal, stream.owner.signal]))]); }
+					finally { timer.abort(); }
+				}
 				dropSteer();
+				if (generation !== this.connectionGeneration || owner !== this.consumeAbort || !this.readyRef ||
+					pendingQuestionOf(this.nativeHistory()) || activeProblemOf(this.nativeHistory())) {
+					settleDelivery();
+					return false;
+				}
 				return await this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, onAccepted, undefined, settleDelivery); // reuse the prepared payload
 			}
 			dropSteer();

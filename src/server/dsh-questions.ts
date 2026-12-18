@@ -1,6 +1,7 @@
 import type { AssistantMessage, JsonObject, ToolResultMessage } from "@earendil-works/pi-ai";
 import { isDeepStrictEqual } from "node:util";
-import type { Answer, CompletedTool, LessonCall, LessonResponse, Question, QuestionBatch } from "../core/contracts/dsh-classroom.ts";
+import type { Answer, CompletedTool, LessonCall, LessonResponse, LessonResult, Question, QuestionBatch } from "../core/contracts/dsh-classroom.ts";
+import type { TurnUsage } from "../core/contracts.ts";
 import { isNeutralTailMarker, questionCallsOf, type LhMessage } from "../core/native-messages.ts";
 import { ToolCallIdUniquifier, collectToolCallIds } from "./pi/call-ids.ts";
 
@@ -30,6 +31,19 @@ export function dshResponse(owner: LessonResponse, calls: readonly LessonCall[] 
 		stopReason: calls.length ? "toolUse" : "stop",
 		usage: dshUsage(usage),
 	};
+}
+
+/** A paused reply belongs to the original question in the transcript. Its
+ * native response still gets a unique id so repeated recovery is idempotent. */
+export function lessonUsage(result: LessonResult, messageId: string): TurnUsage | undefined {
+	const first = result.steps[0]?.response;
+	const steps = result.steps.flatMap(({ response: { usage } }) => usage ? [{
+		inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+		cacheReadTokens: usage.cacheReadTokens, cacheWriteTokens: usage.cacheWriteTokens,
+		reasoningTokens: usage.reasoningTokens,
+	}] : []);
+	if (first && steps.length) return { id: first.id, messageId, at: new Date(first.timestamp).toISOString(),
+		model: `${first.provider}:${first.model}`, steps };
 }
 
 export function dshUsage(usage: LessonResponse["usage"]) {
