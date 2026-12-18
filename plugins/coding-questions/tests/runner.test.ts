@@ -25,17 +25,31 @@ async function assertEmptyWorkspace(dataDirectory: string, questionId: string) {
   assert.deepEqual(await readdir(path.join(dataDirectory, "test-runs", questionId)), []);
 }
 
-function assertDead(pid: number) {
+async function assertDead(pid: number) {
   if (process.platform === "win32") return;
-  try { process.kill(pid, 0); }
-  catch (error) { assert.equal((error as NodeJS.ErrnoException).code, "ESRCH"); return; }
-  // Linux may retain a killed process as a zombie until its init reaps it.
+  const exists = () => {
+    try { process.kill(pid, 0); return true; }
+    catch (error) { assert.equal((error as NodeJS.ErrnoException).code, "ESRCH"); return false; }
+  };
   if (process.platform === "linux") {
-    const observation = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
-    if (observation.stdout.trim().startsWith("Z")) return;
+    // A process-group signal can settle before all descendants exit. A
+    // descendant can also disappear between kill(0) and ps. Only accept a
+    // confirmed ESRCH or a zombie, never an empty or failed ps result.
+    const deadline = performance.now() + 500;
+    for (;;) {
+      if (!exists()) return;
+      const observation = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+      if (observation.status === 0 && observation.stdout.trim().startsWith("Z")) return;
+      if (performance.now() >= deadline) break;
+      await delay(20);
+    }
   }
-  assert.fail(`Process ${pid} is still running`);
+  if (exists()) assert.fail(`Process ${pid} is still running`);
 }
+
+test("process cleanup checks reject a live process", { skip: process.platform === "win32" }, async () => {
+  await assert.rejects(assertDead(process.pid), new RegExp(`Process ${process.pid} is still running`));
+});
 
 async function waitForFile(file: string): Promise<string> {
   for (let attempt = 0; attempt < 200; attempt++) {
@@ -84,7 +98,7 @@ async function cleanupEscaped(pid: number) {
   try { process.kill(-pid, "SIGKILL"); } catch { /* Already gone. */ }
   try { process.kill(pid, "SIGKILL"); } catch { /* Already gone. */ }
   await delay(20);
-  assertDead(pid);
+  await assertDead(pid);
 }
 
 async function within<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
@@ -266,7 +280,7 @@ test("kills inherited-pipe descendants when their driver exits", { skip: process
   const f = await fixture(t);
   const result = await runTests({ ...f, tests: nodeTests(descendantSource, ["", "exit"]) });
   assert.equal(result.status, "passed");
-  for (const pid of JSON.parse(result.stdout)) assertDead(pid);
+  for (const pid of JSON.parse(result.stdout)) await assertDead(pid);
   await assertEmptyWorkspace(f.dataDirectory, f.questionId);
 });
 
@@ -280,7 +294,7 @@ test("abort rejects only after driver/descendant and workspace cleanup; sibling 
   const pids: number[] = JSON.parse(await waitForFile(marker));
   controller.abort();
   await rejected;
-  for (const pid of pids) assertDead(pid);
+  for (const pid of pids) await assertDead(pid);
   assert.equal(await readFile(marker, "utf8"), JSON.stringify(pids));
   await assertEmptyWorkspace(f.dataDirectory, f.questionId);
 });
@@ -295,7 +309,7 @@ test("abort settles and cleans its workspace even after an exited driver leaves 
   try {
     controller.abort();
     await within(rejected, 2000);
-    assertDead(rootPid!);
+    await assertDead(rootPid!);
     await assertEmptyWorkspace(f.dataDirectory, f.questionId);
     // The fixture deliberately escaped the runner's process group. Confirm
     // settlement was not contingent on killing it, then clean it ourselves.
@@ -313,7 +327,7 @@ test("fixed 30 second timeout settles with ordinary and escaped inherited-pipe d
       assert.ok(Date.now() - started >= 29_900);
       assert.equal(result.status, "error");
       assert.match(result.message!, /30 second timeout/);
-      for (const pid of JSON.parse(result.stdout)) assertDead(pid);
+      for (const pid of JSON.parse(result.stdout)) await assertDead(pid);
       assert.equal(await readFile(marker, "utf8"), result.stdout);
       await assertEmptyWorkspace(f.dataDirectory, f.questionId);
     }),
@@ -329,7 +343,7 @@ test("fixed 30 second timeout settles with ordinary and escaped inherited-pipe d
         assert.equal(result.status, "error");
         assert.equal(result.exitCode, 0); // Driver exit observed before deadline.
         assert.match(result.message!, /30 second timeout/);
-        assertDead(rootPid!);
+        await assertDead(rootPid!);
         await assertEmptyWorkspace(f.dataDirectory, f.questionId);
         process.kill(escapedPid!, 0);
       } finally { await cleanupEscaped(escapedPid!); }
