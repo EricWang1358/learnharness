@@ -289,10 +289,14 @@ test("packaged course switching · last click wins, history loads progressively 
 		await page.keyboard.sendCharacter("还没有发出的提问");
 		await page.hover(row(start));
 		const thumb = '[data-testid="session-list"] + [data-testid="overlay-scroll-thumb"]';
-		await page.waitForSelector(thumb + '[data-visible="false"]');
+		const waitForThumb = (visible: boolean) => page.waitForFunction((selector, show) => {
+			const bar = document.querySelector(selector);
+			return !!bar && bar.getAttribute("data-visible") === String(show) && getComputedStyle(bar).opacity === (show ? "1" : "0");
+		}, {}, thumb, visible);
+		await waitForThumb(false);
 		const box = await page.$eval("[data-testid=session-list]", el => el.getBoundingClientRect().toJSON());
 		await page.mouse.move(box.right - 4, box.top + 14);
-		await page.waitForSelector(thumb + '[data-visible="true"]');
+		await waitForThumb(true);
 		await shot("course-list-scroll");
 		await page.mouse.down();
 		await page.mouse.move(box.right - 4, box.top + 90, { steps: 5 });
@@ -319,11 +323,13 @@ test("packaged course switching · last click wins, history loads progressively 
 		assert.equal(new URL(page.url()).pathname, "/chat/" + long);
 		assert.equal(await page.$eval(input, el => el.textContent?.trim()), "");
 		assert.ok(!await page.$("[data-session-id][data-opening]"));
-		await page.waitForFunction(() => {
+		const waitAtBottom = () => page.waitForFunction(() => {
 			const viewport = document.querySelector('[role="log"]')?.firstElementChild;
-			return !!viewport && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 5;
+			return !!viewport && document.querySelectorAll("[data-testid=user-message]").length === 45 &&
+				viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 5;
 		});
-		await page.waitForSelector(thumb + '[data-visible="false"]');
+		await waitAtBottom();
+		await waitForThumb(false);
 		await shot("course-list");
 		await page.evaluate(() => window.dispatchEvent(new CustomEvent("lh:kbd-find")));
 		await page.locator("[data-testid=session-find] input").fill("首条定位词");
@@ -333,6 +339,28 @@ test("packaged course switching · last click wins, history loads progressively 
 		await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, {}, input, "还没有发出的提问");
 		assert.equal(new URL(page.url()).pathname, "/chat/" + start);
 		assert.ok(!await page.$("[data-testid=user-message]"));
+		// Scroll up while the next lesson is still mounting. A later prepend
+		// should neither pull the reader to the bottom nor move the passage.
+		await page.evaluate(() => {
+			const watch = new MutationObserver(() => {
+				const view = document.querySelector('[role="log"]')?.firstElementChild;
+				const rows = document.querySelectorAll("[data-testid=user-message]");
+				if (!view || rows.length < 10 || rows.length >= 45 || view.scrollTop < 300 ||
+					view.scrollHeight - view.clientHeight - view.scrollTop > 5) return;
+				watch.disconnect();
+				view.dispatchEvent(new WheelEvent("wheel", { deltaY: -250, bubbles: true }));
+				view.scrollTop -= 250;
+				document.body.dataset.readingTop = String(rows[rows.length - 1]!.getBoundingClientRect().top);
+			});
+			watch.observe(document.body, { subtree: true, childList: true });
+		});
+		await page.click(row(long));
+		await page.waitForFunction(() => document.querySelectorAll("[data-testid=user-message]").length === 45);
+		const drift = await page.$$eval("[data-testid=user-message]", rows =>
+			Math.abs(rows[rows.length - 1]!.getBoundingClientRect().top - Number(document.body.dataset.readingTop)));
+		assert.ok(drift < 5, "Reading position moved by " + drift + "px");
+		await page.reload();
+		await waitAtBottom();
 		assert.deepEqual(errors, []);
 		assert.equal(fixture.requests.length, 0);
 	} catch (error) { await shot("course-switch-failed"); throw error; }
