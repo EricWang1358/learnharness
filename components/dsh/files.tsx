@@ -124,23 +124,48 @@ function Editor({ course, path }: { course: string; path: string }) {
 	</div>;
 }
 
+type MediaRead = { kind: "loading"; retry?: boolean } | { kind: "ready"; url: string } | { kind: "error"; message: string };
+
 function Media({ course, path }: { course: string; path: string }) {
 	const uiText = useUiText();
-	const [url, set] = useState("");
-	const [message, report] = useState(uiText("正在读取文件…"));
+	const [preview, set] = useState<MediaRead>({ kind: "loading" });
+	const [revision, reload] = useState(0);
+	const pending = useRef(true);
+	const refresh = () => {
+		if (pending.current || preview.kind === "loading") return;
+		pending.current = true;
+		set({ kind: "loading", retry: preview.kind === "error" });
+		reload(n => n + 1);
+	};
 	useEffect(() => {
 		let live = true, src = "";
+		pending.current = true;
 		void workspaceRequest<{ mime: string; data: string }>({ action: "preview", course, path }).then(r => {
 			if (!live) return;
 			src = URL.createObjectURL(new Blob([Uint8Array.from(atob(r.data), c => c.charCodeAt(0))], { type: r.mime }));
-			set(src);
-		}).catch(e => { if (live) report(errorText(e)); });
+			set({ kind: "ready", url: src });
+		}).catch(e => { if (live) set({ kind: "error", message: errorText(e) }); })
+			.finally(() => { if (live) pending.current = false; });
 		return () => { live = false; if (src) URL.revokeObjectURL(src); };
-	}, [course, path]);
-	if (!url) return <p>{message}</p>;
-	if (/\.pdf$/iu.test(path)) return <iframe title={path} src={url} />;
-	// eslint-disable-next-line @next/next/no-img-element -- The local preview is a browser-only object URL.
-	return <img src={url} alt={path} />;
+	}, [course, path, revision]);
+	const loading = preview.kind === "loading";
+	const retry = preview.kind === "error" || (preview.kind === "loading" && preview.retry);
+	let content = null;
+	if (preview.kind === "ready") {
+		if (/\.pdf$/iu.test(path)) content = <iframe title={path} src={preview.url} />;
+		// eslint-disable-next-line @next/next/no-img-element -- The local preview is a browser-only object URL.
+		else content = <img src={preview.url} alt={path} />;
+	}
+	return <>
+		<div className="ds-row">
+			<button type="button" className="ds-button" aria-disabled={loading || undefined} onClick={refresh}>
+				<RefreshCw size={15} />{uiText(retry ? "重试" : "重新读取原件")}
+			</button>
+			<small role="status" aria-atomic="true">{loading && uiText("正在读取文件…")}</small>
+		</div>
+		{preview.kind === "error" && <p className="ds-error" role="alert">{uiText(preview.message)}</p>}
+		{content}
+	</>;
 }
 
 export function Files({ course }: { course: string }) {
@@ -178,7 +203,7 @@ export function Files({ course }: { course: string }) {
 			{!path && <button className="ds-icon" onClick={() => reload(n => n + 1)} title={uiText("刷新目录")}><RefreshCw size={15} /></button>}
 			<button className="ds-icon" onClick={() => w.openFolder(space.id, at)} title={uiText("打开此文件夹")}><FolderOpen size={17} /></button>
 		</div>
-		{path ? preview(path) ? <Media key={path} course={course} path={path} /> : <Editor key={path} course={course} path={path} /> : <>
+		{path ? preview(path) ? <Media key={course + "/" + path} course={course} path={path} /> : <Editor key={path} course={course} path={path} /> : <>
 			{results.length > 0 && !at && <div className="ds-recent"><h3>{uiText("本课成果")}</h3>
 				{Array.from(new Set(results.map(t => t.file!))).slice(0, 8).map(file => <button className="ds-file" key={file} onClick={() => open(file)}>
 					<FileText size={16} /><span>{file.split("/").at(-1)}</span><Check size={14} /></button>)}</div>}
