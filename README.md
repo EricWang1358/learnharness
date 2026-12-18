@@ -1,16 +1,16 @@
-# LearnHarness × DSH · 1.0.2
+# LearnHarness × DSH · 1.0.3
 
 在 DSH 工作区里上课。老师用题卡和复测带你理解一个知识点，助教可以同时把错题整理进工作区里的 Markdown 笔记。你可以接着答题，稍后再用右栏或 Obsidian 打开原件。
 
-[**下载 Windows x64 安装器（EXE）**](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.2/LearnHarness-DSH-1.0.2-x64-Setup.exe)　·　[安装与更新](docs/dsh-windows-installer.md)　·　[第一节课](docs/dsh-desktop-verification.md)　·　[发行说明与校验值](https://github.com/EricWang1358/learnharness/releases/tag/dsh-1.0.2)
+[**下载 Windows x64 安装器（EXE）**](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.3/LearnHarness-DSH-1.0.3-x64-Setup.exe)　·　[安装与更新](docs/dsh-windows-installer.md)　·　[第一节课](docs/dsh-desktop-verification.md)　·　[发行说明与校验值](https://github.com/EricWang1358/learnharness/releases/tag/dsh-1.0.3)
 
-**更新到 1.0.2 时，请等安装窗口显示完成后再打开课堂。** 如果提前点过快捷方式，安装结束后仍打不开，可按[恢复步骤](docs/dsh-windows-installer.md#102-更新后点快捷方式没有反应)重新启动。
+**从 1.0.2 升级时，请等安装窗口显示完成后再打开课堂。** 旧版可能自动下载并在退出时安装。装好 1.0.3 后，后续更新会分别等待你确认下载和重启安装。若 1.0.2 快捷方式没有反应，可按[恢复步骤](docs/dsh-windows-installer.md#102-更新后点快捷方式没有反应)重新启动。
 
 安装器尚未签名。首次安装后可在设置中检查更新。已经装过临时版的同学请手动安装一次。桌面课堂需要配置模型，费用由所选服务决定。
 
 ## 花一分钟试一节课
 
-[下载离线样课（ZIP，约 6 KB）](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.2/try-binary-tree-source.zip)，解压后双击 `try-binary-tree.html`。有浏览器就能试，不用安装应用、注册账号或填写 API 密钥。
+[下载离线样课（ZIP，约 6 KB）](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.3/try-binary-tree-source.zip)，解压后双击 `try-binary-tree.html`。有浏览器就能试，不用安装应用、注册账号或填写 API 密钥。
 
 **A 连着 B 和 C，B 又连着 D。D 也算 A 的子节点吗？**
 
