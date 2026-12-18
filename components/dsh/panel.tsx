@@ -2,7 +2,7 @@
 import { DshPicker } from "./picker";
 import { useUiText } from "../ui-language";
 import { useOptionalInteractionLayers } from "../interaction-layers";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, ArrowUpRight, Bot, Check, CircleHelp, FolderOpen, Network, Sparkles, Square, Workflow, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Streamdown } from "streamdown";
@@ -20,19 +20,44 @@ const tabs = {
 	mastery: { name: "掌握证据", icon: Network },
 };
 const inProgress = new Map<string,string>();
+
+type FollowUpDraft = Readonly<{ text: string; pending: boolean }>;
+const emptyFollowUp: FollowUpDraft = { text: "", pending: false };
+// Resuming the question unmounts the side panel but does not cancel an accepted
+// follow-up. Its editor and request share the same window-local question entry.
+const followUps = new Map<string, FollowUpDraft>();
+const followUpListeners = new Set<() => void>();
+const readFollowUp = (key?: string) => (key && followUps.get(key)) || emptyFollowUp;
+function subscribeFollowUps(listener: () => void) {
+	followUpListeners.add(listener);
+	return () => { followUpListeners.delete(listener); };
+}
+function writeFollowUp(key: string, draft: FollowUpDraft) {
+	if (draft.text || draft.pending) followUps.set(key, draft);
+	else followUps.delete(key);
+	for (const listener of followUpListeners) listener();
+}
+
 function Creator({ course, question }: { course: string; question?: QuestionTarget }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
 	const c = w.state?.courses[course];
 	const revision = w.state?.creator?.[course] ?? 0;
 	const [turns, setTurns] = useState<CreatorTurn[]>([]);
-	const draftKey = question ? JSON.stringify([course, question.messageId, question.toolCallId]) : course;
-	const [text, update] = useState(inProgress.get(draftKey) ?? "");
+	const draftKey = question ? JSON.stringify([course, question.messageId, question.toolCallId]) : undefined;
+	const followUp = useSyncExternalStore(subscribeFollowUps, () => readFollowUp(draftKey), () => emptyFollowUp);
+	const [creatorText, update] = useState(inProgress.get(course) ?? "");
+	const text = draftKey ? followUp.text : creatorText;
 	const [pending, setPending] = useState(false);
 	const [error, fail] = useState("");
 	const box = useRef<HTMLTextAreaElement>(null);
 	const tail = useRef<HTMLDivElement>(null);
-	const change = (s: string) => { update(s); if (s) inProgress.set(draftKey, s); else inProgress.delete(draftKey); };
+	const readText = () => draftKey ? readFollowUp(draftKey).text : inProgress.get(course) ?? "";
+	const change = (s: string) => {
+		if (draftKey) { writeFollowUp(draftKey, { ...readFollowUp(draftKey), text: s }); return; }
+		update(s);
+		if (s) inProgress.set(course, s); else inProgress.delete(course);
+	};
 	const owner = question?.messageId;
 	const call = question?.toolCallId;
 	useEffect(() => {
@@ -46,9 +71,9 @@ function Creator({ course, question }: { course: string; question?: QuestionTarg
 	useEffect(() => { if (w.panel?.focus) box.current?.focus(); }, [course, w.panel?.focus]);
 	const last = turns.at(-1);
 	const running = last?.status === "running";
-	const busy = running || pending || w.state?.interludeRunning?.includes(course);
+	const busy = running || pending || followUp.pending || w.state?.interludeRunning?.includes(course);
 	const voice = useDictation({ destination: "explicit", disabled: running, enabled: !!question || !!c?.spaceId,
-		append: s => change(joinDictation(inProgress.get(draftKey) ?? "", s)) });
+		append: s => change(joinDictation(readText(), s)) });
 	useEffect(() => {
 		if (last && tail.current) tail.current.scrollTop = tail.current.scrollHeight;
 	}, [last]);
@@ -57,11 +82,17 @@ function Creator({ course, question }: { course: string; question?: QuestionTarg
 	const side = !question && c && (chooseLane(c, text, true) === "learn" || !!request);
 	const send = async () => {
 		if (busy || (!text.trim() && !voice.active)) return;
-		setPending(true);
+		if (draftKey) {
+			const current = readFollowUp(draftKey);
+			if (current.pending) return;
+			writeFollowUp(draftKey, { ...current, pending: true });
+		} else setPending(true);
+		let acceptedDraft: FollowUpDraft | undefined;
 		fail("");
 		try {
 			await voice.finish();
-			const message = inProgress.get(draftKey);
+			const submitted = draftKey ? readFollowUp(draftKey) : undefined;
+			const message = submitted?.text ?? inProgress.get(course);
 			if (!message?.trim() || !box.current?.isConnected) return;
 			const request = !question ? backgroundRequest(c, message) : undefined;
 			const delegate = !question && c && (chooseLane(c, message, true) === "learn" || !!request);
@@ -70,9 +101,19 @@ function Creator({ course, question }: { course: string; question?: QuestionTarg
 				: delegate
 					? await w.act({ action: "delegate", course, kind: request?.kind ?? "work", request: message, fromConversation: true, handout: request?.handout }, uiText("已派发后台任务，原题保留"))
 					: await w.act({ action: "creator", course, text: message });
-			if (result && inProgress.get(draftKey) === message) change("");
+			if (result) {
+				if (submitted) acceptedDraft = submitted;
+				else if (inProgress.get(course) === message) change("");
+			}
 		} catch (e) { fail(errorText(e)); }
-		finally { setPending(false); }
+		finally {
+			if (draftKey) {
+				const current = readFollowUp(draftKey);
+				// Comparing the snapshot, not its text, preserves edits made
+				// while sending, even when a learner types the same words again.
+				writeFollowUp(draftKey, { text: current === acceptedDraft ? "" : current.text, pending: false });
+			} else setPending(false);
+		}
 	};
 	return <div className="ds-creator">
 		<p>{question ? uiText("原题和草稿已保留。可以继续问老师，这里的消息不算作答。") : uiText("答题时可以暂时处理其他工作。原题和草稿留在左侧，关闭此栏即可继续。")}</p>
