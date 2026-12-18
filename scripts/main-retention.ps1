@@ -61,8 +61,10 @@ function Assert-MainIconCopy([IO.DirectoryInfo]$Cache) {
     $stamp = ',"routeCacheLastModified":'
     $pattern = '\A' + [regex]::Escape($meta.Substring(0, $meta.Length - 1) + $stamp) + '[0-9]{13}}\z'
     if ([IO.FileInfo]::new("$copy.meta").Length -ne ([IO.FileInfo]::new("$source.meta").Length + $stamp.Length + 13) -or
+        [IO.FileInfo]::new("$source.body").Length -gt 1MB -or
         [IO.FileInfo]::new("$copy.body").Length -ne [IO.FileInfo]::new("$source.body").Length -or
-        (Get-FileHash -LiteralPath "$copy.body").Hash -cne (Get-FileHash -LiteralPath "$source.body").Hash -or
+        ![Collections.StructuralComparisons]::StructuralEqualityComparer.Equals(
+            [IO.File]::ReadAllBytes("$copy.body"), [IO.File]::ReadAllBytes("$source.body")) -or
         [IO.File]::ReadAllText("$copy.meta") -cnotmatch $pattern) { throw 'Changed Main icon copy' }
 }
 
