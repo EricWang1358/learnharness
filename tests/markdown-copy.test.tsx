@@ -5,30 +5,72 @@ import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { MathDisplay } from "../components/md-blocks.tsx";
+import { LanguageProvider } from "../components/ui-language.tsx";
+import { installModalDom } from "./modal-dom.ts";
 
 (globalThis as { React?: typeof React }).React = React;
-const { window, document } = parseHTML("<html><body></body></html>");
+const dom = parseHTML("<html><body></body></html>");
+const { window, document } = dom;
 Object.assign(globalThis, { window, document, IS_REACT_ACT_ENVIRONMENT: true });
 
-async function withCopy(run: (fixture: {
+type CopyFixture = {
 	host: HTMLElement;
 	render: (node: React.ReactNode) => Promise<void>;
 	copy: (label: string) => Promise<string>;
-}) => Promise<void>) {
-	const writes: string[] = [];
-	const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
-	Object.defineProperty(globalThis, "navigator", {
-		configurable: true,
-		value: { clipboard: { writeText: async (text: string) => { writes.push(text); } } },
-	});
+	setWrite: (next: (text: string) => Promise<void>) => void;
+	setFallback: (allowed: boolean) => void;
+	setLegacyFocus: (takesFocus: boolean) => void;
+	duringFallback: (callback: () => void) => void;
+	writes: string[];
+	fallbackWrites: string[];
+};
+
+async function withCopy(run: (fixture: CopyFixture) => Promise<void>) {
+	const writes: string[] = [], fallbackWrites: string[] = [], unexpected: string[] = [];
+	let modernWrite: (text: string) => Promise<void> = async () => {};
+	let fallbackAllowed = false;
+	let legacyTakesFocus = false;
+	let afterSelection = () => {};
+	const textarea = window.HTMLTextAreaElement.prototype;
+	const mocks = [
+		[globalThis, "navigator", { userAgent: "Synthetic markdown document", clipboard: { writeText: async (text: string) => {
+			writes.push(text);
+			await modernWrite(text);
+		} } }],
+		[globalThis, "fetch", async (input: RequestInfo | URL) => {
+			unexpected.push(String(input));
+			throw new Error("Synthetic markdown must not use the network");
+		}],
+		[textarea, "select", function (this: HTMLTextAreaElement) { if (legacyTakesFocus) this.focus(); }],
+		[document, "execCommand", (command: string) => {
+			assert.equal(command, "copy");
+			const temporary = document.querySelector("textarea");
+			assert.ok(temporary);
+			fallbackWrites.push(temporary.value);
+			afterSelection();
+			return fallbackAllowed;
+		}],
+	] as const;
+	const saved = mocks.map(([obj, key]) => [obj, key, Object.getOwnPropertyDescriptor(obj, key)] as const);
+	for (const [obj, key, value] of mocks) Object.defineProperty(obj, key, { configurable: true, writable: true, value });
+	const restore = installModalDom(dom);
+	const syntheticActive = Object.getOwnPropertyDescriptor(document, "activeElement")!.get!;
+	Object.defineProperty(document, "activeElement", { configurable: true, get: () => {
+		const active = syntheticActive.call(document) as Element | null;
+		return active?.isConnected ? active : document.body;
+	} });
 	const host = document.createElement("div");
 	document.body.append(host);
 	const root = createRoot(host);
 	try {
-		await run({ host,
+		await run({ host, writes, fallbackWrites,
 			render: node => act(async () => root.render(node)),
+			setWrite: next => { modernWrite = next; },
+			setFallback: allowed => { fallbackAllowed = allowed; },
+			setLegacyFocus: takesFocus => { legacyTakesFocus = takesFocus; },
+			duringFallback: callback => { afterSelection = callback; },
 			async copy(label) {
-				const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+				const button = Array.from(host.querySelectorAll("button")).find(b => b.getAttribute("aria-label") === label);
 				assert.ok(button);
 				const count = writes.length;
 				await act(async () => button.click());
@@ -37,9 +79,17 @@ async function withCopy(run: (fixture: {
 			},
 		});
 	} finally {
-		await act(async () => root.unmount());
-		host.remove();
-		Object.defineProperty(globalThis, "navigator", previous);
+		try {
+			await act(async () => root.unmount());
+			host.remove();
+		} finally {
+			restore();
+			for (const [obj, key, old] of saved) {
+				if (old) Object.defineProperty(obj, key, old);
+				else Reflect.deleteProperty(obj, key);
+			}
+		}
+		assert.deepEqual(unexpected, []);
 	}
 }
 
@@ -78,5 +128,187 @@ test("table copy writes GFM, while ordinary code copy still writes just the code
 		await render(<MessageResponse>{`${table}\n\n\`\`\`js startLine=3\nconst n = 1;\n\`\`\``}</MessageResponse>);
 		assert.equal(await copy("Copy table"), table);
 		assert.equal(await copy("Copy code"), "const n = 1;\n");
+	});
+});
+
+const codeFence = String.fromCharCode(96).repeat(3);
+function renderCode(f: CopyFixture, value: string, language: "en" | "zh") {
+	return f.render(<LanguageProvider initial={language}>
+		<MessageResponse>{codeFence + "text\n" + value + codeFence}</MessageResponse>
+	</LanguageProvider>);
+}
+
+function codeButton(f: CopyFixture) {
+	const control = f.host.querySelector<HTMLButtonElement>('[data-testid="md-copy"][aria-label="Copy code"]');
+	assert.ok(control);
+	return control;
+}
+
+// LinkeDOM has no native keyboard default action. Deliver the zero-detail click
+// Chromium dispatches for Enter/Space; the component still uses its native button.
+async function activateByKeyboard(control: HTMLButtonElement) {
+	const click = new window.Event("click", { bubbles: true, cancelable: true });
+	Object.defineProperty(click, "detail", { value: 0 });
+	await act(async () => { control.dispatchEvent(click); });
+}
+
+function heldWrite() {
+	let resolve!: () => void, reject!: (reason: Error) => void;
+	const promise = new Promise<void>((accept, refuse) => { resolve = accept; reject = refuse; });
+	return { promise, resolve, reject };
+}
+
+test("a new keyboard copy clears the old check and reports failure without moving focus; explicit retry can succeed", async () => {
+	await withCopy(async f => {
+		const first = "const sample = 1;\n", second = "const sample = 2;\n";
+		await renderCode(f, first, "zh");
+		const control = codeButton(f), feedback = control.parentElement?.querySelector('[role="status"]');
+		control.focus();
+		await activateByKeyboard(control);
+		const successText = feedback?.textContent;
+		assert.ok(control.querySelector(".lucide-check"));
+		assert.equal(document.activeElement, control);
+		await renderCode(f, second, "zh");
+		assert.equal(codeButton(f), control);
+		assert.deepEqual(f.writes, [first], "a code update does not copy anything");
+
+		const pending = heldWrite();
+		f.setWrite(() => pending.promise);
+		await activateByKeyboard(control);
+		const pendingChecked = !!control.querySelector(".lucide-check"), pendingText = feedback?.textContent;
+		await act(async () => { pending.reject(new Error("Synthetic clipboard refusal")); });
+		assert.equal(pendingChecked, false, "waiting for the newer write must not show the previous success");
+		assert.equal(successText, "已复制");
+		assert.equal(pendingText, "");
+		assert.equal(control.parentElement?.querySelector('[role="status"]'), feedback);
+		assert.ok(feedback);
+		assert.equal(feedback.getAttribute("aria-atomic"), "true");
+		assert.equal(feedback.textContent, "复制失败，请重试。");
+		assert.equal(feedback.classList.contains("sr-only"), false);
+		assert.equal(document.activeElement, control);
+		assert.deepEqual(f.writes, [first, second]);
+		assert.deepEqual(f.fallbackWrites, [second]);
+		assert.equal(document.querySelector("textarea"), null);
+
+		f.setWrite(async () => { throw new Error("Synthetic modern write unavailable"); });
+		f.setFallback(true);
+		await activateByKeyboard(control);
+		assert.deepEqual(f.writes, [first, second, second]);
+		assert.deepEqual(f.fallbackWrites, [second, second]);
+		assert.ok(control.querySelector(".lucide-check"));
+		assert.equal(feedback.textContent, "已复制");
+		assert.equal(feedback.classList.contains("sr-only"), true);
+		assert.equal(document.activeElement, control);
+	});
+});
+
+test("a delayed earlier success cannot replace newer Copy feedback after the newer write failed", async () => {
+	await withCopy(async f => {
+		const first = "const sample = 3;\n", second = "const sample = 4;\n";
+		await renderCode(f, first, "en");
+		const control = codeButton(f), feedback = control.parentElement?.querySelector('[role="status"]');
+		const older = heldWrite();
+		f.setWrite(() => older.promise);
+		await activateByKeyboard(control);
+		await renderCode(f, second, "en");
+		assert.equal(codeButton(f), control);
+		f.setWrite(async () => { throw new Error("Synthetic latest write refused"); });
+		await activateByKeyboard(control);
+		const newestStatus = feedback?.textContent;
+		await act(async () => { older.resolve(); });
+		assert.equal(!!control.querySelector(".lucide-check"), false, "old success must not overwrite the newer refusal");
+		assert.equal(newestStatus, "Copy failed. Try again.");
+		assert.equal(feedback?.textContent, newestStatus);
+		assert.deepEqual(f.writes, [first, second]);
+		assert.deepEqual(f.fallbackWrites, [second]);
+	});
+});
+
+test("a keyboard fallback refusal restores focus from its own temporary selection for an immediate retry", async () => {
+	await withCopy(async f => {
+		const content = "const sample = 5;\n";
+		await renderCode(f, content, "en");
+		const control = codeButton(f);
+		f.setWrite(async () => { throw new Error("Synthetic modern copy unavailable"); });
+		f.setLegacyFocus(true);
+		f.duringFallback(() => assert.ok(document.activeElement?.matches("textarea")));
+		control.focus();
+		await activateByKeyboard(control);
+		assert.equal(document.activeElement === control, true, "loss to our removed temporary selection should return to the keyboard origin");
+		assert.equal(control.parentElement?.querySelector('[role="status"]')?.textContent, "Copy failed. Try again.");
+		assert.equal(document.querySelector("textarea"), null);
+		assert.deepEqual(f.writes, [content]);
+		assert.deepEqual(f.fallbackWrites, [content]);
+
+		f.setFallback(true);
+		await activateByKeyboard(control);
+		assert.equal(document.activeElement === control, true);
+		assert.equal(control.parentElement?.querySelector('[role="status"]')?.textContent, "Copied");
+		assert.deepEqual(f.writes, [content, content]);
+		assert.deepEqual(f.fallbackWrites, [content, content]);
+	});
+});
+
+test("fallback focus repair never overrides another focused control or a covered origin", async () => {
+	await withCopy(async f => {
+		const content = "const sample = 6;\n";
+		await renderCode(f, content, "en");
+		const control = codeButton(f);
+		const elsewhere = document.createElement("button");
+		elsewhere.textContent = "Synthetic other control";
+		const overlay = document.createElement("aside");
+		overlay.setAttribute("role", "dialog");
+		document.body.append(elsewhere);
+		try {
+			f.setLegacyFocus(true);
+			f.setWrite(async () => { throw new Error("Synthetic clipboard refusal"); });
+			f.duringFallback(() => elsewhere.focus());
+			control.focus();
+			await activateByKeyboard(control);
+			assert.equal(document.activeElement === elsewhere, true, "a different focus during the fallback wins");
+
+			f.duringFallback(() => {});
+			const pending = heldWrite();
+			f.setWrite(() => pending.promise);
+			control.focus();
+			await activateByKeyboard(control);
+			document.body.append(overlay);
+			await act(async () => { pending.reject(new Error("Synthetic late refusal")); });
+			assert.equal(document.activeElement === control, false, "a newer foreground must not refocus the covered Copy button");
+			assert.deepEqual(f.writes, [content, content]);
+			assert.deepEqual(f.fallbackWrites, [content, content]);
+		} finally {
+			elsewhere.remove();
+			overlay.remove();
+		}
+	});
+});
+
+test("pointer copy and a keyboard origin already left before fallback do not restore the old button", async () => {
+	await withCopy(async f => {
+		const content = "const sample = 7;\n";
+		await renderCode(f, content, "en");
+		const control = codeButton(f);
+		f.setLegacyFocus(true);
+		f.setWrite(async () => { throw new Error("Synthetic clipboard refusal"); });
+		control.focus();
+		const pointerClick = new window.Event("click", { bubbles: true, cancelable: true });
+		Object.defineProperty(pointerClick, "detail", { value: 1 });
+		await act(async () => { control.dispatchEvent(pointerClick); });
+		assert.equal(document.activeElement === control, false);
+
+		const pending = heldWrite();
+		f.setWrite(() => pending.promise);
+		control.focus();
+		await activateByKeyboard(control);
+		const other = document.createElement("button");
+		document.body.append(other);
+		try {
+			other.focus();
+			await act(async () => { pending.reject(new Error("Synthetic delayed refusal")); });
+			assert.equal(document.activeElement === control, false);
+		} finally { other.remove(); }
+		assert.deepEqual(f.writes, [content, content]);
+		assert.deepEqual(f.fallbackWrites, [content, content]);
 	});
 });

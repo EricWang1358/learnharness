@@ -644,6 +644,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Not set": "未设置",
 		"Copy": "复制",
 		"Copied": "已复制",
+		"Copy failed. Try again.": "复制失败，请重试。",
 		"Apply": "应用",
 		"New folder": "新建文件夹",
 		"Back": "返回",
