@@ -469,6 +469,7 @@ test("packaged course switching · last click wins, history loads progressively 
 				view.dispatchEvent(new WheelEvent("wheel", { deltaY: -250, bubbles: true }));
 				view.scrollTop -= 250;
 				document.body.dataset.readingTop = String(rows[rows.length - 1]!.getBoundingClientRect().top);
+				document.body.dataset.readingAnchor = getComputedStyle(view).overflowAnchor;
 			});
 			watch.observe(document.body, { subtree: true, childList: true });
 		});
@@ -477,6 +478,8 @@ test("packaged course switching · last click wins, history loads progressively 
 		const drift = await page.$$eval("[data-testid=user-message]", rows =>
 			Math.abs(rows[rows.length - 1]!.getBoundingClientRect().top - Number(document.body.dataset.readingTop)));
 		assert.ok(drift < 5, "Reading position moved by " + drift + "px");
+		assert.equal(await page.evaluate(() => document.body.dataset.readingAnchor), "auto",
+			"The first upward wheel must restore anchoring before estimated heights settle");
 		assert.equal(await anchoring(), "auto", "Native scroll anchoring should resume while reading history");
 		await page.reload();
 		await waitAtBottom();

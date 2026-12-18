@@ -316,7 +316,23 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 	// While following the latest message, history prepends already restore
 	// the bottom. A second adjustment by Chromium as estimated row heights
 	// settle looks like a manual scroll up. Keep native anchoring for readers.
-	const { isAtBottom, escapedFromLock } = useStickToBottomContext();
+	const { isAtBottom, escapedFromLock, scrollRef, state } = useStickToBottomContext();
+	useIsoLayoutEffect(() => {
+		const viewport = scrollRef.current;
+		if (!viewport || !isAtBottom || escapedFromLock) return;
+		viewport.style.setProperty("overflow-anchor", "none");
+		// The library updates its live flag before React commits. Restore
+		// anchoring in that same wheel event: an estimated row can shrink
+		// and clamp the reader back to the bottom before the next render.
+		const onWheel = () => {
+			if (state.escapedFromLock) viewport.style.removeProperty("overflow-anchor");
+		};
+		viewport.addEventListener("wheel", onWheel, { passive: true });
+		return () => {
+			viewport.removeEventListener("wheel", onWheel);
+			viewport.style.removeProperty("overflow-anchor");
+		};
+	}, [scrollRef, state, isAtBottom, escapedFromLock]);
 	const [dockExitFloor, setDockExitFloor] = useState(0);
 	const previousDock = useRef<{ height: number; question?: string } | null>(null);
 	const dockGrowth = useRef(0);
@@ -399,7 +415,6 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement, transcriptColumnRef, scrollContextRef]);
 	return (
 		<ConversationContent className="min-h-full gap-0 p-0"
-			scrollClassName={isAtBottom && !escapedFromLock ? "[overflow-anchor:none]" : undefined}
 			style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 			<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
 				{children}
