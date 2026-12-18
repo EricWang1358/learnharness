@@ -349,7 +349,8 @@ test("packaged course switching · last click wins, history loads progressively 
 	const { api, base, data, headers, select } = await desktopFixture(t, fixture);
 	const folder = resolve(fixture.home, "代数");
 	await mkdir(folder);
-	await select(await realpath(folder));
+	const root = await realpath(folder);
+	await select(root);
 	const { revision } = await (await api("/api/dsh-providers")).json();
 	const provider = "classroom";
 	await api("/api/dsh-providers", { action: "add", provider, name: "本机课堂", baseURL: fixture.endpoint,
@@ -394,6 +395,9 @@ test("packaged course switching · last click wins, history loads progressively 
 			await req.continue({ headers: { ...req.headers(), ...headers } }).catch(() => {});
 		});
 		await page.goto(base + "/chat/" + start);
+		// Loading the workspace can shift the list below the pointer. Wait
+		// for its actual root before testing the right edge and dragging.
+		await page.waitForFunction(path => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === path, {}, root);
 		await page.waitForSelector(row(long));
 		await page.click(input);
 		await page.keyboard.sendCharacter("还没有发出的提问");
@@ -405,11 +409,9 @@ test("packaged course switching · last click wins, history loads progressively 
 		}, {}, thumb, visible);
 		await waitForThumb(false);
 		const box = await page.$eval("[data-testid=session-list]", el => el.getBoundingClientRect().toJSON());
-		await page.mouse.move(box.right - 4, box.top + 14);
+		await page.mouse.move(box.right - 4, box.top + box.height / 2);
 		await waitForThumb(true);
 		await shot("course-list-scroll");
-		// The course filter can finish mounting between the first hover and
-		// the drag. Use the visible thumb's position after the layout settles.
 		const handle = await page.$eval(thumb, el => el.getBoundingClientRect().toJSON());
 		const x = handle.left + handle.width / 2;
 		const y = handle.top + handle.height / 3;
