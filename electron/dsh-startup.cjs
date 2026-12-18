@@ -52,4 +52,27 @@ async function waitForDshServer(app, child, url, { timeoutMs = 30000 } = {}) {
 	}
 }
 
-module.exports = { checkDshInstallation, waitForDshServer };
+// The service probe can pass even though the first classroom navigation
+// fails. Watch only that initial load; leave ordinary navigation alone.
+async function loadDshInitialWindow(app, win, url) {
+	let cancelled = false, resolveCancel;
+	const closed = new Promise(resolve => { resolveCancel = resolve; });
+	const cancel = () => { cancelled = true; resolveCancel(false); };
+	// Latch intentional quit before the desktop's server cleanup runs.
+	app.prependOnceListener("before-quit", cancel);
+	win.once("closed", cancel);
+	try {
+		if (win.isDestroyed?.()) return false;
+		const loaded = Promise.resolve(win.loadURL(url)).then(() => true);
+		return await Promise.race([loaded, closed]) && !cancelled && !win.isDestroyed?.();
+	} catch (error) {
+		if (cancelled || win.isDestroyed?.() || error?.code === "ERR_ABORTED" || error?.errno === -3) return false;
+		throw Object.assign(new Error("Classroom window did not load: " + (error?.message ?? error), { cause: error }),
+			{ code: "LH_DSH_FIRST_WINDOW" });
+	} finally {
+		app.removeListener("before-quit", cancel);
+		win.removeListener("closed", cancel);
+	}
+}
+
+module.exports = { checkDshInstallation, waitForDshServer, loadDshInitialWindow };
