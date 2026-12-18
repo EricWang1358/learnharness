@@ -29,7 +29,10 @@ test("packaged automatic notes · one file, one session and usage history across
 			if (teacher === 6) return { name: "mark_lesson_complete", input: {} };
 			return "本次讲解 " + teacher;
 		}
-		updates.push(JSON.stringify(messages.filter(m => (m as { role: string }).role === "user").at(-1)));
+		// DSH may append a separate system reminder with role=user.
+		const delta = messages.findLast(m => (m as { role: string }).role === "user" && JSON.stringify(m).includes("本课记录："));
+		assert.ok(delta);
+		updates.push(JSON.stringify(delta));
 		return "## 新要点 " + updates.length + "\n\n助教记录 " + updates.length;
 	});
 	const { api, workspace, base, headers, restart, data, select } = await desktopFixture(t, fixture);
@@ -87,7 +90,7 @@ test("packaged automatic notes · one file, one session and usage history across
 	assert.equal(updates.length, 3);
 	for (const text of updates.slice(1)) assert.doesNotMatch(text, /上次的助教段落|这是手写笔记|助教记录 1|请讲解知识点 1/);
 	assert.match(await readFile(path, "utf8"), /新要点 1[\s\S]*新要点 2[\s\S]*新要点 3[\s\S]*这是手写笔记/);
-	assert.equal(fixture.requests.length, 6);
+	assert.equal(fixture.requests.length, 10);
 	const { default: puppeteer } = await import("puppeteer-core");
 	const browser = await puppeteer.launch({ headless: true, channel: "chrome", defaultViewport: { width: 1150, height: 820 } });
 	try {
