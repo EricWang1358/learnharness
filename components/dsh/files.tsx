@@ -13,12 +13,13 @@ const md = (path: string) => /\.(?:md|markdown)$/iu.test(path);
 const preview = (path: string) => /\.(?:png|jpe?g|gif|webp|pdf)$/iu.test(path);
 type Write = { ok: true; file: WorkspaceFile; merged: boolean } | { ok: false; current: WorkspaceFile; incoming: string };
 
-export function Conflict({ current, incoming, busy, onSave, onKeep }: {
-	current: WorkspaceFile; incoming: string; busy: boolean; onSave: (text: string) => void; onKeep: () => void;
+export function Conflict({ current, incoming, busy, saving, onSave, onKeep }: {
+	current: WorkspaceFile; incoming: string; busy: boolean; saving?: boolean; onSave: (text: string) => void; onKeep: () => void;
 }) {
 	const uiText = useUiText();
 	const lang = useUiLanguage();
 	const [text, setText] = useState(current.text);
+	const editText = (value: string) => { if (!saving) setText(value); };
 	const old = current.text.split(/\r?\n/u), next = incoming.split(/\r?\n/u);
 	let i = 0, a = old.length, b = next.length;
 	while (i < a && i < b && old[i] === next[i]) i++;
@@ -27,11 +28,12 @@ export function Conflict({ current, incoming, busy, onSave, onKeep }: {
 		<h3>{uiText("同一段有两处修改")}</h3><p>{uiText("已保留磁盘上的版本。核对差异后，在下方编辑要保存的内容。")}</p>
 		<small>{uiText("当前原件 · 从第")} {i + 1}{lang === "en" ? "" : " 行起"}</small><pre>{old.slice(i,a).join("\n") || uiText("（空）")}</pre>
 		<small>{uiText("待合并内容")}</small><pre>{next.slice(i,b).join("\n") || uiText("（空）")}</pre>
-		<div className="ds-row"><button className="ds-button" onClick={() => setText(current.text)}>{uiText("从原件编辑")}</button>
-			<button className="ds-button" onClick={() => setText(incoming)}>{uiText("从新版本编辑")}</button></div>
-		<textarea aria-label={uiText("合并后的完整内容")} rows={10} value={text} onChange={e => setText(e.target.value)} />
+		<div className="ds-row"><button className="ds-button" disabled={saving} onClick={() => editText(current.text)}>{uiText("从原件编辑")}</button>
+			<button className="ds-button" disabled={saving} onClick={() => editText(incoming)}>{uiText("从新版本编辑")}</button></div>
+		<textarea aria-label={uiText("合并后的完整内容")} rows={10} value={text} readOnly={saving} onChange={e => editText(e.target.value)} />
 		<div className="ds-row"><button className="ds-button" onClick={onKeep} disabled={busy}>{uiText("保留原件")}</button>
-			<button className="ds-button primary" onClick={() => onSave(text)} disabled={busy}>{uiText("保存合并结果")}</button></div>
+			<button className="ds-button primary" onClick={() => onSave(text)} disabled={busy}>{uiText("保存合并结果")}</button>
+			{saving !== undefined && <small role="status" aria-atomic="true">{saving && uiText("保存中…")}</small>}</div>
 	</div>;
 }
 
@@ -84,12 +86,19 @@ function Editor({ course, path }: { course: string; path: string }) {
 		if (action.current) return;
 		++sequence.current;
 		action.current = true;
+		// Keep the exact submitted draft and merge base if the disk changes again.
+		const submitted = { base, text };
+		replace(submitted);
+		const cachedAtSubmit = drafts.get(id);
 		saving(true);
 		try {
 			const result = await workspaceRequest<Write>({ action: "save", course, base, text });
 			if (!result.ok) { review(result.current); return; }
-			replace({ base: result.file, text: result.file.text });
-			review(undefined); fail("");
+			// This file may have been reopened and edited while this request was pending.
+			if (docRef.current === submitted && drafts.get(id) === cachedAtSubmit) {
+				replace({ base: result.file, text: result.file.text });
+				review(undefined); fail("");
+			}
 			w.notice(result.merged ? uiText("已合并并保存修改") : uiText("已保存原件"));
 		} catch (e) { fail(errorText(e)); }
 		finally { action.current = false; saving(false); }
@@ -104,7 +113,7 @@ function Editor({ course, path }: { course: string; path: string }) {
 			</>}
 		</div>
 		{error && <p className="ds-error">{error}</p>}
-		{doc && (conflict ? <Conflict key={conflict.revision} current={conflict} incoming={doc.text} busy={busy || readOnly}
+		{doc && (conflict ? <Conflict key={conflict.revision} current={conflict} incoming={doc.text} busy={busy || readOnly} saving={busy}
 			onSave={text => void save(conflict, text)} onKeep={() => { replace({ base: conflict, text: conflict.text }); review(undefined); }} />
 			: edit ? <><textarea className="ds-editor" data-testid="dsh-note-editor" aria-label={uiText("编辑 Markdown 原件")} value={doc.text} readOnly={readOnly || busy}
 				onChange={e => replace({ base: doc.base, text: e.target.value })}
