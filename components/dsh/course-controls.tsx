@@ -1,10 +1,12 @@
 "use client";
 import { useUiText } from "../ui-language";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { DshPicker } from "./picker";
 import { Bot, Check, Columns2, FileText, Folder, FolderOpen, GraduationCap, LockKeyhole, Network, Shield, Sparkles, Waypoints, WandSparkles, Workflow } from "lucide-react";
 import { ACCESS_NAMES, MODE_NAMES, isAccess, type AccessLevel, type DshMode, type WorkspaceApproval } from "@/src/core";
 import { askAccess, useWorkspace } from "./workspace";
+import { useOptionalInteractionLayers } from "../interaction-layers";
+import { isInteractionScopeEligible } from "../plugin-input-focus";
 
 const modes = ["create", "learn", "smart"] as const;
 const glyphs = { learn: GraduationCap, create: WandSparkles, smart: Sparkles };
@@ -107,6 +109,39 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 	const uiText = useUiText();
 	const w = useWorkspace();
 	const current = w?.current;
+	const state = w?.state;
+	const working = ((course && state?.traces[course]) || []).filter(t => t.phase !== "end");
+	const main = state?.approvals.filter(a => !a.task && a.sessionId === course);
+	const showRunning = working.length > 0 && !main?.length;
+	const toolsLabel = uiText("工具调用与权限");
+	const toolCountId = useId();
+	const interactions = useOptionalInteractionLayers();
+	const toolsButton = useRef<HTMLButtonElement>(null);
+	const runningButton = useRef<HTMLButtonElement>(null);
+	const toolsOwner = JSON.stringify([course, current, state?.active]);
+	const previousToolsOwner = useRef(toolsOwner);
+	const lostToolsFocus = useRef<{ button: HTMLButtonElement; owner: string } | null>(null);
+	const attachRunningButton = useCallback((button: HTMLButtonElement | null) => {
+		const previous = runningButton.current;
+		if (!button && previous && previous.ownerDocument.activeElement === previous) {
+			// Capture focus before React removes the transient shortcut.
+			lostToolsFocus.current = { button: previous, owner: previousToolsOwner.current };
+		}
+		runningButton.current = button;
+	}, []);
+	useLayoutEffect(() => {
+		const lost = lostToolsFocus.current;
+		lostToolsFocus.current = null;
+		previousToolsOwner.current = toolsOwner;
+		const target = toolsButton.current;
+		if (showRunning || !lost || lost.owner !== toolsOwner || !target) return;
+		const { activeElement, body } = target.ownerDocument;
+		// Leave focus alone if it moved, a different course took ownership,
+		// or the keyboard is now owned by another interaction layer.
+		if ((activeElement === body || activeElement === lost.button) && isInteractionScopeEligible(target, interactions)) {
+			target.focus({ preventScroll: true });
+		}
+	}, [interactions, showRunning, toolsOwner]);
 	const panelScope = useRef<symbol | null>(null);
 	// A preference save can finish after this mounted course has changed.
 	// Only its panel effect belongs to the old toolbar, not the save itself.
@@ -115,7 +150,6 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 		return () => { panelScope.current = null; };
 	}, [course, current]);
 	if (!w) return null;
-	const state = w.state;
 	const prefs = course ? state?.courses[course] : undefined;
 	const mode = course ? prefs?.mode ?? "learn" : w.draft.mode ?? state?.flavor.mode ?? "learn";
 	const space = course ? state?.spaces.find(s => s.id === prefs?.spaceId) : w.space;
@@ -131,9 +165,6 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 	const tasks = state?.tasks.filter(t => t.course === course) ?? [];
 	const waiting = tasks.filter(t => !["completed", "cancelled"].includes(t.status)).length;
 	const latest = tasks.find(t => t.file && !t.unchanged && t.status === "completed");
-	const traces = (course && state?.traces[course]) || [];
-	const working = traces.filter(t => t.phase !== "end");
-	const main = state?.approvals.filter(a => !a.task && a.sessionId === course);
 	return <>
 		<div className={"ds ds-toolbar lh-no-drag" + (!course ? " draft" : "")} data-testid="dsh-toolbar">
 			<button type="button" className="ds-crumb" data-testid="dsh-course-space" title={space?.root ?? uiText("选择本机文件夹")}
@@ -160,7 +191,13 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 					{parked && mode !== "learn" && <button className="ds-tool" data-testid="dsh-park" title={uiText("保留原题和草稿，另开本课工作栏")} onClick={() => w.show({ tab: "create", course, focus: true })}><Columns2 size={16} /><span>{uiText("临时工作")}</span></button>}
 					{latest?.file && <button className="ds-tool ds-completed" title={uiText("打开") + " " + latest.file} data-testid="dsh-result"
 						onClick={() => w.show({ tab: "files", course, path: latest.file })}><FileText size={16} /><span>{latest.kind === "notes" ? uiText("笔记") : uiText("成果")}</span></button>}
-					<button className="ds-tool" data-testid="dsh-tools" title={uiText("工具调用与权限")} onClick={() => w.show({ course, tab: "tools" })}><Workflow size={16} />{working.length > 0 && <span>{working.length}</span>}</button>
+					<button ref={toolsButton} className="ds-tool" data-testid="dsh-tools" title={toolsLabel} aria-label={toolsLabel}
+						aria-describedby={working.length > 0 ? toolCountId : undefined} onClick={() => w.show({ course, tab: "tools" })}>
+						<Workflow size={16} aria-hidden />{working.length > 0 && <span aria-hidden="true">{working.length}</span>}
+					</button>
+					{working.length > 0 && <span id={toolCountId} className="sr-only">
+						{uiText("运行中的工具：{count}").replace("{count}", String(working.length))}
+					</span>}
 					<button className="ds-tool" data-testid="dsh-tasks" title={uiText("后台助教")} onClick={() => w.show({ course, tab: "tasks" })}><Bot size={17} /><span>{uiText("助教")}</span>{waiting > 0 && <em>{waiting}</em>}</button>
 					<button className="ds-tool" data-testid="dsh-files" title={uiText("工作区文件")} onClick={() => w.show({ course, tab: "files" })}><FolderOpen size={17} /><span>{uiText("文件")}</span></button>
 				</>}
@@ -168,7 +205,7 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 			</div>
 		</div>
 		{main?.map(a => <Approval key={a.requestId} approval={a} />)}
-		{working.length > 0 && !main?.length && <button type="button" className="ds ds-running" onClick={() => w.show({ course, tab: "tools" })}>
+		{showRunning && <button ref={attachRunningButton} type="button" className="ds ds-running" onClick={() => w.show({ course, tab: "tools" })}>
 			<Workflow size={14} />{uiText("正在使用")} {working.at(-1)?.tool}<span>{uiText("查看过程")}</span></button>}
 	</>;
 }

@@ -939,6 +939,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"笔记": "Notes",
 		"成果": "Result",
 		"工具调用与权限": "Tools and permissions",
+		"运行中的工具：{count}": "Active tools: {count}",
 		"后台助教": "Background assistant",
 		"掌握证据": "Learning evidence",
 		"练习记录": "Practice history",
