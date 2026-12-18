@@ -65,6 +65,21 @@
 [data-dsh-desktop] aside [data-testid="session-search"], [data-dsh-desktop] aside [data-testid="session-kind-filter"] { background: transparent; border-color: var(--ds-line); }
 [data-dsh-desktop] aside [data-testid="session-search"] { height: 30px; border-radius: 7px; }
 [data-dsh-desktop] [data-testid="session-list"] { color: var(--ds-ink); min-height: 60px; }
+[data-dsh-desktop] [data-testid="session-list"] :is([data-session-id], [data-testid="session-rename-row"]) {
+	margin-inline: 6px 10px; width: calc(100% - 16px); padding-right: 8px; border-radius: 7px;
+}
+[data-dsh-desktop] [data-session-id][data-opening]::after {
+	content: ""; position: absolute; inset-block: 26%; right: 5px; width: 2px; border-radius: 2px;
+	background: currentColor; opacity: .6;
+}
+/* Keep the visual thumb thin without reducing the drag target. */
+.ds-course-thumb { right: 0; width: 10px; touch-action: none; transition-duration: 160ms; }
+.ds-course-thumb::before {
+	content: ""; position: absolute; inset-block: 0; right: 3px; width: 3px;
+	border-radius: 4px; background: var(--ds-ink); opacity: .24;
+}
+.ds-course-thumb:is(:hover, :active)::before { width: 4px; opacity: .46; }
+.ds-course-thumb[data-visible=true] { transition-duration: 75ms; }
 /* DSH conversations share a two-row composer. Keep the actual editor,
    controls and portal anchors mounted while LearnHarness swaps in a card. */
 [data-dsh-desktop] [data-testid="user-message"] {

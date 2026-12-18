@@ -112,7 +112,7 @@ function Desktop({ children }: { children: ReactNode }) {
 		};
 	}, [reload, schedule]);
 	useEffect(() => {
-		setDraft({});
+		setDraft(previous => Object.keys(previous).length ? {} : previous);
 		setAccess(undefined);
 		setFeedback(previous => previous?.course && previous.course !== current ? undefined : previous);
 		show(p => p && (p.tab === "mastery" || (p.tab === "tasks" && !p.course) || p.course === current) ? p : undefined);
@@ -181,7 +181,10 @@ function Desktop({ children }: { children: ReactNode }) {
 	};
 	return <Context.Provider value={{
 		state, space: state?.spaces.find(s => s.id === state.active), current,
-		reload, act, notice, pick, openFolder, openNative, panel, show, library, manage, draft, setDraft, graphSpace, setGraphSpace,
+		reload, act, notice, pick, openFolder, openNative, show, library, manage, draft, setDraft, graphSpace, setGraphSpace,
+		// Do not paint the previous lesson's side conversation while the
+		// navigation effect is still closing its panel.
+		panel: (panel?.tab === "question" || panel?.tab === "create") && panel.course !== current ? undefined : panel,
 		permissionCommand, attachReference, reference,
 		native: native && { space: native.space, close: closeNative, failed: nativeFailed },
 	}}>

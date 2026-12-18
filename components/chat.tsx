@@ -5,6 +5,7 @@ import type { DshActivity, DshTurnDiagnostic } from "@/src/core";
 import { CourseToolbar, CourseActions } from "./dsh/course-controls";
 import { LegacyCourseArchive } from "./dsh/legacy-course-archive";
 import { useWorkspace } from "./dsh/workspace";
+import { composerText, parkComposer } from "./dsh/drafts";
 
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
@@ -100,6 +101,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
+import { TranscriptHistory } from "@/components/transcript-history";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
@@ -781,7 +783,11 @@ export function Chat({
 	/* The composer draft ref is synchronous, so sends and dictation flushes
 	 * read the latest text without a parent render per input event. Explicit
 	 * resets still bump a revision so the local field can sync. */
-	const textRef = useRef("");
+	const rememberText = !!workspace && !managedDshBeta;
+	const textRef = useRef(rememberText ? composerText(chatId) : "");
+	useIsoLayoutEffect(() => {
+		if (rememberText) return () => parkComposer(chatId, textRef);
+	}, [chatId, rememberText]);
 	const composerEditRevision = useRef(0);
 	const applyText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
@@ -2126,6 +2132,8 @@ export function Chat({
 								/>
 							)}
 
+							<TranscriptHistory column={transcriptColumnRef} scroll={scrollContextRef}
+								historyEnd={workspace && !managedDshBeta ? newestTurnFrom : 0}>
 							{messages.map((m, mi) =>
 								m.role === "user" && isSubagentSteer(m) ? (
 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
@@ -2256,6 +2264,7 @@ export function Chat({
 									)}
 								</Fragment>
 							))}
+							</TranscriptHistory>
 
 							{!compacting && managedDshBeta && lessonSaveMode && status === "ready" && markdownReply?.api === "dsh" &&
 								<ClassroomNoteAction courseId={chatId} replyId={markdownReply.id} messages={canonicalMessages}

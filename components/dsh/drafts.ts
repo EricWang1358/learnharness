@@ -4,6 +4,21 @@ import { CONFIDENCE_STOPS, type QuestionDraft } from "@/src/core";
 // and stable shuffled indices. No audio, images, grades or cloud persistence.
 // The key includes the native message and call occurrence, not just a tool id.
 const available = () => process.env.LH_RELEASE_PREFIX === "dsh-" && typeof window !== "undefined";
+
+// Unsent composer text is local to this window and course. Keep a reference
+// so a late acceptance can clear the detached draft, but copy only its text
+// on return. No attachment bytes or auto-submit state follow a navigation.
+const parked = new Map<string, { current: string }>();
+export function composerText(course: string) {
+	return available() ? parked.get(course)?.current ?? "" : "";
+}
+export function parkComposer(course: string, draft: { current: string }) {
+	if (!available()) return;
+	parked.delete(course);
+	if (draft.current) parked.set(course, draft);
+	if (parked.size > 32) parked.delete(parked.keys().next().value!);
+}
+
 const slot = (course: string) => "lh.dsh.answer." + course;
 export function restoreDraft(course: string, key: string): QuestionDraft | undefined {
 	if (!available()) return;

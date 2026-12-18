@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiLanguage, useUiText } from "./ui-language";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
@@ -336,6 +336,7 @@ function sessionMeta(chat: ChatListItem, uiText: (label: string) => string, chin
 export function SessionRow({
 	chat,
 	active,
+	opening = false,
 	onOpen,
 	kbdSelected = false,
 	onContextMenu,
@@ -345,6 +346,7 @@ export function SessionRow({
 	chat: ChatListItem;
 	compact?: boolean;
 	active: boolean;
+	opening?: boolean;
 	onOpen: () => void;
 	/** Folder depth in the sidebar tree (0 = unfiled). */
 	depth?: number;
@@ -363,13 +365,16 @@ export function SessionRow({
 			onContextMenu={onContextMenu}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
 			data-session-id={chat.id}
+			data-opening={opening || undefined}
+			aria-busy={opening || undefined}
+			aria-current={active ? "page" : undefined}
 			className={cn(
 				"relative flex w-full items-center gap-2 pr-3 text-left hover:bg-accent",
 				compact ? SIDEBAR_COMPACT_ROW : "py-2",
-				active && "bg-accent",
+				(active || opening) && "bg-accent",
 				kbdSelected && !active && "bg-accent/60 ring-1 ring-inset ring-border",
 			)}
-			style={{ paddingLeft: sidebarRowBox(depth).paddingLeft }}
+			style={{ paddingLeft: sidebarRowBox(depth).paddingLeft - (isDsh ? 6 : 0) }}
 		>
 			<SessionStatus busy={(chat.busy && (compact || !chat.pendingQuestion)) || chat.compacting} />
 			<span className="min-w-0 flex-1">
@@ -407,7 +412,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 		<div
 			data-testid="session-rename-row"
 			className={cn("relative flex w-full items-center bg-accent pr-3", compact ? SIDEBAR_COMPACT_ROW : "py-2")}
-			style={{ paddingLeft: sidebarRowBox(depth).paddingLeft }}
+			style={{ paddingLeft: sidebarRowBox(depth).paddingLeft - (isDsh ? 6 : 0) }}
 		>
 			{/* NOTHING MOVES (owner, polish round): an idle row renders no
 			    status spacer (SessionStatus is null when not busy), so the
@@ -617,6 +622,19 @@ function SessionsSidebar() {
 	   coexist: hovering doesn't claim, a click or an open clears the
 	   selection. */
 	const [kbdIndex, setKbdIndex] = useState<number | null>(null);
+	// Mark a click immediately. Next owns cancellation and the real active
+	// course, so an interrupted transition cannot leave a stale selection.
+	const [opening, setOpening] = useOptimistic<string | null>(null);
+	const openCourse = (id: string) => {
+		setKbdIndex(null);
+		const href = `/chat/${id}`;
+		if (!isDsh) return router.push(href);
+		if (opening === id || (!opening && pathname === href)) return;
+		startTransition(() => {
+			setOpening(id);
+			router.push(href);
+		});
+	};
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 
@@ -808,11 +826,9 @@ function SessionsSidebar() {
 							depth={depth}
 							compact={compactSessionList}
 							active={pathname === `/chat/${c.id}`}
+							opening={opening === c.id}
 							kbdSelected={kbdId === c.id}
-							onOpen={() => {
-								setKbdIndex(null);
-								router.push(`/chat/${c.id}`);
-							}}
+							onOpen={() => openCourse(c.id)}
 							onContextMenu={(e) => openContext(e, c)}
 						/>
 					)}
@@ -980,8 +996,7 @@ function SessionsSidebar() {
 									const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
 									if (!target) return;
 									e.preventDefault();
-									router.push(`/chat/${target.id}`);
-									setKbdIndex(null);
+									openCourse(target.id);
 									e.currentTarget.blur();
 								}
 							}}
@@ -1042,9 +1057,7 @@ function SessionsSidebar() {
 					</div>
 				)}
 
-				{/* The bar overlays the rows (owner polish round): rules and
-				    highlights run to the edge; it shows while scrolling/hovering. */}
-				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
+				<OverlayScrollArea scrollRef={listRef} edgeOnly={isDsh} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
 					{(creatingFolder?.parentId === null || (rows !== null && rows.length > 0)) && (
 						// isolate: the folder rules sit at z-10 above the rows; keep that
 						// inside this list so they don't paint over a floating side question

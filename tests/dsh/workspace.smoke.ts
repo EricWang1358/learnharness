@@ -131,11 +131,15 @@ test("packaged classroom · ask the current teacher twice, resume a draft, skip 
 		api: "openai-completions", revision, models: ["tutor"], vision: false, key: "local-fixture" });
 	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
 	const { id } = await (await api("/api/chats", { title: "导数基础" })).json();
-	const post = async (text: string) => (await api("/api/chat", { chatId: id, input: { type: "text", text } })).text();
+	const post = async (text: string) => {
+		await (await api("/api/chat", { chatId: id, input: { type: "text", text } })).text();
+		assert.match(await (await api("/api/chats/" + id + "/stream")).text(), /\[DONE\]/);
+	};
 	await post("请先出一道题。");
 	const record = async () => JSON.parse(await readFile(resolve(data, "chats", id + ".json"), "utf8")) as import("../../src/core/contracts.ts").ChatRecord;
 	const original = await record();
 	const owner = original.messages.at(-1)!;
+	assert.equal(owner.role, "assistant");
 	const stale = { action: "ask-teacher", course: id, messageId: owner.id, toolCallId: "missing", text: "stale" };
 	assert.equal((await send(workspacePath, stale)).status, 409);
 	const { default: puppeteer } = await import("puppeteer-core");
@@ -174,7 +178,11 @@ test("packaged classroom · ask the current teacher twice, resume a draft, skip 
 		assert.equal(fixture.requests.length, 3);
 		assert.match(JSON.stringify(fixture.requests[2]!.messages), /给我一个提示.*提示一.*怎么用这个提示/);
 		assert.doesNotMatch(JSON.stringify(fixture.requests[2]!.messages), /我的未提交草稿|optionOrder|dismissed/);
-		assert.deepEqual((await record()).messages, original.messages);
+		const discussed = await record();
+		assert.deepEqual(discussed.messages, original.messages);
+		assert.equal(discussed.turns?.length, 3);
+		assert.equal(new Set(discussed.turns?.map(turn => turn.id)).size, 3);
+		assert.deepEqual(discussed.turns?.map(turn => turn.messageId), [owner.id, owner.id, owner.id]);
 		assert.equal((await workspace()).tasks.length, 0);
 		await capture("teacher-follow-up");
 		await page.locator(input).fill("暂存的追问");
@@ -224,6 +232,111 @@ test("packaged classroom · ask the current teacher twice, resume a draft, skip 
 		assert.deepEqual(errors, []);
 	} catch (error) { await capture("question-check-failed"); throw error; }
 	finally { await browser.close(); }
+});
+
+test("packaged course switching · last click wins, history loads progressively and drafts stay local", { timeout: 90000 }, async t => {
+	const fixture = await tutorFixture(t, () => "unused");
+	const { api, base, data, headers, select } = await desktopFixture(t, fixture);
+	const folder = resolve(fixture.home, "代数");
+	await mkdir(folder);
+	await select(await realpath(folder));
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	const provider = "classroom";
+	await api("/api/dsh-providers", { action: "add", provider, name: "本机课堂", baseURL: fixture.endpoint,
+		api: "openai-completions", revision, models: ["tutor"], vision: false, key: "local-fixture" });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const create = async (title: string): Promise<string> => (await (await api("/api/chats", { title })).json()).id;
+	for (let i = 1; i <= 9; i++) await create("代数练习 " + i);
+	const long = await create("矩阵乘法与线性变换");
+	const slow = await create("二次函数的图像与性质");
+	const start = await create("等差数列与通项公式");
+	const path = resolve(data, "chats", long + ".json");
+	const course = JSON.parse(await readFile(path, "utf8"));
+	for (let i = 1; i <= 45; i++) {
+		const timestamp = Date.now() - (46 - i) * 1000;
+		course.messages.push({ id: "u" + i, role: "user", content: "请讲例题 " + i, timestamp, dshInput: true },
+			{ id: "a" + i, role: "assistant", timestamp: timestamp + 1, api: "dsh", provider, model: "tutor", stopReason: "stop",
+				content: [{ type: "thinking", thinking: "比较两个矩阵的维度。".repeat(200) },
+					{ type: "text", text: "### 例题 " + i + "\n\n**两步计算**\n\n- 取第一行\n- 取第二列\n\n" +
+						(i === 1 ? "首条定位词" : "计算对应元素的乘积之和。") }],
+				usage: { input: 1, output: 1, totalTokens: 2, cacheRead: 0, cacheWrite: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+	}
+	await writeFile(path, JSON.stringify(course));
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({ headless: true, channel: "chrome", defaultViewport: { width: 1280, height: 820 } });
+	const page = await browser.newPage();
+	const errors: string[] = [];
+	page.on("pageerror", e => errors.push(String(e).slice(0, 120)));
+	page.setDefaultTimeout(15000);
+	const gate = Promise.withResolvers<void>();
+	const row = (id: string) => '[data-session-id="' + id + '"]';
+	const input = '[data-testid=composer] [contenteditable=true]';
+	const shot = async (name: string) => {
+		if (process.env.LH_DSH_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, name + ".png") });
+	};
+	try {
+		await page.setRequestInterception(true);
+		page.on("request", async req => {
+			const url = new URL(req.url());
+			if (url.origin !== base) return void req.abort();
+			if (url.pathname === "/chat/" + slow) await gate.promise;
+			await req.continue({ headers: { ...req.headers(), ...headers } }).catch(() => {});
+		});
+		await page.goto(base + "/chat/" + start);
+		await page.waitForSelector(row(long));
+		await page.click(input);
+		await page.keyboard.sendCharacter("还没有发出的提问");
+		await page.hover(row(start));
+		const thumb = '[data-testid="session-list"] + [data-testid="overlay-scroll-thumb"]';
+		await page.waitForSelector(thumb + '[data-visible="false"]');
+		const box = await page.$eval("[data-testid=session-list]", el => el.getBoundingClientRect().toJSON());
+		await page.mouse.move(box.right - 4, box.top + 14);
+		await page.waitForSelector(thumb + '[data-visible="true"]');
+		await shot("course-list-scroll");
+		await page.mouse.down();
+		await page.mouse.move(box.right - 4, box.top + 90, { steps: 5 });
+		await page.mouse.up();
+		assert.ok(await page.$eval("[data-testid=session-list]", el => el.scrollTop > 0));
+		await page.$eval("[data-testid=session-list]", el => { el.scrollTop = 0; });
+		await page.click(row(slow));
+		await page.waitForSelector(row(slow) + '[data-opening="true"]');
+		await page.evaluate(() => {
+			const watch = new MutationObserver(() => {
+				if (!document.querySelector("[data-session-find-root]")?.textContent?.includes("请讲例题 45")) return;
+				watch.disconnect();
+				document.body.dataset.firstBatch = String(document.querySelectorAll("[data-testid=user-message]").length);
+			});
+			watch.observe(document.body, { subtree: true, childList: true });
+		});
+		await page.click(row(long));
+		await page.waitForSelector(row(long) + '[aria-current="page"]');
+		gate.resolve();
+		await page.waitForSelector("body[data-first-batch]");
+		const initial = await page.evaluate(() => Number(document.body.dataset.firstBatch));
+		assert.ok(initial > 0 && initial < 45);
+		await page.waitForFunction(() => document.querySelectorAll("[data-testid=user-message]").length === 45);
+		assert.equal(new URL(page.url()).pathname, "/chat/" + long);
+		assert.equal(await page.$eval(input, el => el.textContent?.trim()), "");
+		assert.ok(!await page.$("[data-session-id][data-opening]"));
+		await page.waitForFunction(() => {
+			const viewport = document.querySelector('[role="log"]')?.firstElementChild;
+			return !!viewport && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 5;
+		});
+		await page.waitForSelector(thumb + '[data-visible="false"]');
+		await shot("course-list");
+		await page.evaluate(() => window.dispatchEvent(new CustomEvent("lh:kbd-find")));
+		await page.locator("[data-testid=session-find] input").fill("首条定位词");
+		await page.waitForFunction(() => document.querySelector("[data-testid=session-find-count]")?.textContent === "1/1");
+		await page.keyboard.press("Escape");
+		await page.click(row(start));
+		await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, {}, input, "还没有发出的提问");
+		assert.equal(new URL(page.url()).pathname, "/chat/" + start);
+		assert.ok(!await page.$("[data-testid=user-message]"));
+		assert.deepEqual(errors, []);
+		assert.equal(fixture.requests.length, 0);
+	} catch (error) { await shot("course-switch-failed"); throw error; }
+	finally { gate.resolve(); await browser.close(); }
 });
 
 test("packaged classroom · a single rewrite and a visible low-evidence result after restart", { timeout: 100000 }, async t => {
