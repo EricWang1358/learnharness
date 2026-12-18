@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import type { ChatDeleteMode, ChatListItem, FolderDeletionScope } from "@/src/core";
 
@@ -88,6 +88,7 @@ export function DeleteSessionDialog({
 }) {
 	const [traces, setTraces] = useState(false);
 	const [busy, setBusy] = useState(false);
+	const inFlight = useRef(false);
 	// Retry IS pressing Delete again: the mode always derives from the
 	// checkbox's current state (a toggle between failure and retry is a
 	// change of intent, honored as such — the checkbox is disabled while
@@ -97,17 +98,23 @@ export function DeleteSessionDialog({
 	// Fresh state per session: closing resets, opening a new chat starts clean.
 	useEffect(() => {
 		if (!chat) {
+			inFlight.current = false;
 			setTraces(false);
 			setBusy(false);
 			setFailure(null);
 		}
 	}, [chat]);
 
+	const failed = (code: string, error: string) => {
+		inFlight.current = false;
+		setFailure({ code, error });
+		setBusy(false);
+	};
 	const run = async () => {
-		if (!chat || busy) return;
+		if (!chat || busy || inFlight.current) return;
+		inFlight.current = true;
 		const mode: ChatDeleteMode = traces ? "delete-nodes" : "preserve-graph";
 		setBusy(true);
-		setFailure(null);
 		try {
 			const res = await fetch(`/api/chats/${chat.id}?mode=${mode}`, { method: "DELETE" });
 			const body = (await res.json()) as {
@@ -124,14 +131,12 @@ export function DeleteSessionDialog({
 				}
 				// Keep the dialog open and show retryable errors even when
 				// related cleanup has already happened.
-				setFailure({ code: body.code ?? "error", error: body.error ?? `Delete failed (${res.status})` });
-				setBusy(false);
+				failed(body.code ?? "error", body.error ?? `Delete failed (${res.status})`);
 				return;
 			}
 			onDeleted(chat.id, mode, body.graphRevision ?? 0);
 		} catch {
-			setFailure({ code: "network", error: "Delete failed — network error. Try again." });
-			setBusy(false);
+			failed("network", "Delete failed — network error. Try again.");
 		}
 	};
 
@@ -139,6 +144,7 @@ export function DeleteSessionDialog({
 
 	return <DeleteSessionBody
 				chat={chat}
+				retainActionFocus
 				traces={traces}
 				busy={busy}
 				failure={failure}
@@ -164,6 +170,7 @@ export function DeleteSessionBody({
 	onRun,
 	renderFrame,
 	copy = SESSION_DELETE_COPY,
+	retainActionFocus = false,
 }: {
 	chat: Pick<ChatListItem, "id" | "title">;
 	/** The graph-traces checkbox — unchecked by default (preserve-graph). */
@@ -176,7 +183,10 @@ export function DeleteSessionBody({
 	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
 	/** The wording; the folder Delete reuses this exact surface. */
 	copy?: DeleteDialogCopy;
+	/** Single-session actions stay focusable with a synchronous request guard. */
+	retainActionFocus?: boolean;
 }) {
+	const pending = busy && retainActionFocus;
 	const frame = (
 		<div
 			role="dialog"
@@ -215,19 +225,22 @@ export function DeleteSessionBody({
 					<span className="mt-1 block text-xs text-muted-foreground">{copy.traces.body}</span>
 				</span>
 			</label>
+			{retainActionFocus && <p role="status" aria-atomic="true" className="sr-only">{busy ? "Deleting session…" : ""}</p>}
 			{failure && (
 				<div
-					role="alert"
-					data-testid="delete-failure"
+					role={retainActionFocus ? undefined : "alert"}
+					data-testid={retainActionFocus ? undefined : "delete-failure"}
 					className="mt-3 rounded-sm border border-border/60 px-3 py-2 text-xs"
 				>
-					<span className="text-foreground">{failure.error}</span>
+					<span role={retainActionFocus ? "alert" : undefined} data-testid={retainActionFocus ? "delete-failure" : undefined}
+						className="text-foreground">{pending ? "" : failure.error}</span>
 					<button
 						type="button"
 						data-testid="delete-retry"
 						onClick={onRun}
-						disabled={busy}
-						className="ml-3 text-xs text-foreground underline-offset-2 hover:underline disabled:opacity-40"
+						disabled={busy && !retainActionFocus}
+						aria-disabled={pending || undefined}
+						className="ml-3 text-xs text-foreground underline-offset-2 hover:underline disabled:opacity-40 aria-disabled:opacity-40"
 					>
 						Try again
 					</button>
@@ -250,8 +263,10 @@ export function DeleteSessionBody({
 					type="button"
 					data-testid="delete-confirm"
 					onClick={onRun}
-					disabled={busy}
-					className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
+					disabled={busy && !retainActionFocus}
+					aria-disabled={pending || undefined}
+					aria-label={pending ? "Delete" : undefined}
+					className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40 aria-disabled:opacity-40"
 				>
 					{busy ? "Deleting…" : "Delete"}
 				</button>
