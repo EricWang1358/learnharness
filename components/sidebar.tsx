@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiLanguage, useUiText } from "./ui-language";
-import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useOptimistic, useRef, useState } from "react";
+import { createContext, startTransition, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
@@ -35,6 +35,7 @@ import { PluginWidgets } from "@/components/plugins";
 import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
+import { composingQuestionKey } from "@/components/plugin-question-keys";
 import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { StartupMessage, type StartupMessageOffer } from "@/components/startup-message";
 
@@ -455,6 +456,21 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
+function readSessionRows(body: unknown): ChatListItem[] {
+	const rows = (body as { chats?: unknown } | null)?.chats;
+	if (!Array.isArray(rows)) throw new Error("Missing session list");
+	const ids = new Set<string>();
+	for (const row of rows as unknown[]) {
+		if (!row || typeof row !== "object") throw new Error("Invalid session row");
+		const { id, title, updatedAt } = row as Partial<ChatListItem>;
+		if (typeof id !== "string" || !id || ids.has(id) || typeof title !== "string" || typeof updatedAt !== "string") {
+			throw new Error("Invalid session row");
+		}
+		ids.add(id);
+	}
+	return rows as ChatListItem[];
+}
+
 function SessionsSidebar() {
 	const uiText = useUiText();
 	const w = useWorkspace();
@@ -464,14 +480,23 @@ function SessionsSidebar() {
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
+	const [kbdId, setKbdId] = useState<string | null>(null);
+	const workspaceScope = w?.state ? w.state.active ?? null : undefined;
+	const [walkScope, setWalkScope] = useState(workspaceScope);
+	if (walkScope !== workspaceScope) {
+		// A new workspace starts a new search walk, even if the query stays.
+		setWalkScope(workspaceScope);
+		setKbdId(null);
+	}
 	useEffect(() => {
 		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
 		if (stored === "teach" || stored === "all" || stored === "practice") setKindFilter(stored);
 	}, []);
 	const setFilter = useCallback((f: SessionKindFilter) => {
+		if (f !== kindFilter) setKbdId(null);
 		setKindFilter(f);
 		window.localStorage.setItem(KIND_FILTER_KEY, f);
-	}, []);
+	}, [kindFilter]);
 	const pathname = usePathname();
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
@@ -521,6 +546,10 @@ function SessionsSidebar() {
 	// The keyboard walk follows the visible session rows in tree order.
 	const shown = useMemo(() => rows?.flatMap((r) => r.type === "session" ? [r.session] : []) ?? null, [rows]);
 
+	const [listRead, setListRead] = useState<"loading" | "ready" | "failed" | "retrying" | "recovered">("loading");
+	const listReadId = useId();
+	const retryButton = useRef<HTMLButtonElement>(null);
+	const retryFocusFrom = useRef<HTMLButtonElement | null>(null);
 	const refreshInFlightRef = useRef(false);
 	const refresh = useCallback(async () => {
 		// In-flight coalesce (S6): event bursts may land several refresh
@@ -528,13 +557,18 @@ function SessionsSidebar() {
 		// with the next event's fetch.
 		if (refreshInFlightRef.current) return;
 		refreshInFlightRef.current = true;
+		setListRead(previous => previous === "failed" ? "retrying" : previous);
 		try {
 			const res = await fetch("/api/chats", { cache: "no-store" });
-			const d = (await res.json()) as { chats: ChatListItem[] };
-			setChats(d.chats);
+			if (!res.ok) throw new Error("Session list request refused");
+			const rows = readSessionRows(await res.json());
+			const focused = retryButton.current;
+			if (focused && document.activeElement === focused) retryFocusFrom.current = focused;
+			setChats(rows);
+			setListRead(previous => previous === "retrying" ? "recovered" : "ready");
 		} catch {
-			// a transient failure keeps the last snapshot
-			setChats((prev) => prev ?? []);
+			// A failure is not an empty list. Keep any last valid snapshot.
+			setListRead("failed");
 		} finally {
 			refreshInFlightRef.current = false;
 		}
@@ -619,16 +653,15 @@ function SessionsSidebar() {
 	   walked row, or the FIRST match when nothing is walked (owner,
 	   2026-10-10 — the quick-open pattern: ⌘⇧F, type, Enter, done). The
 	   Alt+↑/↓/↵ global cycle was RETIRED the same round: barely used,
-	   felt laggy. The selection is a row index into `shown`, so the walk
-	   follows whatever the query + kind filter leave. Mouse and keyboard
-	   coexist: hovering doesn't claim, a click or an open clears the
-	   selection. */
-	const [kbdIndex, setKbdIndex] = useState<number | null>(null);
+	   felt laggy. The selected lesson ID survives reordering from live
+	   updates; its current index is used only to walk the visible rows.
+	   Hovering doesn't claim; a click or an open clears the selection. */
+	const kbdIndex = kbdId === null ? -1 : (shown?.findIndex(row => row.id === kbdId) ?? -1);
 	// Mark a click immediately. Next owns cancellation and the real active
 	// course, so an interrupted transition cannot leave a stale selection.
 	const [opening, setOpening] = useOptimistic<string | null>(null);
 	const openCourse = (id: string) => {
-		setKbdIndex(null);
+		setKbdId(null);
 		const href = `/chat/${id}`;
 		if (!isDsh) return router.push(href);
 		if (opening === id || (!opening && pathname === href)) return;
@@ -726,12 +759,11 @@ function SessionsSidebar() {
 		return () => window.removeEventListener("lh:kbd-sessions-search", onFocusSearch);
 	}, [open, toggle, interactions]);
 
-	// Keep the kbd-selected row in view.
-	const kbdId = kbdIndex === null ? null : shown?.[kbdIndex]?.id ?? null;
+	// Follow the chosen row if a refresh moves it within the visible list.
 	useEffect(() => {
-		if (kbdId === null) return;
+		if (kbdId === null || kbdIndex < 0) return;
 		listRef.current?.querySelector(`[data-session-id="${CSS.escape(kbdId)}"]`)?.scrollIntoView({ block: "nearest" });
-	}, [kbdId]);
+	}, [kbdId, kbdIndex]);
 
 	useEffect(() => {
 		if (!open) return;
@@ -739,6 +771,25 @@ function SessionsSidebar() {
 		// Opening + navigation refetch; while open, the events channel owns
 		// freshness (S6) — no interval, nothing standing.
 	}, [open, pathname, refresh]);
+
+	useLayoutEffect(() => {
+		const from = retryFocusFrom.current;
+		if (!from || (listRead !== "recovered" && listRead !== "ready")) return;
+		retryFocusFrom.current = null;
+		const active = document.activeElement;
+		const search = searchRef.current;
+		if (open && (active === document.body || active === from) && search && isInteractionScopeEligible(search, interactions)) {
+			search.focus({ preventScroll: true });
+		}
+	}, [listRead, open, interactions]);
+
+	const showListRetry = listRead === "failed" || listRead === "retrying";
+	const listReadText = listRead === "loading" ? (w ? uiText("正在加载…") : uiText("Loading…"))
+		: listRead === "failed" ? uiText(chats === null
+			? "Could not load the session list."
+			: "Could not refresh the session list. Showing the last loaded list.")
+		: listRead === "retrying" ? uiText("Retrying…")
+		: listRead === "recovered" ? uiText("Session list loaded.") : "";
 
 	/* ── Folders (approved plan): drag to move, right-click a folder for
 	   Rename / New subfolder / Delete. ── */
@@ -959,9 +1010,8 @@ function SessionsSidebar() {
 							value={query}
 							onChange={(e) => {
 								setQuery(e.target.value);
-								// The list reorders under the query every keystroke —
-								// a stale walk index would point at the wrong row.
-								setKbdIndex(null);
+								// A changed query starts a new walk, not a retained pick.
+								setKbdId(null);
 							}}
 							// THE SEARCH OWNS THE WALK (owner, 2026-10-10 — the
 							// retired Alt+↑/↓/↵ cycle's successor): ↑/↓ cycle the
@@ -974,6 +1024,7 @@ function SessionsSidebar() {
 							// key so the window Esc chain (dictation / abort)
 							// doesn't also fire.
 							onKeyDown={(e) => {
+								if (composingQuestionKey(e)) return;
 								if (e.key === "Escape") {
 									if (!interactions.isElementEligible(e.currentTarget)) return;
 									interactions.claimEscape(e);
@@ -983,21 +1034,25 @@ function SessionsSidebar() {
 								}
 								// Modified keys belong to the surface (⇧↵ etc.).
 								if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-								const n = shown?.length ?? 0;
-								if (n === 0) return;
+								if (!shown?.length) return;
 								if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 									// The rows move, not the caret.
 									e.preventDefault();
 									const dir = e.key === "ArrowDown" ? 1 : -1;
-									setKbdIndex((i) =>
-										i === null || i >= n ? (dir === 1 ? 0 : n - 1) : (i + dir + n) % n,
-										);
+									setKbdId(previous => {
+										const i = shown.findIndex(row => row.id === previous);
+										const n = shown.length;
+										const next = i < 0 ? (dir === 1 ? 0 : n - 1) : (i + dir + n) % n;
+										return shown[next]!.id;
+									});
 									return;
 								}
 								if (e.key === "Enter") {
-									const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
-									if (!target) return;
 									e.preventDefault();
+									// A disappeared selection is not consent to open the
+									// first match. Keep focus so a new arrow can reselect.
+									const target = shown[kbdId === null ? 0 : kbdIndex];
+									if (!target) return;
 									openCourse(target.id);
 									e.currentTarget.blur();
 								}
@@ -1060,6 +1115,17 @@ function SessionsSidebar() {
 				)}
 
 				<OverlayScrollArea scrollRef={listRef} edgeOnly={isDsh} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
+					<div className={showListRetry ? "mx-3 mb-2 rounded-md border bg-card p-2 text-xs"
+						: listRead === "loading" ? "px-4 py-4 text-xs text-muted-foreground" : "sr-only"}>
+						<p id={listReadId} role="status" aria-atomic="true" data-testid="sidebar-list-status">{listReadText}</p>
+						{showListRetry && <button ref={retryButton} type="button" data-testid="sidebar-list-retry"
+							aria-label={uiText("Retry loading the session list")} aria-describedby={listReadId}
+							aria-disabled={listRead === "retrying" || undefined}
+							onClick={() => { if (listRead === "failed") void refresh(); }}
+							className="mt-2 rounded-sm border bg-background px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:opacity-50">
+							{uiText("Retry")}
+						</button>}
+					</div>
 					{(creatingFolder?.parentId === null || (rows !== null && rows.length > 0)) && (
 						// isolate: the folder rules sit at z-10 above the rows; keep that
 						// inside this list so they don't paint over a floating side question
@@ -1072,9 +1138,7 @@ function SessionsSidebar() {
 							{renderTree(tree ?? [], 0)}
 						</div>
 					)}
-					{rows === null ? (
-						<div className="px-4 py-4 text-xs text-muted-foreground">{w ? uiText("正在加载…") : uiText("Loading…")}</div>
-					) : rows.length === 0 && (
+					{rows && rows.length === 0 && !showListRetry && (
 						<div className="px-4 py-4 text-xs text-muted-foreground">
 							{w ? query.trim() ? uiText("没有匹配的课程") : uiText("还没有课程") : query.trim() ? uiText("No sessions match.") : uiText("No sessions yet.")}
 						</div>

@@ -1,0 +1,223 @@
+import React, { act } from "react";
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { parseHTML } from "linkedom";
+import type { NotifySource } from "../components/server-events.tsx";
+import type { ChatListItem, WorkspaceView } from "../src/core/index.ts";
+import { installModalDom } from "./modal-dom.ts";
+
+function lesson(id: string, title: string, kind: "teach" | "practice" = "teach"): ChatListItem {
+	return { id, title, kind, createdAt: "2026-12-01T10:00:00Z", updatedAt: "2026-12-03T12:00:00Z", messageCount: 2,
+		phase: "teach", pendingQuestion: false, pendingProblem: false, busy: false, compacting: false };
+}
+const vectors = lesson("fixture-vectors", "Vectors examples");
+const limits = lesson("fixture-limits", "Limits practice", "practice");
+const remote = lesson("fixture-remote", "Limits outside the visible workspace", "practice");
+
+async function mount(t: TestContext, language: "zh" | "en" = "en") {
+	const dom = parseHTML('<!doctype html><html><head></head><body><main id="root"></main></body></html>');
+	const local = new Map<string, string>(), routes: string[] = [], unexpected: string[] = [];
+	const reads: Array<{ answer: (result: Response) => void; reject: (error: Error) => void }> = [];
+	const spaces = [{ id: "fixture-a", name: "First workspace", root: "/fixture-not-real-a", output: "/fixture-not-real-a/out" },
+		{ id: "fixture-b", name: "Second workspace", root: "/fixture-not-real-b", output: "/fixture-not-real-b/out" }];
+	const ws: WorkspaceView = { spaces, active: "fixture-a", flavor: { mode: "learn", autoNotes: false },
+		defaultPermission: "read-only", permissions: [], defaultPermissions: [], tasks: [], approvals: [], traces: {}, creator: {},
+		courses: {
+			[vectors.id]: { spaceId: "fixture-a", mode: "learn", permission: "read-only", notes: false },
+			[limits.id]: { spaceId: "fixture-a", mode: "learn", permission: "read-only", notes: false },
+			[remote.id]: { spaceId: "fixture-b", mode: "learn", permission: "read-only", notes: false },
+		} };
+	const globals = {
+		React, window: dom.window, self: dom.window, document: dom.document, Event: dom.window.Event, CustomEvent: dom.window.CustomEvent,
+		HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, HTMLButtonElement: dom.window.HTMLButtonElement,
+		IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, CSS: { escape: (id: string) => id },
+		location: new URL("http://fixture.invalid/"), localStorage: { getItem: (key: string) => local.get(key) ?? null,
+			setItem: (key: string, value: string) => local.set(key, value) },
+		fetch: async (resource: RequestInfo | URL, init?: RequestInit) => {
+			const path = String(resource), method = init?.method ?? "GET";
+			if (method === "GET") {
+				if (path === "/api/chats") return new Promise<Response>((answer, reject) => reads.push({ answer, reject }));
+				if (path === "/api/dsh-workspace") return Response.json(ws);
+				if (path === "/api/graph/sources") return Response.json({ organization: { folders: [], placements: {} }, sources: [] });
+				if (path === "/api/subscriptions") return Response.json({ native: [], chatgpt: {
+					available: false, pending: false, allowBackgroundUse: false, activeId: null, accounts: [], error: null,
+				} });
+			}
+			unexpected.push(method + " " + path);
+			throw new Error("Unexpected synthetic route");
+		},
+	};
+	const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+	Object.defineProperty(dom.document, "oninput", { configurable: true, value: null });
+	Object.defineProperty(dom.document, "compatMode", { configurable: true, value: "CSS1Compat" });
+	const restore = installModalDom(dom);
+	const { createRoot } = await import("react-dom/client");
+	const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
+	const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
+	const { ServerEventsProvider } = await import("../components/server-events.tsx");
+	const { LanguageProvider } = await import("../components/ui-language.tsx");
+	const oldPrefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	const { AppShell, SidebarProvider } = await import("../components/sidebar.tsx");
+	if (oldPrefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+	else process.env.LH_RELEASE_PREFIX = oldPrefix;
+	const elements = dom.window.HTMLElement.prototype;
+	const shims = { scrollIntoView() {}, scrollHeight: 100, clientHeight: 100 };
+	const descriptors = new Map(Object.keys(shims).map(key => [key, Object.getOwnPropertyDescriptor(elements, key)]));
+	for (const [key, value] of Object.entries(shims)) Object.defineProperty(elements, key, { configurable: true, value });
+	const root = createRoot(dom.document.querySelector("#root")!);
+	t.after(async () => {
+		try { await act(async () => root.unmount()); }
+		finally {
+			for (const [key, descriptor] of descriptors) {
+				if (descriptor) Object.defineProperty(elements, key, descriptor);
+				else Reflect.deleteProperty(elements, key);
+			}
+			restore();
+			for (const [key, descriptor] of previous) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	});
+	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, replace() {}, async prefetch() {},
+		push(path: string) { routes.push(path); } };
+	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
+	await act(async () => root.render(
+		<AppRouterContext.Provider value={router}><PathnameContext.Provider value="/">
+			<ServerEventsProvider connect={connect}><LanguageProvider initial={language}><SidebarProvider>
+				<AppShell><p>Synthetic body only</p></AppShell>
+			</SidebarProvider></LanguageProvider></ServerEventsProvider>
+		</PathnameContext.Provider></AppRouterContext.Provider>,
+	));
+	const list = dom.document.querySelector<HTMLElement>('[data-testid="session-list"]')!;
+	const search = dom.document.querySelector<HTMLInputElement>('[data-testid="session-search"]')!;
+	const retry = () => list.querySelector<HTMLButtonElement>('[data-testid="sidebar-list-retry"]');
+	const status = () => list.querySelector<HTMLElement>('[data-testid="sidebar-list-status"]');
+	const ids = () => [...list.querySelectorAll<HTMLElement>('[data-session-id]')].map(row => row.getAttribute("data-session-id"));
+	const focus = (el: HTMLElement) => act(async () => { el.focus(); });
+	const click = (selector: string) => act(async () => { dom.document.querySelector<HTMLElement>(selector)!.click(); });
+	const selectSearch = (value: string) => act(async () => {
+		if (!search.hasAttribute("type")) search.setAttribute("type", "text");
+		Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(search, value);
+		search.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+	const key = (key: string) => act(async () => {
+		search.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key }));
+	});
+	const refresh = () => act(async () => {
+		dom.window.dispatchEvent(new dom.window.CustomEvent("lh:turn-state", { detail: { id: vectors.id, running: false } }));
+	});
+	const answer = (i: number, response: Response) => act(async () => { reads[i]!.answer(response); });
+	const reject = (i: number) => act(async () => { reads[i]!.reject(new Error("Synthetic connection refusal")); });
+	return { reads, status, retry, ids, list, search, focus, click, selectSearch, key, refresh, answer, reject, routes, unexpected,
+		active: () => dom.document.activeElement,
+		selected: () => list.querySelector('[data-testid="session-row-kbd"]')?.getAttribute("data-session-id"),
+	};
+}
+
+test("initial session list errors are not empty and a repeated, focusable retry is one GET", async t => {
+	const f = await mount(t);
+	const node = f.status();
+	assert.equal(f.reads.length, 1);
+	assert.ok(node, "the sidebar must own an initial read status");
+	assert.equal(node.getAttribute("role"), "status");
+	assert.equal(node.getAttribute("aria-atomic"), "true");
+	assert.equal(node.textContent, "Loading…");
+	await f.answer(0, Response.json({ chats: [] }, { status: 503 }));
+	assert.equal(f.status(), node);
+	assert.equal(node.textContent, "Could not load the session list.");
+	assert.doesNotMatch(f.list.textContent!, /No lessons yet/);
+	const retry = f.retry()!;
+	assert.ok(retry);
+	assert.equal(retry.getAttribute("aria-describedby"), node.id);
+	await f.focus(retry);
+	await act(async () => { retry.click(); retry.click(); });
+	await f.refresh(); // The existing event read coalesces with the explicit one.
+	assert.equal(f.reads.length, 2);
+	assert.equal(f.retry(), retry);
+	assert.equal(f.active(), retry);
+	assert.equal(retry.getAttribute("aria-disabled"), "true");
+	assert.equal(node.textContent, "Retrying…");
+	await f.reject(1);
+	assert.equal(f.retry(), retry);
+	assert.equal(retry.getAttribute("aria-disabled"), null);
+	assert.equal(f.active(), retry);
+	assert.equal(node.textContent, "Could not load the session list.");
+	await act(async () => { retry.click(); });
+	assert.equal(f.reads.length, 3);
+	await f.answer(2, Response.json({ chats: [] }));
+	assert.equal(f.retry(), null);
+	assert.equal(f.status(), node);
+	assert.equal(node.textContent, "Session list loaded.");
+	assert.match(f.list.textContent!, /No lessons yet/);
+	assert.equal(f.active(), f.search);
+	assert.deepEqual(f.routes, []);
+	assert.deepEqual(f.unexpected, []);
+});
+
+test("refused or malformed refresh keeps last valid scoped rows, filters, selection and moved focus", async t => {
+	const f = await mount(t, "zh");
+	await f.answer(0, Response.json({ chats: [vectors, limits, remote] }));
+	assert.equal(f.ids().includes(remote.id), false);
+	await f.click('[data-testid="kind-filter-practice"]');
+	await f.focus(f.search);
+	await f.selectSearch("limits");
+	assert.deepEqual(f.ids(), [limits.id]);
+	await f.key("ArrowDown");
+	assert.equal(f.selected(), limits.id);
+
+	await f.refresh();
+	await f.answer(1, Response.json({ chats: [null] }));
+	assert.deepEqual(f.ids(), [limits.id]);
+	assert.equal(f.selected(), limits.id);
+	assert.equal(f.active(), f.search);
+	assert.equal(f.status()!.textContent, "无法刷新课程列表，当前显示上次加载的内容。");
+
+	await f.focus(f.retry()!);
+	await act(async () => f.retry()!.click());
+	assert.equal(f.status()!.textContent, "正在重试…");
+	await f.focus(f.search); // Do not take focus from a newer deliberate move.
+	await f.answer(2, Response.json({ chats: [vectors, { ...limits, title: "Limits revised" }, remote] }));
+	assert.equal(f.retry(), null);
+	assert.deepEqual(f.ids(), [limits.id]);
+	assert.equal(f.selected(), limits.id);
+	assert.equal(f.search.value, "limits");
+	assert.equal(f.active(), f.search);
+	assert.match(f.list.textContent!, /Limits revised/);
+	assert.deepEqual(f.routes, []);
+	assert.deepEqual(f.unexpected, []);
+});
+
+
+test("sidebar keeps the chosen lesson from a refused refresh through successful reordered Retry", async t => {
+	const f = await mount(t);
+	const a = { ...vectors, updatedAt: "2026-12-04T12:00:00Z" };
+	const b = { ...limits, updatedAt: "2026-12-02T12:00:00Z" };
+	await f.answer(0, Response.json({ chats: [a, b] }));
+	assert.deepEqual(f.ids(), [a.id, b.id]);
+	// LinkeDOM lacks native blur; the stub only models leaving this search.
+	f.search.blur = () => f.search.ownerDocument.body.focus();
+	await f.focus(f.search);
+	await f.key("ArrowDown");
+	assert.equal(f.selected(), a.id);
+	await f.refresh();
+	await f.answer(1, Response.json({ error: "Synthetic refresh refusal" }, { status: 503 }));
+	assert.deepEqual(f.ids(), [a.id, b.id]);
+	assert.equal(f.selected(), a.id);
+	assert.equal(f.active(), f.search);
+
+	const retry = f.retry();
+	assert.ok(retry);
+	await f.focus(retry);
+	await act(async () => retry.click());
+	await f.answer(2, Response.json({ chats: [{ ...b, updatedAt: "2026-12-05T12:00:00Z" }, a] }));
+	assert.deepEqual(f.ids(), [b.id, a.id]);
+	assert.equal(f.selected(), a.id, "the visual reorder does not transfer the learner's intent");
+	assert.equal(f.active(), f.search);
+	await f.key("Enter");
+	assert.deepEqual(f.routes, ["/chat/" + a.id]);
+	assert.equal(f.reads.length, 3);
+	assert.deepEqual(f.unexpected, []);
+});
