@@ -1,14 +1,14 @@
-# LearnHarness × DSH · 1.0.1
+# LearnHarness × DSH · 1.0.2
 
 在 DSH 工作区里上课。老师用题卡和复测带你理解一个知识点，助教可以同时把错题整理进工作区里的 Markdown 笔记。你可以接着答题，稍后再用右栏或 Obsidian 打开原件。
 
-[**下载 Windows x64 安装器（EXE）**](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.1/LearnHarness-DSH-1.0.1-x64-Setup.exe)　·　[安装与更新](docs/dsh-windows-installer.md)　·　[第一节课](docs/dsh-desktop-verification.md)　·　[发行说明与校验值](https://github.com/EricWang1358/learnharness/releases/tag/dsh-1.0.1)
+[**下载 Windows x64 安装器（EXE）**](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.2/LearnHarness-DSH-1.0.2-x64-Setup.exe)　·　[安装与更新](docs/dsh-windows-installer.md)　·　[第一节课](docs/dsh-desktop-verification.md)　·　[发行说明与校验值](https://github.com/EricWang1358/learnharness/releases/tag/dsh-1.0.2)
 
 安装器尚未签名。首次安装后可在设置中检查更新。已经装过临时版的同学请手动安装一次。桌面课堂需要配置模型，费用由所选服务决定。
 
 ## 花一分钟试一节课
 
-[下载离线样课（ZIP，约 6 KB）](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.1/try-binary-tree-source.zip)，解压后双击 `try-binary-tree.html`。有浏览器就能试，不用安装应用、注册账号或填写 API 密钥。
+[下载离线样课（ZIP，约 6 KB）](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.2/try-binary-tree-source.zip)，解压后双击 `try-binary-tree.html`。有浏览器就能试，不用安装应用、注册账号或填写 API 密钥。
 
 **A 连着 B 和 C，B 又连着 D。D 也算 A 的子节点吗？**
 
@@ -30,7 +30,9 @@
 | 先做出一份作品 | 创造模式 | DSH 创造预设直接处理文件和项目，需要时仍可讲解和出题 |
 | 在讲解和交付之间切换 | 智能模式 | 「顺便做个切线网页」可以交给助教。「暂停讲课，一起改网页」由主代理接手。顶部可手动指定下一轮分工 |
 
-点**助教任务 → 开始记笔记**，或直接说「把刚才的错题记下来」。启用后，助教随课堂更新同一份笔记。要让新课自动开始整理，在**设置 → 风味**中开启。默认位置是工作区下的 `DSHLearn/课程名/课堂笔记.md`。可以按工作区自定义目录。遇到没有写权限的操作或同一段的编辑冲突，去任务区处理，原题仍能继续回答。
+点**助教任务 → 开始记笔记**，或直接说「把刚才的错题记下来」。启用后，助教会在开课、摸底结束、答错、选「我还不会」和结课时增量更新同一份笔记。答对的题和讲解会在下次更新时一起写入。也可以随时点「更新笔记」，或在下课时点「结课整理」。默认文件在工作区下的 `DSHLearn/课程名/课堂笔记.md`，手写内容保留。需要写入权限或遇到编辑冲突时，可以在任务区处理。
+
+答题时可以点「先问老师」，聊完再回原题继续，也可以确认跳过。**设置 → 风味**可开启新课自动笔记、调整笔记目录和新题的默认把握度。未设置时把握度为 50%，已手动调整的题目和历史作答保持原值。
 
 从左侧进入 **DSH 工作区**可以使用内置 DSH 的普通对话、插件、文件和工具。点**返回课堂**回到刚才的进度。原生对话与课堂分别保存，已打开的原生对话保留自己的工作目录。
 

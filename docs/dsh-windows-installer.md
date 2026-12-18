@@ -1,6 +1,6 @@
 # LearnHarness DSH for Windows x64
 
-[下载 Windows x64 安装器](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.1/LearnHarness-DSH-1.0.1-x64-Setup.exe)，运行 EXE，选择安装目录。安装器使用 NSIS，为当前用户创建桌面和开始菜单快捷方式，并在 Windows 的「已安装的应用」中提供卸载入口。构建产物目前没有代码签名。
+[下载 Windows x64 安装器](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.2/LearnHarness-DSH-1.0.2-x64-Setup.exe)，运行 EXE，选择安装目录。安装器使用 NSIS，为当前用户创建桌面和开始菜单快捷方式，并在 Windows 的「已安装的应用」中提供卸载入口。构建产物目前没有代码签名。
 
 ## 数据和模型
 
@@ -11,7 +11,9 @@
 | LearnHarness DSH Main | 测试本机 main 分支的最新成功构建。侧栏显示 MAIN，通用设置显示提交和构建时间 | 运行 `npm.cmd run desktop:dsh:main`，打包并完成隔离测试后切换桌面和开始菜单入口。资料放在 `%APPDATA%\LearnHarness DSH Main`。不访问 Release 更新源 |
 | LearnHarness DSH Release | 与公开的 Windows 稳定版同步 | 由 NSIS 安装。启动和定期检查下方的 Windows 专用清单，也可从通用设置主动检查。资料放在 `%APPDATA%\LearnHarness DSH` |
 
-Main 的每次构建保留独立目录，运行中的进程仍使用原目录，完全退出后从快捷方式再打开即可用新构建。默认目录为 `%LOCALAPPDATA%\Programs\LearnHarness DSH Main`，可用 `LH_DSH_MAIN_ROOT` 指定另一块磁盘。失败的构建不替换快捷方式。普通源码编辑不会主动触发构建。
+Main 的每次构建使用独立目录。整包测试通过并核验桌面和开始菜单两个快捷方式后，脚本会清理旧的 Main 程序包。最新构建、运行中的版本和仍被快捷方式引用的版本会保留。旧进程退出后，下次成功构建时会再检查。缺少打包清单、存在链接、目录或文件信息已变化的版本会跳过。清理只检查当前 Main 根目录的 `builds` 子目录。
+
+完全退出后从快捷方式再次打开即可使用新构建。默认根目录为 `%LOCALAPPDATA%\Programs\LearnHarness DSH Main`，可用 `LH_DSH_MAIN_ROOT` 指定另一块磁盘。构建或测试失败时，现有快捷方式保持原样。设置 `LH_MAIN_STAGE_ONLY=1` 时只构建和验证，激活时才切换和清理。
 
 Main 默认对打包后的模型适配器及课程请求做隔离测试。构建前设置 `LH_DSH_BROWSER_TEST=1` 可要求浏览器通过首次开课、流式显示、工作区和并行助教等测试才更新快捷方式。设置 `LH_DSH_VOICE_MODEL` 指向已校验的 SenseVoice 模型目录可同时验证本机语音。设置 `LH_DSH_TEST_ELECTRON` 指向同版本独立的 `electron.exe` 可同时测试原生 DSH 窗口。这两项可选检查也需要启用浏览器测试。具体路径示例见[桌面验证](dsh-desktop-verification.md#隔离回归测试)。
 
