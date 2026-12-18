@@ -68,6 +68,17 @@ function nearestConfidenceStop(value: number): number {
 	return CONFIDENCE_STOPS[best]!;
 }
 
+/** A native range steps by one percent. Navigate the same stops as dragging. */
+export function confidenceForKey(value: number, key: string) {
+	const index = CONFIDENCE_STOPS.indexOf(value);
+	switch (key) {
+		case "ArrowRight": case "ArrowUp": return CONFIDENCE_STOPS[Math.min(index + 1, CONFIDENCE_STOPS.length - 1)];
+		case "ArrowLeft": case "ArrowDown": return CONFIDENCE_STOPS[Math.max(index - 1, 0)];
+		case "Home": return CONFIDENCE_STOPS[0];
+		case "End": return CONFIDENCE_STOPS.at(-1);
+	}
+}
+
 /** The live rail. The native dock keeps its document keyboard machine; a
  * standalone caller may supply a focused-range keyboard handler instead. */
 export function ConfidenceControl({ label, ariaLabel, title, value, disabled, onChange, onKeyDown }: {

@@ -188,7 +188,7 @@ export interface QuestionDockProps {
 	reveal?: boolean;
 	onExpand: () => void;
 	onSubmit: (output: QuestionAnswerData) => void;
-	classroomActions?: { paused: boolean; busy: boolean; ask: () => void; skip: () => void };
+	classroomActions?: { paused: boolean; busy: boolean; ask: () => void; skip: () => void; defaultConfidence?: number | null };
 	onPrepareSubmission?: PrepareBuiltinSubmission;
 	imageDraft?: ClipboardImageDraft;
 	hasPendingInput?: (question: QuestionData) => boolean;
@@ -498,18 +498,22 @@ function QuestionDockForm({
 	 * in time — submit reads these, kept current at every write site. */
 	const thinkingTextRef = useRef(initialDraft?.thinking ?? "");
 	const answerTextRef = useRef(initialDraft?.text ?? "");
-	// Confidence (owner, 2026-10-01): an index into CONFIDENCE_STOPS,
-	// resting at 50 — a real coin flip by definition, untouched or
-	// deliberate (the same number, the same meaning). The dock unmounts
-	// between questions, so each question starts fresh at 50.
-	const [confIdx, setConfIdx] = useState<number>(initialDraft?.confidenceIndex ?? DEFAULT_CONFIDENCE_INDEX);
+	// Capture the first available preference for this question. Desktop
+	// settings can arrive after hydration. An existing draft or an earlier
+	// manual change always wins, including a deliberate 0% or 50%.
+	const preference = classroomActions?.defaultConfidence;
+	const preferredIndex = CONFIDENCE_STOPS.indexOf(preference ?? -1);
+	const configured = preferredIndex < 0 ? DEFAULT_CONFIDENCE_INDEX : preferredIndex;
+	const [chosen, setConfIdx] = useState(initialDraft?.confidenceIndex ?? (preference === null ? undefined : configured));
+	const confIdx = chosen ?? configured;
+	if (chosen === undefined && preference !== null) setConfIdx(confIdx);
 	const snapshot = useRef(onSaveDraft);
 	snapshot.current = onSaveDraft;
 	useLayoutEffect(() => {
-		if (process.env.LH_RELEASE_PREFIX === "dsh-") snapshot.current?.({
+		if (process.env.LH_RELEASE_PREFIX === "dsh-" && (chosen !== undefined || sel.selected.size || sel.dontKnow || thinking || other || text)) snapshot.current?.({
 			selection: { ...sel, selected: new Set(sel.selected) }, thinking, other, text, confidenceIndex: confIdx,
 		});
-	}, [sel, thinking, other, text, confIdx]);
+	}, [sel, thinking, other, text, confIdx, chosen]);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
 
 	// The PRIMARY dictation input (owner, STT round 1): while a question
@@ -774,7 +778,7 @@ function QuestionDockForm({
 				setConfIdx((i) =>
 					Math.min(
 						CONFIDENCE_STOPS.length - 1,
-						Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)),
+						Math.max(0, (i ?? confIdx) + (e.key === "ArrowRight" ? 1 : -1)),
 					),
 				);
 				// Confidence scrolls with the options: keep it in view.

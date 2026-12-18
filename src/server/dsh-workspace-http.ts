@@ -9,6 +9,7 @@ import { creatorHistory, creatorRevisions, interludesRunning } from "./dsh-inter
 import { importCourses, oldCourses } from "./dsh-legacy-courses.ts";
 import { chooseLane, isAccess, isDshMode, type AssistantModel, type WorkspaceFile, type WorkspaceView } from "../core/dsh-workspace.ts";
 import { stores } from "./stores.ts";
+import { CONFIDENCE_STOPS } from "../core/question-core.ts";
 
 const respond = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 function failure(e: unknown) {
@@ -180,6 +181,10 @@ async function handle(req: Request, b: Record<string, unknown>) {
 				flavor.mode = b.mode;
 			}
 			if (typeof b.autoNotes === "boolean") flavor.autoNotes = b.autoNotes;
+			if (b.defaultConfidence !== undefined) {
+				requireCourse(typeof b.defaultConfidence === "number" && CONFIDENCE_STOPS.includes(b.defaultConfidence), "请选择有效的把握度。");
+				flavor.defaultConfidence = b.defaultConfidence;
+			}
 			if (b.role === "assistant") flavor.assistant = model;
 			if (b.role === "notes" || b.role === "handout" || b.role === "work") (flavor.roles ??= {})[b.role] = model;
 		});

@@ -2354,6 +2354,7 @@ export function Chat({
 					pending={pending}
 					classroomActions={classroomQuestion && pending ? {
 						paused: !!discussion,
+						defaultConfidence: workspace.state ? workspace.state.flavor.defaultConfidence : null,
 						busy: interludeRunning || busy,
 						ask: () => {
 							if (discussion) { showPanel?.(); return; }

@@ -1,9 +1,10 @@
 "use client";
 import { DshPicker } from "./picker";
 import { useUiText } from "../ui-language";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FolderOpen, FolderPlus, ShieldCheck } from "lucide-react";
-import { workspaceNotePath, type AssistantModel, type FolderPreview, type LearningSpace } from "@/src/core";
+import { CONFIDENCE_STOPS, DEFAULT_CONFIDENCE_INDEX, workspaceNotePath, type AssistantModel, type FolderPreview, type LearningSpace } from "@/src/core";
+import { ConfidenceControl, confidenceForKey } from "../confidence-rail";
 import { AccessControl, ModeChoice } from "./course-controls";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
@@ -63,6 +64,43 @@ function OutputDirectory({ space }: { space: LearningSpace }) {
 		{output === space.output && <SyncFolders key={space.output} space={space.id} />}
 	</div>;
 }
+function DefaultConfidence({ saved }: { saved?: number }) {
+	const { act } = useWorkspace()!;
+	const uiText = useUiText();
+	const [preview, display] = useState<number>();
+	const value = preview ?? (saved !== undefined && CONFIDENCE_STOPS.includes(saved) ? saved : CONFIDENCE_STOPS[DEFAULT_CONFIDENCE_INDEX]!);
+	const pending = useRef<number | undefined>(undefined);
+	const saving = useRef(false);
+	// While dragging, paint immediately and serialize writes. A slow refresh of
+	// an intermediate stop cannot undo the final selection.
+	const change = async (number: number) => {
+		if (number === value) return;
+		display(number);
+		pending.current = number;
+		if (saving.current) return;
+		saving.current = true;
+		try {
+			while (pending.current !== undefined) {
+				const defaultConfidence = pending.current;
+				pending.current = undefined;
+				await act({ action: "flavor", defaultConfidence });
+			}
+		} finally { saving.current = false; display(undefined); }
+	};
+	return <section className="ds-group" data-testid="dsh-default-confidence">
+		<ConfidenceControl label={uiText("默认把握度")} value={value} onChange={n => void change(n)}
+			onKeyDown={event => {
+				if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+				const next = confidenceForKey(value, event.key);
+				if (next === undefined) return;
+				event.preventDefault();
+				event.stopPropagation();
+				void change(next);
+			}} />
+		<p>{uiText("新选择题会从这个数值开始，答题时仍可单独调整。")}</p>
+	</section>;
+}
+
 export function FlavorSettings() {
 	const uiText = useUiText();
 	const w = useWorkspace();
@@ -85,6 +123,7 @@ export function FlavorSettings() {
 			<ModeChoice value={flavor.mode} onChange={mode => void w.act({ action: "flavor", mode })} />
 			<p>{uiText("纯净带学由主讲教学，助教制作文件。创造模式以完成作品为主。智能模式按每轮意图分工。已开课程保留上次手选的模式。")}</p>
 		</section>
+		<DefaultConfidence saved={flavor.defaultConfidence} />
 		<section className="ds-group">
 			<label className="ds-check"><input type="checkbox" data-testid="dsh-auto-notes" checked={flavor.autoNotes} onChange={e => void w.act({ action: "flavor", autoNotes: e.target.checked })} />{uiText("新课自动整理笔记")}</label>
 			<p>{uiText("默认等你提出要求再开始。开启后，助教在后台增量更新同一份 Markdown。讲义和其他作品仍需单独派发。模型调用可能计费。")}</p>

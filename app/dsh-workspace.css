@@ -210,7 +210,7 @@
 .ds h2, .ds h3, .ds b, .ds strong { font-weight: 600; }
 .ds h2 { font-size: 17px; }
 .ds h3 { font-size: 14px; }
-.ds :is(input:not([type="checkbox"]), textarea, .ds-picker-field) { border-radius: 9px; padding: 7px 10px; min-width: 0; background: var(--ds-surface); color: var(--ds-ink); border: 1px solid var(--ds-line); }
+.ds :is(input:not([type="checkbox"],[type="range"]), textarea, .ds-picker-field) { border-radius: 9px; padding: 7px 10px; min-width: 0; background: var(--ds-surface); color: var(--ds-ink); border: 1px solid var(--ds-line); }
 .ds textarea { width: 100%; resize: vertical; line-height: 1.65; }
 .ds :is(input, textarea)::placeholder { color: var(--ds-muted); }
 .ds input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--ds-ink); }

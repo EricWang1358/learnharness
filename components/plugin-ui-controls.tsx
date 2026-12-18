@@ -8,7 +8,7 @@ import { CONFIDENCE_STOPS, type PluginAnsweredOptionsProps, type PluginCheckboxP
 	type PluginToggleProps, type PluginUiCallback, type PluginUiContent } from "@/src/core";
 import { Toggle, ThinSelect, SettingsSlider, SettingsSegmentedControl } from "./settings/controls";
 import { TreeCheckbox } from "./tree-presentation";
-import { ConfidenceControl, ConfidenceReadout } from "./confidence-rail";
+import { ConfidenceControl, ConfidenceReadout, confidenceForKey } from "./confidence-rail";
 import { AnsweredOptionRow, QuestionOptionRow, ANSWERED_OPTION_LIST, QC_OPTION_LIST } from "./question-option-presentation";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
@@ -220,16 +220,9 @@ export function PluginConfidencePicker(props: PluginConfidencePickerProps & { re
 	const change = (value: number) => request(props.onChange, value as PluginConfidenceValue, props.report);
 	return <ConfidenceControl {...props} onChange={change} onKeyDown={event => {
 		if (event.defaultPrevented || composingQuestionKey(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !isInteractionScopeEligible(event.currentTarget, controller)) return;
-		const index = CONFIDENCE_STOPS.indexOf(props.value);
-		let next: number;
-		switch (event.key) {
-			case "ArrowRight": case "ArrowUp": next = Math.min(index + 1, CONFIDENCE_STOPS.length - 1); break;
-			case "ArrowLeft": case "ArrowDown": next = Math.max(index - 1, 0); break;
-			case "Home": next = 0; break;
-			case "End": next = CONFIDENCE_STOPS.length - 1; break;
-			default: return;
-		}
-		event.preventDefault(); event.stopPropagation(); if (next !== index) change(CONFIDENCE_STOPS[next]!);
+		const next = confidenceForKey(props.value, event.key);
+		if (next === undefined) return;
+		event.preventDefault(); event.stopPropagation(); if (next !== props.value) change(next);
 	}} />;
 }
 export function PluginConfidenceReadout({ label, value }: PluginConfidenceReadoutProps) {

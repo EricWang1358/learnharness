@@ -48,6 +48,8 @@ export interface CoursePrefs {
 export interface Flavor {
 	mode: DshMode;
 	autoNotes: boolean;
+	/** Initial self-assessment for a new quiz, as a percentage, never a grade. */
+	defaultConfidence?: number;
 	assistant?: AssistantModel;
 	roles?: Partial<Record<AssistantKind, AssistantModel>>;
 }

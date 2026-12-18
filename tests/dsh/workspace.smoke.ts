@@ -234,6 +234,83 @@ test("packaged classroom · ask the current teacher twice, resume a draft, skip 
 	finally { await browser.close(); }
 });
 
+test("packaged default confidence · drag in Preferences, restore a draft and start another quiz", { timeout: 120000 }, async t => {
+	const fixture = await tutorFixture(t, n => ({ name: "probe", input: { ...quiz, question: "第 " + n + " 题。" + quiz.question },
+		text: n === 1 ? "从第一题开始。" : "换一道题。" }));
+	const { api, base, headers, workspace, send, workspacePath, select, data, restart } = await desktopFixture(t, fixture);
+	const folder = resolve(fixture.home, "把握度");
+	await mkdir(folder);
+	const space = await select(await realpath(folder));
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	const provider = "confidence-test";
+	await api("/api/dsh-providers", { action: "add", provider, name: "Fixture", baseURL: fixture.endpoint,
+		api: "openai-completions", models: ["tutor"], vision: false, revision, key: "local-fixture" });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const { id } = await (await api("/api/chats", { title: "导数练习" })).json();
+	for (const invalid of [65, "70", -1, null]) {
+		assert.equal((await send(workspacePath, { action: "flavor", defaultConfidence: invalid })).status, 400);
+	}
+	assert.equal((await workspace()).flavor.defaultConfidence, undefined);
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({ headless: true, channel: "chrome", defaultViewport: { width: 1270, height: 890 } });
+	const page = await browser.newPage();
+	const failures: string[] = [];
+	page.on("pageerror", e => failures.push(String(e).slice(0, 110)));
+	const pref = "[data-testid=dsh-default-confidence] [data-testid=confidence-slider]";
+	const dock = "[data-testid=question-dock] [data-testid=confidence-slider]";
+	const level = (selector: string, value: number) => page.waitForFunction((css, n) =>
+		document.querySelector<HTMLInputElement>(css)?.valueAsNumber === n, {}, selector, value);
+	const stored = (n: number) => until(async () => (await workspace()).flavor.defaultConfidence === n, "confidence not saved " + n);
+	try {
+		page.setDefaultTimeout(15000);
+		await page.setRequestInterception(true);
+		page.on("request", req => {
+			if (new URL(req.url()).origin !== base) return void req.abort();
+			void req.continue({ headers: { ...req.headers(), ...headers } }).catch(() => {});
+		});
+		await page.goto(base + "/chat/" + id);
+		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await page.locator("[data-testid=settings-entry]").click();
+		await page.locator("[data-testid=settings-nav-flavor]").click();
+		await level(pref, 50);
+		await page.focus(pref);
+		await page.keyboard.press("Home");
+		await level(pref, 0); await stored(0);
+		await page.keyboard.press("ArrowRight");
+		await level(pref, 30);
+		const box = await page.$eval(pref, el => el.getBoundingClientRect().toJSON());
+		const at = (fraction: number) => box.left + 8 + (box.width - 16) * fraction;
+		await page.mouse.move(at(.3), box.top + box.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(at(.9), box.top + box.height / 2, { steps: 14 });
+		await page.mouse.move(at(.7), box.top + box.height / 2, { steps: 4 });
+		await page.mouse.up();
+		await level(pref, 70); await stored(70);
+		if (process.env.LH_DSH_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, "default-confidence.png") });
+		await page.goto("about:blank");
+		await restart();
+		await stored(70);
+		await (await api("/api/chat", { chatId: id, input: { type: "text", text: "来一道题。" } })).text();
+		await (await api("/api/chats/" + id + "/stream")).text();
+		await page.goto(base + "/chat/" + id);
+		await level(dock, 70);
+		await page.$$eval("[data-question-options] [data-kbdrow]", rows =>
+			(rows.find(r => r.textContent?.includes("斜率是 4")) as HTMLElement).click());
+		await page.keyboard.press("ArrowRight");
+		await level(dock, 90);
+		await page.reload();
+		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await level(dock, 90);
+		await page.locator("[data-testid=question-dock] button[type=submit]:enabled").click();
+		await page.waitForFunction(() => document.querySelector("[data-testid=question-dock]")?.textContent?.includes("第 2 题"));
+		await level(dock, 70);
+		const record = JSON.parse(await readFile(resolve(data, "chats", id + ".json"), "utf8"));
+		assert.equal(record.messages.find((m: { role: string }) => m.role === "toolResult")?.details.confidence, 90);
+		assert.equal(fixture.requests.length, 2);
+		assert.deepEqual(failures, []);
+	} finally { await browser.close(); }
+});
+
 test("packaged course switching · last click wins, history loads progressively and drafts stay local", { timeout: 90000 }, async t => {
 	const fixture = await tutorFixture(t, () => "unused");
 	const { api, base, data, headers, select } = await desktopFixture(t, fixture);
