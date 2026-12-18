@@ -161,6 +161,15 @@ function Assert-MainShortcuts([string]$Executable, $Shell) {
     }
 }
 
+# Windows PowerShell 5.1 can enumerate a long file in the inventory, then
+# fail partway through Remove-Item. Use the extended form of the same
+# absolute path only after checking the root, links, identity and contents.
+function Get-MainExtendedPath([string]$Path) {
+    if ($Path -match '^[A-Z]:\\') { return '\\?\' + $Path }
+    if ($Path -match '^\\\\[^\\?.][^\\]*\\[^\\]+\\') { return '\\?\UNC\' + $Path.Substring(2) }
+    throw 'Expected an absolute Main path'
+}
+
 function Remove-PreviousMainBuilds([IO.DirectoryInfo]$Current, $Shell) {
     $root = $Current.Parent.FullName
     $exe = Join-Path $Current.FullName 'win-unpacked\LearnHarness DSH Main.exe'
@@ -193,7 +202,7 @@ function Remove-PreviousMainBuilds([IO.DirectoryInfo]$Current, $Shell) {
             Assert-MainPath $expected
             if ((Resolve-Path -LiteralPath $expected).ProviderPath -ine $old.FullName -or
                 $old.Parent.FullName -ine $root -or $expected -ieq $Current.FullName) { throw 'Main path changed' }
-            Remove-Item -LiteralPath $expected -Recurse -ErrorAction Stop
+            [IO.Directory]::Delete((Get-MainExtendedPath $expected), $true)
             if (Test-Path -LiteralPath $expected) { throw 'Incomplete Main removal' }
             Write-Host "Removed previous Main $id"
         } catch { Write-Warning "Skipped Main $id - $($_.Exception.Message)" }

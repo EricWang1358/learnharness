@@ -1,6 +1,10 @@
 # Isolated filesystem test. Never read or edit the user's shortcuts.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\scripts\main-retention.ps1')
+if ((Get-MainExtendedPath '\\storage\apps\builds\old') -cne '\\?\UNC\storage\apps\builds\old') { throw 'Wrong UNC path' }
+$relativeRejected = $false
+try { Get-MainExtendedPath 'builds\old' } catch { $relativeRejected = $true }
+if (!$relativeRejected) { throw 'Relative path accepted' }
 # Leave room for Next's 64-character route key on Windows PowerShell 5.1.
 $testName = 'lh-' + [guid]::NewGuid().ToString('N').Substring(0, 16)
 $parent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -28,6 +32,15 @@ function New-TestBuild([int]$Number) {
         [void][IO.Directory]::CreateDirectory((Join-Path $server 'app'))
         [IO.File]::WriteAllText((Join-Path $server 'app\icon.svg.meta'),$meta)
         [IO.File]::WriteAllText((Join-Path $server 'app\icon.svg.body'),'<svg/>')
+    }
+    if ($Number -eq 2) {
+        # Real inspector descriptions can exceed MAX_PATH, including on
+        # the Windows PowerShell 5.1 shipped with Windows.
+        $docs = Join-Path $folder 'resources\server\dsh\node_modules\inspector\lib\devtools\models\issues_manager\descriptions'
+        [void][IO.Directory]::CreateDirectory($docs)
+        $file = [IO.Path]::Combine($docs, ('description-' + ('a' * 112) + '.md'))
+        if ($file.Length -lt 260) { throw 'Test path is too short' }
+        [IO.File]::WriteAllText((Get-MainExtendedPath $file), 'Packaged description')
     }
     Write-MainInventory $build
     if ($server) {
@@ -87,5 +100,5 @@ try {
     $target = (Resolve-Path -LiteralPath $testPath).ProviderPath
     if ($target -ine (Join-Path $parent $testName) -or $testName -cnotmatch '^lh-[0-9a-f]{16}$') { throw 'Unexpected test path' }
     Assert-MainPath $target
-    Remove-Item -LiteralPath $target -Recurse -ErrorAction Stop
+    [IO.Directory]::Delete((Get-MainExtendedPath $target), $true)
 }
