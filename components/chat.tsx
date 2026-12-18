@@ -297,6 +297,43 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	);
 }
 
+// While following the latest message, history prepends already restore
+// the bottom. Native anchoring takes over as soon as the learner scrolls up.
+function useTranscriptAnchoring() {
+	const { isAtBottom, escapedFromLock, scrollRef, contentRef, state, stopScroll } = useStickToBottomContext();
+	useIsoLayoutEffect(() => {
+		const viewport = scrollRef.current;
+		if (!viewport || !isAtBottom || escapedFromLock) return;
+		viewport.style.setProperty("overflow-anchor", "none");
+		return () => { viewport.style.removeProperty("overflow-anchor"); };
+	}, [scrollRef, isAtBottom, escapedFromLock]);
+
+	useIsoLayoutEffect(() => {
+		const viewport = scrollRef.current;
+		const content = contentRef.current;
+		if (!viewport || !content) return;
+		// The library reattaches on a shrink anywhere in its near-bottom
+		// zone. Even a short upward gesture needs to survive row measurement.
+		const reader = new ResizeObserver(() => {
+			if (state.scrollDifference <= 1) reader.disconnect();
+			else if (state.resizeDifference < 0 && state.isAtBottom) stopScroll();
+		});
+		const onWheel = (event: WheelEvent) => {
+			if (event.deltaY > 0) reader.disconnect();
+			if (event.deltaY >= 0 || !state.escapedFromLock) return;
+			// Its live flag changes before React commits. Waiting for the
+			// next render can already clamp the viewport on this frame.
+			viewport.style.removeProperty("overflow-anchor");
+			reader.observe(content);
+		};
+		viewport.addEventListener("wheel", onWheel, { passive: true });
+		return () => {
+			reader.disconnect();
+			viewport.removeEventListener("wheel", onWheel);
+		};
+	}, [scrollRef, contentRef, state, stopScroll]);
+}
+
 type ReserveDock = (height: number, exitFloor?: number, question?: string) => void;
 
 // The overlay and transcript have different parents. Keep spacer updates
@@ -313,26 +350,7 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 	// guess so the static paint has a sane tail. The first layout effect
 	// replaces it with the measured truth before paint.
 	const [dockReserve, setDockReserve] = useState(208);
-	// While following the latest message, history prepends already restore
-	// the bottom. A second adjustment by Chromium as estimated row heights
-	// settle looks like a manual scroll up. Keep native anchoring for readers.
-	const { isAtBottom, escapedFromLock, scrollRef, state } = useStickToBottomContext();
-	useIsoLayoutEffect(() => {
-		const viewport = scrollRef.current;
-		if (!viewport || !isAtBottom || escapedFromLock) return;
-		viewport.style.setProperty("overflow-anchor", "none");
-		// The library updates its live flag before React commits. Restore
-		// anchoring in that same wheel event: an estimated row can shrink
-		// and clamp the reader back to the bottom before the next render.
-		const onWheel = () => {
-			if (state.escapedFromLock) viewport.style.removeProperty("overflow-anchor");
-		};
-		viewport.addEventListener("wheel", onWheel, { passive: true });
-		return () => {
-			viewport.removeEventListener("wheel", onWheel);
-			viewport.style.removeProperty("overflow-anchor");
-		};
-	}, [scrollRef, state, isAtBottom, escapedFromLock]);
+	useTranscriptAnchoring();
 	const [dockExitFloor, setDockExitFloor] = useState(0);
 	const previousDock = useRef<{ height: number; question?: string } | null>(null);
 	const dockGrowth = useRef(0);

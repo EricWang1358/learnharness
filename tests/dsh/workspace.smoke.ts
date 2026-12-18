@@ -455,34 +455,47 @@ test("packaged course switching · last click wins, history loads progressively 
 		await page.locator("[data-testid=session-find] input").fill("首条定位词");
 		await page.waitForFunction(() => document.querySelector("[data-testid=session-find-count]")?.textContent === "1/1");
 		await page.keyboard.press("Escape");
-		await page.click(row(start));
-		await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, {}, input, "还没有发出的提问");
-		assert.equal(new URL(page.url()).pathname, "/chat/" + start);
-		assert.ok(!await page.$("[data-testid=user-message]"));
-		// Scroll up while the next lesson is still mounting. A later prepend
-		// should neither pull the reader to the bottom nor move the passage.
-		await page.evaluate(() => {
-			const watch = new MutationObserver(() => {
-				const view = document.querySelector('[role="log"]')?.firstElementChild;
-				const rows = document.querySelectorAll("[data-testid=user-message]");
-				if (!view || rows.length < 10 || rows.length >= 45 || view.scrollTop < 300 ||
-					view.scrollHeight - view.clientHeight - view.scrollTop > 5) return;
-				watch.disconnect();
-				view.dispatchEvent(new WheelEvent("wheel", { deltaY: -250, bubbles: true }));
-				view.scrollTop -= 250;
-				document.body.dataset.readingTop = String(rows[rows.length - 1]!.getBoundingClientRect().top);
-				document.body.dataset.readingAnchor = getComputedStyle(view).overflowAnchor;
-			});
-			watch.observe(document.body, { subtree: true, childList: true });
-		});
-		await page.click(row(long));
-		await page.waitForFunction(() => document.querySelectorAll("[data-testid=user-message]").length === 45);
-		const drift = await page.$$eval("[data-testid=user-message]", rows =>
-			Math.abs(rows[rows.length - 1]!.getBoundingClientRect().top - Number(document.body.dataset.readingTop)));
-		assert.ok(drift < 5, "Reading position moved by " + drift + "px");
-		assert.equal(await page.evaluate(() => document.body.dataset.readingAnchor), "auto",
-			"The first upward wheel must restore anchoring before estimated heights settle");
-		assert.equal(await anchoring(), "auto", "Native scroll anchoring should resume while reading history");
+		// Exercise both a small gesture inside the library's near-bottom
+		// zone and a longer scroll during progressive mounting.
+		for (const distance of [50, 250]) {
+			await page.click(row(start));
+			await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, {}, input, "还没有发出的提问");
+			assert.equal(new URL(page.url()).pathname, "/chat/" + start);
+			assert.ok(!await page.$("[data-testid=user-message]"));
+			await page.evaluate(pixels => {
+				delete document.body.dataset.readingTop;
+				delete document.body.dataset.readingAnchor;
+				const watch = new MutationObserver(() => {
+					const view = document.querySelector('[role="log"]')?.firstElementChild;
+					const rows = document.querySelectorAll("[data-testid=user-message]");
+					if (!view || rows.length < 10 || rows.length >= 45 || view.scrollTop < 300 ||
+						view.scrollHeight - view.clientHeight - view.scrollTop > 5) return;
+					watch.disconnect();
+					view.dispatchEvent(new WheelEvent("wheel", { deltaY: -pixels, bubbles: true }));
+					view.scrollTop -= pixels;
+					document.body.dataset.readingTop = String(rows[rows.length - 1]!.getBoundingClientRect().top);
+					document.body.dataset.readingAnchor = getComputedStyle(view).overflowAnchor;
+				});
+				watch.observe(document.body, { subtree: true, childList: true });
+			}, distance);
+			await page.click(row(long));
+			await page.waitForFunction(() => document.querySelectorAll("[data-testid=user-message]").length === 45);
+			const drift = await page.$$eval("[data-testid=user-message]", rows =>
+				Math.abs(rows[rows.length - 1]!.getBoundingClientRect().top - Number(document.body.dataset.readingTop)));
+			assert.ok(drift < 5, "Reading position moved by " + drift + "px");
+			assert.equal(await page.evaluate(() => document.body.dataset.readingAnchor), "auto",
+				"The first upward wheel must restore anchoring before estimated heights settle");
+			assert.equal(await anchoring(), "auto", "Native scroll anchoring should resume while reading history");
+			if (distance === 50) {
+				await page.hover('[role="log"] > div');
+				await page.mouse.wheel({ deltaY: 400 });
+				await waitAtBottom();
+				await page.waitForFunction(() => {
+					const view = document.querySelector('[role="log"] > div');
+					return view && getComputedStyle(view).overflowAnchor === "none";
+				});
+			}
+		}
 		await page.reload();
 		await waitAtBottom();
 		assert.deepEqual(errors, []);
