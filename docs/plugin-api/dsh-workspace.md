@@ -21,6 +21,7 @@ export type MasteryEntry = {
         time: number;
         correct: boolean | null;
         confidence?: string;
+        weakEvidence?: true;
         practice?: keyof typeof PRACTICE_RESULTS;
     }[];
 };
@@ -61,6 +62,7 @@ attempts: {
     time: number;
     correct: boolean | null;
     confidence?: string;
+    weakEvidence?: true;
     practice?: keyof typeof PRACTICE_RESULTS;
 }[];
 ```
