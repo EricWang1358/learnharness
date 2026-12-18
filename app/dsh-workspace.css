@@ -41,6 +41,13 @@
 .ds-native > header .ds-native-voice button { padding: 6px 9px; }
 .ds-native > header .ds-native-voice button:disabled { opacity: .55; }
 .ds-native > header .ds-native-voice button:hover { color: var(--ds-ink); }
+/* Keep the recovery feedback above the 52px native view boundary. */
+.ds-native-voice[data-recovering] { display: grid; flex: 1 1 0; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.ds-native-voice-draft { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.ds-native > header .ds-native-voice-draft :is(button, input) { padding-block: 2px; line-height: 18px; }
+.ds-native > header .ds-native-voice-feedback {
+	min-height: 12px; color: var(--ds-warn); font-size: 11px; line-height: 12px; white-space: normal;
+}
 @media (max-width: 950px) { .ds-native > header > span { display: none; } }
 @media (max-width: 790px) { .ds-native > header > strong { display: none; } }
 @media (max-width: 700px) {
