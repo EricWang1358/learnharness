@@ -112,7 +112,9 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 	try {
 		await page.goto(base + "/chat/new");
 		await page.waitForSelector(sel("dsh-access"));
-		await page.waitForNetworkIdle({idleTime:500, concurrency:3});
+		// The toolbar is server-rendered. A quiet network can still have
+		// the initial workspace request in flight.
+		await page.waitForFunction(root => document.querySelector('[data-testid="dsh-course-space"]')?.getAttribute("title") === root, {}, space.root);
 		await pressed("learn");
 		assert.equal(await page.$eval(sel("dsh-course-space"), e => e.textContent),space.name);
 		const modeLabels = async (visible: boolean) => {

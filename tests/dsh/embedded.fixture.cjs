@@ -109,9 +109,13 @@ async function verify() {
 		await nativeRun('Array.from(document.querySelectorAll("button")).find(b => /^(打开侧边栏|Open sidebar)$/i.test(b.title || b.ariaLabel))?.click()');
 		await wait(450);
 	};
-	await wait(950);
-	await nativeRun('Array.from(document.querySelectorAll("button")).find(b => /^(继续|Continue)$/i.test(b.innerText.trim()))?.click()');
-	await wait(300);
+	// This fresh profile has no acknowledgement yet. The DSH notice loads
+	// asynchronously and keeps the editor inert until its settings write
+	// finishes. Opening the drawer during that write can stack two dialogs.
+	const welcome = 'Array.from(document.querySelectorAll("dialog button,[role=dialog] button")).find(b => b.getClientRects().length && /^(继续|Continue)$/i.test(b.innerText.trim()))';
+	await until(() => nativeRun("(" + welcome + ")?.disabled === false"), "welcome notice");
+	await nativeRun("(" + welcome + ").click()");
+	await until(() => nativeRun("!(" + welcome + ")"), "welcome notice dismissed");
 	await openList();
 	await until(() => nativeRun('document.body.innerText.includes("高数测试")'), "first native workspace", 34);
 	await until(() => nativeRun('document.body.innerText.includes("tutor")'), "shared default model", 36);
@@ -288,7 +292,8 @@ async function verify() {
 	assert.equal(win.isVisible(), false);
 	report("PASS");
 }
-const deadline = setTimeout(() => { report("timeout"); app.exit(7); }, 115000);
+// The audio path includes two live recordings and local transcription.
+const deadline = setTimeout(() => { report("timeout"); app.exit(7); }, audio ? 175000 : 115000);
 try {
 	require(fixture);
 	void verify().then(() => {

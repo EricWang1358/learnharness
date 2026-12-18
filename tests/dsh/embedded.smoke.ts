@@ -10,7 +10,7 @@ import { tutorFixture } from "./upstream.ts";
 const electron = process.env.LH_DSH_TEST_ELECTRON;
 const root = process.env.LH_DSH_SMOKE_SERVER;
 test("Electron · native workspace in the classroom window, folder selection, drafts and isolation",
-	{ timeout: 125000, skip: !electron || !root || process.platform !== "win32" }, async t => {
+	{ timeout: process.env.LH_DSH_VOICE_MODEL ? 195000 : 125000, skip: !electron || !root || process.platform !== "win32" }, async t => {
 	const fixture = await tutorFixture(t, () => "本机测试通过");
 	const { home, env } = fixture;
 	const data = resolve(home, process.env.LH_DSH_MAIN_BUILD ? "LearnHarness DSH Main/data" : "LearnHarness DSH/data");
