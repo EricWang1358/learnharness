@@ -1,11 +1,12 @@
 "use client";
 import { DshPicker } from "./picker";
 import { useUiText } from "../ui-language";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Bot, CirclePlus, FolderOpen, FolderPlus, LibraryBig, Network, Search, PanelsTopLeft, X } from "lucide-react";
 import type { ChatListItem, LegacyCourse } from "@/src/core";
 import { HostDialog } from "@/components/host-dialog";
+import { useInteractionLayers } from "@/components/interaction-layers";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
 export function WorkspaceNav() {
@@ -60,6 +61,8 @@ export function CourseLibrary() {
 
 type CurrentCourse = Pick<ChatListItem, "id" | "title" | "updatedAt">;
 type LegacyPreview = LegacyCourse & { excerpt?: string };
+type PreviewControl = "title" | "icon";
+type LegacyView = { course?: LegacyPreview; opener: { id: string; control: PreviewControl } };
 type Row = { id: string; title: string; origin?: LegacyCourse; path?: string; space?: string; updated: string };
 
 function hasTextFields<Key extends string>(value: unknown, fields: readonly Key[]): value is Record<Key, string> {
@@ -72,17 +75,22 @@ function courseSearchKey(value: string) {
 
 function Library({ selected }: { selected: string }) {
 	const uiText = useUiText();
+	const layers = useInteractionLayers();
 	const w = useWorkspace()!;
 	const router = useRouter();
 	const [query, search] = useState("");
 	const searchRef = useRef<HTMLInputElement>(null);
+	const backRef = useRef<HTMLButtonElement>(null);
+	const openerRef = useRef<HTMLButtonElement>(null);
 	const [picked, setPicked] = useState<string[]>(selected === "*" ? [] : [selected]);
 	const [filter, setFilter] = useState(selected === "*" ? "all" : "pending");
 	const [target, setTarget] = useState(w.space?.id ?? "");
 	const [list, setList] = useState<CurrentCourse[]>([]);
 	const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
 	const [archive, setArchive] = useState<LegacyCourse[]>([]);
-	const [preview, setPreview] = useState<LegacyPreview>();
+	const [legacyView, setLegacyView] = useState<LegacyView>();
+	const preview = legacyView?.course;
+	const returnTo = preview ? undefined : legacyView?.opener;
 	const previewIntent = useRef(0);
 	const [busy, setBusy] = useState(false);
 	const assigning = useRef(false);
@@ -90,6 +98,16 @@ function Library({ selected }: { selected: string }) {
 	const setError = (detail: string) => setActionError(detail ? { action: "preview", detail } : undefined);
 	const [refresh, bump] = useState(0);
 	useEffect(() => () => { previewIntent.current++; }, []);
+	useLayoutEffect(() => {
+		if (!legacyView) return;
+		const modal = layers.getActiveModal()?.rootRef.current;
+		const target = legacyView.course ? backRef.current : openerRef.current ?? searchRef.current;
+		if (!target || !modal?.contains(target) || !layers.isElementEligible(target)) return;
+		// Swap views without stealing focus from a control that survived, e.g. Close.
+		const active = document.activeElement;
+		if (active?.isConnected && active !== modal && active !== document.body && active !== document.documentElement) return;
+		target.focus();
+	}, [legacyView, layers]);
 	const reloadCourses = () => {
 		setLoadState("loading");
 		bump(n => n + 1);
@@ -131,8 +149,11 @@ function Library({ selected }: { selected: string }) {
 		previewIntent.current++;
 		w.manage(undefined);
 	};
-	const back = () => { previewIntent.current++; setPreview(undefined); };
-	const open = async (row: Row) => {
+	const back = () => {
+		previewIntent.current++;
+		if (legacyView?.course) setLegacyView({ opener: legacyView.opener });
+	};
+	const open = async (row: Row, control: PreviewControl) => {
 		// Only a preview read may be superseded. A switch still owns its
 		// original write and navigation, but invalidates earlier previews.
 		const intent = ++previewIntent.current;
@@ -140,7 +161,7 @@ function Library({ selected }: { selected: string }) {
 		if (row.origin) {
 			try {
 				const course = await workspaceRequest<LegacyPreview>({ action: "legacy-view", key: row.id });
-				if (intent === previewIntent.current) setPreview(course);
+				if (intent === previewIntent.current) setLegacyView({ course, opener: { id: row.id, control } });
 			} catch (e) {
 				if (intent === previewIntent.current) setError(errorText(e));
 			}
@@ -181,7 +202,7 @@ function Library({ selected }: { selected: string }) {
 	return <HostDialog open aria-label={uiText("全局课程")} onClose={() => { close(); return busy ? "blocked" : "closed"; }}
 		backdropProps={{ className: "ds-shade" }} frame={<div className="ds ds-library" data-testid="dsh-library-dialog" />}>
 		<header className="ds-head"><h2>{preview ? preview.title : uiText("全局课程")}</h2>
-			{preview && <button className="ds-button" onClick={back}><ArrowLeft size={15} />{uiText("返回")}</button>}
+			{preview && <button ref={backRef} className="ds-button" onClick={back}><ArrowLeft size={15} />{uiText("返回")}</button>}
 			<button className="ds-icon" title={uiText("关闭")} aria-label={uiText("关闭全局课程")} disabled={busy} onClick={close}><X size={18} /></button>
 		</header>
 		{preview ? <div className="ds-scroll"><p>{preview.source} {uiText("· 只读预览")}</p><pre>{preview.excerpt || uiText("这节课没有可预览的对话文字。")}</pre></div> : <>
@@ -203,9 +224,11 @@ function Library({ selected }: { selected: string }) {
 				<p role="status" className={loadStatus ? undefined : "sr-only"}>{loadStatus}</p>
 				{filtered.map(r => <div className="ds-course" key={r.id}>
 					{r.space ? <FolderOpen size={17} /> : <input type="checkbox" aria-label={uiText("选择") + " " + r.title} checked={picked.includes(r.id)} onChange={e => setPicked(e.target.checked ? [...picked, r.id] : picked.filter(id => id !== r.id))} />}
-					<button onClick={() => void open(r)}><strong>{r.title}</strong><small>{r.path || uiText("待归入工作区") + (r.origin ? " · " + r.origin.source + " " + uiText("· 只读预览") : "")}</small></button>
+					<button ref={returnTo?.id === r.id && returnTo.control === "title" ? openerRef : undefined}
+						onClick={() => void open(r, "title")}><strong>{r.title}</strong><small>{r.path || uiText("待归入工作区") + (r.origin ? " · " + r.origin.source + " " + uiText("· 只读预览") : "")}</small></button>
 					<time>{new Date(r.updated).toLocaleDateString("zh-CN")}</time>
-					<button className="ds-icon" aria-label={uiText("打开") + " " + r.title} onClick={() => void open(r)}><ArrowUpRight size={16} /></button>
+					<button ref={returnTo?.id === r.id && returnTo.control === "icon" ? openerRef : undefined}
+						className="ds-icon" aria-label={uiText("打开") + " " + r.title} onClick={() => void open(r, "icon")}><ArrowUpRight size={16} /></button>
 				</div>)}
 			</div>
 			<footer>
