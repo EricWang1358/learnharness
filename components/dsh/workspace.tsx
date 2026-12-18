@@ -13,7 +13,7 @@ export const isDsh = process.env.LH_RELEASE_PREFIX === "dsh-";
 export type Panel = { tab: "tasks" | "files" | "tools" | "mastery" | "create"; course?: string; path?: string; task?: string; focus?: boolean };
 export type Birth = { mode?: DshMode; permission?: AccessLevel; space?: string | null; confirmed?: boolean };
 type Payload = Record<string, unknown>;
-type Feedback = { text: string; error: boolean };
+type Feedback = { text: string; error: boolean; course?: string };
 type Workspace = {
 	state?: WorkspaceView; space?: LearningSpace; current?: string;
 	draft: Birth; setDraft: (v: Birth) => void;
@@ -80,6 +80,10 @@ function Desktop({ children }: { children: ReactNode }) {
 	useServerEvent("workspace-changed", event => {
 		schedule();
 		if (event.catalog) notifySettingsSaved("keys");
+		if (event.assistantReportsFor && event.assistantReportsFor === current && !loadError) {
+			const text = uiText("助教摘要已随本课消息发送");
+			setFeedback(previous => previous?.error ? previous : { text, error: false, course: current });
+		}
 	});
 	useServerEvent("chats-changed", schedule);
 	useServerEvent("turn-started", schedule);
@@ -99,6 +103,7 @@ function Desktop({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		setDraft({});
 		setAccess(undefined);
+		setFeedback(previous => previous?.course && previous.course !== current ? undefined : previous);
 		show(p => p && (p.tab === "mastery" || (p.tab === "tasks" && !p.course) || p.course === current) ? p : undefined);
 	}, [pathname, current]);
 	useEffect(() => {

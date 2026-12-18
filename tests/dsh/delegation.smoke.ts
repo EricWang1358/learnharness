@@ -108,6 +108,7 @@ for (const kind of ["handout","notes"] as const) test("packaged DSH · read, dis
 		for (let i=0; i<95 && (await workspace()).tasks[0]?.status!=="completed"; i++) await wait(100);
 		const result = (await workspace()).tasks[0]!;
 		assert.equal(result.status, "completed");
+		assert.equal(result.reported, false);
 		assert.match(await readFile(resolve(dir, result.file!), "utf8"), /切线复习/);
 		assert.equal(await readFile(resolve(dir, "课程资料.txt"), "utf8"), original);
 		await wait(500);
@@ -116,7 +117,10 @@ for (const kind of ["handout","notes"] as const) test("packaged DSH · read, dis
 		assert.equal(await page.$eval(editor, e => e.textContent), "继续讲解");
 		assert.equal(await page.$eval(editor, e => e === document.activeElement), true);
 		await page.keyboard.press("Enter");
-		await see("再看一个例子");
+		await Promise.all([see("再看一个例子"), see("助教摘要已随本课消息发送")]);
+		assert.equal((await workspace()).tasks[0]?.reported, true);
+		await page.locator('[data-testid="dsh-tasks"]').click();
+		await page.waitForFunction(() => document.querySelector('[data-testid="dsh-task-report"]')?.textContent === "摘要已随本课消息发送");
 		assert.equal(teacher, 6);
 		assert.match(JSON.stringify(requests.at(-1)?.messages), /已完成的助教任务/);
 		assert.match(JSON.stringify(requests.at(-1)?.messages), kind === "notes" ? /课堂笔记\.md/ : /复习讲义\.md/);

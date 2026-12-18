@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ChatRecord } from "../core/contracts.ts";
+import { emit } from "../core/events.ts";
 import { sumAssistantUsage, type AccessLevel, type AssistantInfo, type AssistantKind, type AssistantModel, type LearningSpace, type WorkspaceFile } from "../core/dsh-workspace.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
@@ -19,7 +20,7 @@ type Task = AssistantInfo & {
 	incremental?: boolean;
 	// Last assistant-authored section only. Never store an entire historical
 	// note in a completed receipt or next to the user's visible documents.
-	generatedSection?: string; reported?: boolean;
+	generatedSection?: string;
 };
 type Dependencies = {
 	courses: CourseDirectory;
@@ -115,8 +116,9 @@ export class AssistantQueue {
 		return [...this.tasks.values()].filter(t => !course || t.course === course).sort((a,b) => b.created - a.created);
 	}
 	list(): AssistantInfo[] {
-		return this.jobs().map(({ id, course, spaceId, title, kind, status, stage, permission, created, updated, file, summary, change, usage, unchanged }) =>
+		return this.jobs().map(({ id, course, spaceId, title, kind, status, stage, permission, created, updated, file, summary, change, usage, unchanged, reported }) =>
 			({ id, course, spaceId, title, kind, status, stage, permission, created, updated, file, change, usage, unchanged,
+				reported: status === "completed" && !unchanged ? !!reported : undefined,
 				summary: summary && summary.length > 4000 ? summary.slice(0, 3999) + "…" : summary }));
 	}
 	taskForSession(session: string) {
@@ -139,10 +141,16 @@ export class AssistantQueue {
 			JSON.stringify(reports.map(t => ({ title: t.title, file: t.file, summary: t.summary?.slice(0, 500) })));
 		return { text, acknowledge: () => {
 			// A task that finished during the turn belongs to the next one.
+			let delivered = false;
 			for (const task of reports) {
+				if (task.reported) continue;
 				task.reported = true;
+				delivered = true;
 				try { this.persist(task); } catch { /* Keep a completed teacher turn committed. */ }
 			}
+			// A single course-scoped notification per batch. Do not reorder the
+			// jobs by changing their completion timestamps or broadcast their text.
+			if (delivered) emit("workspace-changed", { assistantReportsFor: course });
 		} };
 	}
 	add(course: string, kind: AssistantKind, request: string, automatic = false) {

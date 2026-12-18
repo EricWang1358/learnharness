@@ -73,9 +73,13 @@ test("packaged automatic notes · one file, one session and usage history across
 		await page.waitForSelector("[data-testid=dsh-note-total]");
 		assert.equal((await page.$$("[data-testid=dsh-task]")).length, 1);
 		assert.match(await page.$eval("[data-testid=dsh-task]", el => el.textContent!), /新要点 3/);
+		const reports = () => page.$$eval("[data-testid=dsh-task-report]", items => items.map(el => el.textContent));
+		assert.deepEqual(await reports(), ["摘要待随本课消息发送"]);
+		assert.ok(!await page.evaluate(() => document.body.innerText.includes("助教摘要已随本课消息发送")));
 		assert.match(await page.$eval("[data-testid=dsh-note-total]", el => el.textContent!), /3.*123 Token/);
 		await page.click("[data-testid=dsh-task] > .ds-job-head");
 		await page.waitForSelector("[data-testid=dsh-note-call]");
+		assert.deepEqual(await reports(), ["摘要待随本课消息发送", "摘要已随本课消息发送", "摘要已随本课消息发送"]);
 		assert.equal((await page.$$("[data-testid=dsh-task-output]")).length, 1);
 		assert.equal((await page.$$("[data-testid=dsh-note-update]")).length, 3);
 		assert.match(await page.$eval("[data-testid=dsh-note-call]", el => el.textContent!), /32.*9.*(缓存未上报|Cache not reported)/);

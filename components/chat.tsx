@@ -25,7 +25,7 @@ import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, rightPanelOrigin } from "./right-panel-state";
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
-import { activeProblemOccurrenceOf, backgroundRequest, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
+import { activeProblemOccurrenceOf, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -920,17 +920,8 @@ export function Chat({
 			draftRef.current = captured;
 			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); clipboard?.accepted(); openingAccepted?.(); attempt.accepted(); };
 			attempt.deliver();
-			const task = !input.images?.length && !openingAccepted && workspace && backgroundRequest(workspace.state?.courses[chatId], input.text);
-			if (workspace && task) {
-				if (!workspace.state?.courses[chatId]?.spaceId) {
-					workspace.manage(chatId);
-					attempt.refused();
-					return false;
-				}
-				const result = await workspace.act({ action: "delegate", course: chatId, request: input.text, fromConversation: true, ...task }, uiText("已交给助教，可以继续上课"));
-				if (result) accepted(); else attempt.refused();
-				return !!result;
-			}
+			// Only the main agent has the context to distinguish a learner's
+			// answer (including dictation) from a request to delegate work.
 			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
 			return send(input, accepted, undefined, attempt.refused);
 		});

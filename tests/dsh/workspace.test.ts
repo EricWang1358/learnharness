@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { ChatRecord, GraphNode } from "../../src/core/contracts.ts";
+import { subscribe, type ServerEvent } from "../../src/core/events.ts";
 import { chooseLane, assistantGroups, sumAssistantUsage, assistantIntent, backgroundRequest } from "../../src/core/dsh-workspace.ts";
 import { mergeNote } from "../../src/core/dsh-merge.ts";
 import { browseWorkspace, writeNote, workspaceFile } from "../../src/server/dsh-files.ts";
@@ -244,7 +245,9 @@ test("automatic notes resume only a verified same-course receipt, append deltas 
 	const snapshot = fs.readFileSync(path, "utf8");
 	assert.match(snapshot, /第一段\s+第二段[\s\S]*手写补充/);
 	q.pendingReports("class1")!.acknowledge();
-	assert.equal((await turn("three")).unchanged, true);
+	const third = await turn("three");
+	assert.equal(third.unchanged, true);
+	assert.equal(third.reported, undefined);
 	assert.equal(q.pendingReports("class1"), undefined);
 	assert.equal(fs.readFileSync(path, "utf8"), snapshot);
 	model = "new-model";
@@ -278,6 +281,42 @@ test("historical note summaries and tokens come only from receipts and do not re
 	ids.forEach((id,i) => assert.equal(fs.readFileSync(join(folder,id+".json"),"utf8"),rows[i]));
 });
 
+test("assistant reports are acknowledged once per committed batch, scoped to the course and durable", async t => {
+	const { dir } = fixture(t);
+	const deps = {
+		courses: dir, read: () => graded(), model: async () => ({ provider: "test", model: "test" }),
+		runtime: () => ({ open: async () => ({}), release: async () => {}, cancel: async () => {},
+			prompt: async () => ({ text: "private result" }) }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0];
+	const queue = new AssistantQueue(deps);
+	for (let i = 0; i < 9; i++) queue.add("class1", "work", "任务 " + i);
+	queue.add("class2", "work", "另一课的任务");
+	await settled(() => queue.list().every(job => job.status === "completed"));
+	const notices: ServerEvent[] = [];
+	t.after(subscribe(event => { if (event.type === "workspace-changed") notices.push(event); }));
+	const snapshot = queue.pendingReports("class1")!;
+	const sameBatch = queue.pendingReports("class1")!;
+	assert.equal(snapshot.text.match(/private result/g)?.length, 8);
+	const before = queue.list();
+	assert.ok(before.every(job => job.reported === false));
+	assert.deepEqual(notices, []);
+	snapshot.acknowledge();
+	sameBatch.acknowledge();
+	assert.deepEqual(notices, [{ type: "workspace-changed", assistantReportsFor: "class1" }]);
+	assert.equal(queue.list().filter(job => job.reported).length, 8);
+	assert.deepEqual(queue.list().map(job => [job.id, job.updated]), before.map(job => [job.id, job.updated]));
+	await queue.pause();
+	const restored = new AssistantQueue(deps);
+	assert.equal(restored.list().filter(job => job.reported).length, 8);
+	assert.equal(notices.length, 1);
+	assert.equal(restored.results("class1").match(/private result/g)?.length, 1);
+	restored.pendingReports("class1")!.acknowledge();
+	assert.equal(restored.pendingReports("class1"), undefined);
+	assert.equal(restored.list().find(job => job.course === "class2")?.reported, false);
+	assert.equal(notices.length, 2);
+	await restored.pause();
+});
+
 test("assistant admission follows live DSH capacity per course and respects depth zero", async t => {
 	const { dir } = fixture(t);
 	const record = graded();
@@ -306,6 +345,7 @@ test("assistant admission follows live DSH capacity per course and respects dept
 	depth = 0;
 	const blocked = queue.add("class1","work","查询资料丁");
 	await settled(() => state(blocked) === "failed");
+	assert.equal(queue.list().find(t => t.id === blocked)?.reported, undefined);
 	assert.match(queue.list().find(t => t.id === blocked)!.stage,/委派深度/);
 	assert.equal(blocks.length,3);
 	depth = 1;
@@ -482,6 +522,7 @@ test("the common ancestor protects manual edits made before regeneration and onl
 	await next(2,"completed");
 	assert.match(fs.readFileSync(path,"utf8"),/我补了一句\n要点二\n要点三/);
 	delivered.acknowledge();
+	assert.deepEqual(queue.list().map(task => task.reported), [false, true]);
 	assert.equal(queue.results("class1").match(/课堂笔记\.md/g)?.length,1);
 	queue.pendingReports("class1")!.acknowledge();
 	await queue.pause();

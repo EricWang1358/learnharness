@@ -18,7 +18,7 @@ export interface ServerEvents {
 	 *  chatId when known — consumers that own one chat filter on it. */
 	"jobs-changed": { chatId?: string };
 	/** Workspace, DSH approval, or assistant progress. Never triggers a teacher turn. */
-	"workspace-changed": { catalog?: true };
+	"workspace-changed": { catalog?: true; assistantReportsFor?: string };
 	/** An extraction run changed phase (activity dock). */
 	"activity-changed": Record<string, never>;
 	/** The session list changed (create, delete, title). */

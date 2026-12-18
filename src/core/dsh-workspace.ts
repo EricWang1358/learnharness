@@ -69,6 +69,8 @@ export type AssistantInfo = {
 	id: string; course: string; title: string; kind: AssistantKind; status: AssistantStatus;
 	stage: string; created: number; updated: number; permission: AccessLevel; file?: string; summary?: string;
 	spaceId?: string; change?: string; usage?: AssistantUsage; unchanged?: boolean;
+	/** Only tasks with a report expose this flag. True after a course turn carrying it commits. */
+	reported?: boolean;
 };
 
 /** Preserve the caller's priority order. Only the course's running notebook

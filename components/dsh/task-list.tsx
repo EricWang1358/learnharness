@@ -85,6 +85,12 @@ function Artifact({ task: t }: { task: AssistantInfo }) {
 		onClick={() => w.show({ tab: "files", course: t.course, path: t.file })}><FileText size={16} /><span>{t.file.split("/").at(-1)}</span><ArrowUpRight size={15} /></button>;
 }
 
+function TaskReport({ task }: { task: AssistantInfo }) {
+	const uiText = useUiText();
+	if (task.reported === undefined) return null;
+	return <small data-testid="dsh-task-report">{uiText(task.reported ? "摘要已随本课消息发送" : "摘要待随本课消息发送")}</small>;
+}
+
 function Job({ task: t, showCourse, compact = false }: { task: AssistantInfo; showCourse: boolean; compact?: boolean }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
@@ -120,6 +126,7 @@ function Job({ task: t, showCourse, compact = false }: { task: AssistantInfo; sh
 		</button>
 		{showCourse && <CourseLink task={t} />}
 		{t.stage !== labels[t.status] && <p>{uiText(t.stage)}</p>}
+		<TaskReport task={t} />
 		{!compact && t.status === "completed" && <Artifact task={t} />}
 		{compact && <>
 			{(t.change || t.summary) && <p>{t.change || uiText(t.summary!)}</p>}
@@ -160,7 +167,10 @@ function NoteCard({ tasks, showCourse }: { tasks: AssistantInfo[]; showCourse: b
 			{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{uiText("课堂笔记")}</b><small>{uiText(labels[head.status])}</small>
 		</button>
 		{showCourse && <CourseLink task={head} />}
-		{!open && saved && <p className="ds-note-change">{saved.change || uiText(saved.summary || "已保存到工作区")}</p>}
+		{!open && saved && <>
+			<p className="ds-note-change">{saved.change || uiText(saved.summary || "已保存到工作区")}</p>
+			<TaskReport task={saved} />
+		</>}
 		<TaskUsage tasks={tasks} />
 		{saved && <Artifact task={saved} />}
 		{visible.map(t => <Job key={t.id} task={t} showCourse={false} compact />)}

@@ -5,17 +5,17 @@ import type { AssistantKind } from "../core/dsh-workspace.ts";
 import { CourseError } from "./dsh-workspaces.ts";
 
 export const DELEGATION_PROMPT = [
-	"Use delegate_to_assistant for requested notes (notes), review sheets (handout), and parallel deliverables (work).",
-	"Delegate separately when two artifacts are requested. Include the goal and useful context, never hidden answers, credentials or reasoning.",
-	"If the user also asks you to teach, read source material or assess a problem, handle that classroom work yourself and delegate only the requested artifact.",
-	"The assistant works in the background. Once queued, continue the lesson immediately; do not wait or claim a file was saved.",
+	"Handle the learner's message yourself by default. Keep answers, questions, discussion, reading and grading with you. A learner describing steps, tool use or analysis in an answer is not asking you to perform those steps.",
+	"Use delegate_to_assistant only for an independent task requested by the learner. Delegate if they explicitly ask for the assistant, your role cannot perform the task (such as writing files while teaching), or doing it yourself would interrupt the lesson. Respect workspace permissions.",
+	"For mixed requests, handle the classroom part yourself. When delegating, use a separate call per artifact with notes for course notes, handout for review sheets and work for other tasks. Include the goal and useful context, never hidden answers, credentials or reasoning.",
+	"Once queued, continue the lesson immediately without waiting or claiming a file was saved.",
 	"Do not generate files without the learner's request. For a missing workspace, ask the learner to bind the course first.",
 ].join(" ");
 
 export function delegationTool(chatId: string, queue: AssistantQueue): AgentTool<any> {
 	return {
 		name: "delegate_to_assistant", label: "后台助教",
-		description: "Queue a requested deliverable for the course assistant without interrupting the lesson. Returns a task id immediately.",
+		description: "Queue a requested side task when explicitly delegated, beyond your role or disruptive to the lesson. Handle learner answers and questions yourself. Returns a task id immediately.",
 		parameters: Type.Object({
 			kind: Type.Union([Type.Literal("notes"), Type.Literal("handout"), Type.Literal("work")]),
 			request: Type.String({ minLength: 1, maxLength: 8000 }),

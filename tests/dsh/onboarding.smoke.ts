@@ -10,6 +10,8 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 	{ timeout: 145000 }, async t => {
 	let creator = 0, teacher = 0, notes = 0, handout = 0;
 	const newTitle = "导数入门与切线方程";
+	const dictatedAnswer = "我的回答是：啊，我认为这个 agent 既要有 reactive 的特征，也要有 deliberative 的特征。同时呢通过不断的工具调用以及对结果返回的分析来调整计划。";
+	const artifacts = "顺便把课堂整理成笔记，再生成一份复习讲义，我继续上课";
 	let rename = false;
 	const topics = ["执行轨迹与工具调用", "Token 成本和延迟", "生产环境排障", "只讲这道题"];
 	let topicTurn = 0;
@@ -37,6 +39,12 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 			return "切线示例已经创建。";
 		}
 		teacher++;
+		if (teacher === 2) return "你的分析提到了计划和反馈。";
+		if (teacher === 3) return { calls: [
+			{ name: "delegate_to_assistant", input: { kind: "notes", request: "整理切线课堂笔记。" } },
+			{ name: "delegate_to_assistant", input: { kind: "handout", request: "生成切线复习讲义。" } },
+		] };
+		if (teacher === 4) return "两项任务均已安排，继续看切线。";
 		return "一起读一读切线方程，斜率就是四。";
 	});
 	const { home, endpoint, requests } = fixture;
@@ -206,7 +214,16 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 			await page.waitForFunction((selector, v) => document.querySelector(selector)?.getAttribute("value") === v, {}, lane, value);
 			assert.equal((await preferences()).nextLane, value || undefined);
 		}
-		await submit("顺便把课堂整理成笔记，再生成一份复习讲义，我继续上课");
+		// Dictation and typing share this composer. “同时…分析” used to
+		// bypass the teacher and send the entire answer to the assistant.
+		await submit(dictatedAnswer);
+		await see("你的分析提到了计划和反馈。");
+		assert.equal(requests.length, 4, "one teaching turn without a separate classifier");
+		assert.ok(JSON.stringify(requests[3]!.messages).includes(dictatedAnswer));
+		assert.deepEqual((await workspace()).tasks, []);
+		await submit(artifacts);
+		await see("两项任务均已安排，继续看切线。");
+		assert.ok(JSON.stringify(requests[4]!.messages).includes(artifacts));
 		for (let i = 0; i < 110; i++) {
 			if ((await workspace()).tasks.filter(job => job.status === "completed").length >= 2) break;
 			await wait(160);
@@ -220,12 +237,17 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		}
 		assert.equal(notes,1);
 		assert.equal(handout,1);
-		assert.equal(teacher,1);
+		assert.equal(teacher,4);
 		assert.equal(creator,2);
 		assert.ok(requests.every(r => r.model === "tutor"));
-		await see("本轮 · 后台助教");
+		await see("本轮 · 主讲带学");
 		await click("dsh-tasks");
 		await page.waitForSelector(sel("dsh-task-output"));
+		await page.waitForFunction(selector => {
+			const reports = Array.from(document.querySelectorAll(selector));
+			return reports.length === 2 && reports.every(el => el.textContent === "摘要待随本课消息发送");
+		}, {}, sel("dsh-task-report"));
+		await workspace({ action: "course", course, notes: false });
 		await page.waitForSelector(".ds-feedback", {hidden:true});
 		await shot("tasks");
 		await checkControls();
