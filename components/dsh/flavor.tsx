@@ -1,7 +1,8 @@
 "use client";
 import { DshPicker } from "./picker";
 import { useUiText } from "../ui-language";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useOptionalInteractionLayers } from "../interaction-layers";
 import { FolderOpen, FolderPlus, ShieldCheck } from "lucide-react";
 import { CONFIDENCE_STOPS, DEFAULT_CONFIDENCE_INDEX, workspaceNotePath, type AssistantModel, type FolderPreview, type LearningSpace } from "@/src/core";
 import { ConfidenceControl, confidenceForKey } from "../confidence-rail";
@@ -101,18 +102,63 @@ function DefaultConfidence({ saved }: { saved?: number }) {
 	</section>;
 }
 
+type AssistantModelRead =
+	| { kind: "loading"; retry?: boolean }
+	| { kind: "error"; message: string }
+	| { kind: "ready"; models: Models; retry?: boolean };
+
 export function FlavorSettings() {
 	const uiText = useUiText();
 	const w = useWorkspace();
+	const layers = useOptionalInteractionLayers();
 	const [spaceId, select] = useState<string>();
-	const [models, set] = useState<Models>();
-	const [error, fail] = useState("");
-	useEffect(() => {
-		if (!w) return;
-		let live = true;
-		void workspaceRequest<Models>({ action: "models" }).then(r => { if (live) set(r); }).catch(e => { if (live) fail(errorText(e)); });
-		return () => { live = false; };
+	const [catalog, setCatalog] = useState<AssistantModelRead>({ kind: "loading" });
+	const ownsWorkspace = !!w;
+	const attempt = useRef(0), retryInFlight = useRef(false);
+	const section = useRef<HTMLElement>(null), retryButton = useRef<HTMLButtonElement>(null);
+	const restoreFrom = useRef<HTMLButtonElement>(null);
+	const statusId = useId();
+
+	const readModels = useCallback((retry = false) => {
+		const request = ++attempt.current;
+		void workspaceRequest<Models>({ action: "models" }).then(models => {
+			if (request !== attempt.current) return;
+			retryInFlight.current = false;
+			const origin = retryButton.current;
+			restoreFrom.current = retry && origin === document.activeElement ? origin : null;
+			setCatalog({ kind: "ready", models, retry });
+		}, error => {
+			if (request !== attempt.current) return;
+			retryInFlight.current = false;
+			setCatalog({ kind: "error", message: errorText(error) });
+		});
 	}, []);
+	useEffect(() => {
+		if (!ownsWorkspace) return;
+		readModels();
+		return () => {
+			attempt.current++;
+			retryInFlight.current = false;
+			restoreFrom.current = null;
+		};
+	}, [ownsWorkspace, readModels]);
+	const retryModels = () => {
+		if (catalog.kind !== "error" || retryInFlight.current) return;
+		retryInFlight.current = true;
+		setCatalog({ kind: "loading", retry: true });
+		readModels(true);
+	};
+	useLayoutEffect(() => {
+		if (catalog.kind !== "ready" || !restoreFrom.current) return;
+		const origin = restoreFrom.current;
+		restoreFrom.current = null;
+		const focused = document.activeElement;
+		if (focused && focused !== origin && focused !== document.body) return;
+		const target = section.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]:not([disabled])') ?? null;
+		if (target && (!layers || layers.isElementEligible(target))) target.focus({ preventScroll: true });
+	}, [catalog, layers]);
+	const models = catalog.kind === "ready" ? catalog.models : undefined;
+	const updateModels = (models: Models) => setCatalog(current => current.kind === "ready" ? { ...current, models } : current);
 	if (!w?.state) return <p>{uiText("正在读取 DSH 设置…")}</p>;
 	const { state } = w;
 	const { flavor } = state;
@@ -134,9 +180,20 @@ export function FlavorSettings() {
 			<button className="ds-button" onClick={() => void w.pick().then(id => { if (id) select(id); })}><FolderPlus size={16} />{uiText("选择文件夹")}</button></div>
 			{space && <OutputDirectory key={space.id} space={space} />}
 		</section>
-		<section className="ds-group">
+		<section className="ds-group" ref={section}>
 			<strong>{uiText("助教模型")}</strong>
 			<p>{uiText("默认采用 DSH 允许的子代理模型。未指定时沿用本课主模型。")}</p>
+			<p id={statusId} role="status" aria-atomic="true" data-testid="dsh-model-catalog-status"
+				className={catalog.kind === "error" ? "ds-error" : catalog.kind === "ready" && !catalog.retry ? "sr-only" : undefined}>
+				{catalog.kind === "loading" ? uiText("正在读取助教模型…")
+					: catalog.kind === "error" ? uiText("无法读取助教模型，请重试。") + " " + catalog.message
+					: catalog.retry ? uiText("助教模型已加载。") : null}
+			</p>
+			{(catalog.kind === "error" || (catalog.kind === "loading" && catalog.retry)) &&
+				<button ref={retryButton} type="button" className="ds-button self-start aria-disabled:opacity-50"
+					data-testid="dsh-model-catalog-retry" aria-label={uiText("重试加载助教模型")}
+					aria-describedby={statusId} aria-disabled={catalog.kind === "loading" || undefined}
+					onClick={retryModels}>{uiText("重试")}</button>}
 			{roles.map(([role,label]) => {
 				const active = role === "assistant" ? flavor.assistant : flavor.roles?.[role];
 				return <label className="ds-row" key={role}><span>{uiText(label)}</span>
@@ -149,9 +206,8 @@ export function FlavorSettings() {
 						...(models?.models ?? []).map(m => ({ value: selected(m), label: (m.name || m.model) + " · " + m.provider })),
 					]} /></label>;
 			})}
-			{error && <p className="ds-error">{error}</p>}
 		</section>
-		{models && <SubagentSettings value={models} update={set} />}
+		{models && <SubagentSettings value={models} update={updateModels} />}
 	</div>;
 }
 export function PermissionSetting() {
