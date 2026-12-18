@@ -37,7 +37,7 @@
  */
 
 import { useUiText } from "./ui-language";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type React from "react";
@@ -277,6 +277,31 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [openMenu, setOpenMenu] = useState<{ slot: ModelSlotName; kind: "model" | "thinking" } | null>(null);
+	const pickFocus = useRef<{ opener: HTMLElement; modalId: string } | null>(null);
+	const closePickedMenu = (triggerTestid: string) => {
+		pickFocus.current = null;
+		if (dshWindows) {
+			const popup = controller.getTopLayer();
+			const modal = controller.getActiveModal();
+			const opener = popup?.anchorRef?.current;
+			if (popup?.kind === "popup" && modal && opener?.dataset.testid === triggerTestid
+				&& popup.rootRef.current?.contains(document.activeElement) && controller.isPopupOrigin(opener)) {
+				pickFocus.current = { opener, modalId: modal.id };
+			}
+		}
+		setOpenMenu(null);
+	};
+	useLayoutEffect(() => {
+		const ticket = pickFocus.current;
+		pickFocus.current = null;
+		if (!ticket || openMenu) return;
+		const modal = controller.getActiveModal();
+		if (!modal || modal.id !== ticket.modalId || !controller.isElementEligible(ticket.opener)) return;
+		// Focus after the new value is rendered, without stealing another control's focus.
+		const active = document.activeElement;
+		if (active?.isConnected && active !== modal.rootRef.current && active !== document.body && active !== document.documentElement) return;
+		ticket.opener.focus({ preventScroll: true });
+	}, [controller, openMenu]);
 	// Stage 1's first-key screen (zero-keys wave): the provider roster,
 	// the chosen provider + pasted value, its busy/error pair, and its own
 	// menu-open bit (the slot menus' dismissal machinery covers it too —
@@ -486,6 +511,10 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 						{visibleSlots.map((slot) => {
 							const entry = picked[slot];
 							const level = levels[slot];
+							const slotLabel = dshWindows ? uiText("主模型") : SLOT_META[slot].label;
+							const modelText = entry ? prettyModel(entry.id) : uiText(dshWindows ? "选择模型…" : "Pick a model…");
+							const thinkingLabel = dshWindows ? uiText("Thinking level") : `${slotLabel} thinking`;
+							const thinkingText = !entry ? "—" : !level ? "…" : (dshWindows ? uiText(level) : THINKING_LABEL[level] ?? level);
 							const metadata = catalog?.models.find((m) => m.id === entry?.id && m.provider === entry.provider);
 							// Unavailable metadata cannot erase or clamp a saved preference.
 							const levelsForEntry = metadata?.supportedLevels ?? (entry ? Object.keys(THINKING_LABEL) : []);
@@ -496,7 +525,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 							return (
 								<div key={slot} data-testid={`setup-slot-${slot}`} className="flex flex-col gap-1.5">
 									<span className="flex items-center gap-1.5">
-										<span className="font-ui text-sm text-foreground">{dshWindows ? uiText("主模型") : SLOT_META[slot].label}</span>
+										<span className="font-ui text-sm text-foreground">{slotLabel}</span>
 										{!catalog?.slots?.[slot]?.model && !picked[slot] && (
 											<span
 												data-testid={`setup-needed-${slot}`}
@@ -513,13 +542,13 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 											<Hint label={entry ? `${entry.provider}:${entry.id}` : uiText("Pick a model…")}>
 											<button
 												type="button"
-												aria-label={`${SLOT_META[slot].label} model`}
+												aria-label={dshWindows ? `${slotLabel}: ${modelText}` : `${slotLabel} model`}
 												data-testid={`setup-trigger-${slot}`}
 												aria-expanded={openMenu?.slot === slot && openMenu.kind === "model"}
 												onClick={() => setOpenMenu(openMenu?.slot === slot && openMenu.kind === "model" ? null : { slot, kind: "model" })}
 												className="flex h-7 min-w-40 w-full items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
 											>
-												<span className="min-w-0 flex-1 truncate">{entry ? prettyModel(entry.id) : dshWindows ? uiText("选择模型…") : uiText("Pick a model…")}</span>
+												<span className="min-w-0 flex-1 truncate">{modelText}</span>
 												<span aria-hidden className="text-muted-foreground">
 													▾
 												</span>
@@ -559,7 +588,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 																...prev,
 																[slot]: populateLevel(prev[slot], m.supportedLevels),
 															}));
-															setOpenMenu(null);
+															closePickedMenu(`setup-trigger-${slot}`);
 														}}
 														footer={slotCatalog && slotCatalog.length === 0 && slot === "vision" ? "No image-capable models. Add a provider key with access to a vision model." : undefined}
 													/>
@@ -571,7 +600,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 										<div className="relative">
 											<button
 												type="button"
-												aria-label={`${SLOT_META[slot].label} thinking`}
+												aria-label={dshWindows && entry && level ? `${thinkingLabel}: ${thinkingText}` : thinkingLabel}
 												data-testid={`setup-thinking-${slot}`}
 												aria-expanded={openMenu?.slot === slot && openMenu.kind === "thinking"}
 												disabled={!entry}
@@ -579,7 +608,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 												className="flex h-7 w-24 items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-40"
 											>
 												<span className="min-w-0 flex-1 truncate text-left">
-													{entry ? (level ? THINKING_LABEL[level] ?? level : "…") : "—"}
+													{thinkingText}
 												</span>
 												<span aria-hidden className="text-muted-foreground">
 													▾
@@ -600,7 +629,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 														onPick={(lv) => {
 															editedSlots.current.add(slot);
 															setLevels((prev) => ({ ...prev, [slot]: lv as ThinkingLevel }));
-															setOpenMenu(null);
+															closePickedMenu(`setup-thinking-${slot}`);
 														}}
 													/>
 												</MenuShell>
