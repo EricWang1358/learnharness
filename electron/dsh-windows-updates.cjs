@@ -85,6 +85,9 @@ function createUpdater(app) {
 		}
 	}
 	const updater = new NsisUpdater({ provider: "custom", updateProvider: DshProvider }, app);
+	// Checking the DSH feed never consents to a download or an install.
+	updater.autoDownload = false;
+	updater.autoInstallOnAppQuit = false;
 	updater.disableWebInstaller = true;
 	updater.allowPrerelease = false;
 	updater.allowDowngrade = false;

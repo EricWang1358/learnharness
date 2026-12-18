@@ -342,3 +342,49 @@ it("Main update polling re-enables controls unless a restart is required", async
 		else process.env.LH_DSH_MAIN_BUILD = old;
 	}
 });
+
+describe("DSH update consent", () => {
+	it("Later leaves settings available, download is explicit, delta bytes and cancellation use the current ticket", async () => {
+		const offer = state({ requiresConfirmation: true, version: "1.0.2", ticket: 5, status: "available", fullSize: 360 * 1048576 });
+		const b = bridge(offer);
+		const calls: string[] = [];
+		window.lh!.downloadUpdate = async id => { calls.push("download " + id); };
+		window.lh!.cancelUpdate = async id => { calls.push("cancel " + id); };
+		window.lh!.installUpdate = id => { calls.push("install " + id); };
+		const host = await mount(<><UpdateSettings {...props} /><UpdateBanner /></>);
+		assert.deepEqual(calls, []);
+		assert.ok(host.textContent?.includes("Full installer 360 MiB"));
+		assert.ok(!host.textContent?.includes(MANUAL_UPDATE_HINT));
+		await click(q(host, "update-later"));
+		assert.equal(q(host, "update-banner"), null);
+		assert.deepEqual(calls, []);
+		await click(q(host, "update-download"));
+		assert.deepEqual(calls, ["download 5"]);
+		const current = { ...offer, status: "downloading" as const, revision: 1, ticket: 6 };
+		await b.push(current);
+		const busy = q(host, "update-banner")!.querySelector("progress");
+		assert.ok(busy && !busy.hasAttribute("value"), "no invented percentage while computing the delta");
+		await b.push({ ...current, revision: 2, progress: { transferred: 4 * 1048576, total: 20 * 1048576, bytesPerSecond: 524288 } });
+		assert.ok(host.textContent?.includes("Delta download 20% · 4 / 20 MiB · 512 KiB/s"));
+		await click(q(host, "update-cancel"));
+		assert.deepEqual(calls, ["download 5", "cancel 6"]);
+		await b.push({ ...offer, revision: 3, ticket: 7, status: "downloaded" });
+		const banner = q(host, "update-banner")!;
+		assert.ok(banner.textContent?.includes("Quitting won't install it."));
+		await click(q(banner, "update-later"));
+		assert.equal(q(host, "update-banner"), null);
+		assert.equal(calls.length, 2);
+		await click(q(host, "update-restart"));
+		assert.deepEqual(calls, ["download 5", "cancel 6", "install 7"]);
+	});
+
+	it("distinguishes full size, verified readiness, unknown lengths and cancellation in Chinese", () => {
+		const offer = state({ requiresConfirmation: true, status: "available", version: "1.0.2", fullSize: 360 * 1048576 });
+		assert.match(updateStatusText(offer, true)!, /发现新版本 1\.0\.2 · 完整包 360 MiB/);
+		const download = { ...offer, status: "downloading" as const };
+		assert.equal(updateStatusText({ ...download, progress: { transferred: 1048576, total: null } }, true), "正在下载 · 1 MiB");
+		assert.match(updateStatusText({ ...download, progress: { transferred: 20, total: 20 } }, true)!, /正在校验/);
+		assert.match(updateStatusText({ ...offer, status: "cancelling" }, true)!, /正在取消/);
+		assert.match(updateStatusText({ ...offer, status: "downloaded" }, true)!, /正常退出不会安装/);
+	});
+});

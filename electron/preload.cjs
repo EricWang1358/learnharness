@@ -22,7 +22,7 @@
  *   {status, version, revision} on updater events; installUpdate asks main
  *   to kill the server and quit-and-install. getUpdateState retrieves the
  *   snapshot for a late subscriber; checkForUpdates requests a manual
- *   check (including download/install-on-quit, even with automatic checks OFF).
+ *   check. DSH requires separate, ticketed download and install requests.
  *
  *   window.lh.onOpenSettings(cb) — menu navigation, buffered until React
  *   subscribes after a window is reopened. Browser builds have no bridge.
@@ -121,7 +121,11 @@ contextBridge.exposeInMainWorld("lh", {
 		ipcRenderer.on("lh:update-status", listener);
 		return () => ipcRenderer.removeListener("lh:update-status", listener);
 	},
-	installUpdate: () => ipcRenderer.send("lh:update-install"),
+	...(process.argv?.includes("--lh-dsh-release-updates") ? {
+		downloadUpdate: ticket => ipcRenderer.invoke("lh:update:download", ticket),
+		cancelUpdate: ticket => ipcRenderer.invoke("lh:update:cancel", ticket),
+		installUpdate: ticket => ipcRenderer.send("lh:update-install", ticket),
+	} : { installUpdate: () => ipcRenderer.send("lh:update-install") }),
 	mainUpdate: op => ipcRenderer.invoke("lh:main:update", op),
 	getUpdateState: () => ipcRenderer.invoke("lh:update:get"),
 	checkForUpdates: () => ipcRenderer.invoke("lh:update:check"),

@@ -73,6 +73,11 @@ test("only DSH classroom windows get the dedicated workspace controls", async ()
 	const dsh = surface(["--lh-dsh-workspace"]);
 	assert.deepEqual(Object.keys(dsh).filter(k => !Object.hasOwn(ordinary, k)).sort(),
 		["appendDshDictation", "hideDshNative", "onDshNativeClosed", "openDshNative", "openWorkspaceFolder", "pinDshDictation", "selectWorkspace"]);
+	const stable = surface(["--lh-dsh-workspace", "--lh-dsh-release-updates"]);
+	assert.deepEqual(Object.keys(stable).filter(k => !Object.hasOwn(dsh, k)).sort(), ["cancelUpdate", "downloadUpdate"]);
+	await stable.downloadUpdate(7);
+	await stable.cancelUpdate(8);
+	assert.deepEqual(calls.splice(0), [["lh:update:download", 7], ["lh:update:cancel", 8]]);
 	await dsh.selectWorkspace("ignored");
 	await dsh.openWorkspaceFolder("math", "DSHLearn");
 	await dsh.openDshNative("math");
@@ -228,7 +233,8 @@ test("real NSIS updater requests only the DSH manifest and accepts only a newer 
 	const updater = createUpdater({ version: "1.0.0", isPackaged: true, userDataPath: dir, whenReady: async () => {} });
 	assert.equal(updater.disableDifferentialDownload, false);
 	assert.equal(updater.disableWebInstaller, true);
-	updater.autoDownload = false;
+	assert.equal(updater.autoDownload, false);
+	assert.equal(updater.autoInstallOnAppQuit, false);
 	updater.logger = null;
 	const provider = await updater.clientPromise;
 	for (const version of ["0.9.1", "1.0.0", "1.0.1"]) {
@@ -239,6 +245,7 @@ test("real NSIS updater requests only the DSH manifest and accepts only a newer 
 		};
 		const result = await updater.checkForUpdates();
 		assert.equal(result.isUpdateAvailable, version === "1.0.1");
+		assert.ok(result.downloadPromise == null);
 		const file = provider.resolveFiles(result.updateInfo)[0];
 		const tag = version => release.homepage + "/releases/download/dsh-" + version + "/";
 		assert.equal(file.url.href, tag(version) + info.path);

@@ -1,0 +1,86 @@
+"use strict";
+
+// Runs with the verified, bundled Node binary. No system Node, npm, shell,
+// network, third-party modules or code from the restored files is needed.
+const fs = require("node:fs");
+const { createHash } = require("node:crypto");
+const { brotliDecompressSync } = require("node:zlib");
+const { dirname, join, resolve } = require("node:path");
+
+const BATCHES = 8;
+const PER_BATCH = 8;
+const MAX_FILE = 16 * 1024;
+const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+
+function isTextAsset(name) {
+	return /^(?:dsh\/node_modules|standalone\/(?:node_modules|\.next\/(?:node_modules|server|static)))\//.test(name) &&
+		!name.startsWith("dsh/node_modules/@deepseek-ai/libreoffice-kit") &&
+		/(?:\.(?:[cm]?[jt]sx?|json|md|ya?ml|html|css|txt|svg)|\/LICENSE)$/.test(name) &&
+		!/[\\:*?"<>|\x00-\x1f]/.test(name) &&
+		name.split("/").every(part => part && !/[. ]$/.test(part) && !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(part));
+}
+
+function restoreBatch(server, dir, indexHash, batch) {
+	if (!Number.isInteger(batch) || batch < 0 || batch >= BATCHES) throw new Error("Invalid batch");
+	const index = fs.readFileSync(join(dir, "index.json"));
+	if (digest(index) !== indexHash) throw new Error("Incorrect text index");
+	const hashes = JSON.parse(index);
+	if (hashes.length !== BATCHES * PER_BATCH) throw new Error("Incomplete text index");
+
+	// The outer archive creates the directories. Never follow a link,
+	// and never replace a file already present at the destination.
+	const root = resolve(server);
+	const checked = new Set();
+	function checkDirectory(path) {
+		if (checked.has(path)) return;
+		if (path !== root) checkDirectory(dirname(path));
+		if (!fs.lstatSync(path).isDirectory()) throw new Error("Invalid server directory");
+		checked.add(path);
+	}
+	let restored = 0;
+	for (let i = batch * PER_BATCH; i < (batch + 1) * PER_BATCH; i++) {
+		const packed = fs.readFileSync(join(dir, i + ".br"));
+		if (digest(packed) !== hashes[i]) throw new Error("Incorrect text block");
+		const items = JSON.parse(brotliDecompressSync(packed, { maxOutputLength: 16 * 1024 * 1024 }));
+		for (const [name, body] of items) {
+			if (!isTextAsset(name) || typeof body !== "string" || Buffer.byteLength(body) > MAX_FILE) throw new Error("Invalid text asset");
+			const file = join(root, name);
+			checkDirectory(dirname(file));
+			try {
+				fs.writeFileSync(file, body, { flag: "wx" });
+			} catch (error) {
+				// A power loss can leave part of the same batch in place before
+				// the uninstaller exists. Resume only byte-identical regular files.
+				if (error.code !== "EEXIST") throw error;
+				const previous = fs.lstatSync(file);
+				if (!previous.isFile() || previous.size !== Buffer.byteLength(body) ||
+					!fs.readFileSync(file).equals(Buffer.from(body))) throw error;
+			}
+			restored++;
+		}
+	}
+	return restored;
+}
+
+function verifyServer(server, expected) {
+	if (!Number.isSafeInteger(expected) || expected < 1 || !fs.lstatSync(server).isDirectory()) throw new Error("Invalid server");
+	let count = 0;
+	const dirs = [server];
+	for (const dir of dirs) {
+		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			if (entry.isFile()) count++;
+			else if (entry.isDirectory()) dirs.push(join(dir, entry.name));
+			else throw new Error("Unexpected link in server");
+		}
+	}
+	if (count < expected) throw new Error("Incomplete server");
+	return count;
+}
+
+if (require.main === module) {
+	const [server, action, value] = process.argv.slice(2);
+	if (action === "verify") verifyServer(server, Number(value));
+	else restoreBatch(server, __dirname, value, Number(action));
+}
+
+module.exports = { BATCHES, PER_BATCH, MAX_FILE, digest, isTextAsset, restoreBatch, verifyServer };

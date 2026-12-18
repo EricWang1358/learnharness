@@ -123,6 +123,19 @@ async function main() {
 	await build({ projectDir: root, config, targets: Platform.WINDOWS.createTarget(["nsis"], Arch.x64), publish: "never" });
 	const name = installerName(release.version);
 	restoreUnpacked(join(output, name));
+	// Refuse to finalize distribution checksums if the packaged classroom
+	// cannot start or the updater's consent and lock regressions fail.
+	const unpacked = join(output, "win-unpacked");
+	const testElectron = process.env.LH_DSH_TEST_ELECTRON || join(root, "node_modules/electron/dist/electron.exe");
+	execFileSync(process.execPath, [
+		"--import", "tsx", "--test", "--test-concurrency=1",
+		"tests/dsh-startup.test.ts", "tests/dsh-update-flow.test.cjs", "tests/dsh/standalone.smoke.ts",
+	], {
+		cwd: root, stdio: "inherit", windowsHide: true,
+		env: { ...process.env, LH_BUILD_DSH_WINDOWS: "1", LH_DSH_SMOKE_SERVER: join(unpacked, "resources/server"),
+			LH_DSH_RELEASE_PROBE: process.env.LH_DSH_TEST_ELECTRON || (existsSync(testElectron) ? testElectron : undefined),
+			LH_DSH_SMOKE_ELECTRON: join(unpacked, "LearnHarness DSH.exe") },
+	});
 	const generated = release.channel + ".yml";
 	const channel = release.version.includes("-alpha.") ? release.channel + "-alpha.yml" : generated;
 	const manifest = validateManifest(yaml.load(readFileSync(join(output, generated), "utf8")), { packagedVersion: release.version });

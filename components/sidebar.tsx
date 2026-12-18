@@ -110,9 +110,11 @@ declare global {
 			onUpdateStatus?: (cb: (status: UpdateState) => void) => () => void;
 			mainUpdate?: (op: string) => Promise<MainUpdateState>;
 			getUpdateState?: () => Promise<UpdateState>;
-			/** Explicit manual check also downloads and stages available updates. */
+			/** Windows DSH checks metadata only. The main process owns the active ticket. */
 			checkForUpdates?: () => Promise<void>;
-			installUpdate?: () => void;
+			downloadUpdate?: (ticket: number) => Promise<void>;
+			cancelUpdate?: (ticket: number) => Promise<void>;
+			installUpdate?: (ticket?: number) => void;
 			onOpenSettings?: (cb: (section: string) => void) => () => void;
 			takeStartupMessage?: () => Promise<StartupMessageOffer | null>;
 			dismissStartupMessage?: (id: string) => Promise<boolean>;

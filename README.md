@@ -4,6 +4,8 @@
 
 [**下载 Windows x64 安装器（EXE）**](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.2/LearnHarness-DSH-1.0.2-x64-Setup.exe)　·　[安装与更新](docs/dsh-windows-installer.md)　·　[第一节课](docs/dsh-desktop-verification.md)　·　[发行说明与校验值](https://github.com/EricWang1358/learnharness/releases/tag/dsh-1.0.2)
 
+**更新到 1.0.2 时，请等安装窗口显示完成后再打开课堂。** 如果提前点过快捷方式，安装结束后仍打不开，可按[恢复步骤](docs/dsh-windows-installer.md#102-更新后点快捷方式没有反应)重新启动。
+
 安装器尚未签名。首次安装后可在设置中检查更新。已经装过临时版的同学请手动安装一次。桌面课堂需要配置模型，费用由所选服务决定。
 
 ## 花一分钟试一节课

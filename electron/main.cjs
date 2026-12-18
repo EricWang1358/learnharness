@@ -78,6 +78,7 @@ const SIDEBAR_AUTOCLOSE = 928;
 
 const dshMain = packagedMetadata.name === "learnharness-dsh-main" && process.platform === "win32";
 const dshDesktop = dshMain || (packagedMetadata.name === "learnharness-dsh" && process.platform === "win32");
+const dshRelease = dshDesktop && !dshMain && app.isPackaged;
 const PRODUCT_NAME = dshMain ? "LearnHarness DSH Main" : dshDesktop ? "LearnHarness DSH" : "LearnHarness";
 if (dshDesktop) {
 	const release = require("../dsh-windows.json");
@@ -260,7 +261,7 @@ function log(line) {
 	}
 }
 
-function startServer(port) {
+function startServer(port, waitForReady) {
 	return new Promise((resolve, reject) => {
 		const child = spawn(
 			process.execPath,
@@ -308,7 +309,7 @@ function startServer(port) {
 			chatgpt?.close();
 			subscriptions?.close();
 		});
-		resolve(child);
+		resolve(waitForReady ? waitForReady(child) : child);
 	});
 }
 
@@ -403,7 +404,7 @@ function createWindow(url, beforeLoad) {
 			sandbox: true,
 			nodeIntegration: false,
 			...(process.env.LH_DEV_URL ? { additionalArguments: ["--lh-web-subscriptions"] } :
-				dshDesktop && desktopAPISecret ? { additionalArguments: ["--lh-dsh-workspace"] } : {}),
+				dshDesktop && desktopAPISecret ? { additionalArguments: ["--lh-dsh-workspace", ...(!dshMain ? ["--lh-dsh-release-updates"] : [])] } : {}),
 			preload: path.join(__dirname, "preload.cjs"),
 		},
 		// Live-resize + first-paint flash (owner, 2026-09-17): during a resize
@@ -521,7 +522,8 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  *    latest-mac.yml + zip + blockmap from any localhost HTTP dir and
  *    watch a real installed copy find/download/restart). Test-only seam.
  *
- * Install path: the downloaded update applies on quit (autoInstallOnAppQuit
+ * Windows DSH has its own explicit download and install flow. Other
+ * targets apply downloaded updates on quit (autoInstallOnAppQuit
  * — Squirrel.Mac stages natively and swaps on relaunch). The renderer
  * banner asks for an immediate restart via "lh:update-install"; we kill
  * the child server FIRST — deterministic ordering: the server lives
@@ -529,15 +531,16 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  * and before-quit alone would race the swap. */
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 let autoUpdater = null; // electron-updater's, packaged builds only
-// Observational only: this snapshot NEVER gates a check, download or install.
+let dshUpdateFlow = null;
+// This snapshot is observational. Only the main process holds update tickets.
 // The revision lets late subscribers reject an older in-flight IPC snapshot.
 let updateState = { status: "idle", version: null, revision: 0 };
 
-function reportUpdateStatus(status, version = null, progress = null) {
+function reportUpdateStatus(status, version = null, progress = null, details = {}) {
 	try {
 		// A later check/error must not hide an update already staged for quit.
-		if (updateState.status === "downloaded" && status !== "downloaded") return;
-		updateState = { status, version: typeof version === "string" ? version : null, revision: updateState.revision + 1, ...(progress ? { progress } : {}) };
+		if (!dshDesktop && updateState.status === "downloaded" && status !== "downloaded") return;
+		updateState = { ...details, status, version: typeof version === "string" ? version : null, revision: updateState.revision + 1, ...(progress ? { progress } : {}) };
 		for (const win of trustedAppWindows) {
 			try {
 				win.webContents.send("lh:update-status", updateState);
@@ -566,6 +569,10 @@ function checkForUpdates({ manual = false } = {}) {
 	if (!autoUpdater) return;
 	if (!manual && !automaticUpdatesEnabled()) {
 		log("auto-update: automatic check skipped (turned off in Settings)");
+		return;
+	}
+	if (dshUpdateFlow) {
+		void dshUpdateFlow.check();
 		return;
 	}
 	// Do not gate on display state: a stale spinner/error must never disable
@@ -623,8 +630,10 @@ function setupAutoUpdater() {
 		autoUpdater.setFeedURL({ provider: "generic", url: feed });
 		log(`auto-update: LH_UPDATE_FEED override → ${feed}`);
 	}
-	autoUpdater.autoDownload = true;
-	autoUpdater.autoInstallOnAppQuit = true;
+	if (!dshDesktop) {
+		autoUpdater.autoDownload = true;
+		autoUpdater.autoInstallOnAppQuit = true;
+	}
 	// Route every updater log line through the shell's own log (userData/
 	// logs/main.log) — feed failures must be diagnosable after the fact.
 	autoUpdater.logger = {
@@ -633,6 +642,12 @@ function setupAutoUpdater() {
 		debug: (m) => {}, // too chatty for the persistent log
 		error: (m) => log(`updater error: ${m}`),
 	};
+	if (dshDesktop) {
+		autoUpdater.on("error", err => log("DSH updater error: " + (err?.message ?? err)));
+		dshUpdateFlow = require("./dsh-update-flow.cjs").createDshUpdateFlow(autoUpdater, reportUpdateStatus, log, installUpdateNow);
+		reportUpdateStatus("idle", null, null, { requiresConfirmation: true });
+		return;
+	}
 	autoUpdater.on("checking-for-update", () => reportUpdateStatus("checking"));
 	autoUpdater.on("update-available", (info) => reportUpdateStatus("downloading", info?.version));
 	autoUpdater.on("download-progress", (info) => {
@@ -759,6 +774,27 @@ function installMenu() {
 }
 
 async function main() {
+	if (!dshRelease) return startDesktop();
+	try {
+		await startDesktop();
+	} catch (error) {
+		log("DSH startup failed: " + (error?.message ?? error));
+		// A startup failure can leave the single-instance lock with no window
+		// to focus. Never shut down a classroom that has already opened.
+		if (trustedAppWindows.size) return;
+		try {
+			try { killServer(); } catch (cleanup) { log("DSH startup cleanup failed: " + cleanup.message); }
+			app.releaseSingleInstanceLock();
+			dialog.showErrorBox("LearnHarness DSH 暂时无法启动", error?.code === "LH_DSH_INCOMPLETE"
+				? "课堂组件尚未安装完整。请等待安装结束后重新打开。如果安装已经结束，请重新安装 LearnHarness DSH。"
+				: "课堂服务启动失败。请重新打开 LearnHarness DSH。如果问题持续，请检查安装是否完成或重新安装。");
+		} finally {
+			app.exit(1);
+		}
+	}
+}
+
+async function startDesktop() {
 	app.on("window-all-closed", () => {
 		chatgpt?.pause();
 		subscriptions?.pause();
@@ -772,6 +808,7 @@ async function main() {
 	process.on("SIGHUP", killServer);
 
 	await app.whenReady();
+	if (dshRelease) require("./dsh-startup.cjs").checkDshInstallation(path.join(process.resourcesPath, "server"));
 
 	// Read the same record/custom theme the server uses before constructing
 	// any native window, including the external development shell.
@@ -814,8 +851,14 @@ async function main() {
 		await subscriptions.ready;
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
-		await startServer(new URL(url).port);
-		await waitUntilUp(url);
+		const port = new URL(url).port;
+		if (dshRelease) {
+			const { waitForDshServer } = require("./dsh-startup.cjs");
+			if (!await startServer(port, child => waitForDshServer(app, child, url))) return;
+		} else {
+			await startServer(port);
+			await waitUntilUp(url);
+		}
 		log(`server up: ${url}`);
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
@@ -896,12 +939,21 @@ async function main() {
 	setupAutoUpdater();
 	// Same sender rule as lh:update:get/check. ipcMain.on has no reply channel,
 	// so an untrusted request is dropped and logged.
-	ipcMain.on("lh:update-install", (event) => {
+	if (dshUpdateFlow) {
+		for (const action of ["download", "cancel"]) {
+			ipcMain.handle("lh:update:" + action, (event, ticket) => {
+				if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
+				void dshUpdateFlow[action](ticket);
+			});
+		}
+	}
+	ipcMain.on("lh:update-install", (event, ticket) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) {
 			log("auto-update: ignored install request from an untrusted sender");
 			return;
 		}
-		installUpdateNow();
+		if (dshDesktop) void dshUpdateFlow?.installReady(ticket);
+		else installUpdateNow();
 	});
 	if (dshMain && app.isPackaged) {
 		try {

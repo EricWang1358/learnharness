@@ -4,13 +4,14 @@ const http = require("node:http");
 const https = require("node:https");
 
 /**
- * Any HTTP response is ready: a Next development error page must remain visible.
+ * By default any response is ready so Next development errors remain visible.
+ * Packaged DSH requests a successful page before opening a classroom.
  * A single total deadline also bounds connected servers that never send headers.
  * @param {string} url
- * @param {{signal?: AbortSignal, timeoutMs?: number, retryMs?: number}} [options]
+ * @param {{signal?: AbortSignal, timeoutMs?: number, retryMs?: number, requireSuccess?: boolean}} [options]
  * @returns {Promise<void>}
  */
-async function waitForDevServer(url, { signal, timeoutMs = 30000, retryMs = 200 } = {}) {
+async function waitForDevServer(url, { signal, timeoutMs = 30000, retryMs = 200, requireSuccess = false } = {}) {
 	const target = new URL(url);
 	const transport = target.protocol === "http:" ? http : target.protocol === "https:" ? https : null;
 	if (!transport) throw new Error("Development server URL must use HTTP or HTTPS");
@@ -38,6 +39,11 @@ async function waitForDevServer(url, { signal, timeoutMs = 30000, retryMs = 200 
 			const request = transport.get(target, { agent: false }, response => {
 				response.on("error", () => {}); // Closing an unneeded response is intentional.
 				response.resume();
+				if (requireSuccess && response.statusCode !== 200) {
+					lastError = new Error("Classroom HTTP status " + response.statusCode);
+					retryTimer = setTimeout(attempt, retryMs);
+					return;
+				}
 				finish();
 			});
 			activeRequest = request;

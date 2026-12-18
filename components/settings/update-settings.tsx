@@ -9,10 +9,14 @@ import { SettingsRow, Toggle } from "./controls.tsx";
 
 /** Observational snapshot from electron/main.cjs; never updater permission. */
 export type UpdateState = {
-	status: "idle" | "checking" | "downloading" | "up-to-date" | "downloaded" | "error" | "disabled";
+	status: "idle" | "checking" | "available" | "cancelling" | "installing" | "downloading" | "up-to-date" | "downloaded" | "error" | "disabled";
 	version: string | null;
 	revision: number;
-	progress?: { transferred: number; total: number | null };
+	requiresConfirmation?: boolean;
+	ticket?: number;
+	fullSize?: number;
+	failed?: "check" | "download" | "install";
+	progress?: { transferred: number; total: number | null; bytesPerSecond?: number | null };
 };
 
 export const APP_VERSION = process.env.LH_VERSION ?? "";
@@ -47,7 +51,80 @@ export function useUpdateState() {
 	return { state, failed };
 }
 
+const mib = (bytes: number) => Number((bytes / 1048576).toFixed(1));
+
+function transferRate(bytes?: number | null) {
+	if (!bytes || !Number.isFinite(bytes) || bytes < 0) return "";
+	return " · " + (bytes >= 1048576 ? mib(bytes) + " MiB/s" : Math.max(1, Math.round(bytes / 1024)) + " KiB/s");
+}
+
+function dshStatusText(state: UpdateState, zh: boolean) {
+	const version = state.version;
+	switch (state.status) {
+		case "available": {
+			const label = zh ? "发现新版本 " + version : "Version " + version + " available";
+			if (!state.fullSize) return label;
+			return label + (zh ? " · 完整包 " : " · Full installer ") + mib(state.fullSize) + " MiB";
+		}
+		case "downloading": {
+			const p = state.progress;
+			if (!p) return zh ? "正在准备下载 " + version + "…" : "Preparing to download " + version + "…";
+			if (p.total && p.transferred >= p.total) return zh ? "下载完成，正在校验…" : "Download complete. Verifying…";
+			const delta = p.total && state.fullSize && p.total < state.fullSize;
+			const label = delta ? (zh ? "差分下载" : "Delta download") : (zh ? "正在下载" : "Downloading");
+			const percent = p.total ? " " + Math.floor(100 * p.transferred / p.total) + "%" : "";
+			const size = mib(p.transferred) + (p.total ? " / " + mib(p.total) : "") + " MiB";
+			return label + percent + " · " + size + transferRate(p.bytesPerSecond);
+		}
+		case "cancelling": return zh ? "正在取消下载…" : "Cancelling download…";
+		case "downloaded": return zh ? version + " 已就绪，正常退出不会安装。" : "Version " + version + " is ready. Quitting won't install it.";
+		case "installing": return zh ? "正在复核安装包，即将重启…" : "Checking the installer before restarting…";
+		case "error":
+			if (state.failed === "download") return zh ? "下载未完成，请检查网络和磁盘空间后重试。" : "Download failed. Check your connection and disk space, then retry.";
+			if (state.failed === "install") return zh ? "无法验证安装包，请重新检查更新。" : "Couldn’t verify the installer. Check for updates again.";
+			return null;
+		default: return null;
+	}
+}
+
+export function UpdateProgress({ state }: { state: UpdateState }) {
+	const zh = useUiLanguage() === "zh";
+	if (state.status !== "downloading" && state.status !== "cancelling" && state.status !== "installing") return null;
+	const p = state.progress;
+	const known = p && p.total && p.transferred < p.total;
+	return <progress className="mt-2 block h-1.5 w-full overflow-hidden rounded-full accent-foreground"
+		aria-label={dshStatusText(state, zh) ?? undefined} max={p?.total ?? 1} value={known ? p.transferred : undefined} />;
+}
+
+export function DshUpdateAction({ state }: { state: UpdateState }) {
+	const zh = useUiLanguage() === "zh";
+	const [failedTicket, setFailedTicket] = useState<number>();
+	const { status, ticket } = state;
+	if (ticket === undefined || status === "installing") return null;
+	const ready = status === "downloaded";
+	const stop = status === "downloading" || status === "cancelling";
+	if (!ready && !stop && status !== "available") return null;
+	const act = () => {
+		setFailedTicket(undefined);
+		if (ready) return window.lh?.installUpdate?.(ticket);
+		const request = stop ? window.lh?.cancelUpdate?.(ticket) : window.lh?.downloadUpdate?.(ticket);
+		if (request) void request.catch(() => setFailedTicket(ticket));
+		else setFailedTicket(ticket);
+	};
+	return <span className="inline-flex flex-col items-end gap-1">
+		<Button type="button" size="xs" variant={stop ? "outline" : "default"} disabled={status === "cancelling"}
+			className="cursor-pointer" data-testid={ready ? "update-restart" : stop ? "update-cancel" : "update-download"} onClick={act}>
+			{ready ? (zh ? "重启安装" : "Restart and install") : stop ? (zh ? "取消下载" : "Cancel download") : (zh ? "下载更新" : "Download update")}
+		</Button>
+		{failedTicket === ticket && <span role="alert" className="text-xs text-destructive">{zh ? "操作失败，请重试" : "Couldn’t complete the action. Try again."}</span>}
+	</span>;
+}
+
 export function updateStatusText(state: UpdateState | null, chinese = false): string | null {
+	if (state?.requiresConfirmation) {
+		const text = dshStatusText(state, chinese);
+		if (text) return text;
+	}
 	switch (state?.status) {
 		case "checking": return "Checking for updates…";
 		case "downloading": {
@@ -55,7 +132,6 @@ export function updateStatusText(state: UpdateState | null, chinese = false): st
 				: state.version ? `Downloading version ${state.version}` : "Downloading an update";
 			if (!state.progress) return `${label}…`;
 			const { transferred, total } = state.progress;
-			const mib = (bytes: number) => Number((bytes / 1048576).toFixed(1));
 			if (!total) return `${label} · ${mib(transferred)} MiB`;
 			const percent = Math.min(100, Math.floor(100 * transferred / total));
 			const size = `${mib(Math.min(transferred, total))} / ${mib(total)} MiB`;
@@ -88,11 +164,15 @@ export function UpdateSettings({
 	useEffect(() => setCheckFailed(false), [state]);
 	const active = state !== null && state.status !== "disabled";
 	const busy = state?.status === "checking" || state?.status === "downloading";
-	const status = state?.status === "downloaded" ? updateStatusText(state)
+	const consent = state?.requiresConfirmation;
+	const status = state?.status === "downloaded" ? updateStatusText(state, chinese)
 		: failed || checkFailed ? UPDATE_ERROR : updateStatusText(state, chinese);
 	const mainBuild = process.env.LH_DSH_MAIN_BUILD;
 	const desktop = process.env.LH_RELEASE_PREFIX === "dsh-";
-	const releaseNotes = !mainBuild && version && homepage ? `${homepage}/releases/tag/${process.env.LH_RELEASE_PREFIX ?? "v"}${version}` : null;
+	const notesVersion = (consent && state.version) || version;
+	const releaseNotes = !mainBuild && notesVersion && homepage ? `${homepage}/releases/tag/${process.env.LH_RELEASE_PREFIX ?? "v"}${notesVersion}` : null;
+	const automaticLabel = consent ? (chinese ? "自动检查更新" : "Automatically check for updates") : uiText("Automatic updates");
+	const automaticHint = consent ? (chinese ? "启动时及每 24 小时检查版本。下载和安装均需你确认。" : "Check at startup and every 24 hours. Download and installation each need your confirmation.") : uiText(AUTO_UPDATE_HINT);
 	const check = () => {
 		setCheckFailed(false);
 		void window.lh?.checkForUpdates?.().catch(() => setCheckFailed(true));
@@ -109,12 +189,15 @@ export function UpdateSettings({
 						{status && <span className="block" role="status" data-testid="update-status">{uiText(status)}</span>}
 						{mainBuild && <span className="dsh-build-id">{mainBuild}</span>}
 						{mainBuild && <span className="block">{uiText("跟随本机 main 最新成功构建，独立于 Release 更新。")}</span>}
-						{active && <span className="block">{uiText(MANUAL_UPDATE_HINT)}</span>}
+						{active && !consent && <span className="block">{uiText(MANUAL_UPDATE_HINT)}</span>}
+						{active && consent && <UpdateProgress state={state} />}
+						{consent && state.status === "available" && <span className="block">{chinese ? "优先下载差分，实际流量可能更小。" : "Delta updates may use less data."}</span>}
 						{releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">{uiText("Release notes")}</a>}
 					</>
 				}
 			>
-				{active && (state.status === "downloaded" ? (
+				{active && (consent && ["available", "downloading", "cancelling", "downloaded", "installing"].includes(state.status) ?
+					<DshUpdateAction state={state} /> : state.status === "downloaded" ? (
 					<Button type="button" size="xs" className="cursor-pointer" data-testid="update-restart" onClick={() => window.lh?.installUpdate?.()}>{uiText("Restart")}</Button>
 				) : (
 					<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" data-testid="update-check" disabled={busy} aria-busy={busy} onClick={check}>
@@ -125,8 +208,8 @@ export function UpdateSettings({
 			</SettingsRow>
 			{mainBuild && <MainUpdates zh={chinese} />}
 			{active && (
-				<SettingsRow label={desktop ? <span className="dsh-setting-label"><RefreshCw size={17} aria-hidden />{uiText("Automatic updates")}</span> : uiText("Automatic updates")} hint={uiText(AUTO_UPDATE_HINT)} testid="row-auto-update">
-					<Toggle checked={autoUpdate} label={uiText("auto update")} onChange={onAutoUpdateChange} />
+				<SettingsRow label={desktop ? <span className="dsh-setting-label"><RefreshCw size={17} aria-hidden />{automaticLabel}</span> : automaticLabel} hint={automaticHint} testid="row-auto-update">
+					<Toggle checked={autoUpdate} label={consent ? automaticLabel : uiText("auto update")} onChange={onAutoUpdateChange} />
 				</SettingsRow>
 			)}
 		</>

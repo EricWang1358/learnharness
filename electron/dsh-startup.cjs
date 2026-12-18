@@ -1,0 +1,55 @@
+"use strict";
+
+const { createHash } = require("node:crypto");
+const { lstatSync, readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { waitForDevServer } = require("./dev-server-readiness.cjs");
+
+// NSIS copies the executable before extracting the classroom. A ready
+// marker from another build does not make a partially replaced tree ready.
+function checkDshInstallation(root) {
+	try {
+		for (const relative of ["standalone/server.js", "standalone/.next/BUILD_ID", "dsh/worker.ts", "dsh/node.exe", ".lh-ready"]) {
+			const file = lstatSync(join(root, relative));
+			if (!file.isFile() || file.size === 0) throw new Error("Missing " + relative);
+		}
+		const expected = createHash("sha256").update(readFileSync(join(root, "standalone/.next/BUILD_ID"))).digest("hex");
+		const marker = readFileSync(join(root, ".lh-ready"), "utf8").trim().toLowerCase();
+		if (marker !== expected) throw new Error("Installation marker does not match BUILD_ID");
+	} catch (cause) {
+		throw Object.assign(new Error("Incomplete DSH installation: " + cause.message, { cause }), { code: "LH_DSH_INCOMPLETE" });
+	}
+}
+
+// Observe the child synchronously in the spawn turn. Reuse the existing
+// bounded HTTP probe, including its cancellation of outstanding requests.
+// Once the classroom is ready, these listeners no longer own its lifetime.
+async function waitForDshServer(app, child, url, { timeoutMs = 30000 } = {}) {
+	const startup = new AbortController();
+	let quitting = false;
+	const quit = () => {
+		quitting = true;
+		startup.abort();
+	};
+	const exited = (code, signal) => startup.abort(new Error("Classroom server exited before startup: " + (signal || code)));
+	const failed = error => startup.abort(error);
+	app.once("before-quit", quit);
+	child.once("exit", exited);
+	child.once("error", failed);
+	try {
+		if (child.exitCode != null || child.signalCode != null) exited(child.exitCode, child.signalCode);
+		await waitForDevServer(url, { signal: startup.signal, timeoutMs, requireSuccess: true });
+		startup.signal.throwIfAborted();
+		return true;
+	} catch (error) {
+		if (quitting) return false;
+		if (startup.signal.aborted) throw startup.signal.reason;
+		throw new Error("Classroom server did not respond within " + timeoutMs + "ms", { cause: error });
+	} finally {
+		child.removeListener("exit", exited);
+		child.removeListener("error", failed);
+		app.removeListener("before-quit", quit);
+	}
+}
+
+module.exports = { checkDshInstallation, waitForDshServer };

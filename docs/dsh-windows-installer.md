@@ -2,6 +2,14 @@
 
 [下载 Windows x64 安装器](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.2/LearnHarness-DSH-1.0.2-x64-Setup.exe)，运行 EXE，选择安装目录。安装器使用 NSIS，为当前用户创建桌面和开始菜单快捷方式，并在 Windows 的「已安装的应用」中提供卸载入口。构建产物目前没有代码签名。
 
+## 1.0.2 更新后点快捷方式没有反应
+
+安装窗口还在时，请等它显示完成后再打开应用。旧快捷方式在安装过程中仍然可用，过早打开会让桌面进程先于课堂组件启动。
+
+如果安装已结束、没有课堂窗口，先完全退出 LearnHarness DSH Release，再从原来的 Release 快捷方式重新打开。如果只剩无窗口的后台进程，可以在任务管理器确认程序路径和名称后，结束卡住的 `LearnHarness DSH.exe` 进程。保留正在运行的课堂和独立的 `LearnHarness DSH Main.exe`。若仍然失败，请检查 `%APPDATA%\LearnHarness DSH\logs\main.log` 中的启动错误。安装文件持续缺失时可重新运行正式安装包，不必删除课程、笔记或应用资料。
+
+1.0.2 检查到新版本会立即下载，退出时可自动安装。下文的分步确认和安装完成保护适用于包含这些改动的新构建。已安装的 1.0.2 不会因源码更新而改变。
+
 ## 数据和模型
 
 ### 本机双版本
@@ -52,13 +60,17 @@ npm.cmd --prefix runtime/dsh ci
 npm.cmd run desktop:dsh:windows
 ```
 
-脚本依次构建 Next.js、整理独立服务、安装隔离的 DSH 运行时、打包 Electron 并校验安装器摘要。Windows x64 安装器将服务文件单独打成内嵌的非固实 7z 包，用 NSIS 直接解压到安装目录。这样可省掉 Windows 对数万个文件的二次复制。解压后会核对文件数量和启动所需的四个文件的 SHA-256，再登记应用和快捷方式。Main 的独立目录直接包含运行时。仅修改安装器时可以在已有相同版本 DSH 构建的前提下使用 `npm.cmd run desktop:dsh:package`。
+脚本依次构建 Next.js、整理独立服务、安装隔离的 DSH 运行时、打包 Electron 并校验安装器摘要。Windows 打包只过滤依赖副本里已核对的调试映射与类型声明，保留课堂插件开发包、语音和离线 Office。原生文件和大文件仍使用内嵌的非固实 7z。小型 UTF-8 依赖和网页资源按路径分成稳定的独立 Brotli 块，安装时由包内校验过的 Node 还原。进度窗口分别显示准备应用、解压组件、部署文件和校验。解压百分比只表示本阶段的字节进度。
+
+构建会在新的隔离目录中执行正式安装器的组件部署与完成步骤，不写注册表或创建快捷方式。只有文件计数、四个关键文件的 SHA-256、文本块校验都通过后，安装器才可在完成步骤写入与本次 `BUILD_ID` 对应的 `.lh-ready`。正式版启动时检查这个标记，安装不完整、服务提前退出或就绪超时会提示并释放单实例锁。中断后重试时，已经部署且内容逐字节相同的文本文件可以复用。遇到链接或内容不同的文件时会停止，避免覆盖。
+
+打包脚本使用刚解压的目录作为 `win-unpacked`，验证首页首次请求和新课输入框，执行启动、更新和独立课堂回归后才生成校验清单。如果本地安装了开发用的 Electron，构建还会在同一个临时资料目录里加载包内的 `app.asar` 两次，第一次模拟缺少课堂文件，第二次验证能打开课堂且更新器空闲。可用 `LH_DSH_TEST_ELECTRON` 指定独立的 `electron.exe`。这一步不会启动已安装的桌面版。Main 的独立目录直接包含运行时，不依赖安装标记。仅修改安装器时可以在已有相同版本 DSH 构建的前提下使用 `npm.cmd run desktop:dsh:package`。
 
 在已安装 Chrome 的 Windows 上可运行以下命令。测试使用临时资料目录和本地模型替身。官方 DeepSeek 适配器的测试使用本机模拟的 Messages 服务，覆盖加载、思考片段、正文和重连。
 
 ```powershell
-node --test tests/dsh-windows-installer.test.mjs
-node --import tsx --test tests/dsh/clarification.test.ts
+node --test tests/dsh-windows-installer.test.mjs tests/dsh-windows-staging.test.mjs tests/dsh-update-flow.test.cjs
+node --import tsx --test tests/dsh-startup.test.ts tests/dsh/clarification.test.ts
 $app = Resolve-Path dist/dsh-windows/win-unpacked
 $env:LH_DSH_SMOKE_SERVER = Join-Path $app 'resources\server'
 $env:LH_DSH_SMOKE_ELECTRON = Join-Path $app 'LearnHarness DSH.exe'
@@ -68,7 +80,7 @@ node --import tsx --test --test-concurrency=1 tests/dsh/providers.smoke.ts tests
 
 ### 开课卡住时的回归检查
 
-Main 和 Release都要验证首轮加载。新课发送 `hi`，在首个片段抵达前刷新，确认等待标识保持可见。模拟服务随后分段返回思考文字和正文。当前的思考区会自动展开，手动折叠后，新片段不会强行打开它。正文开始前后均可检查内容，结束后历史里只保留一份。模型没有返回思考内容时，界面只展示等待状态。
+Main 和 Release 都要验证首轮加载。新课发送 `hi`，在首个片段抵达前刷新，确认等待标识保持可见。模拟服务随后分段返回思考文字和正文。当前的思考区会自动展开，手动折叠后，新片段不会强行打开它。正文开始前后均可检查内容，结束后历史里只保留一份。模型没有返回思考内容时，界面只展示等待状态。
 
 使用上面的本地模拟服务执行 `providers.smoke.ts`，可设置 `LH_DSH_CARD_SCREENSHOT` 为截图的绝对路径（以 `.png` 结尾）。先让老师直接回复一轮，再从输入框发送 `hi`。第二轮返回 DSH 的 `ask_user_question`，侧栏应从 Working 切到 Waiting for input。刷新页面后应仍有三项可选。提交其中一项后，教师继续回复，提问卡消失。测试会检查模拟服务收到的请求数，避免刷新或提交导致重复调用。
 
@@ -83,6 +95,8 @@ Main 和 Release都要验证首轮加载。新课发送 `hi`，在首个片段�
 - `learnharness-dsh-win-x64.yml`
 - `SHA256SUMS-windows.txt`
 
+Windows DSH 的新构建默认在启动及每 24 小时检查一次版本。在「设置 → 通用」可关闭自动检查，手动检查仍然可用。两种检查只读取版本信息和核实已有缓存。点「下载更新」才会请求安装包或差分块，过程中可取消，也可隐藏进度。完整包大小和实际下载量分开显示。下载后选择「重启安装」才会退出安装，点「稍后」或正常退出会保留缓存。重新检查发现已验证的同版本缓存，可直接重启安装。Main 和其他平台的更新方式保持原样。
+
 更新器请求 [DSH 专用清单](https://github.com/EricWang1358/learnharness/releases/latest/download/learnharness-dsh-win-x64.yml)，只接受版本更高且安装器名称匹配的 Windows x64 稳定版。Latest 缺少该清单时检查会失败，应用不会转到上游 LearnHarness 更新源。
 
 检查版本使用 Latest，安装器和差分文件按确认过的版本从 `releases/download/dsh-<version>/` 获取。新旧两个版本各自的 `.blockmap` 需要保留在对应的 Release 中。更新器优先复用本地安装包能匹配的部分。首次发布前的候选包缺少公开的旧差分文件，或本地缓存已移除时，可能要下载完整安装包。
@@ -96,5 +110,5 @@ Windows 正式版默认使用 [NSIS 差分下载](https://www.electron.build/doc
 ### 缓存与安装空间
 
 - `%LOCALAPPDATA%\learnharness-dsh-updater\installer.exe` 与同目录的 `current.blockmap` 用于下次差分。清空缓存会失去本地基包。
-- 新版在 `pending` 里重建完整安装器，退出后由 NSIS 安装。更新时仍要给重建和解包留足空间。正式版启动后异步核对当前版本的待安装 EXE，仅在它与基包大小和 SHA-512 一致时删除该副本。其他版本、个人下载目录和 Main 构建不受影响。
+- 新版在 `pending` 里重建完整安装器，确认重启后由 NSIS 安装。更新时仍要给重建和解包留足空间。正式版启动后异步核对当前版本的待安装 EXE，仅在它与基包大小和 SHA-512 一致时删除该副本。其他版本、个人下载目录和 Main 构建不受影响。
 - 若要减少退出后的等待，可先试验把变更频繁的前端与服务端资源独立打包，配套签名校验、兼容版本检查、原子切换与启动失败回滚。Electron、原生模块及安装器变更继续走 NSIS。此方案尚未启用。

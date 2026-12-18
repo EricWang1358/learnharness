@@ -100,6 +100,17 @@ test("H21: standalone Next server routes a new course to the isolated DSH runtim
 		if (await fetch(base + "/api/chats", { signal: t.signal }).then(r => r.ok, () => false)) break;
 		await wait(100);
 	}
+	if (process.env.LH_BUILD_DSH_WINDOWS === "1") await t.test("the first desktop render and new course form both load", async () => {
+		// A second request can hide a circular import in the cold SSR path.
+		// Exercise the same order as Electron before sending any classroom input.
+		for (const route of ["/", "/chat/new"]) {
+			const page = await fetch(base + route, { signal: t.signal });
+			assert.equal(page.status, 200, "First render failed for " + route);
+			const html = await page.text();
+			assert.ok(!html.includes('__next_error__') && html.includes('data-testid="dsh-native"'), "Missing desktop shell on " + route);
+			if (route === "/chat/new") assert.ok(html.includes('data-testid="composer"'), "Missing new course form");
+		}
+	});
 	const created = await post("/api/chats", { title: "Arithmetic" });
 	assert.ok(created.ok);
 	const { id } = await created.json();
@@ -186,4 +197,28 @@ test("H21: standalone Next server routes a new course to the isolated DSH runtim
 		assert.equal(requests.at(-1)?.model, "tutor");
 		assert.ok(!requests.at(-1)?.tools?.length);
 	});
+});
+
+const testElectron = process.env.LH_DSH_RELEASE_PROBE;
+if (testElectron && process.platform === "win32") test("Release shell relinquishes a partial install, then opens the same profile", {
+	timeout: 125_000,
+}, async t => {
+	const fixture = await tutorFixture(t, () => undefined);
+	for (const partial of [true, false]) {
+		const child = spawn(testElectron, [resolve("tests/dsh/release-startup.fixture.cjs"), ...(partial ? ["--partial"] : [])], {
+			windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+			env: {
+				...fixture.env, NODE_ENV: "production", APPDATA: fixture.home, LOCALAPPDATA: fixture.home,
+				NEXT_TELEMETRY_DISABLED: "1", LH_DSH_SMOKE_SERVER: serverRoot,
+			},
+		});
+		fixture.trackChild(child);
+		let log = "";
+		child.stdout.setEncoding("utf8").on("data", text => { log += text; });
+		child.stderr.setEncoding("utf8").on("data", text => { log += text; });
+		const [code] = await once(child, "close", { signal: t.signal });
+		assert.equal(code, partial ? 1 : 0, log.slice(-1000));
+		assert.ok(log.includes(partial ? "[release] incomplete, lock released" : "[release] classroom ready, updater idle"));
+	}
+	assert.equal(fixture.requests.length, 0);
 });

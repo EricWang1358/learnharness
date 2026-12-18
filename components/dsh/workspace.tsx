@@ -1,15 +1,18 @@
 "use client";
 import { useUiText } from "../ui-language";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
-import { NativeDictation } from "./native-dictation";
 import { moveDrafts } from "./file-drafts";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { ACCESS_NAMES, isAccess, movedPath, type AccessLevel, type DshMode, type LearningSpace, type WorkspaceView } from "@/src/core";
 
+// Dictation imports the settings dialog, which imports this workspace.
+// Keep that cycle out of the first server render. The native window is
+// opened by an explicit user action after hydration.
+const NativeDictation = lazy(() => import("./native-dictation").then(module => ({ default: module.NativeDictation })));
 export const isDsh = process.env.LH_RELEASE_PREFIX === "dsh-";
 export type QuestionTarget = { messageId: string; toolCallId: string };
 export type Panel = { course?: string; path?: string; task?: string; focus?: boolean } & (
@@ -260,7 +263,7 @@ function NativeWorkspace({ space, close, failed }: NonNullable<Workspace["native
 		<header>
 			<button data-testid="dsh-back" onClick={close}><ArrowLeft size={17} />{uiText("返回课堂")}</button>
 			<strong>{uiText("DSH 工作区")}</strong><span>{uiText("原生对话单独保存")}</span>
-			{!loading && <NativeDictation close={close} />}
+			{!loading && <Suspense fallback={null}><NativeDictation close={close} /></Suspense>}
 		</header>
 		{loading && <div role="status"><LoaderCircle className="animate-spin" size={19} />{uiText("正在启动 DSH…")}</div>}
 	</HostDialog>;
