@@ -328,6 +328,8 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Every reasoning chain": "全部推理链",
 		"Chains": "推理链",
 		"Knowledge graph": "知识图谱",
+		"Use ↑ and ↓ to choose a plugin. Press Enter to open its details.": "按 ↑、↓ 选择插件，按 Enter 查看详情。",
+		"Use ↑ and ↓ to move through the details. Press ← to return to the list.": "按 ↑、↓ 在详情中移动，按 ← 返回插件列表。",
 		"Start a session to begin learning.": "开始一节课，积累知识点。",
 		"Attach your material with the paperclip or drag and drop.": "点击回形针或拖入学习资料。",
 		"Unable to load knowledge graph.": "无法加载知识图谱。",
