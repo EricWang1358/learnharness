@@ -16,6 +16,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { describe, it } from "node:test";
+import { Type } from "typebox";
 
 import { PracticeDock } from "../components/practice-dock.tsx";
 import { ConcludeCard, ProblemCard, ThinkingCard } from "../components/practice-cards.tsx";
@@ -25,7 +26,9 @@ import { newGraphContextMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
 import type { ArtifactPartProps } from "../src/core";
 import {
+	newProblemDismissedMarker,
 	newThinkingMessage,
+	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
 	type LhMessage,
 } from "../src/core/native-messages.ts";
@@ -282,5 +285,186 @@ describe("GraphContextCard", () => {
 			[{ id: "n1", name: "A", statement: "S." }], [],
 		) as unknown as LhMessage]);
 		assert.equal((view[0]!.parts[0] as { type: string }).type, "data-graph-context");
+	});
+});
+
+type PracticeCall = Extract<(LhMessage & { role: "assistant" })["content"][number], { type: "toolCall" }>;
+
+function exerciseCall(id: string, statement: string, modelSolution: string): PracticeCall {
+	return { type: "toolCall", id, name: PRACTICE_PROBLEM_TOOL, arguments: { statement, modelSolution, mode: "recall", target: [statement] } };
+}
+
+function conclusionCall(id: string, verdict: string, extra = {}): PracticeCall {
+	return { type: "toolCall", id, name: PRACTICE_CONCLUDE_TOOL, arguments: { outcome: "solved", verdict, ...extra } };
+}
+
+function exerciseBatch(id: string, ...content: PracticeCall[]): LhMessage {
+	return { id, role: "assistant", content, timestamp: 1, api: "faux", provider: "test", model: "fixture",
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		stopReason: "toolUse" };
+}
+
+function exerciseResult(id: string, call: PracticeCall, isError = false): LhMessage {
+	return { id, role: "toolResult", toolCallId: call.id, toolName: call.name, isError,
+		content: [{ type: "text", text: isError ? "Synthetic refusal" : "Synthetic acknowledgement" }], details: null, timestamp: 1 };
+}
+
+function conclusionParts(messages: LhMessage[], live?: Parameters<typeof projectView>[1]) {
+	return projectView(messages, live).flatMap(view => view.parts).filter(part => part.type === "tool-conclude").map(part => {
+		const { state, toolCallId } = part;
+		assert.ok(typeof state === "string" && typeof toolCallId === "string");
+		return { ...part, state, toolCallId, problemInput: part.problemInput, reveal: part.reveal };
+	});
+}
+
+describe("historical practice conclusion readback", () => {
+	for (const ids of ["unique", "reused concludes", "all reused"] as const) {
+		it("keeps each completed card linked to its own committed exercise: " + ids, () => {
+			const pose1 = exerciseCall(ids === "all reused" ? "call_0" : "pose-1", "First practice", "There are five apples.");
+			const pose2 = exerciseCall(ids === "all reused" ? "call_0" : "pose-2", "Second practice", "The result is seven.");
+			const conclude1 = conclusionCall(ids === "unique" ? "close-1" : "call_0", "First verdict.");
+			const conclude2 = conclusionCall(ids === "unique" ? "close-2" : "call_0", "Second verdict.");
+			const all = conclusionParts([
+				exerciseBatch("p1", pose1), exerciseResult("r1", pose1),
+				exerciseBatch("a1", conclude1), exerciseResult("a1r", conclude1),
+				exerciseBatch("p2", pose2), exerciseResult("r2", pose2),
+				exerciseBatch("a2", conclude2), exerciseResult("a2r", conclude2),
+			]);
+			assert.deepEqual(all.map(part => part.state), ["output-available", "output-available"]);
+			assert.deepEqual(all.map(part => part.problemInput), [pose1.arguments, pose2.arguments]);
+			const html = all.map(part => renderToStaticMarkup(<ConcludeCard part={part} />));
+			assert.match(html[0]!, /First verdict\.[\s\S]*There are five apples\./);
+			assert.doesNotMatch(html[0]!, /The result is seven\./);
+			assert.match(html[1]!, /Second verdict\.[\s\S]*The result is seven\./);
+			assert.doesNotMatch(html[1]!, /There are five apples\./);
+		});
+	}
+
+	for (const reverse of [false, true]) {
+		it("uses authored positions for an earlier conclude and later pose sharing one ID; reverse results=" + reverse, () => {
+			const pose1 = exerciseCall("call_0", "First practice", "First commitment.");
+			const conclude1 = conclusionCall("call_0", "First verdict.");
+			const pose2 = exerciseCall("call_0", "Second practice", "Second commitment.");
+			const conclude2 = conclusionCall("call_0", "Second verdict.");
+			const firstResults = [exerciseResult("a1r", conclude1), exerciseResult("r2", pose2)];
+			const all = conclusionParts([
+				exerciseBatch("p1", pose1), exerciseResult("r1", pose1),
+				exerciseBatch("a1-p2", conclude1, pose2), ...(reverse ? firstResults.reverse() : firstResults),
+				exerciseBatch("a2", conclude2), exerciseResult("a2r", conclude2),
+			]);
+			assert.deepEqual(all.map(part => [part.state, part.reveal]), [
+				["output-available", "First commitment."], ["output-available", "Second commitment."],
+			]);
+		});
+	}
+
+	it("does not reuse a concluded or dismissed exercise, disclose refused poses, or borrow a late acknowledgement", () => {
+		const pose1 = exerciseCall("call_0", "Completed practice", "Completed commitment.");
+		const conclude1 = conclusionCall("call_0", "Original verdict.");
+		const rejected = exerciseCall("call_0", "Refused practice", "Refused commitment.");
+		const skipped = exerciseCall("call_0", "Skipped practice", "Skipped commitment.");
+		const dismissed = conclusionCall("call_0", "", { outcome: "dismissed" });
+		const tooLate = exerciseCall("call_0", "Unacknowledged practice", "Late commitment.");
+		const next = conclusionCall("call_0", "Unrelated verdict.");
+		const all = conclusionParts([
+			exerciseBatch("p1", pose1), exerciseResult("r1", pose1),
+			exerciseBatch("a1", conclude1), exerciseResult("a1r", conclude1),
+			exerciseBatch("bad", rejected), exerciseResult("badr", rejected, true),
+			exerciseBatch("skipped", skipped), exerciseResult("skippedr", skipped),
+			{ ...newProblemDismissedMarker("call_0"), id: "fixture-dismissal" },
+			exerciseBatch("dismissed", dismissed), exerciseResult("dismissedr", dismissed),
+			exerciseBatch("late", tooLate), exerciseBatch("end", next),
+			exerciseResult("later", tooLate), exerciseResult("endr", next),
+		]);
+		assert.deepEqual(all.map(part => [part.state, part.reveal]), [
+			["output-available", "Completed commitment."], ["output-available", undefined], ["output-available", undefined],
+		]);
+		assert.equal(all[2]!.problemInput, undefined);
+		assert.doesNotMatch(renderToStaticMarkup(<ConcludeCard part={all[2]!} />), /commitment|Model solution/);
+	});
+
+	it("does not guess which same-name sibling executed, and a refused conclusion does not release its pose", () => {
+		const withheld1 = exerciseCall("call_0", "Ambiguous practice A", "Ambiguous commitment A.");
+		const withheld2 = exerciseCall("call_0", "Ambiguous practice B", "Ambiguous commitment B.");
+		const unrelated = conclusionCall("call_0", "No confirmed exercise.");
+		const good = exerciseCall("call_0", "Confirmed practice", "Confirmed commitment.");
+		const refused = conclusionCall("call_0", "Refused conclusion.");
+		const accepted = conclusionCall("call_0", "Accepted conclusion.");
+		const all = conclusionParts([
+			exerciseBatch("ambiguous", withheld1, withheld2), exerciseResult("only-ack", withheld2),
+			exerciseBatch("z", unrelated), exerciseResult("zr", unrelated),
+			exerciseBatch("good", good), exerciseResult("goodr", good),
+			exerciseBatch("refused", refused), exerciseResult("refusedr", refused, true),
+			exerciseBatch("accepted", accepted), exerciseResult("acceptedr", accepted),
+		]);
+		assert.deepEqual(all.map(part => [part.state, part.reveal]), [
+			["output-available", undefined], ["output-error", undefined], ["output-available", "Confirmed commitment."],
+		]);
+	});
+
+	it("does not let an unrelated reused result replace a completed conclusion and keeps the live unique continuation", () => {
+		const pose = exerciseCall("call_0", "Saved practice", "Saved commitment.");
+		const conclude = conclusionCall("call_0", "Saved verdict.");
+		const unrelated = { ...conclude, name: "unrelated", arguments: {} };
+		const livePose = exerciseCall("new-pose", "New practice", "Current commitment.");
+		const liveConclude = conclusionCall("new-close", "New verdict.");
+		const all = conclusionParts([
+			exerciseBatch("p", pose), exerciseResult("pr", pose),
+			exerciseBatch("a", conclude, unrelated), exerciseResult("ur", unrelated, true), exerciseResult("ar", conclude),
+			exerciseBatch("lp", livePose), exerciseResult("lpr", livePose),
+			exerciseBatch("lc", liveConclude),
+		], { executions: new Map([["new-close", { isError: false }]]), inFlight: true, streamingIds: new Set(["lc"]) });
+		assert.deepEqual(all.map(part => [part.state, part.reveal]), [
+			["output-available", "Saved commitment."], ["output-available", "Current commitment."],
+		]);
+	});
+
+
+	it("indexes physical positions even when assistants share an immutable call object", () => {
+		const pose1 = exerciseCall("pose-1", "First exercise", "Commitment one.");
+		const pose2 = exerciseCall("pose-2", "Second exercise", "Commitment two.");
+		const call = Object.freeze(conclusionCall("call_0", "Recorded verdict."));
+		const all = conclusionParts([
+			exerciseBatch("p1", pose1), exerciseResult("r1", pose1),
+			exerciseBatch("a1", call), exerciseResult("a1r", call),
+			exerciseBatch("p2", pose2), exerciseResult("r2", pose2),
+			exerciseBatch("a2", call), exerciseResult("a2r", call),
+		]);
+		assert.deepEqual(all.map(part => part.reveal), ["Commitment one.", "Commitment two."]);
+	});
+
+
+	it("shows a confirmed legacy call's own fallback, but not one with no acknowledged outcome", () => {
+		const proven = conclusionCall("call_0", "Confirmed verdict.", { solutionReveal: "Historical fallback." });
+		const unproven = conclusionCall("call_0", "Unconfirmed verdict.", { solutionReveal: "Not released." });
+		const all = conclusionParts([
+			exerciseBatch("a1", proven), exerciseResult("a1r", proven), exerciseBatch("a2", unproven),
+		]);
+		assert.deepEqual(all.map(part => part.state), ["output-available", "input-available"]);
+		assert.match(renderToStaticMarkup(<ConcludeCard part={all[0]!} />), /Historical fallback\./);
+		assert.doesNotMatch(renderToStaticMarkup(<ConcludeCard part={all[1]!} />), /Not released|Model solution/);
+	});
+
+
+	it("uses the saved plugin pose contract, not its raw call arguments, in legacy readback", () => {
+		const first = { ...exerciseCall("call_0", "Raw untrusted pose", "Uncommitted argument."), name: "fixture_exercise" };
+		const second = { ...first };
+		const end1 = conclusionCall("call_0", "First plugin verdict.");
+		const end2 = conclusionCall("call_0", "Second plugin verdict.");
+		const saved = (id: string, call: PracticeCall, modelSolution: string): LhMessage => ({
+			...exerciseResult(id, call), details: { pluginProblem: {
+				protocolVersion: 1, problemId: id, pluginId: "fixture", typeId: "exercise", label: "Fixture exercise", contractVersion: 1,
+				input: { statement: "Confirmed pose " + id, mode: "composition", modelSolution, payload: "fixture" },
+				problemSchema: Type.String(), submissionSchema: Type.String(),
+				requiresSubmissionRefinement: false, requiresProcessing: false,
+			} },
+		} as LhMessage);
+		const all = conclusionParts([
+			exerciseBatch("p1", first), saved("r1", first, "Approved first solution."),
+			exerciseBatch("a1", end1), exerciseResult("a1r", end1),
+			exerciseBatch("p2", second), saved("r2", second, "Approved second solution."),
+			exerciseBatch("a2", end2), exerciseResult("a2r", end2),
+		]);
+		assert.deepEqual(all.map(part => part.reveal), ["Approved first solution.", "Approved second solution."]);
 	});
 });
