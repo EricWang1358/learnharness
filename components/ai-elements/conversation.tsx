@@ -1,23 +1,35 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { useUiText } from "@/components/ui-language";
 import { cn } from "@/lib/utils";
 import type { LhViewMessage, LhViewPart } from "@/src/core";
 import { ArrowDownIcon, DownloadIcon } from "lucide-react";
 import type { ComponentProps } from "react";
-import { useCallback } from "react";
+import { createContext, useCallback, useContext } from "react";
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
 
 export type ConversationProps = ComponentProps<typeof StickToBottom>;
 
-export const Conversation = ({ className, ...props }: ConversationProps) => (
+// The public isAtBottom also includes the near-bottom zone. Read the actual
+// follow lock in the library’s render prop, even when its memoized context
+// stays unchanged across a second short pause.
+const ConversationFollowLock = createContext<boolean | undefined>(undefined);
+
+export const Conversation = ({ className, children, ...props }: ConversationProps) => (
   <StickToBottom
     className={cn("relative flex-1 overflow-y-hidden", className)}
     initial="smooth"
     resize="smooth"
     role="log"
     {...props}
-  />
+  >
+    {(context) => (
+      <ConversationFollowLock.Provider value={context.state.isAtBottom}>
+        {typeof children === "function" ? children(context) : children}
+      </ConversationFollowLock.Provider>
+    )}
+  </StickToBottom>
 );
 
 export type ConversationContentProps = ComponentProps<
@@ -76,13 +88,15 @@ export const ConversationScrollButton = ({
   ...props
 }: ConversationScrollButtonProps) => {
   const { isAtBottom, scrollToBottom } = useStickToBottomContext();
+  const followingLatest = useContext(ConversationFollowLock) ?? isAtBottom;
+  const uiText = useUiText();
 
   const handleScrollToBottom = useCallback(() => {
     scrollToBottom();
   }, [scrollToBottom]);
 
   return (
-    !isAtBottom && (
+    !followingLatest && (
       <Button
         className={cn(
           "absolute bottom-4 left-[50%] translate-x-[-50%] rounded-full dark:bg-background dark:hover:bg-muted",
@@ -92,7 +106,7 @@ export const ConversationScrollButton = ({
         size="icon"
         type="button"
         variant="outline"
-        aria-label="Scroll to bottom"
+        aria-label={uiText("Scroll to bottom")}
         {...props}
       >
         <ArrowDownIcon className="size-4" />

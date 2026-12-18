@@ -446,6 +446,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"create a new teaching session": "新建教学会话",
 		"create a new practice session": "新建练习会话",
 		"Search sessions": "搜索课程",
+		"Scroll to bottom": "回到最新消息",
 		"Search…": "搜索…",
 		"Add folder": "新建文件夹",
 		"All": "全部",
