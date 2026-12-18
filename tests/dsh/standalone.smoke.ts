@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessByStdio } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
+import type { Readable } from "node:stream";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { tutorFixture } from "./upstream.ts";
@@ -205,7 +206,7 @@ if (testElectron && process.platform === "win32") test("Release shell relinquish
 }, async t => {
 	const fixture = await tutorFixture(t, () => undefined);
 	for (const partial of [true, false]) {
-		const child = spawn(testElectron, [resolve("tests/dsh/release-startup.fixture.cjs"), ...(partial ? ["--partial"] : [])], {
+		const child: ChildProcessByStdio<null, Readable, Readable> = spawn(testElectron, [resolve("tests/dsh/release-startup.fixture.cjs"), ...(partial ? ["--partial"] : [])], {
 			windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
 			env: {
 				...fixture.env, NODE_ENV: "production", APPDATA: fixture.home, LOCALAPPDATA: fixture.home,
@@ -216,8 +217,8 @@ if (testElectron && process.platform === "win32") test("Release shell relinquish
 		let log = "";
 		child.stdout.setEncoding("utf8").on("data", text => { log += text; });
 		child.stderr.setEncoding("utf8").on("data", text => { log += text; });
-		const [code] = await once(child, "close", { signal: t.signal });
-		assert.equal(code, partial ? 1 : 0, log.slice(-1000));
+		await once(child, "close", { signal: t.signal });
+		assert.equal(child.exitCode, partial ? 1 : 0, log.slice(-1000));
 		assert.ok(log.includes(partial ? "[release] incomplete, lock released" : "[release] classroom ready, updater idle"));
 	}
 	assert.equal(fixture.requests.length, 0);
