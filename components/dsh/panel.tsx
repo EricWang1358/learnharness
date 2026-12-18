@@ -2,7 +2,7 @@
 import { DshPicker } from "./picker";
 import { useUiText } from "../ui-language";
 import { useOptionalInteractionLayers } from "../interaction-layers";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, ArrowUpRight, Bot, Check, CircleHelp, FolderOpen, Network, Sparkles, Square, Workflow, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Streamdown } from "streamdown";
@@ -38,7 +38,76 @@ function writeFollowUp(key: string, draft: FollowUpDraft) {
 	for (const listener of followUpListeners) listener();
 }
 
-function Creator({ course, question }: { course: string; question?: QuestionTarget }) {
+type StopPhase = "sending" | "checking" | "requested" | "failed";
+type StopAttempt = { turn: string; phase: StopPhase };
+const stopInFlight = (attempt?: StopAttempt) => attempt?.phase === "sending" || attempt?.phase === "checking";
+const stillRunning = (history: CreatorTurn[], turn: string) => history.some(entry => entry.id === turn && entry.status === "running");
+
+function useInterludeStops() {
+	const latest = useRef(new Map<string, StopAttempt>());
+	const [shown, show] = useState<ReadonlyMap<string, StopAttempt>>(() => new Map());
+	const put = useCallback((course: string, attempt?: StopAttempt) => {
+		if (attempt) latest.current.set(course, attempt);
+		else latest.current.delete(course);
+		show(new Map(latest.current));
+	}, []);
+	const reconcile = useCallback((course: string, history: CreatorTurn[]) => {
+		const current = latest.current.get(course);
+		if (current && !stopInFlight(current) && !stillRunning(history, current.turn)) put(course);
+	}, [put]);
+	const request = async (course: string, turn: string, isCurrent: () => boolean, read: () => Promise<CreatorTurn[] | undefined>) => {
+		const previous = latest.current.get(course);
+		if (!isCurrent() || stopInFlight(previous) || (previous?.turn === turn && previous.phase === "requested")) return;
+		const retry = previous?.turn === turn && previous.phase === "failed";
+		let attempt: StopAttempt = { turn, phase: retry ? "checking" : "sending" };
+		put(course, attempt);
+		const change = (phase?: StopPhase) => {
+			if (latest.current.get(course) !== attempt) return false;
+			if (phase) {
+				attempt = { turn, phase };
+				put(course, attempt);
+			} else put(course);
+			return true;
+		};
+		// An unconfirmed stop belongs to the turn, not the pane that
+		// requested it. Reopening the same turn must still require a read.
+		const failed = () => change("failed");
+		try {
+			if (retry) {
+				// A refusal can arrive after the stop was accepted. Do not
+				// send a second stop unless this exact reply still runs.
+				const history = await read();
+				if (history && !stillRunning(history, turn)) { change(); return; }
+				if (!isCurrent() || !history) { failed(); return; }
+				if (!change("sending")) return;
+			}
+			const response = await fetch("/api/activity/abort", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ kind: "turn", id: course }),
+				signal: AbortSignal.timeout(30000),
+			});
+			const result = await response.json().catch(() => null) as { ok?: boolean; reason?: string } | null;
+			if (response.ok && result?.ok === true) {
+				// An acknowledgement is not an interrupted journal entry.
+				if (change("requested") && isCurrent()) await read();
+				return;
+			}
+			if (response.status === 409 && result?.reason === "not_running") {
+				if (!isCurrent()) { failed(); return; }
+				if (!change("checking")) return;
+				const history = await read();
+				if (history && !stillRunning(history, turn)) change();
+				else failed();
+				return;
+			}
+			failed();
+		} catch { failed(); }
+	};
+	return { shown, reconcile, request };
+}
+
+function Creator({ course, question, stops }: { course: string; question?: QuestionTarget; stops: ReturnType<typeof useInterludeStops> }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
 	const c = w.state?.courses[course];
@@ -60,18 +129,52 @@ function Creator({ course, question }: { course: string; question?: QuestionTarg
 	};
 	const owner = question?.messageId;
 	const call = question?.toolCallId;
+	const scope = useRef<symbol | null>(null), readSequence = useRef(0);
+	const visibleRunning = useRef<string | undefined>(undefined);
+	const stopStatusId = useId();
+	const { reconcile } = stops;
+	useLayoutEffect(() => {
+		scope.current = Symbol();
+		visibleRunning.current = undefined;
+		return () => { scope.current = null; };
+	}, [course, owner, call]);
+	const readHistory = useCallback(async (panel: symbol, reportError = false) => {
+		if (scope.current !== panel) return;
+		const sequence = ++readSequence.current;
+		const current = () => scope.current === panel && readSequence.current === sequence;
+		try {
+			const history = await workspaceRequest<CreatorTurn[]>({ action: "creator-read", course });
+			if (!current()) return;
+			const visible = history.filter(t => t.questionCallId === call && (!owner || owner === t.owner));
+			const tail = visible.at(-1);
+			visibleRunning.current = tail?.status === "running" ? tail.id : undefined;
+			setTurns(visible);
+			reconcile(course, history);
+			return history;
+		} catch (error) { if (reportError && current()) fail(errorText(error)); }
+	}, [course, owner, call, reconcile]);
 	useEffect(() => {
-		let live = true;
-		void workspaceRequest<CreatorTurn[]>({ action: "creator-read", course }).then(r => {
-			if (live) setTurns(r.filter(t => t.questionCallId === call && (!owner || owner === t.owner)));
-		})
-			.catch(e => { if (live) fail(errorText(e)); });
-		return () => { live = false; };
-	}, [revision, course, owner, call]);
+		const panel = scope.current;
+		if (panel) void readHistory(panel, true);
+	}, [revision, readHistory]);
 	useEffect(() => { if (w.panel?.focus) box.current?.focus(); }, [course, w.panel?.focus]);
 	const last = turns.at(-1);
 	const running = last?.status === "running";
-	const busy = running || pending || followUp.pending || w.state?.interludeRunning?.includes(course);
+	const courseStop = stops.shown.get(course);
+	const currentStop = courseStop?.turn === last?.id ? courseStop : undefined;
+	const stopping = stopInFlight(courseStop);
+	const stopBlocked = stopping || currentStop?.phase === "requested";
+	const stopText = !running ? "" : currentStop?.phase === "sending" ? uiText("正在发送停止请求…")
+		: currentStop?.phase === "checking" ? uiText("正在核对回复状态…")
+		: currentStop?.phase === "requested" ? uiText("已请求停止，正在等待当前回复结束。")
+		: currentStop?.phase === "failed" ? uiText("无法确认停止，请重试。")
+		: stopping ? uiText("正在等待上一次停止请求…") : "";
+	const stop = () => {
+		const panel = scope.current;
+		if (!panel || !last || !running || stopBlocked) return;
+		void stops.request(course, last.id, () => scope.current === panel && visibleRunning.current === last.id, () => readHistory(panel));
+	};
+	const busy = running || stopping || pending || followUp.pending || w.state?.interludeRunning?.includes(course);
 	const voice = useDictation({ destination: "explicit", disabled: running, enabled: !!question || !!c?.spaceId,
 		append: s => change(joinDictation(readText(), s)) });
 	useEffect(() => {
@@ -127,6 +230,8 @@ function Creator({ course, question }: { course: string; question?: QuestionTarg
 			</div>)}
 		</div>
 		{error && <p className="ds-error">{error}</p>}
+		<p id={stopStatusId} role="status" aria-atomic="true" data-testid="dsh-stop-status"
+			className={!stopText ? "sr-only" : currentStop?.phase === "failed" ? "ds-error" : undefined}>{stopText}</p>
 		{!question && <div className="ds-row"><strong>{side ? uiText("交给后台助教") : uiText("主代理直接处理")}</strong><AccessControl course={course} /></div>}
 		<textarea ref={box} aria-label={question ? uiText("问主老师") : uiText("临时工作要求")} data-testid={question ? "dsh-teacher-input" : "dsh-creator-input"}
 			rows={3} placeholder={question ? uiText("例如，能给我一点提示吗？") : uiText("暂停讲课，一起改刚才的网页…")} value={text} maxLength={32000}
@@ -134,7 +239,10 @@ function Creator({ course, question }: { course: string; question?: QuestionTarg
 		<div className="ds-row">
 			<button className="ds-button" data-testid={question ? "dsh-resume-question" : undefined} onClick={() => w.show()}>{question ? uiText("继续答题") : uiText("回到原题")}</button>
 			<DictationBar dictation={voice} disabled={busy} compact />
-			{running ? <button className="ds-button" onClick={() => void fetch("/api/activity/abort", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "turn", id: course }) })}><Square size={12} />{uiText("停止")}</button>
+			{running ? <button type="button" className="ds-button aria-disabled:opacity-50" data-testid="dsh-stop-turn"
+				aria-disabled={stopBlocked || undefined} aria-describedby={stopText ? stopStatusId : undefined} onClick={stop}>
+				<Square size={12} aria-hidden />{uiText(currentStop?.phase === "failed" ? "重试停止" : "停止")}
+			</button>
 				: <button className="ds-button primary" data-testid={question ? "dsh-teacher-send" : "dsh-creator-send"} disabled={busy || (!text.trim() && !voice.active)} onClick={() => void send()}><ArrowUp size={15} />{side ? uiText("派发") : uiText("发送")}</button>}
 		</div>
 	</div>;
@@ -188,6 +296,7 @@ export function WorkspacePanel() {
 	const w = useWorkspace();
 	const layers = useOptionalInteractionLayers();
 	const [width, resize] = useState(420);
+	const stops = useInterludeStops();
 	if (!w?.panel) return null;
 	const { course, tab } = w.panel;
 	const Icon = tabs[tab].icon;
@@ -217,8 +326,8 @@ export function WorkspacePanel() {
 			{tab === "tasks" && <Tasks course={course} />}
 			{tab === "mastery" && <Mastery />}
 			{course && tab === "files" && <Files key={course} course={course} />}
-			{course && tab === "create" && <Creator key={course} course={course} />}
-			{w.panel.tab === "question" && <Creator key={JSON.stringify([course, w.panel.question])} course={w.panel.course} question={w.panel.question} />}
+			{course && tab === "create" && <Creator key={course} course={course} stops={stops} />}
+			{w.panel.tab === "question" && <Creator key={JSON.stringify([course, w.panel.question])} course={w.panel.course} question={w.panel.question} stops={stops} />}
 			{course && tab === "tools" && <>
 				<div className="ds-row"><strong>{uiText("当前会话")}</strong><AccessControl course={course} /></div>
 				<button className="ds-button" onClick={() => w.permissionCommand("/permission", course)}>{uiText("查看沙箱和审批规则 · /permission")}</button>
