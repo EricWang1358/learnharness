@@ -169,6 +169,21 @@ function probeMeasure(el: SVGTextElement, box: HTMLDivElement): LabelMeasure {
 const NO_NODES: readonly LayoutNode[] = [];
 const NO_EDGES: ReadonlyArray<{ from: string; to: string }> = [];
 
+// The inline plan, marginalia and full view use identical label geometry.
+// Bound the cache per document. Status, links, pan and zoom stay per view.
+const planMeasurements = new WeakMap<Document, Map<string, PlanLayout>>();
+function measurementCache(doc: Document) {
+	const existing = planMeasurements.get(doc);
+	if (existing) return existing;
+	const cache = new Map<string, PlanLayout>();
+	planMeasurements.set(doc, cache);
+	// A new subset can change a label without changing the sentinel.
+	const clear = () => cache.clear();
+	doc.fonts?.addEventListener("loadingdone", clear);
+	doc.fonts?.addEventListener("loadingerror", clear);
+	return cache;
+}
+
 /**
  * One plan's layout, measured in the real font (null plan = empty layout).
  * Pass the result to the PlanDiagram that draws this plan.
@@ -211,9 +226,23 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 		const el = measurer.current;
 		const box = breaker.current;
 		if (nodes.length === 0 || !watch || !el || !box || typeof el.getComputedTextLength !== "function") return;
+		const cache = measurementCache(watch.ownerDocument);
 		const measure = () => {
-			if (watch.getComputedTextLength() === 0) return; // not rendered yet
-			setMeasured({ nodes, edges, layout: blockLayout(nodes, edges, probeMeasure(el, box)) });
+			const width = watch.getComputedTextLength();
+			if (width === 0) return; // not rendered yet
+			const style = getComputedStyle(el);
+			const key = JSON.stringify([geometryKey, fontFamily, style.font, style.fontSize, style.fontFamily,
+				style.fontWeight, style.fontVariationSettings, style.letterSpacing, style.wordSpacing,
+				style.direction, box.closest("[lang]")?.getAttribute("lang"), width, watch.getBBox().height]);
+			let layout = cache.get(key);
+			if (!layout) {
+				layout = blockLayout(nodes, edges, probeMeasure(el, box));
+				if (cache.size >= 16) cache.delete(cache.keys().next().value!);
+				cache.set(key, layout);
+			}
+			const result = { nodes, edges, layout };
+			setMeasured(previous => previous?.nodes === nodes && previous.edges === edges && previous.layout === layout
+				? previous : result);
 		};
 		measure();
 		const remeasure = () => flushSync(measure);
@@ -222,6 +251,7 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 		// Do not gate these notifications on the sentinel's dimensions.
 		const fonts = document.fonts;
 		fonts?.addEventListener("loadingdone", remeasure);
+		fonts?.addEventListener("loadingerror", remeasure);
 		let active = true;
 		void fonts?.ready.then(() => { if (active) remeasure(); });
 		let observer: ResizeObserver | undefined;
@@ -239,9 +269,10 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 			active = false;
 			cancelAnimationFrame(frame);
 			fonts?.removeEventListener("loadingdone", remeasure);
+			fonts?.removeEventListener("loadingerror", remeasure);
 			observer?.disconnect();
 		};
-	}, [nodes, edges, fontFamily]);
+	}, [nodes, edges, fontFamily, geometryKey]);
 	const layout = measured && measured.nodes === nodes && measured.edges === edges ? measured.layout : chart;
 	const probe: PlanProbe = { sentinel, measurer, breaker };
 	return { layout, probe };
@@ -626,10 +657,16 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 	// take space from it.
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const [size, setSize] = useState({ w: 0, h: 0 });
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const el = viewportRef.current;
-		if (!el || typeof ResizeObserver === "undefined") return;
-		const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+		if (!el) return;
+		const measure = () => {
+			const w = el.clientWidth, h = el.clientHeight;
+			setSize(old => old.w === w && old.h === h ? old : { w, h });
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(measure);
 		ro.observe(el);
 		return () => ro.disconnect();
 	}, []);
@@ -658,7 +695,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 	useEffect(() => {
 		if (atFloor) userAdjustedRef.current = false;
 	}, [atFloor]);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (userAdjustedRef.current || !size.w || !size.h) return;
 		setView(fitGraphView(box, size, fitZoom));
 		// Enable the transition only AFTER the fit has painted: flipping
@@ -777,16 +814,12 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 							className="absolute top-0 left-0 origin-top-left"
 							style={{
 								transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
-								// Hidden until the first fit has APPLIED — the fit runs in an
-								// effect (after paint), so an opacity-gated chart can never flash
-								// at the initial top-left zoom:1 state (same fix as the mermaid
-								// overlay; transition-gating alone didn't hide the fly-in the
-								// owner kept seeing in rounds 4–7).
-								opacity: settled ? 1 : 0,
+								// The first fit commits before paint. Only later zooms animate.
+								opacity: size.w && size.h ? 1 : 0,
 								transition:
 									panning || !settled
 										? "none"
-										: "transform 180ms ease-out, opacity 160ms ease-out",
+										: "transform 180ms ease-out",
 							}}
 						>
 							<PlanDiagram

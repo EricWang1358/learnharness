@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createDockMorph, naturalDockHeight } from "../components/dock-morph.ts";
+import { createDockMorph, moveTranscript, naturalDockHeight } from "../components/dock-morph.ts";
 
 // Deterministic CSS/WAAPI geometry seam; browser frame verification is separate.
 function fixture() {
@@ -268,14 +268,32 @@ describe("native question reveal", () => {
 		assert.equal(f.animations.length, 0);
 		assert.equal(layer.animations.length, 1);
 		const animation = layer.animations[0]!;
-		assert.deepEqual(animation.frames, [{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "translateY(0)" }]);
+		assert.deepEqual(animation.frames, [{ opacity: 0, transform: "translateY(180px)" }, { opacity: 1, transform: "translateY(0)" }]);
 		f.natural = 510;
 		f.morph.retarget("question:true");
 		f.morph.layout(f.shell, "question:true", true, () => {}, layer.shell);
 		assert.equal(layer.animations.length, 1);
 		assert.equal(animation.retargets, 0);
-		f.morph.dispose();
+		f.natural = 112;
+		f.morph.layout(f.shell, "chat:-", false, () => {}, layer.shell);
 		assert.equal(animation.cancelled, true);
+		assert.equal(f.animations.length, 0, "the composer never animates its layout height on submit");
+		assert.equal(layer.animations[1]?.frames[0]?.transform, "translateY(-24px)");
+		f.morph.dispose();
+		assert.equal(layer.animations[1]?.cancelled, true);
+	});
+	it("moves the transcript in both directions and releases it on reader input", () => {
+		const f = fixture();
+		const scroll = new EventTarget() as HTMLElement;
+		for (const delta of [322, -142]) {
+			const dispose = moveTranscript(f.shell, scroll, delta);
+			const active = f.animations.at(-1)!;
+			assert.equal(active.frames[0]?.transform, `translateY(${delta}px)`);
+			assert.equal(active.frames[1]?.transform, "translateY(0)");
+			scroll.dispatchEvent(new Event("wheel"));
+			assert.equal(active.cancelled, true);
+			dispose?.();
+		}
 	});
 	it("honors reduced motion for both layout and reveal", () => {
 		const restore = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -285,6 +303,9 @@ describe("native question reveal", () => {
 			f.layout("composer", false);
 			f.natural = 440;
 			f.morph.layout(f.shell, "question:true", true, () => {}, layer.shell);
+			moveTranscript(f.shell, layer.shell, 300);
+			f.natural = 112;
+			f.morph.layout(f.shell, "chat:-", false, () => {}, layer.shell);
 			assert.equal(f.animations.length + layer.animations.length, 0);
 		} finally {
 			if (restore) Object.defineProperty(globalThis, "window", restore);

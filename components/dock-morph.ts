@@ -2,9 +2,25 @@
 const DURATION = 120;
 const EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 const EPSILON = 1;
+const TRANSITION = { duration: 220, easing: "cubic-bezier(0.24, 0.56, 0.32, 1)" };
 
 export function reducedDockMotion() {
 	return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+}
+
+/** Reserve once, move only painted pixels. A real scroll gesture owns the
+ * view immediately. Never leave a transform on transcript links or editors. */
+export function moveTranscript(column: HTMLElement, scroll: HTMLElement, delta: number) {
+	if (Math.abs(delta) < EPSILON || reducedDockMotion() || !column.animate) return;
+	const move = column.animate([
+		{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" },
+	], TRANSITION);
+	const cancel = () => move.cancel();
+	const events = ["wheel", "touchstart", "pointerdown", "keydown"];
+	const release = () => { for (const event of events) scroll.removeEventListener(event, cancel); };
+	for (const event of events) scroll.addEventListener(event, cancel, { passive: true });
+	move.onfinish = move.oncancel = release;
+	return () => { release(); cancel(); };
 }
 
 /** An important inline height overrides WAAPI without cancelling it. Measuring
@@ -23,7 +39,7 @@ export function naturalDockHeight(shell: HTMLElement) {
 }
 
 export function createDockMorph() {
-	let previous: { shell: HTMLElement; key: string; height: number } | null = null;
+	let previous: { shell: HTMLElement; key: string; height: number; native: boolean } | null = null;
 	let reveal: Animation | undefined;
 	let owned: {
 		shell: HTMLElement; key: string; animation: Animation; opening: boolean;
@@ -49,21 +65,22 @@ export function createDockMorph() {
 			cancel();
 			const height = shell.getBoundingClientRect().height;
 			onNaturalLayout();
-			if (previous?.shell === shell && !reducedDockMotion() && opening && revealLayer) {
-				// Native question: the text wraps and the transcript reserves its
-				// final height once. Only the compositor moves the painted layer.
-				// A late editor or font resize naturally fits, without retargeting.
+			if (previous?.shell === shell && !reducedDockMotion() && revealLayer && (opening || previous.native)) {
+				// Both native transitions use the final editor size immediately.
+				// On submit, reveal the feedback without laying out a tall, empty
+				// composer on every frame while its old height collapses.
+				const offset = opening ? Math.min(180, Math.max(12, height - previous.height)) : -24;
 				reveal = revealLayer.animate([
-					{ opacity: 0, transform: "translateY(12px)" },
+					{ opacity: 0, transform: `translateY(${offset}px)` },
 					{ opacity: 1, transform: "translateY(0)" },
-				], { duration: 160, easing: "cubic-bezier(0.22, 0.7, 0.3, 1)" });
+				], TRANSITION);
 			} else if (previous?.shell === shell && !reducedDockMotion() && Math.abs(previous.height - height) > EPSILON) {
 				const animation = shell.animate([
 					{ height: `${previous.height}px` }, { height: `${height}px` },
 				], { duration: DURATION, easing: EASING });
 				owned = { shell, key, animation, opening, target: height, duration: DURATION };
 			}
-			previous = { shell, key, height };
+			previous = { shell, key, height, native: opening && !!revealLayer };
 		},
 		/** Called after height constraints, including child-only ResizeObserver
 		 * deliveries. Only an already-running opening may change its target. */

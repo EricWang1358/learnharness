@@ -7,7 +7,7 @@ import { LegacyCourseArchive } from "./dsh/legacy-course-archive";
 import { useWorkspace } from "./dsh/workspace";
 import { composerText, parkComposer } from "./dsh/drafts";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { missingCheckPassage, reasoningGroups } from "./dsh-lesson-display";
@@ -56,7 +56,7 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
-import { reducedDockMotion, createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
+import { reducedDockMotion, createDockMorph, createDockWidthMorph, moveTranscript } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
@@ -297,15 +297,57 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	);
 }
 
-/**
- * The teaching session. All chat state lives in useChat; the server persists
- * the canonical transcript after every turn.
- *
- * The bottom blob is ONE persistent shell whose contents swap (chat composer ↔
- * question dock ↔ collapsed bar). The shell is sticky INSIDE the scroller —
- * never overlapping the transcript at rest, never covering the scrollbar —
- * and DockOverlay animates its height on variant changes.
- */
+// A Chat is keyed by course. Only the chip and popup subscribe to this
+// switch so toggling the plan never rebuilds the lesson or its editors.
+function createPlanControl() {
+	let open = false;
+	const listeners = new Set<() => void>();
+	const set = (value: boolean) => {
+		if (open === value) return;
+		open = value;
+		for (const notify of listeners) notify();
+	};
+	return {
+		read: () => open, open: () => set(true), close: () => set(false), toggle: () => set(!open),
+		subscribe(notify: () => void) {
+			listeners.add(notify);
+			return () => { listeners.delete(notify); };
+		},
+	};
+}
+type PlanControl = ReturnType<typeof createPlanControl>;
+
+function PlanChip({ control }: { control: PlanControl }) {
+	const uiText = useUiText();
+	const open = useSyncExternalStore(control.subscribe, control.read, control.read);
+	return <Hint label={open ? uiText("Close the plan") : uiText("Open the full plan")} side="bottom">
+		<button type="button" data-testid="plan-chip" aria-expanded={open}
+			onClick={e => { blurAfterPointerClick(e); control.toggle(); }}
+			className={cn(
+				"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
+				open ? "border-border bg-accent text-foreground" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
+			)}>
+			<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
+			{uiText("Plan")}
+		</button>
+	</Hint>;
+}
+
+function LessonPlan({ control, messages }: { control: PlanControl; messages: readonly LhViewMessage[] }) {
+	const open = useSyncExternalStore(control.subscribe, control.read, control.read);
+	const steps = useMemo(() => open ? firstTeachingStepByNode(messages) : null, [open, messages]);
+	if (!open) return null;
+	return <PlanPopup messages={messages} onClose={control.close} nodeLink={nodeId => {
+		const step = steps?.get(nodeId);
+		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" };
+	}} onFollowNode={href => {
+		control.close();
+		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
+		else window.location.hash = href;
+	}} />;
+}
+
+/** Teaching session with one persistent overlay for the composer and question dock. */
 export function Chat({
 	chatId,
 	title,
@@ -540,6 +582,7 @@ export function Chat({
 	const discussion = workspace?.panel?.tab === "question" && workspace.panel.course === chatId ? workspace.panel.question : undefined;
 	const interludeRunning = !!workspace?.state?.interludeRunning?.includes(chatId);
 	const skipTarget = useRef<string | null>(null);
+	const [planControl] = useState(createPlanControl);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
@@ -554,7 +597,7 @@ export function Chat({
 				abortAsk: abortAskRef.current !== null,
 				sideThread: sideThreadOpenRef.current && isInteractionScopeEligible(rightPanelRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? sessionFindScopeRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null, controller),
 				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null,
-				planOpen: planOpenRef.current,
+				planOpen: planControl.read(),
 				setupOpen: setupOpenRef.current,
 				pending: pendingRef.current !== null || pluginQuestion !== null,
 				problem: activeProblemRef.current !== null,
@@ -571,12 +614,12 @@ export function Chat({
 			else if (target === "problem") setAbortAsk("problem");
 			else if (target === "turn") setAbortAsk("turn");
 			else if (target === "mermaid") setMermaidFocus(null);
-			else if (target === "plan") setPlanOpen(false);
+			else if (target === "plan") planControl.close();
 			// setup closes itself; null = nothing to do — both claimed.
 		};
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
 		return () => window.removeEventListener("lh:kbd-abort-turn", onAbort);
-	}, [controller, discussion, interludeRunning, showPanel]);
+	}, [controller, discussion, interludeRunning, showPanel, planControl]);
 	const confirmAbort = useCallback(
 		(mode: AbortMode) => {
 			const pluginQuestion = pluginAbortTarget.current;
@@ -1425,9 +1468,6 @@ export function Chat({
 		};
 	}, []);
 
-	// The live plan popup (wave 4): opened by any transcript plan block, the
-	// top-bar plan chip, and the dock band's marginalia.
-	const [planOpen, setPlanOpen] = useState(false);
 	// Real plan presence — gates the marginalia's clickable flank. A JSX
 	// element is always truthy; gating on the node alone mounted a phantom
 	// (invisible, clickable) button in the bottom-right whenever a question
@@ -1456,23 +1496,11 @@ export function Chat({
 	// document level by the overlay itself); the window chain must stay out.
 	const figureFocusRef = useRef(figureFocus);
 	figureFocusRef.current = figureFocus;
-	const planOpenRef = useRef(planOpen);
-	planOpenRef.current = planOpen;
 	const setupOpenRef = useRef(setupOpen);
 	setupOpenRef.current = !managedDshBeta && setupOpen;
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
-	const planTeachingSteps = useMemo(() => planOpen ? firstTeachingStepByNode(messages) : null, [planOpen, messages]);
-	const planNodeLink = (nodeId: string) => {
-		const step = planTeachingSteps?.get(nodeId);
-		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" };
-	};
-	const followPlanNode = (href: string) => {
-		setPlanOpen(false);
-		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
-		else window.location.hash = href;
-	};
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1493,10 +1521,40 @@ export function Chat({
 	const [dockReserve, setDockReserve] = useState(208);
 	const [dockExitFloor, setDockExitFloor] = useState(0);
 	const transcriptColumnRef = useRef<HTMLDivElement>(null);
-	const reportDockReserve = useCallback((height: number, exitFloor?: number) => {
+	const previousDock = useRef<{ height: number; question?: string } | null>(null);
+	const dockGrowth = useRef(0);
+	const retreatFrom = useRef<number | null>(null);
+	const reportDockReserve = useCallback((height: number, exitFloor?: number, question?: string) => {
+		const previous = previousDock.current;
+		if (previous && question && question !== previous.question && height > previous.height) {
+			dockGrowth.current = height - previous.height;
+		}
+		previousDock.current = { height, question };
 		setDockReserve(height);
 		if (exitFloor !== undefined) setDockExitFloor(floor => Math.max(floor, exitFloor));
 	}, []);
+	// Align the actual scrollbar with the new spacer before paint. The
+	// transcript and question can then move together on the compositor,
+	// instead of a second spring chasing a card that already finished.
+	useIsoLayoutEffect(() => {
+		const growth = dockGrowth.current;
+		dockGrowth.current = 0;
+		const from = retreatFrom.current;
+		retreatFrom.current = null;
+		const column = transcriptColumnRef.current;
+		const context = scrollContextRef.current;
+		if (!column || !transcriptElement || !context || context.state.escapedFromLock) return;
+		if (growth && context.state.isAtBottom) {
+			const top = transcriptElement.scrollTop;
+			const target = context.state.calculatedTargetScrollTop;
+			// Don't animate a history load, a jump to a search hit or an
+			// explicitly scrolled-up page as if it were a new question.
+			if (target <= top || target - top > growth + 64) return;
+			context.state.scrollTop = target;
+			return moveTranscript(column, transcriptElement, transcriptElement.scrollTop - top);
+		}
+		if (from !== null && !dockExitFloor) return moveTranscript(column, transcriptElement, transcriptElement.scrollTop - from);
+	}, [dockReserve, dockExitFloor, transcriptElement]);
 	const reclaimDockExit = (!localStream && !turnInFlight) || status === "error";
 	// Release without moving the viewport as soon as growth, scrolling, or
 	// a resize makes it safe. At settle, only a learner actually at the
@@ -1506,13 +1564,6 @@ export function Chat({
 		const content = column?.parentElement;
 		if (!dockExitFloor || !transcriptElement || !column || !content) return;
 		const clearFloor = () => setDockExitFloor(0);
-		let animation: Animation | undefined;
-		const cancelReclaim = () => {
-			if (!animation) return;
-			animation.onfinish = null;
-			animation.cancel();
-			animation = undefined;
-		};
 		const bottomTolerance = 2; // The library targets scrollHeight - clientHeight - 1.
 		const updateFloor = () => {
 			const { scrollTop, scrollHeight, clientHeight } = transcriptElement;
@@ -1521,7 +1572,6 @@ export function Chat({
 			// Use physical distance, not stick-to-bottom's near-bottom zone.
 			const reading = reclaimDockExit && scrollHeight - viewportEnd > bottomTolerance;
 			if (reading) {
-				cancelReclaim();
 				// The library can reattach on a shrink near the bottom. Keep it
 				// from following our own floor adjustment over the reader's input.
 				scrollContextRef.current?.stopScroll();
@@ -1535,13 +1585,8 @@ export function Chat({
 				if (retainedFloor < dockExitFloor) setDockExitFloor(retainedFloor);
 				return;
 			}
-			if (animation) return;
-			if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { clearFloor(); return; }
-			animation = content.animate([
-				{ minHeight: `${dockExitFloor}px` },
-				{ minHeight: `${Math.max(clientHeight, naturalHeight)}px` },
-			], { duration: 120, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" });
-			animation.onfinish = clearFloor;
+			retreatFrom.current = scrollTop;
+			clearFloor();
 		};
 		const observer = new ResizeObserver(updateFloor);
 		observer.observe(column);
@@ -1552,7 +1597,6 @@ export function Chat({
 		return () => {
 			observer.disconnect();
 			transcriptElement.removeEventListener("scroll", updateFloor);
-			cancelReclaim();
 		};
 	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement]);
 	const statsRequest = useRef<AbortController | null>(null);
@@ -1920,7 +1964,7 @@ export function Chat({
 					return rendered(null, teach === pi ? "teach" : entries?.get(pi) ? "side-entry" : "step");
 				case "data-plan-block":
 					// A frozen snapshot — rendered as carried, never re-derived.
-					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={() => setPlanOpen(true)} />);
+					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={planControl.open} />);
 				case "tool-quiz":
 				case "tool-probe":
 				case "tool-ask_user_question":
@@ -2069,28 +2113,7 @@ export function Chat({
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
-					{planTree && (
-						<Hint label={planOpen ? uiText("Close the plan") : uiText("Open the full plan")} side="bottom">
-							<button
-								type="button"
-								data-testid="plan-chip"
-								aria-expanded={planOpen}
-								onClick={(e) => {
-									blurAfterPointerClick(e);
-									setPlanOpen((open) => !open);
-								}}
-								className={cn(
-									"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
-									planOpen
-										? "border-border bg-accent text-foreground"
-										: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
-								)}
-							>
-								<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-								{uiText("Plan")}
-							</button>
-						</Hint>
-					)}
+					{planTree && <PlanChip control={planControl} />}
 					{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
 					    with uncovered vs the chunk threshold, pulses while a run is in
 					    flight, vanishes when the graph is off. Click → the exact
@@ -2406,7 +2429,7 @@ export function Chat({
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
-					onOpenPlan={() => setPlanOpen(true)}
+					onOpenPlan={planControl.open}
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
@@ -2526,7 +2549,7 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} nodeLink={planNodeLink} onFollowNode={followPlanNode} />}
+				<LessonPlan messages={messages} control={planControl} />
 				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover
@@ -2818,7 +2841,7 @@ export function DockOverlay({
 	/** Reports the dock's settled height (block + gradient), and on a
 	 *  shrinking exit from a docked question/problem, the current viewport's
 	 *  lower edge in transcript coordinates. */
-	onReserve: (height: number, exitFloor?: number) => void;
+	onReserve: (height: number, exitFloor?: number, question?: string) => void;
 	/** The plan marginalia's content (the bare diagram) — rendered only
 	 *  while a question owns the band. Null until a plan exists. */
 	plan?: React.ReactNode;
@@ -3051,6 +3074,7 @@ export function DockOverlay({
 	// the viewport's current lower edge: that would clamp scrollTop up.
 	const reserveRef = useRef(0);
 	const previousOwner = useRef(ownsDock);
+	const nativeQuestion = expanded && !revealPending ? pending?.key : undefined;
 	const measuringExit = useRef(false);
 	useIsoLayoutEffect(() => {
 		measuringExit.current = previousOwner.current && !ownsDock;
@@ -3067,8 +3091,8 @@ export function DockOverlay({
 		// stick-to-bottom's catch-up is not mistaken for the learner leaving.
 		if (shouldStampGeometryMute(next, prev, pendingRef.current)) geometryAtRef.current = Date.now();
 		reserveRef.current = next;
-		onReserve(next, exitFloor);
-	}, [onReserve, scrollRef]);
+		onReserve(next, exitFloor, nativeQuestion);
+	}, [onReserve, scrollRef, nativeQuestion]);
 
 	// The overlay must not paint over the scroller's scrollbar (owner, scroll
 	// round 2): the scroller reserves symmetric gutters (scrollbar-gutter:
@@ -3240,7 +3264,9 @@ export function DockOverlay({
 	// The opening variant of a session appears instantly — the fade/rise is
 	// reserved for mid-session transitions.
 	const initialModeRef = useRef(mode);
-	const nativeOpening = !!pending && expanded && !revealPending;
+	const nativeOpening = !!nativeQuestion;
+	const nativeExit = useRef(false);
+	const lastNative = useRef(nativeOpening);
 
 	// Height morph: animate the shell from its previous height to its new one
 	// whenever the variant (chat ↔ question ↔ collapsed bar) changes. Typing
@@ -3269,13 +3295,16 @@ export function DockOverlay({
 		// The private controller owns only this shell's height animation. Late
 		// child layout can retarget an opening over its remaining original time;
 		// closing and ordinary typing retain their existing behavior.
-		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock, nativeOpening ? viewportRef.current : null);
+		nativeExit.current = lastNative.current && !ownsDock;
+		lastNative.current = nativeOpening;
+		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock,
+			nativeOpening || nativeExit.current ? viewportRef.current : null);
 	});
 	// The width morph (adaptive question layout): AFTER the height morph has
 	// measured its natural target at the final width; same duration/easing.
 	useIsoLayoutEffect(() => {
 		const el = dockRef.current;
-		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock, nativeOpening);
+		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock, nativeOpening || nativeExit.current);
 	});
 
 	return (

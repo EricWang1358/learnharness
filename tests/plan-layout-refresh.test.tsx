@@ -35,6 +35,7 @@ test("real-font plan measurement follows geometry, font and visibility changes, 
 	const rootEl = dom.document.querySelector("#root")!;
 	const root = createRoot(rootEl as unknown as Element);
 	let measures = 0;
+	let labelReads = 0;
 	let paintWidth = 6;
 	let visible = false;
 	function Harness({ data }: { data: typeof plan }) {
@@ -54,7 +55,10 @@ test("real-font plan measurement follows geometry, font and visibility changes, 
 				}} />
 				<text ref={element => {
 					probe.measurer.current = element;
-					if (element) element.getComputedTextLength = () => (element.textContent?.length ?? 0) * paintWidth;
+					if (element) element.getComputedTextLength = () => {
+						labelReads++;
+						return (element.textContent?.length ?? 0) * paintWidth;
+					};
 				}} />
 			</svg>
 			<div ref={probe.breaker} />
@@ -82,10 +86,17 @@ test("real-font plan measurement follows geometry, font and visibility changes, 
 		await render(restamped);
 		await flushFrames();
 		assert.equal(measures, initial, "neither fresh arrays nor changed status invalidate label layout");
+		const firstReads = labelReads;
+		await act(async () => { root.render(null); });
+		await render(restamped);
+		await flushFrames();
+		assert.equal(labelReads, firstReads, "reopening a plan reuses measured labels");
+		const afterReopen = measures;
 		restamped.nodes[0]!.title = "A considerably wider first label";
 		await render(restamped);
 		await flushFrames();
-		assert.ok(measures > initial);
+		assert.ok(measures > afterReopen);
+		assert.ok(labelReads > firstReads);
 		const width = Number(rootEl.firstElementChild!.getAttribute("data-width"));
 		const beforeFont = measures;
 		paintWidth = 8;
