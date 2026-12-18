@@ -34,7 +34,39 @@ function Get-MainBuild([string]$Executable, [string]$Id) {
     return $build
 }
 
-function Get-MainInventory([IO.DirectoryInfo]$Build) {
+# First launch of a packaged Next server materializes a copy of its
+# prerendered icon. Verify every path and byte apart from Next's timestamp.
+# Never exempt a whole cache tree or accept additional files inside it.
+function Assert-MainIconCopy([IO.DirectoryInfo]$Cache) {
+    $source = Join-Path $Cache.Parent.FullName 'app\icon.svg'
+    foreach ($ext in @('meta','body')) { Assert-MainPath "$source.$ext" }
+    if ([IO.FileInfo]::new("$source.meta").Length -gt 8192) { throw 'Unexpected Main icon metadata' }
+    $meta = [IO.File]::ReadAllText("$source.meta")
+    $key = ($meta | ConvertFrom-Json).routeCache.key
+    if ($key -cnotmatch '^/route-cache/APP_ROUTE/([0-9a-f]{64})/\$/icon\.svg\z') { throw 'Unexpected icon route' }
+    $dir = $Cache
+    foreach ($name in @('APP_ROUTE', $Matches[1], '$')) {
+        $entries = $dir.GetFileSystemInfos()
+        if ($entries.Length -ne 1 -or $entries[0] -isnot [IO.DirectoryInfo] -or $entries[0].Name -cne $name -or
+            ($entries[0].Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected Main cache entry' }
+        $dir = $entries[0]
+    }
+    $files = $dir.GetFileSystemInfos()
+    if ($files.Length -ne 2) { throw 'Unexpected Main icon files' }
+    foreach ($file in $files) {
+        if ($file -isnot [IO.FileInfo] -or $file.Name -cnotin @('icon.svg.body','icon.svg.meta') -or
+            ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected Main icon file' }
+    }
+    $copy = Join-Path $dir.FullName 'icon.svg'
+    $stamp = ',"routeCacheLastModified":'
+    $pattern = '\A' + [regex]::Escape($meta.Substring(0, $meta.Length - 1) + $stamp) + '[0-9]{13}}\z'
+    if ([IO.FileInfo]::new("$copy.meta").Length -ne ([IO.FileInfo]::new("$source.meta").Length + $stamp.Length + 13) -or
+        [IO.FileInfo]::new("$copy.body").Length -ne [IO.FileInfo]::new("$source.body").Length -or
+        (Get-FileHash -LiteralPath "$copy.body").Hash -cne (Get-FileHash -LiteralPath "$source.body").Hash -or
+        [IO.File]::ReadAllText("$copy.meta") -cnotmatch $pattern) { throw 'Changed Main icon copy' }
+}
+
+function Get-MainInventory([IO.DirectoryInfo]$Build, [switch]$WithoutIconCopy) {
     # Include every directory, hidden file, size and write time. Do not follow
     # junctions, even if they point back inside the package.
     $stack = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
@@ -51,6 +83,10 @@ function Get-MainInventory([IO.DirectoryInfo]$Build) {
             }
             $relative = $item.FullName.Substring($Build.FullName.Length + 1)
             if ($item -is [IO.DirectoryInfo]) {
+                if ($WithoutIconCopy -and $relative -ceq 'win-unpacked\resources\server\standalone\.next\server\route-cache') {
+                    Assert-MainIconCopy $item
+                    continue
+                }
                 $rows.Add("D $relative")
                 $stack.Push($item)
             } else {
@@ -79,7 +115,10 @@ function Write-MainInventory([IO.DirectoryInfo]$Build) {
 function Assert-MainInventory([IO.DirectoryInfo]$Build) {
     $stamp = Join-Path $Build.FullName '.main-inventory'
     Assert-MainPath $stamp
-    if ([IO.File]::ReadAllText($stamp) -cne (Get-MainInventory $Build)) { throw 'Main package contents changed' }
+    $expected = [IO.File]::ReadAllText($stamp)
+    if ($expected -cne (Get-MainInventory $Build) -and $expected -cne (Get-MainInventory $Build -WithoutIconCopy)) {
+        throw 'Main package contents changed'
+    }
 }
 
 function Test-MainReferenced([string]$Path, $Shell) {

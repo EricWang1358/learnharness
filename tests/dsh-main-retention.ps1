@@ -1,9 +1,11 @@
 # Isolated filesystem test. Never read or edit the user's shortcuts.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\scripts\main-retention.ps1')
-$testName = 'learnharness-retention-' + [guid]::NewGuid().ToString('N')
+# Leave room for Next's 64-character route key on Windows PowerShell 5.1.
+$testName = 'lh-' + [guid]::NewGuid().ToString('N').Substring(0, 16)
 $parent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $testPath = Join-Path $parent $testName
+if (Test-Path -LiteralPath $testPath) { throw 'Existing test path' }
 $rootPath = Join-Path $testPath 'builds'
 [void][IO.Directory]::CreateDirectory($rootPath)
 
@@ -18,7 +20,25 @@ function New-TestBuild([int]$Number) {
         [IO.File]::WriteAllText($path, ('{"config":{"env":{"LH_DSH_MAIN_BUILD":"' + $id + '"}}}'))
     }
     $build = Get-MainBuild (Join-Path $folder 'LearnHarness DSH Main.exe') $id
+    $server = $null
+    if ($Number -in @(1,5,6,11,12,13)) {
+        $server = Join-Path $folder 'resources\server\standalone\.next\server'
+        $key = '/route-cache/APP_ROUTE/' + ('a' * 64) + '/$/icon.svg'
+        $meta = '{"status":200,"routeCache":{"key":"' + $key + '"}}'
+        [void][IO.Directory]::CreateDirectory((Join-Path $server 'app'))
+        [IO.File]::WriteAllText((Join-Path $server 'app\icon.svg.meta'),$meta)
+        [IO.File]::WriteAllText((Join-Path $server 'app\icon.svg.body'),'<svg/>')
+    }
     Write-MainInventory $build
+    if ($server) {
+        $cacheFile = Join-Path $server ($key.TrimStart('/').Replace('/','\'))
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($cacheFile))
+        [IO.File]::WriteAllText("$cacheFile.body",'<svg/>')
+        [IO.File]::WriteAllText("$cacheFile.meta", $meta.Substring(0,$meta.Length-1) + ',"routeCacheLastModified":1797573099808}')
+        if ($Number -eq 11) { [IO.File]::WriteAllText("$cacheFile.body", 'edited') }
+        if ($Number -eq 12) { [IO.File]::WriteAllText("$cacheFile.meta", ([IO.File]::ReadAllText("$cacheFile.meta")).Replace('200,','301,')) }
+        if ($Number -eq 13) { [IO.File]::WriteAllText((Join-Path $server 'route-cache\notes.md'), 'mine') }
+    }
     if ($Number -ne 2) { [IO.File]::WriteAllText((Join-Path $dir '.main-managed'),$id) }
     return $build
 }
@@ -26,8 +46,8 @@ function New-TestBuild([int]$Number) {
 $junction = $null
 try {
     $builds = @{}
-    foreach ($number in 1..12) { $builds[$number] = New-TestBuild $number }
-    $current = $builds[11]
+    foreach ($number in 1..15) { $builds[$number] = New-TestBuild $number }
+    $current = $builds[14]
     $protected = @($builds[3].FullName, $builds[4].FullName)
     [IO.File]::WriteAllText((Join-Path $builds[5].FullName 'win-unpacked\resources\notes.md'), 'handwritten')
     [IO.File]::AppendAllText((Join-Path $builds[6].FullName 'win-unpacked\resources\server\dsh\worker.ts'), 'changed')
@@ -47,9 +67,9 @@ try {
     function Test-MainReferenced([string]$Path, $Shell) { return $Path -in $protected }
     $refused = $false
     try { Remove-PreviousMainBuilds $current $false } catch { $refused = $true }
-    if (!$refused -or $current.Parent.GetDirectories().Count -ne 12) { throw 'Cleanup before activation' }
+    if (!$refused -or $current.Parent.GetDirectories().Count -ne 15) { throw 'Cleanup before activation' }
     Remove-PreviousMainBuilds $current $true
-    foreach ($n in 1..12) {
+    foreach ($n in 1..15) {
         if ((Test-Path -LiteralPath $builds[$n].FullName) -ne ($n -ge 3)) { throw "Wrong retention decision for build $n" }
     }
     $protected = @($builds[4].FullName)
@@ -65,7 +85,7 @@ try {
         [IO.Directory]::Delete($reparse.FullName)
     }
     $target = (Resolve-Path -LiteralPath $testPath).ProviderPath
-    if ($target -ine (Join-Path $parent $testName) -or $testName -cnotmatch '^learnharness-retention-[0-9a-f]{32}$') { throw 'Unexpected test path' }
+    if ($target -ine (Join-Path $parent $testName) -or $testName -cnotmatch '^lh-[0-9a-f]{16}$') { throw 'Unexpected test path' }
     Assert-MainPath $target
     Remove-Item -LiteralPath $target -Recurse -ErrorAction Stop
 }
