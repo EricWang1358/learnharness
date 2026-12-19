@@ -137,6 +137,19 @@ const libraryBack = libraryDialog + " header .ds-button";
 const libraryClose = libraryDialog + " header .ds-icon";
 const librarySearch = libraryDialog + " .ds-search input";
 
+for (const [language, locale] of [["en", "en"], ["zh", "zh-CN"]] as const) {
+	test("course library formats current and archived dates in the selected UI language: " + language, async t => {
+		const currentDate = "2026-11-23T12:00:00.000Z";
+		const { get } = await mount(t, language, async kind => Response.json(kind === "chats"
+			? { chats: [{ id: "fixture-current", title: "Current lesson", updatedAt: currentDate }] }
+			: [earlier]));
+		const scroll = get('[data-testid="dsh-library-dialog"] .ds-scroll');
+		const times = [...(scroll?.querySelectorAll("time") ?? [])].map(node => node.textContent);
+		const format = new Intl.DateTimeFormat(locale);
+		assert.deepEqual(times, [currentDate, initialDate].map(value => format.format(new Date(value))));
+	});
+}
+
 for (const responseOrder of ["replace", "back-success", "back-failure"] as const) {
 	test("ignores an older legacy preview after a later choice (" + responseOrder + ")", async t => {
 		const a = deferred<Response>(), b = deferred<Response>();

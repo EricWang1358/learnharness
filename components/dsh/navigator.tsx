@@ -1,6 +1,6 @@
 "use client";
 import { DshPicker } from "./picker";
-import { useUiText } from "../ui-language";
+import { useUiLanguage, useUiText } from "../ui-language";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Bot, CirclePlus, FolderOpen, FolderPlus, LibraryBig, Network, Search, PanelsTopLeft, X } from "lucide-react";
@@ -75,6 +75,7 @@ function courseSearchKey(value: string) {
 
 function Library({ selected }: { selected: string }) {
 	const uiText = useUiText();
+	const locale = useUiLanguage() === "en" ? "en" : "zh-CN";
 	const layers = useInteractionLayers();
 	const w = useWorkspace()!;
 	const router = useRouter();
@@ -230,7 +231,7 @@ function Library({ selected }: { selected: string }) {
 					{r.space ? <FolderOpen size={17} /> : <input type="checkbox" aria-label={uiText("选择") + " " + r.title} checked={picked.includes(r.id)} onChange={e => setPicked(e.target.checked ? [...picked, r.id] : picked.filter(id => id !== r.id))} />}
 					<button {...openAvailability} ref={returnTo?.id === r.id && returnTo.control === "title" ? openerRef : undefined}
 						onClick={() => void open(r, "title")}><strong>{r.title}</strong><small>{r.path || uiText("待归入工作区") + (r.origin ? " · " + r.origin.source + " " + uiText("· 只读预览") : "")}</small></button>
-					<time>{new Date(r.updated).toLocaleDateString("zh-CN")}</time>
+					<time>{new Date(r.updated).toLocaleDateString(locale)}</time>
 					<button {...openAvailability} ref={returnTo?.id === r.id && returnTo.control === "icon" ? openerRef : undefined}
 						className="ds-icon" aria-label={uiText("打开") + " " + r.title} onClick={() => void open(r, "icon")}><ArrowUpRight size={16} /></button>
 				</div>)}
