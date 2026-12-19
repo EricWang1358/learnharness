@@ -106,6 +106,8 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	assert.match(JSON.stringify(requests[1]!.messages), /最难的未验证环节/);
 	await lesson.answer("recall", "Use a stable operation id.");
 	assert.match(JSON.stringify(requests[2]!.messages), /预先承诺的标准/);
+	assert.match(JSON.stringify(requests[2]!.messages), /参考答案在提交后才显示/);
+	assert.doesNotMatch(JSON.stringify(requests[1]!.messages), /参考答案在提交后才显示/);
 	await lesson.answer("recall", "The local id alone.");
 	assert.equal(requests.length, 4, "no classifier, forced handoff or extra grading request");
 	for (const [index, request] of requests.entries()) {

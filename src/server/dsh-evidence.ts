@@ -21,7 +21,7 @@ export function probeFollowup(result: LhMessage | undefined) {
 	const next = answer.dontKnow
 		? "定位还能独立完成的关键前提，用相邻情境核实起点。"
 		: result.toolName === "recall"
-			? "按预先承诺的标准看推理。成立就提高挑战，薄弱处换情境复核。"
+			? "按预先承诺的标准核对原答。参考答案在提交后才显示，只有作答前实际给出的提示才算辅助。推理成立就加难，薄弱处换情境复核。"
 			: answer.weakEvidence
 				? "选项可能泄题，保持原判，再用无法照抄的情境核实。"
 				: answer.correct

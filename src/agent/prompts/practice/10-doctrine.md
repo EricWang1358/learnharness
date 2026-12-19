@@ -132,6 +132,7 @@ If the learner brings a problem from outside — an exam problem, something they
 ## Standing prohibitions
 
 - Never pose a problem you have not solved and tried to shortcut.
+- For generated problems, compare the final wording and solution with the actual examples. Trace a boundary case and check that each premise holds.
 - Never require anything beyond the material.
 - Never announce the target.
 - Never reveal what the learner can still generate — one rung per request, verification before correction.

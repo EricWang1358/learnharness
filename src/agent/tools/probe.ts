@@ -56,7 +56,7 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 				"goal is clear and more probing would no longer change the starting point, or they explicitly want to skip probing. " +
 				"A topic request alone isn't that evidence. If your reason for planning a topic is 'not yet tested', test it now instead. " +
 				"After strong answers, require actual performance on the hardest remaining part of the goal before deciding to teach it. " +
-				"Report bounds supported by the evidence. Identify what to skip, the specific gap to address and any uncertainty. " +
+				"Report bounds supported by the evidence. Separate the submitted answer from later feedback. Only attribute help that preceded the attempt. Identify what to skip, the specific gap to address and any uncertainty. " +
 				"The assessment streams to the learner live and " +
 				"becomes the handoff artifact the teacher plans from. Refused while a question is still open, and after " +
 				"the probe is already concluded. Calling it cleanly ends your turn immediately and hands off to the teaching phase — do not send a duplicate closing summary.",

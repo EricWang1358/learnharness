@@ -406,6 +406,8 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 			assert.match(prompt, /A confident correct pick alone doesn't establish a floor/);
 			assert.match(prompt, /If both formats are available, choose for each task/);
 			assert.match(prompt, /When asked for original items, preserve the wording, data and choices/);
+			assert.match(prompt, /Match every label, count and premise/);
+			assert.match(prompt, /compare the actual result with the required result/);
 			assert.match(prompt, /accept any that meet those criteria/);
 			assert.match(prompt, /In teaching, repair a failed check before building on that step/);
 			assert.doesNotMatch(prompt, /solid knowledge — move on/);
