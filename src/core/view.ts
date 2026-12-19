@@ -33,8 +33,9 @@
  */
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
+import { isNativePracticeTool, legacyPracticeReadback, type PracticeCardOccurrence } from "./legacy-practice-readback.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { LEGACY_COURSE_HEADER, modelSolutionForConclude, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import { LEGACY_COURSE_HEADER, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -144,6 +145,8 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
  *  view messages. Pure: the same input always projects to the same list. */
 export function projectView(messages: readonly LhMessage[], live?: LiveTurnState): LhViewMessage[] {
 	const out: LhViewMessage[] = [];
+	const legacyPractice = legacyPracticeReadback(messages, live);
+	const practiceParts = legacyPractice ? new Map<PracticeCardOccurrence, LhViewPart>() : undefined;
 	// Output calls become text rather than tool parts, so read settled
 	// failures up front: a failed call must retain the normal error path.
 	const outputErrors = new Map<string, ToolResultMessage>();
@@ -174,6 +177,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					if (pluginQuestionResultMatches(result, occurrence, part.pluginQuestion) || (result.isError && part.pluginQuestion.status !== "posed")) return part;
 					continue;
 				}
+				// In a legacy practice record, other tools sharing an ID cannot
+				// overwrite a native practice card's own acknowledgement.
+				if (legacyPractice && isNativePracticeTool(part.type.slice(5))) continue;
 				if (!result.lhQuestionOccurrence && !readPluginQuestionCancellation(result.details)) return part;
 			}
 		}
@@ -230,7 +236,14 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "toolResult") {
-			applyResultTo(findToolPart(m as LhMessage & ToolResultMessage), m as ToolResultMessage);
+			const result = m as LhMessage & ToolResultMessage;
+			if (legacyPractice && isNativePracticeTool(result.toolName) &&
+				!result.lhQuestionOccurrence && !readPluginQuestionCancellation(result.details)) {
+				const owner = legacyPractice.results.get(mi);
+				applyResultTo(owner ? practiceParts?.get(owner) : undefined, result);
+			} else {
+				applyResultTo(findToolPart(result), result);
+			}
 			continue;
 		}
 
@@ -284,7 +297,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 							state: nativePoseBlocked(m, messages.slice(mi + 1)) ? "output-error" : annotation.status === "posed" ? "input-available" : streamingMessage ? "input-streaming" : "output-error" });
 						continue;
 					}
-					const part = toolPartOf(block, live, streamingMessage);
+					const practiceOwner = legacyPractice?.cards.get(mi)?.get(contentIndex);
+					const part = toolPartOf(block, practiceOwner && !practiceOwner.useLive ? undefined : live, streamingMessage);
+					if (practiceOwner) practiceParts?.set(practiceOwner, part);
 					const pluginProblem = pluginProblemForCall(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
 					if (pluginProblem) { part.pluginProblem = pluginProblem; part.input = pluginProblem.input; }
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
@@ -313,8 +328,15 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					// hero of a conclude card is the modelSolution committed at POSE
 					// time — a record fold, enriched here so the card renders pure.
 					if (block.name === PRACTICE_CONCLUDE_TOOL) {
-						part.reveal = modelSolutionForConclude(messages, block.id);
-						part.problemInput = problemInputForConclude(messages, block.id);
+						const input = legacyPractice ? practiceOwner?.input : problemInputForConclude(messages, block.id);
+						if (typeof input?.modelSolution === "string") {
+							part.reveal = input.modelSolution;
+						} else {
+							// Empty expressly suppresses the card's old solutionReveal
+							// fallback while a repeated-ID conclusion is unconfirmed.
+							part.reveal = legacyPractice && !practiceOwner?.canReveal && typeof block.arguments?.solutionReveal === "string" ? "" : undefined;
+						}
+						part.problemInput = input;
 					}
 					rest.push(part);
 				}
