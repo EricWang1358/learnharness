@@ -280,6 +280,8 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Graph context": "图谱上下文",
 		"Imported lesson history": "旧课对话存档",
 		"Preview original lesson": "只读预览原课",
+		"Loading original lesson…": "正在加载原课…",
+		"Original lesson loaded.": "原课已加载。",
 		"Back to imported copy": "返回导入副本",
 		"Original unavailable. Showing the saved copy.": "原课不可用，仍显示已保存的副本。",
 		"No visible dialogue was saved for this lesson.": "这门旧课没有保存可显示的对话。",
