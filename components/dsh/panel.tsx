@@ -1,6 +1,6 @@
 "use client";
 import { DshPicker } from "./picker";
-import { useUiText } from "../ui-language";
+import { useUiLanguage, useUiText } from "../ui-language";
 import { useOptionalInteractionLayers } from "../interaction-layers";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, ArrowUpRight, Bot, Check, CircleHelp, FolderOpen, Network, Sparkles, Square, Workflow, X } from "lucide-react";
@@ -249,6 +249,7 @@ function Creator({ course, question, stops }: { course: string; question?: Quest
 }
 function Mastery() {
 	const uiText = useUiText();
+	const english = useUiLanguage() === "en";
 	const w = useWorkspace()!;
 	const router = useRouter();
 	const [rows, set] = useState<MasteryEntry[]>();
@@ -267,6 +268,11 @@ function Mastery() {
 		if (!await w.act({ action: "switch", space: space ?? null })) return;
 		w.show(); router.push("/chat/" + id);
 	};
+	const practiceLabel = (outcome: keyof typeof PRACTICE_RESULTS) => {
+		const label = PRACTICE_RESULTS[outcome];
+		// Use panel-specific messages; the shared outcomes also appear on other surfaces.
+		return english ? uiText("练习记录：" + label) : label;
+	};
 	const visible = rows?.filter(e => e.name.toLowerCase().includes(query.trim().toLowerCase()));
 	return <>
 		<div className="ds-row">
@@ -283,9 +289,9 @@ function Mastery() {
 			<div className="ds-row"><h3>{e.name}</h3><small>{e.attempts.length ? e.id.startsWith("course/") ? uiText("课堂练习") : uiText("关联练习") : uiText("未测")}</small></div>
 			{e.attempts.map((a,i) => <button className="ds-attempt" key={i} onClick={() => void open(a.course)} title={uiText("打开对应课程")}>
 				{a.correct ? <Check size={15} /> : a.correct === null ? <CircleHelp size={15}/> : <X size={15} />}
-				{a.practice ? PRACTICE_RESULTS[a.practice] : a.correct === null ? uiText("不会") : a.correct ? uiText("正确") : uiText("错误")}{a.confidence && <span>{uiText("自评")} {a.confidence}</span>}
+				{a.practice ? practiceLabel(a.practice) : a.correct === null ? uiText("不会") : a.correct ? uiText("正确") : uiText("错误")}{a.confidence && <span>{uiText("自评")} {a.confidence}</span>}
 				{a.weakEvidence && <span>{uiText("选项有提示，仅供参考")}</span>}
-				<time>{new Date(a.time).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}</time><ArrowUpRight size={14} />
+				<time>{new Date(a.time).toLocaleString(english ? "en" : "zh-CN", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}</time><ArrowUpRight size={14} />
 			</button>)}
 		</section>)}
 	</>;
