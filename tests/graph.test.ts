@@ -1308,3 +1308,47 @@ describe("deriveView (the argument's geometry)", () => {
 		assert.deepEqual(view.impLinks, [{ id: "arg_ab", premises: ["a", "b"], conclusion: "c" }]);
 	});
 });
+
+for (const initialHistory of [0, 13]) {
+	it("repeated graph ledger lines retain ordered, unique additions with " + initialHistory + " existing encounters", () => {
+		const birth = { chatId: "lesson", messageId: "" };
+		const answer = { chatId: "lesson", messageId: "first-answer" };
+		const other = { chatId: "practice", messageId: "first-answer" };
+		// Delimiter-like characters in IDs must not blur a pair's two fields.
+		const left = { chatId: "left\0right", messageId: "tail" };
+		const right = { chatId: "left", messageId: "right\0tail" };
+		const history = Array.from({ length: initialHistory }, (_, i) => ({ chatId: "earlier-" + i, messageId: "" }));
+		const aliases = ["first alias", "first alias", ...history.map(p => p.chatId)];
+		const record = {
+			id: "n_example", name: "Original", statement: "First statement", aliases,
+			createdAt: "original-time", provenance: [birth, { ...birth }, ...history],
+		} satisfies GraphNode;
+		const updated = {
+			...record, name: "Later", statement: "Second statement", aliases: ["", "first alias", "second alias", "second alias"],
+			createdAt: "later-time", provenance: [answer, { ...birth }, { ...answer }, left],
+		} satisfies GraphNode;
+		const another = {
+			...updated, statement: "First statement", aliases: ["Second statement", "third alias"], provenance: [right, other, { ...left }],
+		} satisfies GraphNode;
+		const chain = {
+			id: "arg_original", premises: ["n_z", "n_example"], conclusion: "n_target", createdAt: "original-time", provenance: [birth, ...history],
+		} satisfies GraphChain;
+		const reassertion = {
+			...chain, id: "arg_later", premises: ["n_example", "n_z"], createdAt: "later-time",
+			provenance: [answer, left, { ...birth }, right, { ...answer }],
+		} satisfies GraphChain;
+		const nodes = [record, updated, another];
+		const chains = [chain, reassertion, { ...reassertion, provenance: [other, { ...right }] }];
+		const original = structuredClone({ nodes, chains });
+		const result = getGraph({ readNodes: () => nodes, readChains: () => chains });
+
+		assert.deepEqual(result, {
+			nodes: [{
+				...record, aliases: [...aliases, "Second statement", "second alias", "First statement", "third alias"],
+				provenance: [birth, birth, ...history, answer, left, right, other],
+			}],
+			chains: [{ ...chain, provenance: [birth, ...history, answer, left, right, other] }],
+		});
+		assert.deepEqual({ nodes, chains }, original, "folding does not modify ledger lines");
+	});
+}
