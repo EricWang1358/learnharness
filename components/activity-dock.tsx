@@ -367,9 +367,14 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 	const abortRef = useRef({ blobs, refresh, abortStates, currentRuns });
 	abortRef.current = { blobs, refresh, abortStates, currentRuns };
 
-	const totalCost = useMemo(() => {
+	const { totalCost, partialCost } = useMemo(() => {
 		const priced = blobs.map((b) => b.cost).filter((c): c is number => c !== null);
-		return priced.length === 0 ? null : priced.reduce((a, c) => a + c, 0);
+		return {
+			totalCost: priced.length === 0 ? null : priced.reduce((a, c) => a + c, 0),
+			// Extraction is outside this meter; subscriptions already have their own labels.
+			partialCost: priced.length > 0 && blobs.some(blob =>
+				blob.process !== "extraction" && blob.cost === null && !subscriptionLabel(blob.model)),
+		};
 	}, [blobs]);
 
 	const abort = useCallback(async (blob: ActivityBlob) => {
@@ -431,9 +436,11 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 				<ActivityIcon className="size-3" />
 				{process.env.LH_RELEASE_PREFIX === "dsh-" ? uiText("教学后台任务") : uiText("Background agents")}
 				{blobs.length > 0 && (
-					<span className="ml-auto tabular-nums" data-testid="activity-total-cost" title={uiText("Total running cost (inferred)")}>
+					<span className="ml-auto tabular-nums" data-testid="activity-total-cost"
+						title={uiText(partialCost ? "Estimated cost (partial)" : "Total running cost (inferred)")}>
 						{planCostLabel(totalCost, subscriptionLabels(blobs.map((blob) => blob.model)))}
-				</span>
+						{partialCost && <>{" "}<span className="normal-case">{uiText("(partial)")}</span></>}
+					</span>
 				)}
 			</div>
 			{blobs.length > 0 && (
