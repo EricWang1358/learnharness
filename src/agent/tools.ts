@@ -155,6 +155,7 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
 		"field lets the learner attach his reasoning to ANY answer; it reaches you only when non-empty. " +
 		"No free-text answers — for non-graded questions use ask_user_question instead. " +
 		"Keep the answer out of the lead-in and stem. Use parallel choices that reflect plausible mistakes. " +
+		"Put choices only in options. For generated items omit letter prefixes from labels and refer to content in the explanation, since the UI assigns letters. " +
 		optionLetterDescription + " " +
 		(delta.types
 			? "Every call declares `type` — the question's role in the teaching cycle; the field's own description says when each kind fires. "
@@ -182,8 +183,8 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
  *  as recall (owner 2026-10-09). */
 function explainDescription(name: "explain" | "recall", nodeId: boolean): string {
 	return (
-		"Ask the learner to EXPLAIN something in his own words — a graded check with NO options: he types a free-text " +
-		"answer. Unlike ask_user_question (no right answer), " +
+		"Assess independent work with NO options. The learner types a solution, design, correction, prediction or explanation. " +
+		"Linked parts may share a single case. Unlike ask_user_question (no right answer), " +
 		name +
 		" always has one. THE COMMITMENT RULE: " +
 		"correctAnswer is the FULL correct answer in your own words, reasoning included, COMMITTED before he ever " +

@@ -151,6 +151,19 @@ describe("Providers settings-label typography", () => {
 });
 
 describe("AgentSection (thin SSR)", () => {
+	it("offers automatic assessment on DSH desktop and reflects explicit format preferences", () => {
+		for (const [desktop, explain, selected] of [
+			[true, undefined, "auto"], [true, false, "choice"], [true, true, "free"], [false, undefined, "choice"],
+		] as const) {
+			const { document } = parseHTML(renderToStaticMarkup(<AgentSection
+				allowAutoQuiz={desktop} agent={explain === undefined ? undefined : { tools: { explain } }}
+				models={undefined} graph={undefined} compaction={undefined}
+				onSectionChange={() => true} onModelsChange={() => {}} onCompactionChange={() => true} />));
+			const row = document.querySelector('[data-testid="quiz-mechanics-row"]')!;
+			assert.equal(!!row.querySelector('[data-option-value="auto"]'), desktop);
+			assert.deepEqual(Array.from(row.querySelectorAll('[aria-checked="true"]'), el => el.getAttribute("data-option-value")), [selected]);
+		}
+	});
 	it("reasoning token estimation is an accessible Context toggle, off by default and reflecting saved choices", () => {
 		for (const includeReasoning of [undefined, false, true]) {
 			const html = renderToStaticMarkup(<AgentSection

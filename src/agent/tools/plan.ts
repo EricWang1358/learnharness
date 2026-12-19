@@ -54,7 +54,7 @@ const planInitInput = Type.Object({
 	mermaid: Type.String({
 		minLength: 1,
 		description:
-			"A mermaid graph block (any direction), e.g.:\ngraph TD\n  primitives[Number primitives] --> operators[Arithmetic operators] --> expressions[Evaluating expressions]\n" +
+			"A mermaid graph block (any direction). A focused plan can be as small as:\ngraph TD\n  signs[Signed remainder]\n" +
 			"The only strict rule: ids are permanent lowercase slugs (a-z, 0-9, hyphens/underscores) — checks reference them via nodeId. " +
 			"Titles are free single-line text; `-->` means 'from = prerequisite' (chains fine); no subgraphs, styles, or classes.",
 	}),
@@ -67,9 +67,9 @@ export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> 
 			label: "plan_init",
 			description:
 				"Write or REWRITE this session's plan map — the dependency graph the learner follows live in the plan window. " +
-				"Call once right after the probe concludes, to present the map; re-call whenever the map is wrong (the new block replaces the old tree). " +
+				"Present the map after probing when there is work left. Call again to replace the old tree when the evidence changes. " +
 				"A mermaid graph block (any direction): one node per line (`slug[Short Title]` — slugs are permanent lowercase ids: a-z, 0-9, hyphens/underscores), " +
-				"`-->` edges meaning 'from must be understood before to' (chains fine). 5–15 nodes: a map, not a syllabus — one reasoning step per node, compress. " +
+				"Use `-->` only for real prerequisites. Map the smallest remaining path to the learner's goal. Omit demonstrated skills. Keep verification inside the skill it tests. A single node is valid. " +
 				"Every check you fire names the node it assesses via `nodeId`; where the lesson stands derives from those tags.",
 			parameters: planInitInput,
 			execute: serverExecute("plan_init", planInitInput, async ({ mermaid }) => {

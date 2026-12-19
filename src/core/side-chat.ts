@@ -43,7 +43,7 @@ import { randomHex } from "./random-id.ts";
 import { citationsToReadableText, collectCitations } from "./citations.ts";
 import { messageMarkdown } from "./session-markdown.ts";
 import { answeredOptionLetters } from "./answer-presentation.ts";
-import { displayedOptionLetter, questionDisplayOptions, type QuestionAnswerData } from "./question-core.ts";
+import { displayedOptionLetter, optionBadgeLetter, questionDisplayOptions, type QuestionAnswerData } from "./question-core.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
@@ -379,7 +379,7 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 			answer.options
 				.map((o) => {
 					const marks = [isQuiz && correct.has(o.index) ? "correct" : "", chosen.has(o.index) ? "chosen by the learner" : ""].filter(Boolean);
-					const letter = letters.get(o.index);
+					const letter = optionBadgeLetter(letters.get(o.index), o.label);
 					return `- ${letter ? `${letter}. ` : ""}${o.label}${marks.length > 0 ? ` *(${marks.join(", ")})*` : ""}`;
 				})
 				.join("\n"),
@@ -416,6 +416,7 @@ function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string, 
 			const { options, optionOrder } = questionDisplayOptions(parsed.options, toolQuestionKind(tool), parsed.multiSelect === true, toolCallId);
 			if (options.length > 0) lines.push(options.map((o, index) => {
 				const letter = displayedOptionLetter(optionOrder, index + 1);
+				if (letter && !optionBadgeLetter(letter, o.label)) return `- ${o.label}`;
 				return letter ? `- ${letter}. ${o.label}` : `${index + 1}. ${o.label}`;
 			}).join("\n"));
 		}

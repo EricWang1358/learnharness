@@ -25,6 +25,7 @@ import {
 	DEFAULT_CONFIDENCE_INDEX,
 	emptyDockSelection,
 	displayedOptionLetter,
+	optionBadgeLetter,
 	questionDisplayOptions,
 	resolveCorrect,
 	toolQuestionKind,
@@ -918,7 +919,7 @@ function QuestionDockForm({
 			<div className={QC_OPTION_LIST} role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
 				{qd.options.map((opt, i) => {
 					const isSel = sel.selected.has(i);
-					const letter = displayedOptionLetter(qd.optionOrder, i + 1);
+					const letter = optionBadgeLetter(displayedOptionLetter(qd.optionOrder, i + 1), opt.label);
 					return (
 						<QuestionOptionRow key={opt.value} multiple={qd.mode === "multi-select"} selected={isSel}
 							highlighted={i === kbdIdx} letter={letter} data-kbdrow={i} onClick={() => toggle(i)}>

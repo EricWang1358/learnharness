@@ -66,6 +66,7 @@ import {
 	MODEL_SLOTS,
 	QUERY_SESSIONS_TOOL,
 	SEARCH_ENGINES,
+	resolveQuizMechanics,
 	resolveSettings,
 	isFileAccessFolder,
 	type AgentSettings,
@@ -190,13 +191,13 @@ export function composeWorkerRequestConcurrency(
 	return { ok: true, settings: next };
 }
 
-/** The quizzing mechanics (owner 2026-09-27): a segmented control, not a
- *  toggle — exactly one mechanic is ever active. `explain: true` arms
- *  free-recall (explain in, quiz out); anything else is multiple choice.
- *  `quiz` itself is never written (mechanics-managed — see quizMechanics
- *  in agent/tools.ts). Pure — exported for tests. */
-export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics: "choice" | "free"): AgentSettings {
-	return { ...agent, tools: { ...agent?.tools, explain: mechanics === "free" } };
+/** Removing the preference re-enables automatic selection without touching
+ * the other tool switches or introducing a new persisted setting. */
+export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics: "auto" | "choice" | "free"): AgentSettings {
+	const tools = { ...agent?.tools };
+	if (mechanics === "auto") delete tools.explain;
+	else tools.explain = mechanics === "free";
+	return { ...agent, tools };
 }
 
 /** Compose the prober graph-tools toggle (wave 7): its own key in the
@@ -355,6 +356,7 @@ function MenuTrigger({
 
 export function AgentSection({
 	agent,
+	allowAutoQuiz = false,
 	fileAccessError,
 	models,
 	graph,
@@ -365,6 +367,7 @@ export function AgentSection({
 	onCompactionChange,
 }: {
 	agent: AgentSettings | undefined;
+	allowAutoQuiz?: boolean;
 	fileAccessError?: string | null;
 	/** The `models` section (slot pins — engine-level, PUT /api/settings/models). */
 	models: ModelsSettings | undefined;
@@ -806,24 +809,19 @@ export function AgentSection({
 						onChange={(on) => onSectionChange(composeTool(agent, QUERY_SESSIONS_TOOL, on))}
 					/>
 				</SettingsRow>
-				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
-				    of Multiple choice / Free recall is active; the choice swaps which
-				    quizzing tool BOTH agents carry (prober checks + teach checks).
-				    Persisted as agent.tools.explain; absent = Multiple choice. */}
-				{(() => {
-					const free = agent?.tools?.explain === true;
-					return (
-						<SettingsRow
-							label={uiText("Quizzing")}
-							hint={uiText("How both tutors check your understanding")}
-							testid="quiz-mechanics-row"
-						>
-							<SettingsSegmentedControl label={uiText("Quizzing mechanics")} testidPrefix="quiz-mechanics"
-								options={[{ value: "choice", label: "Multiple choice" }, { value: "free", label: "Free recall" }]}
-								value={free ? "free" : "choice"} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
-						</SettingsRow>
-					);
-				})()}
+				<SettingsRow
+					label={uiText("Quizzing")}
+					hint={uiText(allowAutoQuiz ? "Auto lets the tutor choose the format for each assessment and lesson question" : "How both tutors check your understanding")}
+					testid="quiz-mechanics-row"
+				>
+					<SettingsSegmentedControl label={uiText("Quizzing mechanics")} testidPrefix="quiz-mechanics"
+						options={[
+							...(allowAutoQuiz ? [{ value: "auto" as const, label: uiText("Auto") }] : []),
+							{ value: "choice", label: uiText("Multiple choice") },
+							{ value: "free", label: uiText(allowAutoQuiz ? "Free response" : "Free recall") },
+						]}
+						value={resolveQuizMechanics(agent?.tools, allowAutoQuiz)} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
+				</SettingsRow>
 				{TOGGLE_TOOLS.map((id) => (
 					<SettingsRow
 						key={id}

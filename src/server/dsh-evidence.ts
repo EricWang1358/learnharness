@@ -1,5 +1,6 @@
 import type { ChatRecord, GraphNode } from "../core/contracts.ts";
 import type { QuestionAnswerData } from "../core/question-core.ts";
+import type { LhMessage } from "../core/native-messages.ts";
 import { weakQuizEvidence } from "../core/quiz-quality.ts";
 import { courseAnswerId, PRACTICE_RESULTS, type MasteryEntry } from "../core/dsh-workspace.ts";
 import { projectSessionEvidence } from "../core/session-evidence.ts";
@@ -7,6 +8,27 @@ import { stripModelValueDebris } from "../core/value-debris.ts";
 import { getGraph } from "../core/graph.ts";
 import { stores } from "./stores.ts";
 import { courses, spaceById } from "./dsh-workspaces.ts";
+
+/** A short cue on the answer already going to the prober. Free responses
+ * have no client-side grade. Use the recorded tool and server cue flag,
+ * never infer a score from a self-rating or the number of answers. */
+export function probeFollowup(result: LhMessage | undefined) {
+	if (result?.role !== "toolResult" || result.isError ||
+		(result.toolName !== "probe" && result.toolName !== "recall")) return;
+	const answer = result.details as QuestionAnswerData | undefined;
+	if (!answer || answer.dismissed) return;
+	if (result.toolName === "probe" && !answer.dontKnow && typeof answer.correct !== "boolean") return;
+	const next = answer.dontKnow
+		? "定位还能独立完成的关键前提，用相邻情境核实起点。"
+		: result.toolName === "recall"
+			? "按预先承诺的标准看推理。成立就提高挑战，薄弱处换情境复核。"
+			: answer.weakEvidence
+				? "选项可能泄题，保持原判，再用无法照抄的情境核实。"
+				: answer.correct
+					? "若推理成立就加难，让学生实际完成目标中最难的未验证环节。自评不能证明掌握。"
+					: "先用同等难度的独立情境区分失误与误解，只在有依据时下探前提。";
+	return "[课程摸底] " + next + " 若只是尚未考到，先考再决定是否要教。已达目标可收尾。尊重学生的范围和停止要求。";
+}
 
 /** No score is inferred from exposure. Only an actual submitted grade or
  * explicit "don't know" is an attempt. A whole-course citation is not a

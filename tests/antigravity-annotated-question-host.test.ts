@@ -7,6 +7,7 @@ import { after, test } from "node:test";
 import { Type } from "typebox";
 import { definition as codingDefinition } from "../plugins/coding-questions/src/contract.ts";
 import type { PluginBackendContext } from "../src/core/plugins.ts";
+import { HANDOFF_TEXT } from "../src/core/contracts/chat.ts";
 
 // An actual Community registration, using the shipped Coding Questions
 // schema. The grader returns a fixed observation, never executes code.
@@ -41,7 +42,7 @@ rl.on('line', async line => {
   reply({sessionId,configOptions:[{id:'model',type:'select',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'}]}]});
  } else if(method==='session/prompt') {
   const text=JSON.stringify(params.prompt);
-  const graded=text.includes('Next: plan the full teaching arc');
+  const graded=text.includes(${JSON.stringify(HANDOFF_TEXT)});
   if(text.includes('CURRENT-PLUGIN-SIBLING')) {
    send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Native reaction to both siblings'}}}});
    return reply({stopReason:'end_turn',usage:{inputTokens:7,outputTokens:3,totalTokens:10}});

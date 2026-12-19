@@ -159,7 +159,7 @@ export function quizInputProblems(input: {
 // (All consumers read by key; the order is authoring guidance, nothing else.)
 export const quizInputBase = Type.Object({
 	question: Type.String({
-		description: "The single quiz question to ask.",
+		description: "The task and givens. Keep the answer choices in options only.",
 	}),
 	options: Type.Array(Type.Object(quizOptionProps), {
 		minItems: 2,
@@ -302,7 +302,7 @@ export const quizDisplayInputSchema = Type.Object({
 
 export const explainInputBase = Type.Object({
 	question: Type.String({
-		description: "The single question to ask.",
+		description: "The full task, including shared material and any related parts the learner should answer together.",
 	}),
 	correctAnswer: Type.String({
 		description:
@@ -634,14 +634,30 @@ export function shuffleOptions(options: QuizOption[], rand: () => number = Math.
 
 const OPTION_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-/** Shared by the pending dock and the open side-chat snapshot. Only
- *  quizzes shuffle; keep the shuffle seed and grading keys unchanged. */
+// Some tutors repeat the source letters in both the stem and options.
+// An A–D permutation would contradict the statement. Values are opaque
+// grading keys and are deliberately never used to infer visible letters.
+function authoredLetter(label: string) {
+	const match = /^(?:\*\*|__)?(?:[（(]([A-ZＡ-Ｚ])[）)]|([A-ZＡ-Ｚ])(?:\*\*|__)?(?:[、．：)）]|:(?![:\\/])|\.(?=\s|\p{Script=Han})|$))/u.exec(label.trim());
+	return (match?.[1] ?? match?.[2])?.normalize("NFKC");
+}
+
+/** Keep the full label for grading and history. Avoid showing "A  A：…"
+ * when the label already contains the same letter as its UI marker. */
+export function optionBadgeLetter(letter: string | undefined, label: string) {
+	return authoredLetter(label) === letter ? undefined : letter;
+}
+
+/** The pending dock and the open side-chat snapshot share this order.
+ * Unlettered quizzes retain the same stable seed across reloads. */
 export function questionDisplayOptions(raw: RawOptions, kind: QuestionKind, multi: boolean, toolCallId: string): {
 	options: QuizOption[]; optionOrder?: OptionOrder;
 } {
 	const authored = normalizeWithPositions(raw);
 	const options = authored.map(({ option }) => option);
-	const displayed = kind === "quiz" ? shuffleOptions(options, seededRandom(toolCallId)) : options;
+	const lettered = options.length >= 2 && options.length <= OPTION_LETTERS.length &&
+		options.every((option, i) => authoredLetter(option.label) === OPTION_LETTERS[i]);
+	const displayed = kind === "quiz" && !lettered ? shuffleOptions(options, seededRandom(toolCallId)) : options;
 	if (kind === "explain" || multi || displayed.length === 0 || displayed.length > OPTION_LETTERS.length) return { options: displayed };
 	const positions = new Map(authored.map(({ option, position }) => [option, position]));
 	const optionOrder = Object.fromEntries(displayed.map((option, i) => [OPTION_LETTERS[i]!, positions.get(option)!]));

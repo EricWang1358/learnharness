@@ -565,6 +565,7 @@ export function SettingsDialogBody({
 								>
 									<AgentSection
 										agent={record.agent}
+										allowAutoQuiz={dshWindows}
 										fileAccessError={fileAccessError}
 										models={record.models}
 										graph={record.graph}

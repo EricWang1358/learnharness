@@ -4,7 +4,7 @@ import { answeredOptionLetters } from "../src/core/answer-presentation.ts";
 import { newAnswerResult } from "../src/core/native-messages.ts";
 import {
 	buildAnswer, compactAnswerForModel, dismissedAnswer, displayedOptionLetter, normalizeOptions,
-	questionDisplayOptions, resolveCorrect, seededRandom, shuffleOptions, type QuestionData,
+	optionBadgeLetter, questionDisplayOptions, resolveCorrect, seededRandom, shuffleOptions, type QuestionData,
 } from "../src/core/question-core.ts";
 
 const authored = [
@@ -46,6 +46,40 @@ test("ask preserves author order and Other still supplies the map without a sele
 	assert.deepEqual(compactAnswerForModel(buildAnswer(q, { other: "Mars", thinking: "Not B" })), {
 		kind: "ask", optionOrder: { A: 1, B: 2, C: 3 }, other: "Mars", thinking: "Not B",
 	});
+});
+
+test("pre-lettered source choices keep their references, grade by value and show each letter once", () => {
+	const options = [
+		{ label: "A：换新 key", value: "fresh" },
+		{ label: "**B**：保留 key", value: "retry" },
+		{ label: "（Ｃ）立即停止", value: "stop" },
+		{ label: "D. 无限重试", value: "loop" },
+	];
+	for (const raw of [options, JSON.stringify(options)]) {
+		const display = questionDisplayOptions(raw, "quiz", false, "q2");
+		assert.deepEqual(display.options, normalizeOptions(options));
+		assert.deepEqual(display.optionOrder, { A: 1, B: 2, C: 3, D: 4 });
+		for (const [i, option] of display.options.entries()) {
+			assert.equal(optionBadgeLetter(displayedOptionLetter(display.optionOrder, i + 1), option.label), undefined);
+		}
+		const answer = buildAnswer({ ...question("quiz", "q2"), ...display,
+			correctIndices: resolveCorrect("retry", display.options).indices }, { values: ["retry"] }, "probe");
+		assert.deepEqual(compactAnswerForModel(answer).answers, [
+			{ index: 2, label: options[1]!.label, originalIndex: 2, value: "retry", letter: "B" },
+		]);
+		assert.equal(answer.correct, true);
+		assert.deepEqual(questionDisplayOptions(raw, "quiz", true, "q2").options, display.options);
+	}
+});
+
+test("machine keys, code and incomplete prefixes do not disable the normal shuffle", () => {
+	for (const labels of [["A.key", "B.key", "C.key"], ["A、foo", "bar", "C、baz"], ["北", "东", "南"]]) {
+		const rows = labels.map((label, i) => ({ label, value: "ABC"[i]! }));
+		assert.deepEqual(questionDisplayOptions(rows, "quiz", false, "q2").options,
+			shuffleOptions(normalizeOptions(rows), seededRandom("q2")));
+	}
+	assert.equal(optionBadgeLetter("B", "A：历史记录"), "B");
+	assert.equal(optionBadgeLetter("C", "C++"), "C");
 });
 
 test("older answers infer letters from saved rows, not from author order or a new shuffle", () => {

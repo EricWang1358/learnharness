@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { composeInstructions, type AgentKind } from "../agent/teacher-agent.ts";
 import { questionResult } from "../agent/tool-execute.ts";
-import { probeQuizTool, probeExplainTool, quizMechanics, teachQuizToolFor, teachExplainToolFor } from "../agent/tools.ts";
+import { probeQuizTool, probeExplainTool, teachQuizToolFor, teachExplainToolFor } from "../agent/tools.ts";
 import { withArgumentHeal } from "../agent/tools/heal.ts";
 import { planSnapshot } from "../core/plan-blocks.ts";
 import { planTools } from "../agent/tools/plan.ts";
@@ -18,7 +18,7 @@ import { asAgentMessages, isNeutralTailMarker, hasProbeDone, nativeInlineImageCo
 import { toolQuestionKind } from "../core/pending.ts";
 import { dismissedAnswer } from "../core/question-core.ts";
 import { isCourseAnswer } from "../core/dsh-workspace.ts";
-import { graphToolsEnabled } from "../core/settings-resolution.ts";
+import { graphToolsEnabled, resolveQuizMechanics } from "../core/settings-resolution.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
 import { dshCourseHistoryKind, dshOwned, dshTextInputId, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import { dshResponse, lessonUsage, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
@@ -30,7 +30,7 @@ import { CREATOR_DELEGATION_PROMPT, DELEGATION_PROMPT, delegationTool } from "./
 import { LESSON_END_PROMPT, markLessonComplete, noteEvent, practiceNoteEvent } from "./dsh-note-events.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
-import { evidenceForTeacher } from "./dsh-evidence.ts";
+import { evidenceForTeacher, probeFollowup } from "./dsh-evidence.ts";
 import { DSH_GRAPH_PROMPT, dshGraphTool } from "./dsh-graph.ts";
 import { pickerGraph } from "./graph.ts";
 import { recoverCreator } from "./dsh-interlude.ts";
@@ -139,27 +139,37 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 		model: binding.model, tools: [...binding.practice.tools, ...desktopTools],
 	};
 	const ctx = { chatId, chatStore: stores.chatStore };
-	const recall = quizMechanics(agent.tools) === "free";
-	const question = teacher ? (recall ? teachExplainToolFor(ctx) : teachQuizToolFor(ctx)) : (recall ? probeExplainTool : probeQuizTool);
+	// Protected classrooms without a desktop workspace bind a single format.
+	const mechanics = resolveQuizMechanics(agent.tools, !!desktop);
+	const choice = teacher ? teachQuizToolFor(ctx) : probeQuizTool;
+	const free = teacher ? teachExplainToolFor(ctx) : probeExplainTool;
+	const questions = mechanics === "auto" ? [choice, free] : [mechanics === "free" ? free : choice];
+	const questionNames = questions.map(q => q.name).join(" or ");
+	const formatHint = mechanics === "auto"
+		? ` For graded work choose ${choice.name} for close alternatives or ${free.name} for independent work such as tracing, correcting, constructing or justifying. ` +
+			`After recognizing a solution, favor ${free.name} to test whether the learner can produce it independently. ` +
+			`For linked decisions, favor a single ${free.name} card with shared evidence and credit each part. Avoid bundling answers so one giveaway settles the case. ` +
+			"Reserve ask_user_question for preferences."
+		: "";
 	const tools = teacher
-		? [question, ...Object.values(planTools({ ...ctx, onPlanSaved: tree => binding.showPlan?.(tree) }))]
-		: [question, ...Object.values(probeDoneTool({
+		? [...questions, ...Object.values(planTools({ ...ctx, onPlanSaved: tree => binding.showPlan?.(tree) }))]
+		: [...questions, ...Object.values(probeDoneTool({
 			...ctx, deliver: steer => { binding.handoff = steer; },
 		}))];
 	const teaching = coursePrompt(teacher ? "teacher" : "prober");
 	const instructions = !desktop ? teaching : desktop.workspace.mode === "create"
 		? (teacher
-			? `For guided study, teach in steps. Use plan_init when a course needs a plan and ${question.name} for interactive checks on existing plan nodes. `
-			: `For guided study or a quiz, use ${question.name} for an interactive question. Use probe_done only for an ongoing course once the goal and evidence of the learner's starting point are clear. `) + desktopPrompt
+			? `For guided study, teach in steps. Use plan_init when a course needs a plan and ${questionNames} for interactive checks on existing plan nodes. `
+			: `For guided study or a quiz, use ${questionNames} for an interactive question. Use probe_done only for an ongoing course once the goal and evidence of the learner's starting point are clear. `) + desktopPrompt
 		: teaching + "\n\n" + desktopPrompt +
 			" When the learner brings a new exercise or pasted exam question covering several distinct concepts and their learning goal is open, offer a topic choice before a full solution or plan. " +
 			"If asked for the answer, give a brief verdict first. In that same response use ask_user_question once with one ungraded question (multi_select: true), 2–4 concrete concepts from the exercise and a just-explain-this-item option. " +
 			"Teach only the selected topics. On skip or explanation only, briefly explain the item and move on. Do not repeat the offer for the same exercise, for answers to your own questions, or when the learner already specified the scope (including answer only). " +
 			" During guided study, you may read and query, load skills and run read-only research commands, teach and assess. Do not change files or run side-effecting commands. Send all changes to files or projects to the assistant." +
-			" In graded answers, index and letter are the displayed position (one-based) and letter. originalIndex and value identify the authored option. Trust correct and confidence (percent). Never re-grade from a letter." +
+			" In graded choices, index and letter are displayed positions. originalIndex and value identify the authored option. Trust correct. Confidence is a self-rating that may be unchanged from the default. Never re-grade from a letter." +
 			" After a prediction, teach the step in normal learner-facing prose before a check. Reasoning, tool arguments and post-answer explanations do not deliver the lesson. " +
 			"If a tool call failed, check for visible text since the last learner answer. Supply any missing explanation before retrying. If the check was already answered, repair the gap without asking the same question again.";
-	return { sessionId: chatId, instructions, ...(desktop && { workspace: desktop.workspace }),
+	return { sessionId: chatId, instructions: instructions + formatHint, ...(desktop && { workspace: desktop.workspace }),
 		model: binding.model, tools: [...tools.map(withArgumentHeal), ...desktopTools] };
 }
 
@@ -437,11 +447,9 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			let evidence = "";
 			try { evidence = evidenceForTeacher({ ...record, messages: merged }, prompt.text); }
 			catch { /* An unreadable graph must not block a lesson. */ }
-			const handoff = !practice && activeBinding.desktop.workspace.mode === "learn" && input.type === "answer" &&
-				!hasProbeDone(merged) && merged.filter(m => m.role === "toolResult" && !m.isError &&
-					(m.toolName === "probe" || m.toolName === "recall") && m.details && !(m.details as { dismissed?: boolean }).dismissed).length >= 2
-				? "已有多次摸底作答。若已明确学习目标和起点，请用 probe_done 交接给正式教学阶段建立课程计划，避免在摸底阶段连续讲课。只解答单个问题时尊重学生的范围。" : undefined;
-			prompt.graphContext = [prompt.graphContext, evidence, reports?.text, handoff].filter(Boolean).join("\n") || undefined;
+			const placement = !practice && activeBinding.desktop.workspace.mode === "learn" && input.type === "answer" &&
+				!hasProbeDone(merged) ? probeFollowup(merged.at(-1)) : undefined;
+			prompt.graphContext = [prompt.graphContext, evidence, reports?.text, placement].filter(Boolean).join("\n") || undefined;
 		}
 		practice?.begin(merged, () => !cancelled && claim?.isCurrent() === true);
 		const result = input.type === "answer"

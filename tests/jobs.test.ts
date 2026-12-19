@@ -1536,12 +1536,12 @@ describe("prompt composition", () => {
 		] as const) {
 			assert.equal(prompt.match(/Avoid asymmetry/g)?.length, 1, name);
 			assert.match(prompt, /decision open in both the lead-in and the question/);
-			assert.match(prompt, /Three good options beat padding to four/);
-			assert.match(prompt, /warm-ups and immediate checks easy/);
+			assert.match(prompt, /Omit filler options/);
+			assert.match(prompt, /judgment as demanding as the goal warrants/);
 			assert.match(prompt, /retest.*related wrong choice.*thinking.*confident miss/);
 			assert.match(prompt, /One silent glance.*in place and ask/);
 			assert.match(prompt, /specific plausible mistake for each alternative/);
-			assert.match(prompt, /retest, change one decisive fact so a different choice becomes correct/);
+			assert.match(prompt, /retest, change what has to be decided/);
 			assert.match(prompt, /weakEvidence: true.*do not infer mastery/);
 			assert.doesNotMatch(prompt, /regenerate — don't patch/);
 			assert.ok(prompt.includes("TRANSCRIBED SPEECH"), `${name} reads dictated thinking leniently`);

@@ -170,6 +170,20 @@ describe("side lesson document", () => {
 		assert.doesNotMatch(doc, /correctAnswer|"dq"/);
 	});
 
+	it("keeps source letters once in both the open and answered question", () => {
+		const id = "source-lettered";
+		const options = [{ label: "A：差商", value: "dq" }, { label: "B：面积", value: "area" }];
+		const posed = assistant([call(id, "probe", { ...QUIZ_ARGS, options })]);
+		const display = core.questionDisplayOptions(options, "quiz", false, id);
+		const answer = core.buildAnswer({ id, kind: "quiz", mode: "single-select",
+			question: QUIZ_ARGS.question, ...display, correctIndices: [1], createdAt: new Date().toISOString(),
+		}, { values: ["dq"] }, "probe");
+		for (const doc of [sideChatLessonDocument([posed]), sideChatLessonDocument([posed, core.newAnswerResult(id, "probe", answer)])]) {
+			assert.match(doc, /- A：差商.*\n- B：面积/);
+			assert.doesNotMatch(doc, /[AB]\. [AB]：/);
+		}
+	});
+
 	it("uses the same letters before and after answering a probe, without spoiling the open answer", () => {
 		const id = "lettered-probe";
 		const posed = assistant([call(id, "probe", QUIZ_ARGS)]);

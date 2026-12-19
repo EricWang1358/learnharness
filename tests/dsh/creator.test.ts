@@ -63,10 +63,10 @@ test("desktop Creator keeps ordinary work and the current classroom tools availa
 	const first = await course.send("只告诉我 2 的两倍是多少，不要写文件。");
 	assert.equal(requests.length, 1, "a direct answer needs no classifier or mandatory assessment");
 	assert.match(system(first), /DSH Learn's Creator mode.*without requiring a lesson/);
-	assert.match(system(first), /use probe for an interactive question.*probe_done/);
+	assert.match(system(first), /use probe or recall for an interactive question.*probe_done/);
 	assert.match(system(first), /self-contained offline HTML.*text-only.*answer-only.*no-file.*suspended questions/);
 	assert.doesNotMatch(system(first), /Do not generate files without the learner's request/);
-	for (const name of ["write", "probe", "probe_done", "delegate_to_assistant"]) assert.ok(names(first).includes(name), name);
+	for (const name of ["write", "probe", "recall", "probe_done", "delegate_to_assistant"]) assert.ok(names(first).includes(name), name);
 	assert.equal(pendingQuestionOf(course.record().messages), null);
 	await course.send("用滑块让我看看一个数和它的两倍怎么一起变化。");
 	assert.equal(await readFile(resolve(cwd, "double.html"), "utf8"), html);
@@ -79,7 +79,7 @@ test("desktop Creator keeps ordinary work and the current classroom tools availa
 	assert.ok(pending?.tool === "probe");
 	const side = await classroom.interlude(course.id, { suspendedOwnerId: pending.messageId, inputId: "side", text: "先保留这题。" });
 	assert.equal(side.suspendedOwnerId, pending.messageId);
-	assert.ok(!names(requests.at(-1)!).some(name => ["probe", "probe_done"].includes(name)));
+	assert.ok(!names(requests.at(-1)!).some(name => ["probe", "recall", "probe_done"].includes(name)));
 	assert.deepEqual(pendingQuestionOf(course.record().messages), pending);
 	await course.release();
 

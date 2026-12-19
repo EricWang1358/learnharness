@@ -477,6 +477,11 @@ describe("composeQuizMechanics (the segmented control's write)", () => {
 		assert.equal(free.tools?.explain, true);
 		const choice = composeQuizMechanics(before, "choice");
 		assert.equal(choice.tools?.explain, false);
+		for (const fixed of [free, choice]) {
+			const automatic = composeQuizMechanics(fixed, "auto");
+			assert.deepEqual(automatic, before);
+			assert.ok(Object.hasOwn(fixed.tools!, "explain"), "changing back preserves the prior record");
+		}
 		for (const after of [free, choice]) {
 			assert.equal(after.tools?.research, false, "the research toggle carries verbatim");
 			assert.deepEqual(after.prompts, before.prompts, "the prompts map carries verbatim");

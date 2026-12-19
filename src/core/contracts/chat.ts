@@ -228,11 +228,10 @@ export interface TurnUsage {
  *  2026-09-26: the learner's next message is a natural reply — a change
  *  request or the go-ahead). */
 export const HANDOFF_TEXT =
-	"Next: plan the full teaching arc from my current understanding to the goal understanding. " +
-	"Apply the teaching methodology in your system prompt, and find the optimal way to teach me this. " +
-	"Find the unconditional truths, plan the motivated derivations/discoveries, so every reasoning step has to land as obviously true. " +
-	"Take your time here and really think this through. " +
-	"When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes.";
+	"Next: plan the shortest path from my demonstrated understanding to my goal. " +
+	"Reason from my actual answers. Skip what I have shown, focus on the gaps and check uncertain prerequisites in context. " +
+	"Call plan_init to present the plan for my approval. A single focused repair can be the whole plan. " +
+	"The tool already displays the map. Omit the diagram and node list from your reply.";
 
 // ─── Practice sessions (owner, 2026-10-04) — marker + ack texts ──────────────
 // Single-sourced here per the marker law: the model-facing text of every

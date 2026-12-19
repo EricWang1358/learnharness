@@ -300,4 +300,11 @@ export function graphToolsEnabled(effective: {
 	return effective.graph.enabled && (effective.agent.graphTools.enabled ?? true);
 }
 
+/** DSH desktop can offer both card formats. Preserve explicit choices in
+ * older settings and the single-format default of other classroom hosts. */
+export function resolveQuizMechanics(tools: AgentSettings["tools"], allowAuto: boolean) {
+	if (allowAuto && tools?.explain === undefined) return "auto";
+	return tools?.explain === true ? "free" : "choice";
+}
+
 

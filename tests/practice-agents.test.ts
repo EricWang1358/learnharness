@@ -365,12 +365,17 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.match(teacher, /Rewriting is a normal, common event/);
 		// planning is the natural verification moment
 		assert.match(teacher, /planning is the natural moment for verification/);
-		// no size ceilings, and the detour keeps the pace (owner round, 2026-10-07)
+		// A small gap can be the entire plan. Breadth and depth vary independently.
 		assert.ok(!teacher.includes("Typically 5–15 nodes"), "the node-count cap is dead");
 		assert.match(teacher, /No size ceiling/);
 		assert.match(teacher, /never rush the repair/);
-		assert.match(teacher, /one and only pace/);
-		assert.match(teacher, /nothing to rush/, "the goal reiteration composes");
+		assert.match(teacher, /single useful node can be the entire plan/);
+		assert.match(teacher, /Depth and breadth are separate/);
+		assert.match(teacher, /prune mastered work/);
+		assert.match(teacher, /A prediction and a check are both optional/);
+		assert.match(teacher, /optional integrated challenge/);
+		assert.match(teacher, /Never mark the lesson complete while an offer or challenge is pending/);
+		assert.doesNotMatch(teacher, /every step, with .quiz.|Every teaching unit is a|One step, one check|one and only pace/);
 	});
 
 	it("the prober brackets the learner's edge without a rigid question sequence or forced miss", () => {
@@ -385,6 +390,12 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.match(prober, /a well-reasoned answer can justify a big jump in difficulty/i);
 		assert.match(prober, /Go deeper when the distinction would change the lesson/);
 		assert.match(prober, /Don't present an untested boundary as a finding/);
+		assert.match(prober, /streak of easy successes leaves the upper bound open/);
+		assert.match(prober, /comparable depth/);
+		assert.match(prober, /parallel case/);
+		assert.match(prober, /A dismissed item supplies no verdict/);
+		assert.match(prober, /If probing was skipped/);
+		assert.match(prober, /No question quota/);
 		assert.doesNotMatch(prober, /Binary-search every strand|escalate until it does/);
 	});
 
@@ -393,6 +404,9 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 			const prompt = composeInstructions(phase);
 			assert.match(prompt, /Free recall and free-form questions carry it in the answer text/);
 			assert.match(prompt, /A confident correct pick alone doesn't establish a floor/);
+			assert.match(prompt, /If both formats are available, choose for each task/);
+			assert.match(prompt, /When asked for original items, preserve the wording, data and choices/);
+			assert.match(prompt, /accept any that meet those criteria/);
 			assert.match(prompt, /In teaching, repair a failed check before building on that step/);
 			assert.doesNotMatch(prompt, /solid knowledge — move on/);
 		}

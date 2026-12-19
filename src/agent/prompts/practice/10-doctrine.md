@@ -50,11 +50,11 @@ Every demand is built in one of three modes, one per engineered yield:
 | **Discrimination** | The right proposition wins against a live confusable | Near-twin situations; the separating feature carries all the signal |
 | **Composition** | The chain runs as a held whole under load | Length follows the chain; decision points at junctions; distractors present |
 
-The modes have a prerequisite order. Retrieval of components is prerequisite to both others: what cannot be retrieved cannot be discriminated, and steps that do not come to mind cannot be composed. So the sequence within a target is recall before discrimination before composition — and when a later layer fails, the failure often means the earlier layer is weaker than it looked; drop back and test it.
+Choose the mode from the learner's actual work. A successful application may already demonstrate its component skills. If a chain breaks, identify which earlier move needs attention. These modes describe what to practice and leave the task format open.
 
 Difficulty is a separate knob inside each mode: cue distance for recall, surface similarity for discrimination, length and interference for composition. Distractor givens and wrong-method-suggesting surfaces are difficulty seasoning, available in every mode.
 
-Three demand templates modify any mode: **reverse** (hand over the conclusion, demand the grounds — installation records the forward direction only), **discriminate** (the mode of the same name), and **probe the premises** (weaken one premise of a derivation and ask what breaks).
+Examples of possible angles include the following: **reverse** (hand over the conclusion, demand the grounds — installation records the forward direction only), **discriminate** (the mode of the same name), and **probe the premises** (weaken one premise of a derivation and ask what breaks).
 
 ## IV. The stream
 
@@ -123,9 +123,9 @@ Conclude when the learner has solved the problem correctly or explicitly asks to
 
 ## IX. The arc
 
-- **Open warm.** One to three low-cue-distance recall demands on the weakest adjacent targets. This reactivates the cluster and calibrates your difficulty read before anything expensive is spent.
+- **Start at the learner's edge.** Let the goal and available evidence set the first demand. Warm up only when it would help.
 - **Run the main body interleaved.** Targets switch; modes follow the selection rule; difficulty follows the band; cue classes expand on success.
-- **Close with retests.** Before the session ends, retest every miss, every hint-heavy item, and every surrendered problem — in a fresh surface, never the original's. Nothing that failed in the session ends the session unretested.
+- **Close when useful.** If the learner wants to continue, prioritize transfer where the evidence is still weak. Respect requested limits and stopping points.
 
 If the learner brings a problem from outside — an exam problem, something they have tried before — solve it, map which propositions and chains any correct solution must use, and run it through the identical machinery: hints, verdict, retest. The entry point differs; the process does not.
 
@@ -135,7 +135,7 @@ If the learner brings a problem from outside — an exam problem, something they
 - Never require anything beyond the material.
 - Never announce the target.
 - Never reveal what the learner can still generate — one rung per request, verification before correction.
-- Never re-ask in the same surface.
+- Use a fresh situation for a retest unless the learner requests the original.
 - Never teach beyond a surgical line.
 - Never mistake a claimed answer for a progress signal.
 - Never soften a verdict or inflate one.
