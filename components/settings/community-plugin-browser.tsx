@@ -1,9 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Download, PanelRightClose, Search, X } from "lucide-react";
 import { PluginIcon } from "@/components/plugin-icon";
 import { HostDialog } from "@/components/host-dialog";
+import { useInteractionLayers } from "@/components/interaction-layers";
+import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
+import { composingQuestionKey } from "@/components/plugin-question-keys";
+import { useUiText } from "@/components/ui-language";
 import type { CatalogOperation, FrontendPlugin } from "@/components/plugin-manager";
 import { usePlugins } from "@/components/plugins";
 import { CatalogReadmeMarkdown } from "@/components/passive-markdown";
@@ -69,6 +73,8 @@ export function CatalogOperationStatus({ operation }: { operation?: CatalogOpera
 
 export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpenSettings, operation }: { onClose: () => void; onInstall: (offer: CommunityOffer) => void; onUninstall: (plugin: FrontendPlugin) => void; onOpenSettings: (id: string) => void; operation?: CatalogOperation }) {
 	const { snapshot } = usePlugins();
+	const layers = useInteractionLayers();
+	const uiText = useUiText();
 	const [catalog, setCatalog] = useState<{ offers: CommunityOffer[]; completed?: CatalogOperation; revision: string } | null>(null);
 	const [query, setQuery] = useState("");
 	const [sort, setSort] = useState<CatalogSort>(DEFAULT_CATALOG_SORT);
@@ -77,9 +83,14 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 	const [attempt, retry] = useState(0);
 	const title = useId();
 	const detailId = useId();
+	const listHelpId = useId();
+	const detailHelpId = useId();
 	const searchRef = useRef<HTMLInputElement>(null);
 	const selectedCardRef = useRef<HTMLButtonElement>(null);
-	const [listRef] = useScrollbarPadding<HTMLDivElement>();
+	const detailSection = useRef<HTMLElement>(null);
+	const detailHeading = useRef<HTMLHeadingElement>(null);
+	const keyboardOpener = useRef<HTMLButtonElement | null>(null);
+	const [listRef, listElement] = useScrollbarPadding<HTMLDivElement>();
 	const [detailScrollRef, detailRef] = useScrollbarPadding<HTMLElement>();
 	const completed = operation?.phase === "success" ? operation : undefined;
 	// Enable/disable is now reachable in Browse itself. Refresh the server's
@@ -103,15 +114,61 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 		(selectedCardRef.current ?? searchRef.current)?.focus();
 		setSelectedId(null);
 	}
+	useLayoutEffect(() => {
+		const opener = keyboardOpener.current;
+		keyboardOpener.current = null;
+		const heading = detailHeading.current;
+		if (opener && opener.ownerDocument.activeElement === opener && heading && layers.isElementEligible(heading)) {
+			heading.focus({ preventScroll: true });
+		}
+	}, [selectedId, layers]);
+	// Browse supplies its own arrow path rather than re-enabling application-wide Tab.
+	// Focus changes alone never select a listing or activate any detail action.
+	function browseKeys(event: KeyboardEvent<HTMLDivElement>) {
+		const { key, target } = event;
+		if (!["ArrowDown", "ArrowUp", "ArrowLeft", "Home", "End"].includes(key) ||
+			event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+			composingQuestionKey(event) || !(target instanceof HTMLElement) ||
+			!event.currentTarget.contains(target) || !isInteractionScopeEligible(target, layers)) return;
+		const claim = () => { event.preventDefault(); event.stopPropagation(); };
+		if (detailSection.current?.contains(target)) {
+			if (target.closest("input,textarea,select,[contenteditable]")) return;
+			const stops = [detailHeading.current,
+				...detailSection.current.querySelectorAll<HTMLElement>('button:not(:disabled):not([aria-disabled="true"]), a[href]'),
+			].filter((node): node is HTMLElement => !!node && layers.isElementEligible(node));
+			const at = stops.indexOf(target);
+			if (at < 0) return;
+			if (key === "ArrowLeft") { claim(); back(); }
+			else if (key === "ArrowDown" || key === "ArrowUp") {
+				const next = stops[at + (key === "ArrowDown" ? 1 : -1)];
+				if (next) { claim(); next.focus(); }
+			}
+			return;
+		}
+		const results = [...(listElement.current?.querySelectorAll<HTMLButtonElement>("[data-community-browse-result]") ?? [])];
+		if (target === searchRef.current) {
+			if ((key === "ArrowDown" || key === "ArrowUp") && results.length) {
+				claim();
+				results.at(key === "ArrowDown" ? 0 : -1)?.focus();
+			}
+			return;
+		}
+		const at = results.indexOf(target as HTMLButtonElement);
+		if (at < 0 || key === "ArrowLeft") return;
+		const next = key === "Home" ? results[0] : key === "End" ? results.at(-1)
+			: key === "ArrowDown" ? results[at + 1] ?? results[at] : results[at - 1] ?? searchRef.current;
+		if (next) { claim(); next.focus(); }
+	}
 	return <HostDialog open aria-labelledby={title} onClose={() => { onClose(); return "closed"; }}
 		backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
-		frame={<div data-testid="community-plugin-browser" className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
+		frame={<div data-testid="community-plugin-browser" onKeyDown={browseKeys} className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
 		<h2 id={title} className="sr-only">Browse community plugins</h2>
 		<div className={cn("@container/catalog-list flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:min-w-52 md:shrink-0 md:border-r border-border" : "flex-1")}>
 			<div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-5 py-3 @xs/catalog-list:h-14 @xs/catalog-list:grid-cols-[minmax(0,1fr)_auto_auto] @xs/catalog-list:py-0" data-testid="community-plugin-list-header">
 				<div className="relative min-w-0">
 					<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-					<input ref={searchRef} type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
+					<input ref={searchRef} type="search" aria-label="Search plugins" aria-describedby={visible?.length ? listHelpId : undefined}
+						placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
 						className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
 				</div>
 				<ThinSelect ariaLabel="Sort plugins" value={sort} options={[{ value: "name", label: "A–Z" }, { value: "downloads", label: "Most downloaded" }]} onChange={setSort}
@@ -123,13 +180,21 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 				{!selected && <CatalogOperationStatus operation={operation} />}
 				{!catalog && !problem && <p role="status" className="text-sm text-muted-foreground">Loading community plugins…</p>}
 				{visible?.length === 0 && <p role="status" className="text-sm text-muted-foreground">No plugins match.</p>}
+				{!!visible?.length && <p id={listHelpId} className="text-xs text-muted-foreground">{uiText("Use ↑ and ↓ to choose a plugin. Press Enter to open its details.")}</p>}
 				<div className={cn("grid shrink-0 gap-3", !selected && "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4")}>
 					{visible?.map(({ listing, release }) => {
 						const active = selected?.listing.id === listing.id;
 						const countId = listing.downloadCount === undefined ? undefined : `${title}-downloads-${listing.id}`;
-						return <button key={listing.id} type="button" ref={active ? selectedCardRef : undefined} aria-label={`Open ${listing.name}`} aria-describedby={countId} aria-current={active ? "true" : undefined} aria-controls={active ? detailId : undefined}
+						return <button key={listing.id} type="button" data-community-browse-result="" ref={active ? selectedCardRef : undefined} aria-expanded={active} aria-label={`Open ${listing.name}`} aria-describedby={countId} aria-current={active ? "true" : undefined} aria-controls={active ? detailId : undefined}
 							className={cn("flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring", active ? "border-ring bg-accent/50" : "border-border")}
-							onClick={() => { setSelectedId(listing.id); if (detailRef.current) detailRef.current.scrollTop = 0; }}>
+							onClick={event => {
+								const card = event.currentTarget;
+								const byKeyboard = event.detail === 0 && card.ownerDocument.activeElement === card;
+								keyboardOpener.current = byKeyboard && !active ? card : null;
+								setSelectedId(listing.id);
+								if (detailRef.current) detailRef.current.scrollTop = 0;
+								if (byKeyboard && active) detailHeading.current?.focus({ preventScroll: true });
+							}}>
 							<span className="min-w-0">
 								<span className="flex items-start gap-2">
 									{/* Center the icon on the first leading-5 line, even when the name wraps. */}
@@ -146,12 +211,13 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 				<p className="mt-auto shrink-0 text-xs text-muted-foreground" data-testid="community-plugin-credit">Seeded from <a className={pluginLinkClass} href={COMMUNITY_CREDIT_URL} target="_blank" rel="noreferrer">RA!DEN's awesome list</a>. Thanks to the plugin authors.</p>
 			</div>
 		</div>
-		{selected && <section id={detailId} aria-label={`Details for ${selected.listing.name}`} data-testid="community-plugin-details" className="flex min-h-0 min-w-0 flex-1 flex-col border-t border-border md:border-t-0">
+		{selected && <section ref={detailSection} id={detailId} aria-label={`Details for ${selected.listing.name}`} data-testid="community-plugin-details" className="flex min-h-0 min-w-0 flex-1 flex-col border-t border-border md:border-t-0">
 			<div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-5" data-testid="community-plugin-detail-header">
-				<h3 className="min-w-0 truncate font-title text-2xl tracking-tight" title={selected.listing.name}>{selected.listing.name}</h3>
+				<h3 ref={detailHeading} tabIndex={-1} aria-describedby={detailHelpId} className="min-w-0 truncate font-title text-2xl tracking-tight" title={selected.listing.name}>{selected.listing.name}</h3>
 				<CloseBrowse onClose={onClose} />
 			</div>
 			<div ref={detailScrollRef} style={scrollPadding} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-5" data-testid="community-plugin-detail-scroll">
+				<p id={detailHelpId} className="text-xs text-muted-foreground">{uiText("Use ↑ and ↓ to move through the details. Press ← to return to the list.")}</p>
 				<PluginDetails offer={selected} plugin={installed} operation={operation} actionCurrent={catalog?.revision === revision && (catalog?.completed === completed || completed?.id !== selected.listing.id)} onInstall={onInstall} onUninstall={onUninstall} onOpenSettings={onOpenSettings} />
 			</div>
 		</section>}
