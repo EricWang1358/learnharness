@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ProductDshModelNotice } from "./dsh-product-model";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
@@ -130,7 +130,8 @@ export function DraftShell(props: DraftShellProps) {
 
 /* Stable dictation still finishes before the existing composer sends. */
 function DictatingDraftSurface(props: DraftShellProps) {
-	const dictation = useDictation({ append: (t) => props.onChange(joinDictation(props.text, t)) });
+	const dictation = useDictation({ append: (t) => props.onChange(joinDictation(props.text, t)),
+		disabled: props.busy && process.env.LH_RELEASE_PREFIX === "dsh-" });
 	return <DraftSurface {...props} dictation={dictation} />;
 }
 
@@ -154,6 +155,9 @@ function DraftSurface({
 	dictation,
 }: DraftShellProps & { dictation?: Dictation }) {
 	const uiText = useUiText();
+	const desktopDraft = !managedDshBeta && process.env.LH_RELEASE_PREFIX === "dsh-";
+	const starting = desktopDraft && busy;
+	const statusId = useId();
 	const controller = useOptionalInteractionLayers();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -181,6 +185,7 @@ function DraftSurface({
 	 * which reads its REF mirror, so the post-await timing of React's
 	 * re-render cannot eat the dictated tail. */
 	const handleSend = () => {
+		if (starting) return;
 		if (dictation?.active) {
 			// Failed transcription stays visible in the dictation bar, with the draft intact.
 			void dictation.finish().then(onSend, () => {});
@@ -200,7 +205,6 @@ function DraftSurface({
 			if (isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
 	}, [dictation?.active, controller]);
-	const desktopDraft = !managedDshBeta && process.env.LH_RELEASE_PREFIX === "dsh-";
 	const intro = process.env.LH_RELEASE_PREFIX === "dsh-" ? <DraftIntro practice={mode === "practice"} /> : (
 		<ConversationEmptyState
 			title={mode === "practice" ? uiText("New practice session") : uiText("New session")}
@@ -248,9 +252,13 @@ function DraftSurface({
 								</p>}
 								{managedDshBeta && !ownedProductDshProfile && nativeSettingsRequired && <p role="alert" data-testid="dsh-native-settings-required" className="pointer-events-auto mb-2 text-sm text-destructive">{DSH_NATIVE_SETTINGS_REQUIRED}</p>}
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+								{desktopDraft && <p id={statusId} role="status" aria-atomic="true" data-testid="dsh-starting-lesson"
+									className={starting ? "mb-2 text-sm text-muted-foreground" : "sr-only"}>{starting ? uiText("正在创建课程…") : ""}</p>}
 								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
 										busy={busy}
+										starting={starting}
+										startingStatusId={statusId}
 										value={text}
 										onChange={onChange}
 										onSend={handleSend}
@@ -269,7 +277,7 @@ function DraftSurface({
 										placeholder={process.env.LH_RELEASE_PREFIX === "dsh-" ? mode === "practice" ? uiText("想练习什么？") : uiText("输入课程主题、问题或任务…") : mode === "practice" ? uiText("What do you want to practice?") : uiText("What do you want to learn?")}
 									/>
 								</div>
-								{dictation && <StatsBar dictationSlot={<><CourseActions /><DictationBar dictation={dictation} /></>} turns={[]} />}
+								{dictation && <StatsBar dictationSlot={<><CourseActions /><DictationBar dictation={dictation} disabled={starting} /></>} turns={[]} />}
 							</div>
 						</div>
 					</div>
@@ -306,12 +314,13 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 	 * landed via setState and may not have re-rendered yet. The send reads
 	 * the mirror; every write keeps it current. */
 	const textRef = useRef("");
+	const startingRef = useRef(false);
 	const applyText = (v: string) => {
+		if (!managedDshBeta && process.env.LH_RELEASE_PREFIX === "dsh-" && startingRef.current) return;
 		textRef.current = v;
 		setText(v);
 	};
 	const [busy, setBusy] = useState(false);
-	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState<"start" | "dsh-settings" | "existing" | null>(null);
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the

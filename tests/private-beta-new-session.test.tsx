@@ -10,6 +10,7 @@ import { ServerEventsProvider, type NotifySource } from "../components/server-ev
 import { NewSession } from "../components/new-session.tsx";
 import { OPENING_PROMPT_FAILURE, readOpeningPromptEntry } from "../components/opening-prompt.ts";
 import { useModelCatalog } from "../components/model-catalog.ts";
+import { LanguageProvider } from "../components/ui-language.tsx";
 import { useModelSetup } from "../components/setup-cta.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { installModalDom } from "./modal-dom.ts";
@@ -18,9 +19,9 @@ const lesson = "A draft about standard deviation";
 const created = "chat_fixture_aabbccdd";
 const settingsCode = "dsh_native_settings_required";
 
-async function mount(t: TestContext, beta: boolean, reply: (request: number) => Response = () => Response.json({ id: created }), ownedProductDshProfile = false,
+async function mount(t: TestContext, beta: boolean, reply: (request: number) => Response | Promise<Response> = () => Response.json({ id: created }), ownedProductDshProfile = false,
 	readModel: () => Response = () => Response.json({ status: "not-configured" }),
-	editModel?: (body: unknown) => Response | Promise<Response>) {
+	editModel?: (body: unknown) => Response | Promise<Response>, catalog: unknown = { slots: {}, providers: [], models: [] }, language?: "en" | "zh") {
 	const dom = parseHTML('<html><head></head><body><main id="root"></main></body></html>');
 	const location = new URL("http://127.0.0.1:48123/chat/new");
 	const paths: string[] = [];
@@ -38,7 +39,7 @@ async function mount(t: TestContext, beta: boolean, reply: (request: number) => 
 		if (url === "/api/chats" && method === "POST") return reply(calls.filter(call => call.method === "POST").length);
 		if (url === "/api/dsh-model" && method === "GET") return readModel();
 		if (url === "/api/dsh-model/selection" && method === "POST" && editModel) return editModel(calls.at(-1)!.body);
-		if (url === "/api/models") return Response.json({ slots: {}, providers: [], models: [] });
+		if (url === "/api/models") return Response.json(catalog);
 		if (url === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "parakeet" } } });
 		return Response.json({ error: "Unexpected synthetic request" }, { status: 503 });
 	};
@@ -74,12 +75,12 @@ async function mount(t: TestContext, beta: boolean, reply: (request: number) => 
 	const render = async (child: React.ReactNode) => act(async () => {
 		root.render(<InteractionLayersProvider><AppRouterContext.Provider value={router}>
 			<PathnameContext.Provider value={location.pathname}><ServerEventsProvider connect={connect}>
-				{child}
+				{language ? <LanguageProvider initial={language}>{child}</LanguageProvider> : child}
 			</ServerEventsProvider></PathnameContext.Provider>
 		</AppRouterContext.Provider></InteractionLayersProvider>);
 	});
 	await render(<NewSession initialConfigured={false} managedDshBeta={beta} ownedProductDshProfile={ownedProductDshProfile} mode={beta ? "practice" : "teach"} />);
-	const query = (selector: string) => dom.document.querySelector<HTMLElement>(selector);
+	const query = <T extends HTMLElement = HTMLElement,>(selector: string) => dom.document.querySelector<T>(selector);
 	const click = async (selector: string) => act(async () => {
 		const button = query(selector);
 		assert.ok(button, selector);
@@ -262,4 +263,84 @@ test("product status shows the saved DSH model, discards stale status on refresh
 	assert.equal(f.editor().textContent, lesson);
 	assert.deepEqual(f.paths, []);
 	assert.deepEqual(f.calls, Array.from({ length: 3 }, () => ({ url: "/api/dsh-model", method: "GET", redirect: "error", body: null })));
+});
+
+
+for (const language of ["en", "zh"] as const) test("stable DSH New Session freezes the submitted draft until create settles and retries only explicitly: " + language, async t => {
+	const previous = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => { if (previous === undefined) delete process.env.LH_RELEASE_PREFIX; else process.env.LH_RELEASE_PREFIX = previous; });
+	const model = { provider: "fixture", id: "fixture-model" };
+	const slot = { model, thinkingLevel: "medium" };
+	const catalog = { models: [{ ...model, name: "Fixture model", thinkingLevels: ["medium"] }],
+		slots: { strong: slot, cheap: slot, vision: slot }, providers: [{ id: model.provider, name: "Fixture", keyPresent: true }] };
+	const replies: ((response: Response) => void)[] = [];
+	const f = await mount(t, false, () => new Promise<Response>(resolve => { replies.push(resolve); }), false, undefined, undefined, catalog, language);
+	const status = f.query('[data-testid="dsh-starting-lesson"]');
+	assert.ok(status, "the starting status must exist before creation can update it");
+	const submitted = "Teach me a new synthetic lesson.";
+	const retry = "Teach me a revised synthetic lesson.";
+	await f.type(submitted);
+	const editor = f.editor(), send = f.query<HTMLButtonElement>('[data-testid="composer"] button[type="submit"]')!;
+	const origin = language === "en" ? send : editor;
+	await act(async () => {
+		origin.focus();
+		// LinkeDOM does not enact a submit button's native default action.
+		f.query('[data-testid="composer"]')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+		// A native input can be delivered in the same callback batch
+		// before the lock's DOM attributes are committed.
+		editor.textContent = "A late synthetic native input.";
+		editor.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	const requests = () => f.calls.filter(call => call.url === "/api/chats" && call.method === "POST");
+	assert.deepEqual(requests().map(call => call.body), [{ title: submitted }]);
+	assert.deepEqual(f.paths, []);
+	assert.equal(f.query('[data-testid="dsh-starting-lesson"]'), status);
+	assert.equal(status.getAttribute("role"), "status");
+	assert.equal(status.getAttribute("aria-atomic"), "true");
+	assert.equal(status.textContent, language === "en" ? "Starting lesson…" : "正在创建课程…");
+	assert.equal(f.editor(), editor);
+	assert.equal(editor.ownerDocument.activeElement, origin);
+	assert.equal(editor.getAttribute("contenteditable"), "false");
+	assert.equal(editor.getAttribute("aria-readonly"), "true");
+	assert.equal(editor.textContent, submitted, "pre-commit events cannot make a shadow draft");
+	assert.equal(editor.getAttribute("aria-describedby"), status.id);
+	assert.equal(send.getAttribute("aria-disabled"), "true");
+	assert.equal(send.getAttribute("aria-describedby"), status.id);
+	assert.equal(send.getAttribute("aria-label"), language === "en" ? "Send" : "发送");
+	assert.equal(send.disabled, false, "the initiating button is still focusable");
+	assert.equal(f.query('[data-testid="attach-files"]'), null);
+	assert.ok(f.query<HTMLButtonElement>('[data-testid="dictation-toggle"]')?.disabled);
+	await f.type("A synthetic input that would otherwise be lost.");
+	await act(async () => {
+		const EventCtor = editor.ownerDocument.defaultView!.CustomEvent;
+		editor.dispatchEvent(new EventCtor("lh:insert-file-paths", { detail: ["not-a-real-note.md"] }));
+		send.click(); // The button is still focusable; the event must be guarded.
+	});
+	await f.submit();
+	assert.equal(editor.textContent, submitted);
+	assert.equal(requests().length, 1);
+	await act(async () => { replies.shift()!(Response.json({ error: "synthetic refusal" }, { status: 503 })); });
+	assert.equal(status.textContent, "");
+	assert.equal(f.editor(), editor);
+	assert.equal(editor.ownerDocument.activeElement, origin);
+	assert.equal(editor.getAttribute("contenteditable"), "true");
+	assert.equal(editor.getAttribute("aria-readonly"), null);
+	assert.equal(editor.getAttribute("aria-describedby"), null);
+	assert.equal(send.getAttribute("aria-disabled"), null);
+	assert.ok(f.query('[data-testid="attach-files"]'));
+	assert.equal(editor.textContent, submitted);
+	assert.match(f.query('[role="alert"]')?.textContent ?? "", /Your message is still here/);
+	assert.equal(readOpeningPromptEntry(created), undefined);
+
+	await f.type(retry);
+	assert.equal(requests().length, 1);
+	await f.submit();
+	assert.deepEqual(requests().map(call => call.body), [{ title: submitted }, { title: retry }]);
+	assert.equal(status.textContent, language === "en" ? "Starting lesson…" : "正在创建课程…");
+	assert.equal(f.query('[role="alert"]'), null);
+	await act(async () => { replies.shift()!(Response.json({ id: created })); });
+	assert.deepEqual(f.paths, ["/chat/" + created]);
+	assert.deepEqual(readOpeningPromptEntry(created), { text: retry, attempted: false });
+	assert.equal(requests().length, 2);
 });

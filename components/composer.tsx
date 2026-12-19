@@ -116,6 +116,8 @@ export function ChatSessionComposer({
 
 export function Composer({
 	busy,
+	starting = false,
+	startingStatusId,
 	value,
 	onChange,
 	onSend,
@@ -138,6 +140,9 @@ export function Composer({
 	onSend: () => void;
 	onStop: () => void;
 	canSend: boolean;
+	/** A draft is being turned into a session, not a stoppable chat turn. */
+	starting?: boolean;
+	startingStatusId?: string;
 	autoFocus?: boolean;
 	/** The page's handle to the textarea — the dictation-end focus (owner,
 	 *  2026-10-01): a run ending hands the cursor to the bare composer. */
@@ -167,6 +172,7 @@ export function Composer({
 	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
 	const act = () => {
+		if (starting) return;
 		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();
 		else if (action === "send") onSend();
@@ -191,7 +197,9 @@ export function Composer({
 				onValueChange={onChange}
 				onPasteImages={clipboard?.onPasteImages}
 				defaultDropTarget={defaultDropTarget}
-				fileInsertion={fileInsertion}
+				fileInsertion={fileInsertion && !starting}
+				readOnly={starting}
+				aria-describedby={starting ? startingStatusId : undefined}
 				onKeyDown={(e) => {
 					if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
 					// Esc ends dictation before anything else Esc might someday mean
@@ -217,7 +225,7 @@ export function Composer({
 				autoFocus={autoFocus}
 				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 			/>
-			{allowAttachments && <AttachFilesButton editorRef={editorRef} />}
+			{allowAttachments && !starting && <AttachFilesButton editorRef={editorRef} />}
 			{/* The button follows the text (owner report 2026-10-03): while
 				 a turn runs WITH text typed it stays the SEND affordance
 				 (click = steer — steering must be clickable, not Enter-only);
@@ -232,7 +240,7 @@ export function Composer({
 				 (click and Enter share one lane), and typing anything
 				 returns the regular send. The green is the app's correct-
 				 answer register (answered-card's success token). */}
-				{nextProblem && !busy && !canSend ? (
+				{nextProblem && !starting && !busy && !canSend ? (
 					<button
 						type="submit"
 						data-testid="next-problem-button"
@@ -245,16 +253,19 @@ export function Composer({
 				) : (
 					<button
 						type="submit"
-						aria-label={busy && !canSend ? uiText("Stop") : uiText("Send")}
-						disabled={!busy && !canSend}
+						aria-label={busy && !starting && !canSend ? uiText("Stop") : uiText("Send")}
+						aria-disabled={starting || undefined}
+						aria-describedby={starting ? startingStatusId : undefined}
+						disabled={!starting && !busy && !canSend}
 						className={cn(
 							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
-							busy && !canSend
+							starting && "aria-disabled:cursor-wait aria-disabled:opacity-40",
+							busy && !starting && !canSend
 								? "bg-secondary text-foreground hover:bg-accent"
 								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
 						)}
 					>
-						{busy && !canSend ? <SquareIcon className="size-4" /> : process.env.LH_RELEASE_PREFIX === "dsh-" ?
+						{busy && !starting && !canSend ? <SquareIcon className="size-4" /> : process.env.LH_RELEASE_PREFIX === "dsh-" ?
 							<ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
 					</button>
 				)}

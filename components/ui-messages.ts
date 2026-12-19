@@ -1003,6 +1003,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"新任务将使用新目录，已有文件保留在原处": "New tasks use the new folder. Existing files stay in place.",
 		"打开笔记目录": "Open notes folder",
 		"首次写入时创建，改路径不移动已有文件。": "Created on first write. Changing this path keeps existing files in place.",
+		"正在创建课程…": "Starting lesson…",
 		"同步目录名": "Sync folder names",
 		"收起预览": "Close preview",
 		"已同步目录名": "Folder name updated",

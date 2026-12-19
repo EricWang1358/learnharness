@@ -33,6 +33,8 @@ export type PathInputProps = Omit<React.HTMLAttributes<HTMLDivElement>, "childre
 	fileInsertion?: boolean;
 	/** Native text-input semantics: strip CR/LF and leave Enter to the caller. */
 	singleLine?: boolean;
+	/** Keep the existing value selectable without accepting local edits. */
+	readOnly?: boolean;
 	/** Opt-in for native image-capable editors; ordinary text still pastes. */
 	onPasteImages?: (event: ClipboardEvent) => void;
 };
@@ -53,13 +55,13 @@ export function pathInputClassName(singleLine: boolean): string {
 }
 
 export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(function PathInput({
-	value, onValueChange, placeholder, autoFocus, defaultDropTarget = false, fileInsertion = true, singleLine = false, className,
+	value, onValueChange, placeholder, autoFocus, defaultDropTarget = false, fileInsertion = true, singleLine = false, readOnly = false, className,
 	onKeyDown, onFocus, onBlur, onInput, onPaste, onPasteImages, onCopy, onCut,
 	onCompositionStart, onCompositionEnd, ...props
 }, forwardedRef) {
 	const rootRef = React.useRef<HTMLDivElement>(null);
 	const controllerRef = React.useRef<Controller | null>(null);
-	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion, onPasteImages });
+	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion, onPasteImages, readOnly });
 	const composing = React.useRef(false);
 	const [chips, setChips] = React.useState<ChipHost[]>([]);
 	// Keep this text child immutable: SSR/hydration gets the complete draft,
@@ -67,7 +69,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 	const initial = React.useRef({ value: normalizePathInputValue(value, singleLine), autoFocus, singleLine });
 
 	React.useImperativeHandle(forwardedRef, () => rootRef.current!, []);
-	React.useLayoutEffect(() => { callbacks.current = { onValueChange, singleLine, fileInsertion, onPasteImages }; }, [onValueChange, singleLine, fileInsertion, onPasteImages]);
+	React.useLayoutEffect(() => { callbacks.current = { onValueChange, singleLine, fileInsertion, onPasteImages, readOnly }; }, [onValueChange, singleLine, fileInsertion, onPasteImages, readOnly]);
 
 	React.useLayoutEffect(() => {
 		const root = rootRef.current!;
@@ -112,6 +114,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		function change(next: PathEditSnapshot, {
 			record = true, before = snapshot(), notify = true, native = false,
 		}: { record?: boolean; before?: PathEditSnapshot; notify?: boolean; native?: boolean } = {}) {
+			if (callbacks.current.readOnly) return;
 			const rawValue = next.value;
 			next = normalizePathEdit(next, callbacks.current.singleLine);
 			const changed = next.value !== current;
@@ -142,6 +145,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			if (next) change(next, { record: false });
 		}
 		function stage(paths: string[]) {
+			if (callbacks.current.readOnly) return;
 			if (composing.current) { pendingPaths.push(...paths); return; }
 			remember();
 			// Global drop may have moved focus: saved selection is still authoritative.
@@ -153,6 +157,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			restorePathSelection(root, saved);
 		}
 		function cite(detail: InsertCitationDetail) {
+			if (callbacks.current.readOnly) return;
 			if (composing.current) { pendingCitations.push(detail); return; }
 			remember();
 			const next = insertCitation(current, saved, detail.link);
@@ -187,6 +192,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			if (Array.isArray(paths) && paths.every((path) => typeof path === "string")) stage(paths);
 		}
 		function beforeInput(event: InputEvent) {
+			if (callbacks.current.readOnly) { event.preventDefault(); return; }
 			if (composing.current || event.isComposing) return;
 			remember();
 			beforeEdit = snapshot();
@@ -223,6 +229,11 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			}
 		}
 		function input() {
+			if (callbacks.current.readOnly) {
+				// A late native input/composition event can follow the lock.
+				if (readPathInput(root) !== current) paint(saved, document.activeElement === root);
+				return;
+			}
 			if (composing.current) {
 				root.dataset.empty = normalizePathInputValue(readPathInput(root), callbacks.current.singleLine).length === 0 ? "true" : "false";
 				return;
@@ -234,7 +245,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			change({ value: nextValue, selection: selection ?? saved }, { before: previous, native: selection !== null });
 		}
 		function keyDown(event: KeyboardEvent) {
-			if (composing.current || event.isComposing || event.keyCode === 229) return;
+			if (callbacks.current.readOnly || composing.current || event.isComposing || event.keyCode === 229) return;
 			// Shift+Delete is native Cut on Windows/Linux, not forward deletion.
 			// Let the browser dispatch cut so our clipboard handler can own it.
 			if (event.key === "Delete" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) return;
@@ -260,6 +271,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			}
 		}
 		function paste(event: ClipboardEvent) {
+			if (callbacks.current.readOnly) { event.preventDefault(); return; }
 			if (event.defaultPrevented) return;
 			callbacks.current.onPasteImages?.(event);
 			event.preventDefault();
@@ -279,6 +291,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			if (event.type === "cut" && !composing.current) change(replacePathSelection(current, saved, ""));
 		}
 		function startComposition() {
+			if (callbacks.current.readOnly) return;
 			remember();
 			composing.current = true;
 			compositionStart = snapshot();
@@ -287,6 +300,10 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			// Some browsers send the final input immediately AFTER compositionend.
 			queueMicrotask(() => {
 				if (!mounted) return;
+				if (callbacks.current.readOnly) {
+					controllerRef.current?.external(pendingExternal ?? current);
+					return;
+				}
 				let nextValue = readPathInput(root);
 				let selection = readPathSelection(root) ?? saved;
 				const previous = compositionStart ?? snapshot();
@@ -316,7 +333,15 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			remember,
 			external(next) {
 				next = normalizePathInputValue(next, callbacks.current.singleLine);
-				if (composing.current) { pendingExternal = next; return; }
+				if (callbacks.current.readOnly) {
+					// Reconcile with the controlled draft as soon as it locks,
+					// even if a browser event arrived before the React commit.
+					composing.current = false;
+					compositionStart = beforeEdit = null;
+					pendingExternal = null;
+					pendingPaste = []; pendingPaths = []; pendingCitations = [];
+					if (next === current && readPathInput(root) !== current) paint(saved, document.activeElement === root);
+				} else if (composing.current) { pendingExternal = next; return; }
 				if (next === current) return;
 				remember();
 				const previous = snapshot();
@@ -372,7 +397,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		};
 	}, []);
 
-	React.useLayoutEffect(() => { controllerRef.current?.external(value); }, [value, singleLine]);
+	React.useLayoutEffect(() => { controllerRef.current?.external(value); }, [value, singleLine, readOnly]);
 
 	return <>
 		<div
@@ -382,7 +407,9 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			aria-label={props["aria-label"] ?? placeholder}
 			aria-multiline={singleLine ? "false" : "true"}
 			aria-placeholder={placeholder}
-			contentEditable
+			contentEditable={!readOnly}
+			aria-readonly={readOnly || props["aria-readonly"]}
+			tabIndex={readOnly ? props.tabIndex ?? 0 : props.tabIndex}
 			suppressContentEditableWarning
 			data-file-path-input={fileInsertion ? "" : undefined}
 			data-empty={initial.current.value.length === 0 ? "true" : "false"}
