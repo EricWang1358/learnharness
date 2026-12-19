@@ -122,9 +122,6 @@ function pointOf(chatId: string, messageId?: string): ProvenancePoint[] {
 	return [{ chatId, messageId: messageId ?? "" }];
 }
 
-const samePoint = (a: ProvenancePoint, b: ProvenancePoint): boolean =>
-	a.chatId === b.chatId && a.messageId === b.messageId;
-
 // ─── the merger (extraction pipeline stage 3 — deterministic) ────────────────
 
 /**
@@ -435,6 +432,35 @@ export interface DerivedGraph {
  * `store events, derive state` — this is the only reader that matters.
  */
 export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
+	// Keep small entries on the cheap array path; lazily index growing
+	// histories so repeated encounters do not rescan their entire history.
+	// The arrays remain the ordered output, including the first line as-is.
+	const indexAt = 16;
+	const seenPhrasings = new Map<GraphNode, Set<string>>();
+	const seenPoints = new Map<GraphNode | GraphChain, Set<string>>();
+	const pointKey = ({ chatId, messageId }: ProvenancePoint) =>
+		// A length prefix keeps arbitrary IDs unambiguous without nesting maps.
+		chatId.length + ":" + chatId + messageId;
+	const appendProvenance = (entry: GraphNode | GraphChain, points: readonly ProvenancePoint[]): void => {
+		for (const point of points) {
+			if (entry.provenance.length < indexAt) {
+				if (!entry.provenance.some(q => q.chatId === point.chatId && q.messageId === point.messageId)) {
+					entry.provenance.push(point);
+				}
+				continue;
+			}
+			let seen = seenPoints.get(entry);
+			if (!seen) {
+				seen = new Set(entry.provenance.map(pointKey));
+				seenPoints.set(entry, seen);
+			}
+			const key = pointKey(point);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			entry.provenance.push(point);
+		}
+	};
+
 	// Merge node lines by id (first line defines; later lines add phrasings).
 	const byId = new Map<string, GraphNode>();
 	for (const line of graphStore.readNodes()) {
@@ -445,11 +471,21 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 		}
 		// A later line's statement is a phrasing, not a replacement.
 		for (const phrasing of [line.statement, ...line.aliases]) {
-			if (phrasing.length > 0 && !existing.aliases.includes(phrasing)) existing.aliases.push(phrasing);
+			if (!phrasing.length) continue;
+			if (existing.aliases.length < indexAt) {
+				if (!existing.aliases.includes(phrasing)) existing.aliases.push(phrasing);
+				continue;
+			}
+			let seen = seenPhrasings.get(existing);
+			if (!seen) {
+				seen = new Set(existing.aliases);
+				seenPhrasings.set(existing, seen);
+			}
+			if (seen.has(phrasing)) continue;
+			seen.add(phrasing);
+			existing.aliases.push(phrasing);
 		}
-		for (const pt of line.provenance) {
-			if (!existing.provenance.some((q) => samePoint(q, pt))) existing.provenance.push(pt);
-		}
+		appendProvenance(existing, line.provenance);
 	}
 
 	// Merge chain assertion lines by (premises, conclusion): the first
@@ -460,9 +496,7 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 		const key = chainKey(line.premises, line.conclusion);
 		const existing = byKey.get(key);
 		if (existing) {
-			for (const pt of line.provenance) {
-				if (!existing.provenance.some((q) => samePoint(q, pt))) existing.provenance.push(pt);
-			}
+			appendProvenance(existing, line.provenance);
 		} else {
 			const chain: GraphChain = { ...line, premises: [...line.premises], provenance: [...line.provenance] };
 			byKey.set(key, chain);
