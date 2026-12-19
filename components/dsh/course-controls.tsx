@@ -220,6 +220,6 @@ export function GraphScope() {
 				...w.state.spaces.map(s => ({ value: s.id, label: s.name, hint: s.root }))]}>
 			<Network size={15} /><span className="ds-access-label">{w.state.spaces.find(s => s.id === w.graphSpace)?.name ?? uiText("全局图谱")}</span>
 		</DshPicker>
-		<button className="ds-tool" title={uiText("掌握证据")} onClick={() => w.show({ tab: "mastery" })}><Check size={15} /><span>{uiText("掌握证据")}</span></button>
+		<button className="ds-tool" title={uiText("掌握证据")} onClick={event => w.show({ tab: "mastery", returnFocus: event.currentTarget })}><Check size={15} /><span>{uiText("掌握证据")}</span></button>
 	</div>;
 }
