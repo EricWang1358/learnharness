@@ -40,6 +40,27 @@ describe("findSessionTextMatches — literal, case-insensitive, regex-inert", ()
 		assert.deepEqual(findSessionTextMatches("anything", ""), []);
 	});
 
+	it("matches composed and decomposed spellings at their original UTF-16 offsets", () => {
+		const text = "📚 Cafe\u0301 • CAF\u00c9 • Cafe";
+		for (const query of ["Caf\u00e9", "CAFE\u0301"]) {
+			const matches = findSessionTextMatches(text, query);
+			assert.deepEqual(matches, [{ start: 3, end: 8 }, { start: 11, end: 15 }]);
+			assert.deepEqual(matches.map(m => text.slice(m.start, m.end)), ["Cafe\u0301", "CAF\u00c9"]);
+		}
+		assert.deepEqual(findSessionTextMatches(text, "Cafe"), [{ start: 18, end: 22 }]);
+	});
+
+	it("keeps case matching without stripping accents or folding compatibility characters", () => {
+		// Capital J with a caron has no single precomposed form: normalizing
+		// separately to NFC before case-insensitive matching would miss it.
+		assert.deepEqual(findSessionTextMatches("J\u030c ǰ", "ǰ"), [{ start: 0, end: 2 }, { start: 3, end: 4 }]);
+		assert.deepEqual(findSessionTextMatches("İ i", "i"), [{ start: 2, end: 3 }]);
+		assert.deepEqual(findSessionTextMatches("Ｆｕｌｌ full", "FULL"), [{ start: 5, end: 9 }]);
+		assert.deepEqual(findSessionTextMatches("\u304b\u3099\u306a / \u304b\u306a", "\u304c\u306a"), [{ start: 0, end: 3 }]);
+		assert.deepEqual(findSessionTextMatches("\u304b\u3099\u306a / \u304b\u306a", "\u304b"), [{ start: 6, end: 7 }]);
+		assert.deepEqual(findSessionTextMatches("\u1112\u1161\u11ab\u1100\u1173\u11af", "\ud55c\uae00"), [{ start: 0, end: 6 }]);
+	});
+
 	it("unicode-aware, and offsets are UTF-16 into the text as-is", () => {
 		assert.deepEqual(findSessionTextMatches("α αα", "αα"), [{ start: 2, end: 4 }]);
 	});
@@ -70,6 +91,27 @@ describe("sessionFindRanges — the displayed-text DOM seam", () => {
 		const first = ranges[0]!;
 		assert.equal(first.startContainer.nodeName, "#text");
 		assert.equal(first.toString().length, "chain rule".length);
+	});
+
+	it("maps a canonical match to the original inline nodes, including a combining mark", () => {
+		mount(`<div data-session-find-root=""><p>📚 Caf<strong>e</strong><em>\u0301</em> and <b>Cafe</b></p></div>`);
+		const scope = document.body as unknown as HTMLElement;
+		const line = document.querySelector("p")!;
+		const accents = document.querySelector("em")!;
+		const [accented] = sessionFindRanges(scope, "CAF\u00c9");
+		assert.ok(accented);
+		assert.strictEqual(accented.startContainer, line.firstChild);
+		assert.equal(accented.startOffset, 3, "the emoji occupies two UTF-16 code units");
+		assert.strictEqual(accented.endContainer, accents.firstChild);
+		assert.equal(accented.endOffset, 1);
+		assert.equal(accented.toString(), "Cafe\u0301");
+		const plain = sessionFindRanges(scope, "Cafe");
+		assert.equal(plain.length, 1, "a plain query does not highlight part of the accented glyph");
+		assert.strictEqual(plain[0]!.startContainer, document.querySelector("b")!.firstChild);
+		const identity = sessionRangeIdentity(accented);
+		line.append(" and some new text");
+		const [again] = sessionFindRanges(scope, "Cafe\u0301");
+		assert.ok(sameSessionRange(again!, identity), "an equivalent query still points to the same DOM range after an append");
 	});
 
 	it("searches only marked session roots — chrome, dialogs, and the composer stay out", () => {
