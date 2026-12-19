@@ -468,6 +468,8 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Move outside folders": "移出文件夹",
 		"Settings": "设置",
 		"Rename": "重命名",
+		"Saving title…": "正在保存标题…",
+		"Rename failed. Press Enter to try again.": "重命名失败。按 Enter 重试。",
 		"Export as Markdown…": "导出为 Markdown…",
 		"Delete…": "删除…",
 		"New subfolder": "新建子文件夹",
