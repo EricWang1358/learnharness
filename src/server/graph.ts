@@ -43,7 +43,7 @@ export function graphView(courseIds?: ReadonlySet<string>): GraphSnapshot {
  * graph support. The extraction ledgers, chain truth and grades stay intact. */
 export function classroomGraph(courseIds?: ReadonlySet<string>): GraphSnapshot {
 	const view = graphView(courseIds);
-	const records = stores.chatStore.listChats().flatMap(({ id }) => {
+	const records = stores.chatStore.listChats(undefined, courseIds).flatMap(({ id }) => {
 		if (courseIds && !courseIds.has(id)) return [];
 		const record = stores.chatStore.getChat(id);
 		return record ? [record] : [];
