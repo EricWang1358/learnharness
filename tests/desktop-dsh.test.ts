@@ -113,19 +113,32 @@ test("hiding an unfinished inline DSH launch closes its renderer without discard
 	const views: View[] = [];
 	const attached = new Set<View>();
 	const closeNotice: string[] = [];
-	const parent = Object.assign(new EventEmitter(), {
-		isDestroyed: () => false,
-		getContentSize: () => [800, 600],
-		webContents: Object.assign(new EventEmitter(), {
+	const makeParent = () => {
+		let destroyed = false;
+		const contents = Object.assign(new EventEmitter(), {
 			getZoomFactor: () => 1,
 			focus() {},
 			send: (channel: string) => closeNotice.push(channel),
-		}),
-		contentView: {
-			addChildView: (view: View) => attached.add(view),
-			removeChildView: (view: View) => attached.delete(view),
-		},
-	});
+		});
+		const parentEvents = new EventEmitter();
+		return Object.assign(parentEvents, {
+			isDestroyed: () => destroyed,
+			getContentSize: () => [800, 600],
+			get webContents() { return contents; },
+			close() {
+				destroyed = true;
+				Object.defineProperty(parentEvents, "webContents", { get: () => {
+					throw new Error("Object has been destroyed");
+				} });
+				parentEvents.emit("closed");
+			},
+			contentView: {
+				addChildView: (view: View) => attached.add(view),
+				removeChildView: (view: View) => attached.delete(view),
+			},
+		});
+	};
+	const parent = makeParent();
 	class View {
 		closed = false;
 		loading = (() => {
@@ -201,6 +214,28 @@ test("hiding an unfinished inline DSH launch closes its renderer without discard
 		views[3]!.loading.resolve();
 		assert.equal(await reopened, true);
 		assert.deepEqual([...attached], [views[3]]);
+
+		bridge.hideInline(parent);
+		entryOrigin = origin;
+		const pendingClose = bridge.openInline(parent, "another-course");
+		answer();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(views.length, 5);
+		const listeners = server.listenerCount("message");
+		parent.close();
+		assert.equal(views[4]!.closed, true);
+		assert.equal(server.listenerCount("message"), listeners - 1);
+
+		const newParent = makeParent();
+		const onNewParent = bridge.openInline(newParent, "another-course");
+		answer();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(views.length, 6);
+		views[5]!.loading.resolve();
+		assert.equal(await onNewParent, true);
+		views[4]!.loading.resolve();
+		assert.equal(await pendingClose, false);
+		assert.deepEqual([...attached], [views[5]]);
 	} finally {
 		bridge.dispose();
 	}

@@ -105,8 +105,9 @@ function createSurface(server, { BrowserWindow, WebContentsView, session, dialog
 	function onNavigation(_event, _url, isInPlace, isMainFrame) {
 		if (isMainFrame && !isInPlace) hide();
 	}
+	const parentContents = parent?.webContents;
 	parent?.on("resize", layout);
-	parent?.webContents.on("did-start-navigation", onNavigation);
+	parentContents?.on("did-start-navigation", onNavigation);
 
 	function retire() {
 		const notify = parent && (pending || visible) && !parent.isDestroyed();
@@ -129,7 +130,8 @@ function createSurface(server, { BrowserWindow, WebContentsView, session, dialog
 		if (disposed) return;
 		disposed = true;
 		parent?.off("resize", layout);
-		parent?.webContents.off("did-start-navigation", onNavigation);
+		// "closed" is emitted after Electron marks the BrowserWindow destroyed.
+		parentContents?.off("did-start-navigation", onNavigation);
 		server.off("message", receive);
 		server.off("disconnect", dispose);
 		server.off("exit", dispose);
