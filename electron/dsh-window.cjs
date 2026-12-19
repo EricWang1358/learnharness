@@ -86,6 +86,9 @@ function createSurface(server, { BrowserWindow, WebContentsView, session, dialog
 		window.webContents.focus();
 	}
 	function hide() {
+		// Only fully loaded views are kept warm. A canceled first load
+		// may already own a renderer even though it was never attached.
+		const abandoned = parent && pending && !loadedOrigin ? window : undefined;
 		draftTicket = undefined;
 		pending?.controller.abort();
 		pending = undefined;
@@ -94,12 +97,17 @@ function createSurface(server, { BrowserWindow, WebContentsView, session, dialog
 			parent.webContents.focus();
 		}
 		visible = false;
+		if (abandoned) {
+			window = undefined;
+			if (!abandoned.webContents.isDestroyed()) abandoned.webContents.close();
+		}
 	}
 	function onNavigation(_event, _url, isInPlace, isMainFrame) {
 		if (isMainFrame && !isInPlace) hide();
 	}
+	const parentContents = parent?.webContents;
 	parent?.on("resize", layout);
-	parent?.webContents.on("did-start-navigation", onNavigation);
+	parentContents?.on("did-start-navigation", onNavigation);
 
 	function retire() {
 		const notify = parent && (pending || visible) && !parent.isDestroyed();
@@ -122,7 +130,8 @@ function createSurface(server, { BrowserWindow, WebContentsView, session, dialog
 		if (disposed) return;
 		disposed = true;
 		parent?.off("resize", layout);
-		parent?.webContents.off("did-start-navigation", onNavigation);
+		// "closed" is emitted after Electron marks the BrowserWindow destroyed.
+		parentContents?.off("did-start-navigation", onNavigation);
 		server.off("message", receive);
 		server.off("disconnect", dispose);
 		server.off("exit", dispose);
@@ -163,6 +172,11 @@ function createSurface(server, { BrowserWindow, WebContentsView, session, dialog
 			const prior = window;
 			window = win;
 			if (parent) {
+				// Loaded/attached state belongs to the retired renderer, not
+				// to its still-loading replacement.
+				if (prior && visible && !parent.isDestroyed()) parent.contentView.removeChildView(prior);
+				visible = false;
+				registered = loadedOrigin = draftTicket = undefined;
 				if (prior && !prior.webContents.isDestroyed()) prior.webContents.close();
 				const lost = () => { if (window === win) retire(); };
 				win.webContents.once("destroyed", lost);
