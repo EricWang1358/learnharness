@@ -1,6 +1,6 @@
 "use client";
 import { useUiText } from "./ui-language";
-import { DshTurnError } from "./dsh-turn-error";
+import { DshMessageError, DshTurnError } from "./dsh-turn-error";
 import type { DshActivity, DshTurnDiagnostic } from "@/src/core";
 import { CourseToolbar, CourseActions } from "./dsh/course-controls";
 import { LegacyCourseArchive } from "./dsh/legacy-course-archive";
@@ -112,7 +112,7 @@ import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
-import { PracticeDock } from "@/components/practice-dock";
+import { PracticeDock, resumePracticeInput } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
 import { practiceProblemForCall } from "@/src/core";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
@@ -862,6 +862,8 @@ export function Chat({
 	// the gate the tools themselves read), not the projected view.
 	const activeProblem = activeProblemOf(nativeMessages);
 	const activeProblemOccurrence = activeProblemOccurrenceOf(nativeMessages);
+	const dockedProblem = process.env.LH_RELEASE_PREFIX === "dsh-" && !pending && !pluginOwnsDock && !activeProblem?.pluginProblem
+		? activeProblemOccurrence : null;
 	const activeProblemRef = useRef(activeProblem);
 	activeProblemRef.current = activeProblem;
 
@@ -1282,6 +1284,12 @@ export function Chat({
 	 * is null, and the thinking field is left alone by design. */
 	const dictationWasActiveRef = useRef(false);
 	const composerInputRef = useRef<HTMLDivElement>(null);
+	const inPractice = !!dockedProblem;
+	const wasInPractice = useRef(false);
+	useLayoutEffect(() => {
+		if (wasInPractice.current && !inPractice) resumePracticeInput(composerInputRef.current, controller);
+		wasInPractice.current = inPractice;
+	}, [inPractice, controller]);
 	const sideComposer = useCallback(() => composerInputRef.current, []);
 	const attachReference = workspace?.attachReference;
 	useEffect(() => attachReference?.(chatId, path => {
@@ -1986,6 +1994,12 @@ export function Chat({
 		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible") => ({ node, display });
 		const traces = process.env.LH_RELEASE_PREFIX === "dsh-" ? reasoningGroups(m.parts, activeMarkdownPartId) : undefined;
 		const parts = m.parts.map((part, pi) => {
+			// Only the current exercise lives exclusively in the dock. Older
+			// DeepSeek sessions can reuse one call id across several problems.
+			if (dockedProblem && part.type === "tool-problem" && part.toolCallId === dockedProblem.toolCallId &&
+				part.sourceMessageId === dockedProblem.messageId && part.sourceContentIndex === dockedProblem.contentIndex) {
+				return rendered(null, "plain-tool");
+			}
 			if (part.pluginProblem) return rendered(<ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
 			if (part.pluginQuestion) {
 				const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
@@ -2408,6 +2422,7 @@ export function Chat({
 							{error && (
 								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
 									{error.diagnostic ? <DshTurnError key={error.diagnostic.at} diagnostic={error.diagnostic} /> :
+										process.env.LH_RELEASE_PREFIX === "dsh-" ? <DshMessageError message={error.message} /> :
 										<span>{uiText("Something went wrong:")} {error.message.startsWith("Answer saved.") || error.message === "DSH could not complete this turn." ? uiText(error.message) : error.message}</span>}
 									{retryable && (
 										<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
@@ -3364,7 +3379,7 @@ export function DockOverlay({
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
-				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
+				<div ref={dockRef} data-dock-stack="" data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}

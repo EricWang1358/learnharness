@@ -1,0 +1,167 @@
+"use client";
+
+import { useId, useRef, useState } from "react";
+import { CircleAlert, CircleCheck, ScanText, X } from "lucide-react";
+import { IMAGE_RECOGNITION_MAX_PAGES } from "@/lib/notes-import-limits";
+import { diagnosticDisplayId } from "@/src/core";
+import { HostDialog } from "../host-dialog";
+import { NotesImportErrors, NotesImportNotices, type useNotesImport } from "../notes-import";
+import type { ImportReport } from "../notes-import-queue";
+import { useSettingsDialog } from "../settings/settings-dialog";
+import { useUiText } from "../ui-language";
+import { DiagnosticCopy, safeDiagnosticText } from "./diagnostic-copy";
+
+type ImportState = ReturnType<typeof useNotesImport>;
+type Feedback = NonNullable<ImportState["feedback"]>;
+
+export function NotesImportFeedback({ state }: { state: ImportState }) {
+	return state.feedback
+		? <DshImportFeedback {...state.feedback} />
+		: <><NotesImportErrors errors={state.errors} /><NotesImportNotices notices={state.notices} /></>;
+}
+
+function describe(report: ImportReport, t: (key: string) => string) {
+	const { result: row, text } = report;
+	const skipped = row?.skippedImagePages ?? 0;
+	const scan = row?.code === "pdf_image_only" || row?.error === "OCR not supported yet.";
+	const model = row?.imageModel;
+	let message = safeDiagnosticText(text);
+	let settings: "agent" | "keys" | undefined;
+	if (row?.code === "extraction_model_unavailable" || row?.code === "models_not_configured" ||
+		row?.error === "The selected extraction model is unavailable. Check your model settings.") {
+		message = t("Check the extraction and review models, then import again.");
+		settings = "agent";
+	} else if (row?.code === "provider_key_missing") {
+		message = [diagnosticDisplayId(row.provider), t("Configure the model provider, then import again.")].filter(Boolean).join(" · ");
+		settings = "keys";
+	} else if (scan) {
+		message = t("DSH found only scanned images in this PDF and no extractable text.");
+		if (skipped > IMAGE_RECOGNITION_MAX_PAGES) {
+			message += " " + t("Up to {n} scanned pages per PDF.").replace("{n}", String(IMAGE_RECOGNITION_MAX_PAGES))
+				+ " " + t("Split the PDF or convert it to Markdown with a tool like MinerU.");
+		} else if (!model?.supportsImages) {
+			message += " " + t("Choose a model with image input or convert the scan to Markdown first.");
+			settings = "agent";
+		}
+	} else if (row?.code === "pdf_no_text") message = t("The PDF is blank or has no readable text.");
+	else if (row?.code === "pdf_image_model_changed" || row?.code === "pdf_image_mismatch") message = t("The model or file changed. Select the file again to confirm.");
+	else if (row?.code === "pdf_image_limit") message = t("Split the PDF or convert it to Markdown with a tool like MinerU.");
+	else if (row?.code === "pdf_image_failed") message = t("Image recognition failed. Check the model and try again.");
+	else if (row?.code === "pdf_image_unsupported") {
+		message = t("The current extraction model cannot read images.");
+		settings = "agent";
+	} else if (row?.ok && skipped) message = t("Only the text was extracted.");
+	else if (row?.ok && (row.recognizedImagePages || row.notice === "Scanned pages may have errors.")) message = t("Review the extracted text and formulas.");
+	else if (text === "Too big. Max 25 MB.") message = t("File limit exceeded (25 MB).");
+	else if (text === "Too long. Max 1,000 pages.") message = t("PDFs can have up to 1,000 pages.");
+	else if (text === "Could not open this PDF.") message = t(text);
+
+	if (row?.outcome === "aborted" && row.recognizedImagePages !== undefined) message = t("Image recognition stopped. Check the graph before retrying.");
+	if (row?.outcome === "partial") message = t("Part of this file was imported. Check the graph before retrying.") + " " + message;
+	const count = row?.recognizedImagePages ? [t("Pages recognized"), row.recognizedImagePages]
+		: skipped ? [scan ? t("Scanned pages") : t("Image-only pages skipped"), skipped] : undefined;
+	const capability = model ? [diagnosticDisplayId(model.id), diagnosticDisplayId(model.provider),
+		model.supportsImages ? t("Supports image input") : t("No image input")].filter(Boolean).join(" · ")
+		: scan || skipped ? t("Image support could not be verified.") : undefined;
+	const reason = [row?.outcome, diagnosticDisplayId(row?.code), ...(row?.slots ?? []).map(diagnosticDisplayId),
+		...(row?.missing ?? []).map(diagnosticDisplayId)].filter(Boolean).join(" · ");
+	return { message, count: count?.join(" "), capability, settings, reason };
+}
+
+// Group by what the user needs to act on. Keep the exact File approval
+// separate even if two picks have the same path and the same failure.
+export function DshImportFeedback({ reports, dismiss, recognize }: Feedback) {
+	const t = useUiText();
+	const settings = useSettingsDialog();
+	const [target, setTarget] = useState<ImportReport>();
+	const cancel = useRef<HTMLButtonElement>(null);
+	const title = useId(), detail = useId();
+	if (!reports.length) return null;
+	const groups = new Map<string, { info: ReturnType<typeof describe>; items: ImportReport[] }>();
+	for (const report of reports) {
+		const info = describe(report, t);
+		const key = JSON.stringify([info, !!report.notice, !!report.recognition]);
+		const group = groups.get(key);
+		if (group) group.items.push(report);
+		else groups.set(key, { info, items: [report] });
+	}
+	// One reason per group and all affected names, even when the list is
+	// folded. Omit ordinary successes, request bodies and document content.
+	const diagnostics = Array.from(groups.values()).filter(({ items }) => !items[0]!.notice || items[0]!.result?.skippedImagePages)
+		.map(({ info, items }) => [
+			info.reason, info.message, info.count, info.capability,
+			...items.map(item => item.filePath && "  • " + item.filePath),
+		].filter(Boolean).join("\n"));
+	const copyText = ["DSH Learn · " + t("File extraction"), ...diagnostics].join("\n\n");
+	const confirmation = target && reports.includes(target) ? target.recognition : undefined;
+	const fileRow = (report: ImportReport, i: number) => (
+		<div key={i} className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+			<span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">{report.filePath}</span>
+			{report.recognition && <button type="button" data-testid="review-image-import" onClick={() => setTarget(report)}
+				className="flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 font-medium hover:bg-accent">
+				<ScanText className="size-3.5" aria-hidden />{t("Recognize images")}
+			</button>}
+		</div>
+	);
+	return (
+		<section data-testid="notes-import-feedback" aria-label={t("File extraction")}
+			className="ds w-[24rem] max-w-full overflow-hidden rounded-xl border border-(--ds-line) bg-(--ds-surface) shadow-lg">
+			<div className="ds-row flex-wrap justify-end border-b border-(--ds-line) py-1 pr-1.5 pl-3.5">
+				<strong className="text-[13px]">{t("File extraction")}</strong>
+				{diagnostics.length > 0 && <DiagnosticCopy text={copyText} />}
+				<button type="button" aria-label={t("Close")} data-testid="dismiss-import-feedback" onClick={dismiss}
+					className="ds-icon">
+					<X className="size-4" aria-hidden />
+				</button>
+			</div>
+			<div data-testid="import-report-list" tabIndex={0} role="region" aria-label={t("Error details")}
+				className="max-h-[min(24dvh,10rem)] divide-y divide-(--ds-line) overflow-y-auto overscroll-contain text-[13px] select-text [overflow-wrap:anywhere]">
+				{Array.from(groups, ([key, { info, items }]) => {
+					const first = items[0]!;
+					const Icon = first.notice ? CircleCheck : first.recognition ? ScanText : CircleAlert;
+					const verbose = info.message.length > 140 || info.message.split("\n").length > 3;
+					return <div key={key} className="flex gap-2.5 px-3.5 py-2.5">
+						<Icon aria-hidden className={first.notice || first.recognition ? "mt-0.5 size-4 text-(--ds-active)" : "mt-0.5 size-4 text-(--ds-warn)"} />
+						<div className="min-w-0 flex-1">
+							<div role={first.notice || first.recognition ? "status" : "alert"}>
+								{verbose ? <details>
+									<summary className="cursor-pointer">{info.message.split("\n")[0]?.slice(0, 72)}…</summary>
+									<div className="mt-2 whitespace-pre-wrap font-mono text-xs">{info.message}</div>
+								</details> : info.message}
+							</div>
+							{info.count && <p className="mt-1 text-muted-foreground">{info.count}</p>}
+							{info.capability && <div className="mt-1 font-medium">{info.capability}</div>}
+							{info.settings && <button type="button" className="mt-1.5 font-medium underline underline-offset-4 hover:text-muted-foreground"
+								onClick={() => settings.open(info.settings)}>{info.settings === "keys" ? t("Model settings") : t("Model assignments")}</button>}
+							{items.length === 1 ? first.filePath && fileRow(first, 0) : <details className="mt-1.5">
+								<summary className="cursor-pointer text-muted-foreground">{t("Files")} · {items.length}</summary>
+								{items.map(fileRow)}
+							</details>}
+						</div>
+					</div>;
+				})}
+			</div>
+			{target && confirmation && <HostDialog open onClose={() => setTarget(undefined)} initialFocusRef={cancel}
+				aria-labelledby={title} aria-describedby={detail}
+				backdropProps={{ className: "ds-access-backdrop" }}
+				frame={<div data-testid="image-import-confirm" className="ds flex max-h-[calc(100dvh-60px)] w-full min-w-0 max-w-[450px] flex-col overflow-y-auto rounded-[18px] border border-(--ds-line) bg-(--ds-surface) p-5 shadow-(--ds-shadow) max-[400px]:p-4" />}>
+				<h2 id={title} className="shrink-0">{t("Send scanned pages for recognition?")}</h2>
+				<div id={detail} tabIndex={0} className="mt-3 min-h-12 space-y-3 overflow-y-auto overscroll-contain leading-relaxed [overflow-wrap:anywhere]">
+					<div>{t("DSH extracts text directly from PDFs with a text layer. In this PDF, DSH found only scanned images and no extractable text.")}</div>
+					<div className="rounded-xl bg-(--ds-side) px-3.5 py-3">
+						<strong>{target.filePath}</strong>
+						<p className="mt-1">{t("Scanned pages")} {confirmation.pages}</p>
+						<p className="mt-1 text-xs">{t("Extraction model")} · {confirmation.id} · {confirmation.provider}</p>
+					</div>
+					<div>{t("If you confirm, DSH will send each scanned page to the selected model as an image. Charges may apply. Make sure you have permission to share this document.")}</div>
+					<p>{t("You can cancel and import a text-based PDF, or use an OCR tool such as MinerU to convert the scan to Markdown before importing it.")}</p>
+				</div>
+				<div className="mt-5 flex shrink-0 flex-wrap justify-end gap-2">
+					<button type="button" ref={cancel} onClick={() => setTarget(undefined)} className="ds-button">{t("Cancel")}</button>
+					<button type="button" data-testid="confirm-image-import" onClick={() => { setTarget(undefined); recognize(target); }}
+						className="ds-button primary">{t("Send and recognize")}</button>
+				</div>
+			</HostDialog>}
+		</section>
+	);
+}

@@ -219,10 +219,11 @@ export function dockContainerMax(blockWidth: number, rem: number, transcriptMaxW
 export function layoutFontKey(appearance: {
 	fontFamily?: string | null;
 	proseFontSize: number;
+	questionFontSize?: number;
 	codeLigatures?: boolean;
 	mdRendering?: { headingWeight?: number };
 }): string {
-	return `${appearance.fontFamily ?? ""}|${appearance.proseFontSize}|${appearance.codeLigatures ? 1 : 0}|${appearance.mdRendering?.headingWeight ?? ""}`;
+	return `${appearance.fontFamily ?? ""}|${appearance.proseFontSize}|${appearance.questionFontSize ?? appearance.proseFontSize}|${appearance.codeLigatures ? 1 : 0}|${appearance.mdRendering?.headingWeight ?? ""}`;
 }
 
 export interface QuestionParts {
@@ -338,7 +339,7 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 	};
 	arrange("stacked");
 	const ch = doc.createElement("div");
-	ch.className = "lh-prose";
+	ch.className = "lh-prose lh-question-text";
 	Object.assign(ch.style, { position: "absolute", width: `${MEASURE_CH}ch`, height: "0" });
 	wrapper.append(ch);
 	host.append(wrapper);

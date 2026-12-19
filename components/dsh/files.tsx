@@ -5,7 +5,9 @@ import { ArrowLeft, ArrowUp, AtSign, Check, Eye, File, FileText, Folder, FolderO
 import { Streamdown } from "streamdown";
 import { mergeNote, movedPath, type FileEntry, type WorkspaceFile } from "@/src/core";
 import { useServerEvent } from "@/components/server-events";
+import { useLargePdfAdvice } from "../large-pdf-advice";
 import { drafts, type Edit } from "./file-drafts";
+import { HtmlPreview } from "./html-preview";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
 const parent = (path: string) => path.split("/").slice(0, -1).join("/");
@@ -120,13 +122,14 @@ function Editor({ course, path }: { course: string; path: string }) {
 				onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!readOnly && dirty) void save(doc.base, doc.text); } }} />
 				<small>{readOnly ? uiText("当前为仅查看") : dirty ? uiText("草稿保留在此窗口，按 Ctrl + S 保存到原文件") : uiText("已与磁盘同步")}</small></>
 				: md(path) ? <article className="ds-markdown"><Streamdown mode="static" components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{doc.text}</Streamdown></article>
-				: /\.html?$/iu.test(path) ? <><iframe title={uiText("静态网页预览")} sandbox="" srcDoc={'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:;">' + doc.text} /><details><summary>{uiText("查看源码")}</summary><pre>{doc.text}</pre></details></> : <pre>{doc.text}</pre>)}
+				: /\.html?$/iu.test(path) ? !error && <HtmlPreview key={doc.base.revision} filename={path.split("/").at(-1)!} html={doc.text} />
+				: <pre>{doc.text}</pre>)}
 	</div>;
 }
 
 type MediaRead = { kind: "loading"; retry?: boolean } | { kind: "ready"; url: string } | { kind: "error"; message: string };
 
-function Media({ course, path }: { course: string; path: string }) {
+function Media({ course, path, previewSize }: { course: string; path: string; previewSize: React.RefObject<number | null> }) {
 	const uiText = useUiText();
 	const [preview, set] = useState<MediaRead>({ kind: "loading" });
 	const [revision, reload] = useState(0);
@@ -142,12 +145,14 @@ function Media({ course, path }: { course: string; path: string }) {
 		pending.current = true;
 		void workspaceRequest<{ mime: string; data: string }>({ action: "preview", course, path }).then(r => {
 			if (!live) return;
-			src = URL.createObjectURL(new Blob([Uint8Array.from(atob(r.data), c => c.charCodeAt(0))], { type: r.mime }));
+			const blob = new Blob([Uint8Array.from(atob(r.data), c => c.charCodeAt(0))], { type: r.mime });
+			src = URL.createObjectURL(blob);
+			previewSize.current = blob.size;
 			set({ kind: "ready", url: src });
 		}).catch(e => { if (live) set({ kind: "error", message: errorText(e) }); })
 			.finally(() => { if (live) pending.current = false; });
-		return () => { live = false; if (src) URL.revokeObjectURL(src); };
-	}, [course, path, revision]);
+		return () => { live = false; previewSize.current = null; if (src) URL.revokeObjectURL(src); };
+	}, [course, path, revision, previewSize]);
 	const loading = preview.kind === "loading";
 	const retry = preview.kind === "error" || (preview.kind === "loading" && preview.retry);
 	let content = null;
@@ -170,6 +175,8 @@ function Media({ course, path }: { course: string; path: string }) {
 
 export function Files({ course }: { course: string }) {
 	const uiText = useUiText();
+	const advise = useLargePdfAdvice();
+	const previewSize = useRef<number | null>(null);
 	const w = useWorkspace()!;
 	const path = w.panel?.path;
 	const prefs = w.state?.courses[course];
@@ -194,16 +201,23 @@ export function Files({ course }: { course: string }) {
 	}, [at, course, path, space?.id, revision, results[0]?.updated]);
 	if (!space) return <button className="ds-button" onClick={() => w.manage(course)}>{uiText("先为本课选择工作区")}</button>;
 	const open = (path?: string) => w.show({ tab: "files", course, path });
+	const reference = (path: string) => {
+		// The list can cover files above the preview limit. Deep links may
+		// have only a preview. Never ask the host for another read here.
+		const size = previewSize.current ?? items?.find(item => item.path === path && !item.folder)?.bytes;
+		if (size === undefined) return w.reference(course, path);
+		advise([{ name: path.split("/").at(-1)!, size }], "attachment", () => w.reference(course, path));
+	};
 	return <>
 		<div className="ds-row ds-filebar">
 			{path ? <button className="ds-icon" onClick={() => open()} title={uiText("返回目录")}><ArrowLeft size={16} /></button>
 				: <button className="ds-icon" title={uiText("上一级")} disabled={!at} onClick={() => setAt(parent(at))}><ArrowUp size={16} /></button>}
 			<button className="ds-filename" title={space.root} onClick={() => { setAt(""); open(); }}>{space.name}{at ? "/" + at : ""}</button>
-			{path && course === w.current && <button className="ds-button" title={uiText("仅将相对路径插入对话草稿，手动发送后再读文件")} data-testid="dsh-reference" onClick={() => w.reference(course, path)}><AtSign size={14} />{uiText("引用")}</button>}
+			{path && course === w.current && <button className="ds-button" title={uiText("仅将相对路径插入对话草稿，手动发送后再读文件")} data-testid="dsh-reference" onClick={() => reference(path)}><AtSign size={14} />{uiText("引用")}</button>}
 			{!path && <button className="ds-icon" onClick={() => reload(n => n + 1)} title={uiText("刷新目录")}><RefreshCw size={15} /></button>}
 			<button className="ds-icon" onClick={() => w.openFolder(space.id, at)} title={uiText("打开此文件夹")}><FolderOpen size={17} /></button>
 		</div>
-		{path ? preview(path) ? <Media key={course + "/" + path} course={course} path={path} /> : <Editor key={path} course={course} path={path} /> : <>
+		{path ? preview(path) ? <Media key={course + "/" + path} course={course} path={path} previewSize={previewSize} /> : <Editor key={space.id + "/" + course + "/" + path} course={course} path={path} /> : <>
 			{results.length > 0 && !at && <div className="ds-recent"><h3>{uiText("本课成果")}</h3>
 				{Array.from(new Set(results.map(t => t.file!))).slice(0, 8).map(file => <button className="ds-file" key={file} onClick={() => open(file)}>
 					<FileText size={16} /><span>{file.split("/").at(-1)}</span><Check size={14} /></button>)}</div>}

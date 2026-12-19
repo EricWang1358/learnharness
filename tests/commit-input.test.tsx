@@ -221,6 +221,24 @@ it("all built-in number adapters preserve normalization and empty/unset acknowle
 	}
 	await f.render(<Appearance />);
 	let input = f.input('[data-testid="input-prose-size"]');
+	assert.equal(input.getAttribute("min"), "12");
+	assert.equal(input.getAttribute("max"), "48");
+	await f.type(input, "32"); await f.blur(input);
+	assert.equal(appearance.at(-1)?.proseFontSize, 32); assert.equal(input.value, "32");
+	const question = f.input('[data-testid="input-question-size"]');
+	assert.equal(question.value, "");
+	assert.equal(question.getAttribute("min"), "12");
+	assert.equal(question.getAttribute("max"), "48");
+	await f.type(question, "22"); await f.blur(question);
+	assert.deepEqual(appearance.at(-1), { proseFontSize: 32, questionFontSize: 22 });
+	await f.type(input, "70"); await f.blur(input);
+	assert.equal(appearance.at(-1)?.proseFontSize, 48); assert.equal(input.value, "48");
+	assert.equal(question.value, "22");
+	await f.type(question, "50"); await f.blur(question);
+	assert.equal(appearance.at(-1)?.questionFontSize, 48);
+	await f.type(question, ""); await f.blur(question);
+	assert.equal(appearance.at(-1)?.questionFontSize, undefined);
+	assert.equal(appearance.at(-1)?.proseFontSize, 48);
 	await f.type(input, "-5"); await f.blur(input);
 	assert.equal(appearance.at(-1)?.proseFontSize, 12); assert.equal(input.value, "12");
 	await f.type(input, ""); await f.blur(input);

@@ -50,6 +50,16 @@ describe("resolveAppearance — delta over factory", () => {
 });
 
 describe("appearanceVars — the mapping the provider applies", () => {
+	it("lets question text follow reading size until explicitly sized", () => {
+		const vars = (proseFontSize: number, questionFontSize?: number) =>
+			appearanceVars(resolveAppearance({ proseFontSize, questionFontSize }), DEFAULT_THEME);
+		assert.equal(vars(20)["--lh-question-size"], "20px");
+		assert.equal(vars(20, 48)["--lh-question-size"], "48px");
+		assert.equal(vars(20, 48)["--lh-prose-size"], "20px");
+		assert.equal(vars(28, 48)["--lh-question-size"], "48px");
+		assert.equal(vars(28)["--lh-question-size"], "28px");
+	});
+
 	it("factory appearance on Default: the Default palette plus the type tokens", () => {
 		const vars = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
 		assert.equal(vars["--background"], "#141414");

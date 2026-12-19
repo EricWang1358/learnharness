@@ -25,7 +25,7 @@ import { createTurnStream } from "./pi/ui-stream.ts";
 import { DshLiveReply } from "./dsh-live-reply.ts";
 import type { AssistantQueue } from "./dsh-assistants.ts";
 import { RENAME_PROMPT, renameCourseTool } from "./dsh-rename.ts";
-import { DELEGATION_PROMPT, delegationTool } from "./dsh-delegate.ts";
+import { CREATOR_DELEGATION_PROMPT, DELEGATION_PROMPT, delegationTool } from "./dsh-delegate.ts";
 import { LESSON_END_PROMPT, markLessonComplete, noteEvent, practiceNoteEvent } from "./dsh-note-events.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
@@ -110,26 +110,31 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	] : [];
 	const canCloseLesson = !binding.practice && desktop?.workspace.mode === "learn";
 	if (canCloseLesson) desktopTools.push(markLessonComplete);
-	const desktopPrompt = [DELEGATION_PROMPT, RENAME_PROMPT, canCloseLesson && LESSON_END_PROMPT].filter(Boolean).join(" ");
+	const workspace = desktop?.workspace;
+	const canMakeDemo = workspace?.mode === "create" && workspace.role !== "assistant" && workspace.cwd &&
+		(workspace.permission === "workspace-write" || workspace.permission === "danger-full-access");
+	const desktopPrompt = [canMakeDemo ? CREATOR_DELEGATION_PROMPT : DELEGATION_PROMPT, RENAME_PROMPT, canCloseLesson && LESSON_END_PROMPT].filter(Boolean).join(" ");
 	if (binding.practice) return {
 		...(desktop ? { workspace: desktop.workspace } : { practice: true as const }),
 		sessionId: chatId, instructions: !desktop ? composeInstructions("practice", agent.prompts)
 			: desktop.workspace.mode === "create"
-				? "Use DSH Creator for the requested deliverable. Practice tools are optional. Do not end a practice problem during a separate task. " + desktopPrompt
+				? "For practice, use problem for one interactive exercise. Call conclude only when solved or the learner asks to end it, then wait. Never conclude during a separate task. " + desktopPrompt
 				: composeInstructions("practice", agent.prompts) + "\n\n" + desktopPrompt,
 		model: binding.model, tools: [...binding.practice.tools, ...desktopTools],
 	};
 	const ctx = { chatId, chatStore: stores.chatStore };
 	const recall = quizMechanics(agent.tools) === "free";
+	const question = teacher ? (recall ? teachExplainToolFor(ctx) : teachQuizToolFor(ctx)) : (recall ? probeExplainTool : probeQuizTool);
 	const tools = teacher
-		? [recall ? teachExplainToolFor(ctx) : teachQuizToolFor(ctx), ...Object.values(planTools({ ...ctx, onPlanSaved: tree => binding.showPlan?.(tree) }))]
-		: [recall ? probeExplainTool : probeQuizTool, ...Object.values(probeDoneTool({
+		? [question, ...Object.values(planTools({ ...ctx, onPlanSaved: tree => binding.showPlan?.(tree) }))]
+		: [question, ...Object.values(probeDoneTool({
 			...ctx, deliver: steer => { binding.handoff = steer; },
 		}))];
 	const teaching = composeInstructions(teacher ? "teacher" : "prober", agent.prompts);
 	const instructions = !desktop ? teaching : desktop.workspace.mode === "create"
-		? "Use DSH Creator. Prioritize the requested deliverable. You may teach and use any available classroom tools when useful. " +
-			"Do not make assessments or a study plan prerequisites for delivery. " + desktopPrompt
+		? (teacher
+			? `For guided study, teach in steps. Use plan_init when a course needs a plan and ${question.name} for interactive checks on existing plan nodes. `
+			: `For guided study or a quiz, use ${question.name} for an interactive question. Use probe_done only for an ongoing course once the goal and evidence of the learner's starting point are clear. `) + desktopPrompt
 		: teaching + "\n\n" + desktopPrompt +
 			" When the learner brings a new exercise or pasted exam question covering several distinct concepts and their learning goal is open, offer a topic choice before a full solution or plan. " +
 			"If asked for the answer, give a brief verdict first. In that same response use ask_user_question once with one ungraded question (multi_select: true), 2–4 concrete concepts from the exercise and a just-explain-this-item option. " +

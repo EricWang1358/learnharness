@@ -16,8 +16,8 @@ import type { ChatRecord } from "../core/contracts.ts";
 import type { DshModel, LessonSpec } from "../core/contracts/dsh-classroom.ts";
 import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messages.ts";
 import type { ModelCatalogEntry } from "../core/contracts/models.ts";
-import { modelsNotConfigured, ROLE_SLOT, THINKING_LEVELS } from "../core/settings.ts";
-import { resolveConversationSpec, resolveRoleSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
+import { modelsNotConfigured, ModelsNotConfiguredError, ROLE_SLOT, THINKING_LEVELS } from "../core/settings.ts";
+import { resolveConversationSpec, resolveModelSpec, resolveRoleSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
 import { bindDshChat, dshLegacyGateHeld, dshOwned, handleDshChat, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, pendingLegacyDshInput, releaseDshBindings, repairLegacyDshReply, supportsDshCourse, unconfirmedLegacyReply, writeLegacyInput, type LegacyDshHandoff } from "./dsh-chat.ts";
 import { boundedDshLegacyContext, dshTextInputId } from "./dsh-legacy-history.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
@@ -775,6 +775,18 @@ function dshSelection(spec: EffectiveModelSpec) {
 	return { provider, model: spec.id, reasoningEffort: spec.thinkingLevel };
 }
 
+/** Keep a declared deepseek route intact. Older Pi pins may use this name
+ * for the same model now registered by the official DSH adapter. */
+async function findDshModel(catalog: DshModel[], selection: { provider: string; model: string }, match: "exact" | "desktop") {
+	const matches = (provider: string) => catalog.find(m => m.provider === provider && m.id === selection.model);
+	const exact = matches(selection.provider);
+	if (exact || match === "exact" || selection.provider !== "deepseek") return exact;
+	const official = matches("deepseek-official");
+	if (official && !(await dshProviders({ action: "list" })).rows.some(p => p.id === "deepseek" && p.active)) {
+		return official;
+	}
+}
+
 export async function dshTextRoute(spec: EffectiveModelSpec) {
 	const selection = dshSelection(spec);
 	const entry = (await dshCatalog()).find(model => model.provider === selection.provider && model.id === selection.model);
@@ -802,17 +814,30 @@ export const dshManagedRunner: PluginManagedAgentRunner = {
 export async function dshSubagentFor(chatId: string, role: ModelRole): Promise<ManagedSubagentExecution | undefined> {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record || !dshOwned(record)) return undefined;
-	const directory = process.env.LH_DSH_RUNTIME_DIR;
-	if (!directory) throw new Error("DSH runtime unavailable");
 	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
 	if (!spec) {
 		const tier = ROLE_SLOT[role];
 		const envelope = modelsNotConfigured([tier]);
 		throw new Error(`${envelope.error} (missing: ${tier})`);
 	}
+	return dshRoleExecution(role, spec, "exact");
+}
+
+/** File imports have no owning chat. Desktop setup permits primary-only
+ * profiles. Use that model only when the role and cheap slot have no pin;
+ * a disconnected explicit choice must never redirect the file elsewhere. */
+export async function dshNotesSubagentFor(role: "extractor" | "auditor"): Promise<ManagedSubagentExecution> {
+	const settings = stores.settingsStore.readSettings();
+	const spec = resolveRoleSpec(role, settings)
+		?? resolveModelSpec(role, settings?.agent?.models?.[role], { cheap: settings?.models?.strong });
+	if (!spec) throw new ModelsNotConfiguredError([ROLE_SLOT[role]]);
+	return dshRoleExecution(role, spec, "desktop");
+}
+
+async function dshRoleExecution(role: ModelRole, spec: EffectiveModelSpec, match: "exact" | "desktop"): Promise<ManagedSubagentExecution> {
+	if (!process.env.LH_DSH_RUNTIME_DIR) throw new Error("DSH runtime unavailable");
 	const selection = dshSelection(spec);
-	const catalog = await dshCatalog();
-	const selected = catalog.find(model => model.provider === selection.provider && model.id === selection.model);
+	const selected = await findDshModel(await dshCatalog(), selection, match);
 	if (!selected) throw new Error(`DSH model unavailable: ${selection.provider}/${selection.model}`);
 	if (role === "pdfReader" && !selected.input.includes("image")) {
 		throw new Error("Choose an image-capable Vision model for the DSH PDF reader.");
@@ -893,17 +918,12 @@ async function activate(
 		let imageInput: "supported" | "unsupported" | undefined;
 		if (!exactModel && (!privatePractice || classroomDesktop()) && process.env.LH_DSH_DESKTOP_PROVIDERS === "1") {
 			const available = await dshCatalog();
-			const matches = (provider: string) => available.find(m => m.provider === provider && m.id === model.model);
-			// Legacy pi pins used "deepseek". Keep a declared pi route intact.
-			if (model.provider === "deepseek" && !matches("deepseek") && matches("deepseek-official") &&
-				!(await dshProviders({ action: "list" })).rows.some(p => p.id === "deepseek" && p.active)) {
-				model.provider = "deepseek-official";
-			}
-			const chosen = matches(model.provider);
+			const chosen = await findDshModel(available, model, "desktop");
 			imageInput = chosen?.input.includes("image") ? "supported" : "unsupported";
 			if (!chosen) return Response.json({ code: "DSH_PROVIDER", error: available.length
 				? "This model is not available in DSH. Choose a connected model in the model picker."
 				: "Connect a provider in Settings → Providers, then choose a model and send again." }, { status: 503 });
+			model.provider = chosen.provider;
 			if (model.reasoningEffort && model.reasoningEffort !== "off" && !chosen.efforts.includes(model.reasoningEffort)) {
 				return Response.json({ code: "DSH_PROVIDER", error: "Choose a supported thinking level for this DSH model." }, { status: 400 });
 			}

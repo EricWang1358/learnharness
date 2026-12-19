@@ -177,19 +177,22 @@ test("Tauri practice uses the original routes and a separate DSH session without
 		native = undefined;
 	});
 
+	const hintText = "I'm unsure how to start.";
+	const answerText = "Adding zero leaves it unchanged, so it is 3.";
 	await t.test("same card resumes through hint, rejected fake-dismiss, and graded reveal", async () => {
 		await shutdownDshRuntime();
 		assert.deepEqual(await savedMessages(id), posed);
 		const occurrence = activeProblemOccurrenceOf(posed);
 		assert.ok(occurrence);
 		const attempt = (text: string) => ({ type: "thinking", problemCallId: callId, occurrence, text } as const);
-		const hint = await turn(id, attempt("I'm unsure how to start."));
+		const hint = await turn(id, attempt(hintText));
 		assert.match(hint, /What does adding zero do/);
+		assert.equal(requests.length, 3, "a prose hint never triggers an automatic grading request");
 		assert.equal(activeProblemOf(record(id).messages)?.toolCallId, callId);
 		assert.match(JSON.stringify(requests[2]?.messages), /I'm unsure how to start/);
 		assert.ok(!projectView(record(id).messages).flatMap(message => message.parts).some(part => part.type === "tool-conclude"));
 
-		const grade = await turn(id, attempt("Adding zero leaves it unchanged, so it is 3."));
+		const grade = await turn(id, attempt(answerText));
 		assert.match(grade, /"type":"tool_execution_end".*"toolName":"conclude"/);
 		assert.match(grade, /Good use of the additive identity/);
 		const graded = record(id);
@@ -218,6 +221,22 @@ test("Tauri practice uses the original routes and a separate DSH session without
 		assert.deepEqual(await savedMessages(id), graded.messages);
 		assert.deepEqual(record(id).turns, graded.turns);
 		assert.equal(requests.length, 6, "receipt repair must not call a model");
+	});
+
+	await t.test("only a new thinking message gets the closing reminder and the prior model prefix stays identical", () => {
+		const opening = requests[0]!, hint = requests[2]!, grade = requests[3]!;
+		assert.ok(opening.messages.some(m => (m as { role: string }).role === "system"));
+		assert.ok(!JSON.stringify(opening.messages).includes("[Practice]"), "no reminder on the opening next signal");
+		for (const [prior, request, text] of [[opening, hint, hintText], [hint, grade, answerText]] as const) {
+			assert.ok(JSON.stringify(prior.messages) === JSON.stringify(request.messages.slice(0, prior.messages.length)),
+				"the system prompt and every prior message stay byte-identical");
+			assert.ok(JSON.stringify(prior.tools) === JSON.stringify(request.tools), "tool definitions stay byte-identical");
+			const tail = request.messages.findLast(m => (m as { role: string }).role === "user");
+			const content = JSON.stringify(tail);
+			assert.ok(content.includes(JSON.stringify(text + "\n\n[Practice]").slice(1, -1)) && content.includes("call conclude"),
+				"reminder follows the submitted text");
+		}
+		assert.ok(!JSON.stringify(record(id).messages).includes("[Practice]"), "recovery and UI keep the exact learner text");
 	});
 
 	await t.test("next and explicit dismissal keep existing UI affordances and no graph writes", async () => {

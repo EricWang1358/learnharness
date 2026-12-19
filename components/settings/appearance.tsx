@@ -55,6 +55,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 		colors: delta?.colors ?? f.colors,
 		fontFamily: delta?.fontFamily ?? f.fontFamily,
 		proseFontSize: delta?.proseFontSize ?? f.proseFontSize,
+		questionFontSize: delta?.questionFontSize ?? delta?.proseFontSize ?? f.proseFontSize,
 		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
 		sessionNameSerif: delta?.sessionNameSerif ?? f.sessionNameSerif,
 		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
@@ -90,9 +91,10 @@ export function appearanceVars(
 		const bundled = BUNDLED_READING_FONTS[a.fontFamily];
 		vars["--font-prose"] = `"${a.fontFamily}", ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
 	}
-	// The ONE documented reading-size variable (typography round 4): prose,
-	// inputs, and session titles all read it, so one setProperty moves them.
+	// Question text may opt out of the reading size. Keep the original token
+	// for prose, user drafts and feedback, even when they share a question card.
 	vars["--lh-prose-size"] = `${a.proseFontSize}px`;
+	vars["--lh-question-size"] = `${a.questionFontSize}px`;
 	// Code surfaces opt in to this token; never change prose or UI shaping.
 	// "normal" permits the font's behavior rather than forcing glyph joining.
 	vars["--lh-code-ligatures"] = a.codeLigatures ? "normal" : "none";

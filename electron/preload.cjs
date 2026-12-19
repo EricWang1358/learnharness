@@ -55,6 +55,8 @@ contextBridge.exposeInMainWorld("lh", {
 	...(process.argv?.includes("--lh-dsh-workspace") ? {
 		selectWorkspace: () => ipcRenderer.invoke("lh:workspace:select"),
 		openWorkspaceFolder: (space, at = "") => ipcRenderer.invoke("lh:workspace:open", space, at),
+		openHtmlPreview: (ticket, filename, html) => ipcRenderer.invoke("lh:workspace:preview-html", ticket, filename, html),
+		closeHtmlPreview: ticket => ipcRenderer.invoke("lh:workspace:close-html", ticket),
 		openDshNative: space => ipcRenderer.invoke("lh:workspace:dsh", space),
 		hideDshNative: () => ipcRenderer.invoke("lh:workspace:hide"),
 		pinDshDictation: () => ipcRenderer.invoke("lh:workspace:voice-start"),

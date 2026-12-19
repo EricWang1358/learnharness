@@ -450,9 +450,11 @@ export interface AppearanceSettings {
 	/** The main reading font (everything that is Source Sans 3 today), by
 	 *  name — user-chosen from installed fonts. null = Source Sans 3. */
 	fontFamily?: string | null;
-	/** Reading font size in px (12–24, default 16). Headings render as
+	/** Reading font size in px (12–48, default 16). Headings render as
 	 *  multiples of this, so one knob scales the document coherently. */
 	proseFontSize?: number;
+	/** Question stems and choices in px (12–48). Omit to follow the reading size. */
+	questionFontSize?: number;
 	/** Permit normal font ligatures in code (including inline code and code editors). Default false; prose is unaffected. */
 	codeLigatures?: boolean;
 	/** Session names in CMU Serif (default true — today's look). */
@@ -593,6 +595,7 @@ export interface FactorySettings {
 		colors: AppearanceColorOverrides;
 		fontFamily: string | null;
 		proseFontSize: number;
+		questionFontSize?: number;
 		codeLigatures: boolean;
 		sessionNameSerif: boolean;
 		compactSessionList: boolean;
@@ -642,10 +645,11 @@ export const EXTRACTION_CHUNK_TOKENS_FLOOR = 500;
 
 // ─── Sanitizer ─────────────────────────────────────────────────────────────
 
-const PROSE_FONT_MIN = 12;
-const PROSE_FONT_MAX = 24;
+export const PROSE_FONT_MIN = 12;
+export const PROSE_FONT_MAX = 48;
 
 const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
+export const clampProseFontSize = (px: number) => clamp(Math.round(px), PROSE_FONT_MIN, PROSE_FONT_MAX);
 
 /** #rgb / #rrggbb (case-insensitive) — the only color format we accept. */
 export function isHexColor(value: string): boolean {
@@ -878,8 +882,9 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	if (raw.fontFamily !== undefined) {
 		out.fontFamily = typeof raw.fontFamily === "string" && raw.fontFamily.trim() ? raw.fontFamily : null;
 	}
-	if (typeof raw.proseFontSize === "number" && Number.isFinite(raw.proseFontSize)) {
-		out.proseFontSize = clamp(Math.round(raw.proseFontSize), PROSE_FONT_MIN, PROSE_FONT_MAX);
+	for (const key of ["proseFontSize", "questionFontSize"] as const) {
+		const size = raw[key];
+		if (typeof size === "number" && Number.isFinite(size)) out[key] = clampProseFontSize(size);
 	}
 	const codeLigatures = boolOrDrop(raw.codeLigatures);
 	if (codeLigatures !== undefined) out.codeLigatures = codeLigatures;

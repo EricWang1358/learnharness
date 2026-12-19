@@ -9,7 +9,7 @@ import { stores } from "../src/server/stores.ts";
 import type { GraphStore } from "../src/core/ports.ts";
 import type { GraphNode, GraphChain, NotesSource, SessionCheckpoint } from "../src/core/contracts.ts";
 import { tinyPdf } from "./helpers/tiny-pdf.ts";
-import { MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES } from "../lib/notes-import-limits.ts";
+import { IMAGE_RECOGNITION_MAX_PAGES, MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES } from "../lib/notes-import-limits.ts";
 
 const original = extraction.importNotes;
 after(() => { extraction.importNotes = original; });
@@ -106,9 +106,10 @@ it("route returns 400 without files", async () => {
 	assert.deepEqual(await response.json(), { results: [], error: "no files" });
 });
 
-function upload(files: { name: string; bytes: Uint8Array<ArrayBuffer> | string }[]) {
+function upload(files: { name: string; bytes: Uint8Array<ArrayBuffer> | string }[], confirmations: FormDataEntryValue[] = []) {
 	const form = new FormData();
 	for (const { name, bytes } of files) form.append("files", new File([bytes], name));
+	for (const confirmation of confirmations) form.append("imageRecognition", confirmation);
 	return new Request("http://localhost/api/graph/import", { method: "POST", body: form });
 }
 
@@ -121,8 +122,10 @@ it("a PDF reaches the pipeline as page-marked Markdown and reports skipped image
 	assert.deepEqual(received.sort(), ["# plain notes", "--- Page 2 ---\n\n# Week 3\n\nPlants make sugar."]);
 	const byName = (name: string) => results.find((r: { filePath: string }) => r.filePath === name);
 	assert.equal(byName("lecture.pdf").outcome, "completed");
-	assert.equal(byName("lecture.pdf").notice, "Scanned pages may have errors. Skipped 1 image-only page; OCR is not supported.");
+	assert.equal(byName("lecture.pdf").notice, "Scanned pages may have errors. Imported text only. Skipped 1 image-only page.");
+	assert.equal(byName("lecture.pdf").skippedImagePages, 1);
 	assert.equal(byName("notes.md").notice, undefined, "text files carry no notice");
+	assert.equal(byName("notes.md").skippedImagePages, undefined);
 });
 
 it("PDFs are known by their bytes, not their names", async () => {
@@ -191,17 +194,86 @@ it("PDFs with nothing to import are refused before any model call", async () => 
 	extraction.importNotes = async () => { calls++; return { nodes: 0, chains: 0 }; };
 	const response = await POST(upload([
 		{ name: "scan.pdf", bytes: tinyPdf([{ image: true }, {}]) },
+		{ name: "blank.pdf", bytes: tinyPdf([{}, {}]) },
 		{ name: "broken.pdf", bytes: "%PDF-1.4\nnot really a pdf" },
 		{ name: "huge.pdf", bytes: tinyPdf(Array.from({ length: 1001 }, () => ({}))) },
 	]));
 	const { results } = await response.json();
 	assert.equal(calls, 0);
 	const errorOf = (name: string) => results.find((r: { filePath: string }) => r.filePath === name);
-	for (const [name, error] of [["scan.pdf", "OCR not supported yet."], ["broken.pdf", "Could not open this PDF."], ["huge.pdf", "Too long. Max 1,000 pages."]] as const) {
+	assert.equal(errorOf("scan.pdf").code, "pdf_image_only");
+	assert.equal(errorOf("scan.pdf").skippedImagePages, 1);
+	assert.equal(errorOf("scan.pdf").imageModel, undefined);
+	assert.equal(errorOf("blank.pdf").code, "pdf_no_text");
+	assert.equal(errorOf("blank.pdf").error, "This PDF is blank or contains no extractable text.");
+	assert.equal(errorOf("blank.pdf").ok, false);
+	for (const [name, error] of [["scan.pdf", "This PDF contains only scanned images. Images are not sent automatically."], ["broken.pdf", "Could not open this PDF."], ["huge.pdf", "Too long. Max 1,000 pages."]] as const) {
 		assert.equal(errorOf(name).ok, false);
 		assert.equal(errorOf(name).outcome, "failed");
 		assert.equal(errorOf(name).error, error);
 	}
+});
+
+it("image recognition requires one unambiguous confirmation for exactly one file", async () => {
+	let calls = 0;
+	extraction.importNotes = async () => { calls++; return { nodes: 0, chains: 0 }; };
+	const scan = { name: "scan.pdf", bytes: tinyPdf([{ image: true }]) };
+	const model = { provider: "classroom", id: "scanner", pages: 1 };
+	const valid = JSON.stringify(model);
+	for (const fields of [
+		[""], ["{invalid"], [valid, valid], [new File([valid], "confirmation.json")],
+		...[{ ...model, provider: "  " }, { ...model, id: 1 }, { ...model, extra: true },
+			...[0, -2, "1", 1.5, null].map(pages => ({ ...model, pages }))].map(value => [JSON.stringify(value)]),
+	]) {
+		const response = await POST(upload([scan], fields));
+		assert.equal(response.status, 400);
+		assert.deepEqual((await response.json()).results, []);
+	}
+	assert.equal((await POST(upload([scan, scan], [valid]))).status, 400);
+	assert.equal(calls, 0);
+});
+
+it("a scan confirmation cannot silently import text, mixed pages, different counts or too many pages", async () => {
+	let calls = 0;
+	extraction.importNotes = async () => { calls++; return { nodes: 0, chains: 0 }; };
+	const tooMany = IMAGE_RECOGNITION_MAX_PAGES + 1;
+	const text = { runs: [{ text: "Readable text", x: 72, y: 600 }] };
+	for (const [bytes, pages, code] of [
+		["just text", 1, "pdf_image_mismatch"],
+		[tinyPdf([{}]), 1, "pdf_image_mismatch"],
+		[tinyPdf([text, { image: true }]), 1, "pdf_image_mismatch"],
+		[tinyPdf([{ image: true }]), 2, "pdf_image_mismatch"],
+		[tinyPdf(Array.from({ length: tooMany }, () => ({ image: true }))), tooMany, "pdf_image_limit"],
+	] as const) {
+		const response = await POST(upload([{ name: "scan.pdf", bytes }], [JSON.stringify({ provider: "classroom", id: "scanner", pages })]));
+		assert.equal((await response.json()).results[0].code, code);
+	}
+	assert.equal(calls, 0);
+});
+
+it("a confirmed scan cannot reach a non-DSH model or register a source", async t => {
+	const register = t.mock.method(sourceDirectory, "registerImport", () => {});
+	const engine = t.mock.fn(() => assert.fail("no fallback to Pi"));
+	extraction.importNotes = createExtractionPipeline({
+		chatStore: stores.chatStore, graphStore: stores.graphStore, engineFor: engine,
+	}).importNotes;
+	const scan = { name: "scan.pdf", bytes: tinyPdf([{ image: true }]) };
+	const response = await POST(upload([scan], [JSON.stringify({ provider: "classroom", id: "scanner", pages: 1 })]));
+	assert.equal((await response.json()).results[0].code, "pdf_image_unsupported");
+	assert.equal(register.mock.callCount(), 0);
+	assert.equal(engine.mock.callCount(), 0);
+});
+
+it("cancellation during the local PDF check reports zero recognized pages without a model call", async () => {
+	let calls = 0;
+	extraction.importNotes = async () => { calls++; return { nodes: 0, chains: 0 }; };
+	const scan = { name: "scan.pdf", bytes: tinyPdf([{ image: true }]) };
+	const request = upload([scan], [JSON.stringify({ provider: "classroom", id: "scanner", pages: 1 })]);
+	const response = await POST(new Request(request, { signal: AbortSignal.abort() }));
+	const [result] = (await response.json()).results;
+	assert.equal(result.outcome, "aborted");
+	assert.equal(result.recognizedImagePages, 0);
+	assert.equal(calls, 0);
 });
 
 it("PDF notices count only image-only pages, not blanks, and preserve the scanner caveat for text-only PDFs", async () => {
@@ -213,8 +285,10 @@ it("PDF notices count only image-only pages, not blanks, and preserve the scanne
 	]));
 	const { results } = await response.json();
 	assert.equal(results.find((r: { filePath: string }) => r.filePath === "mixed.pdf").notice,
-		"Scanned pages may have errors. Skipped 2 image-only pages; OCR is not supported.");
+		"Scanned pages may have errors. Imported text only. Skipped 2 image-only pages.");
 	assert.equal(results.find((r: { filePath: string }) => r.filePath === "text.pdf").notice, "Scanned pages may have errors.");
+	assert.equal(results.find((r: { filePath: string }) => r.filePath === "mixed.pdf").skippedImagePages, 2);
+	assert.equal(results.find((r: { filePath: string }) => r.filePath === "text.pdf").skippedImagePages, 0);
 	assert.ok(results.every((r: { ok: boolean }) => r.ok));
 });
 
@@ -225,7 +299,7 @@ for (const image of ["mask", "inline"] as const) it(`mixed PDF notices include t
 	]) }]));
 	const { results } = await response.json();
 	assert.equal(results[0].outcome, "completed");
-	assert.equal(results[0].notice, "Scanned pages may have errors. Skipped 1 image-only page; OCR is not supported.");
+	assert.equal(results[0].notice, "Scanned pages may have errors. Imported text only. Skipped 1 image-only page.");
 });
 
 for (const split of [false, true]) it(`server refuses actual file bytes over 25 MiB (${split ? "aggregate" : "single file"}) before the pipeline`, async () => {

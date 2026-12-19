@@ -129,7 +129,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	if (answer.dismissed) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				<span className="font-medium">{answer.questionText}</span> {uiText("— skipped")}
+				<span className="lh-question-text font-medium">{answer.questionText}</span> {uiText("— skipped")}
 			</div>
 		);
 	}
@@ -189,13 +189,13 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 					))}
 			</div>
 			<div ref={questionTextRef} className="mb-3 font-medium">
-				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
+				<ToolContentResponse className="lh-question-text">{answer.questionText}</ToolContentResponse>
 			</div>
 			{parsedDetails && (
 				// The details line, same paint as the pending dock (owner,
 				// 2026-10-12): full markdown, LaTeX included.
 				<div ref={detailsRef} className="mb-3 text-sm text-muted-foreground">
-					<ToolContentResponse>{parsedDetails}</ToolContentResponse>
+					<ToolContentResponse className="lh-question-text">{parsedDetails}</ToolContentResponse>
 				</div>
 			)}
 			</div>
@@ -209,12 +209,12 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 						const letter = optionLetters.get(opt.index);
 						return (
 							<AnsweredOptionRow key={opt.index} selected={sel} correct={isQuiz ? key : undefined} letter={letter}>
-								<ToolContentResponse>{opt.label}</ToolContentResponse>
+								<ToolContentResponse className="lh-question-text">{opt.label}</ToolContentResponse>
 								{descByIndex.get(opt.index) && (
 									// Ask-option subtext (owner, 2026-10-12): same markdown path
 									// as the pending dock — LaTeX included. Quiz options carry
 									// none (owner ruling 2026-09-26); the map stays empty for them.
-									<ToolContentResponse className="lh-prose block text-xs text-muted-foreground">
+									<ToolContentResponse className="lh-question-text block text-muted-foreground">
 										{descByIndex.get(opt.index)}
 									</ToolContentResponse>
 								)}

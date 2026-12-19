@@ -1,8 +1,10 @@
 "use strict";
 
+const { createHtmlPreviews } = require("./dsh-html-preview.cjs");
+
 // Renderer messages never contain absolute paths or the picker capability.
 // Both folder selection and the final shell action are main-process owned.
-function registerWorkspace({ ipcMain, BrowserWindow, trustedAppWindows, trustedSender, dialog, shell, origin, secret, openDsh, hideDsh, dictate, request = fetch }) {
+function registerWorkspace({ ipcMain, BrowserWindow, session, trustedAppWindows, trustedSender, dialog, shell, origin, secret, openDsh, hideDsh, dictate, request = fetch }) {
 	const handle = (name, fn) => ipcMain.handle(name, (event, ...args) => {
 		const win = BrowserWindow.fromWebContents(event.sender);
 		if (!trustedAppWindows.has(win) || !trustedSender(event, origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
@@ -32,6 +34,9 @@ function registerWorkspace({ ipcMain, BrowserWindow, trustedAppWindows, trustedS
 		const error = await shell.openPath(folder);
 		if (error) throw new Error("无法打开目录，请确认文件夹存在。");
 	});
+	const previews = createHtmlPreviews({ BrowserWindow, session });
+	handle("lh:workspace:preview-html", previews.open);
+	handle("lh:workspace:close-html", previews.close);
 	handle("lh:workspace:dsh", (win, space) => {
 		if (space !== undefined && (typeof space !== "string" || !/^[a-zA-Z0-9_-]{1,160}$/u.test(space))) {
 			throw new Error("工作区编号无效");

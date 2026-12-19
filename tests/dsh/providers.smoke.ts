@@ -435,8 +435,9 @@ if (process.env.LH_DSH_BROWSER_TEST === "1") test("packaged diagnostics, one-sho
 		await page.evaluate(() => {
 			Object.defineProperty(navigator, "clipboard", { value: { async writeText(s: string) { document.body.dataset.copied = s; } } });
 		});
+		assert.equal(await page.$eval(error + " details", element => element.hasAttribute("open")), false);
+		await page.locator(error + " [data-testid=copy-diagnostic]").click();
 		await page.locator(error + " summary").click();
-		await page.locator(error + " details button").click();
 		await wait(260);
 		await shot("diagnostics");
 		const copied = await page.evaluate(() => document.body.dataset.copied!);

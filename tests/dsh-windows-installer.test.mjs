@@ -72,7 +72,7 @@ test("only DSH classroom windows get the dedicated workspace controls", async ()
 	const ordinary = surface([]);
 	const dsh = surface(["--lh-dsh-workspace"]);
 	assert.deepEqual(Object.keys(dsh).filter(k => !Object.hasOwn(ordinary, k)).sort(),
-		["appendDshDictation", "hideDshNative", "onDshNativeClosed", "openDshNative", "openWorkspaceFolder", "pinDshDictation", "selectWorkspace"]);
+		["appendDshDictation", "closeHtmlPreview", "hideDshNative", "onDshNativeClosed", "openDshNative", "openHtmlPreview", "openWorkspaceFolder", "pinDshDictation", "selectWorkspace"]);
 	const stable = surface(["--lh-dsh-workspace", "--lh-dsh-release-updates"]);
 	assert.deepEqual(Object.keys(stable).filter(k => !Object.hasOwn(dsh, k)).sort(), ["cancelUpdate", "downloadUpdate"]);
 	await stable.downloadUpdate(7);
@@ -80,12 +80,15 @@ test("only DSH classroom windows get the dedicated workspace controls", async ()
 	assert.deepEqual(calls.splice(0), [["lh:update:download", 7], ["lh:update:cancel", 8]]);
 	await dsh.selectWorkspace("ignored");
 	await dsh.openWorkspaceFolder("math", "DSHLearn");
+	await dsh.openHtmlPreview("ticket", "demo.html", "<p>demo</p>");
+	await dsh.closeHtmlPreview("ticket");
 	await dsh.openDshNative("math");
 	await dsh.pinDshDictation();
 	await dsh.appendDshDictation("ticket", "draft");
 	await dsh.hideDshNative();
 	assert.deepEqual(calls, [
 		["lh:workspace:select"], ["lh:workspace:open", "math", "DSHLearn"],
+		["lh:workspace:preview-html", "ticket", "demo.html", "<p>demo</p>"], ["lh:workspace:close-html", "ticket"],
 		["lh:workspace:dsh", "math"], ["lh:workspace:voice-start"], ["lh:workspace:voice-append", "ticket", "draft"], ["lh:workspace:hide"],
 	]);
 	let closed;

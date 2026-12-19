@@ -8,6 +8,7 @@ import { directoryReferencePath, quoteFilePath } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { INSERT_FILE_PATHS_EVENT } from "@/components/path-input";
 import { BROWSER_NOTICE } from "@/components/file-path-drop-zone";
+import { useLargePdfAdvice } from "./large-pdf-advice";
 import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers } from "./interaction-layers";
 import { INTERACTION_LAYER_Z_BASE } from "./host-dialog";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -15,7 +16,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 /** Picked files → the rooted paths an editor chips (issue #285), via the
  *  desktop bridge. Same validity rule as drops: a file without a usable
  *  path is skipped, never guessed. */
-export function pathsForFiles(files: Iterable<File>, resolve: (file: File) => string): { paths: string[]; skipped: number } {
+export function pathsForFiles(files: Iterable<File>, resolve: (file: File) => string, accepted?: File[]): { paths: string[]; skipped: number } {
 	const paths: string[] = [];
 	let skipped = 0;
 	for (const file of files) {
@@ -23,6 +24,7 @@ export function pathsForFiles(files: Iterable<File>, resolve: (file: File) => st
 			const path = resolve(file);
 			quoteFilePath(path);
 			paths.push(path);
+			accepted?.push(file);
 		} catch { skipped++; }
 	}
 	return { paths, skipped };
@@ -84,6 +86,7 @@ function AttachmentPopup({ anchorRef, rootRef, open, close, children }: {
  */
 export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HTMLDivElement | null> }) {
 	const uiText = useUiText();
+	const advise = useLargePdfAdvice();
 	const controller = useOptionalInteractionLayers();
 	const pickerRef = useRef<HTMLInputElement>(null);
 	const desktop = useDesktopPaths();
@@ -162,8 +165,12 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 				data-testid="attach-files-input"
 				onChange={(e) => {
 					const resolve = window.lh?.getPathForFile;
-					const { paths } = resolve ? pathsForFiles(Array.from(e.currentTarget.files ?? []), resolve) : { paths: [] };
-					if (paths.length > 0) editorRef.current?.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: paths }));
+					const accepted: File[] = [];
+					const { paths } = resolve ? pathsForFiles(Array.from(e.currentTarget.files ?? []), resolve, accepted) : { paths: [] };
+					const editor = editorRef.current;
+					if (paths.length && editor) advise(accepted, "attachment", () => {
+						if (editor.isConnected && editor === editorRef.current) editor.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: paths }));
+					});
 					e.currentTarget.value = ""; // allow re-picking the same file
 				}}
 			/>

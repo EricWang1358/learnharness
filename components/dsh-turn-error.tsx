@@ -1,9 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { ChevronRight, Copy } from "lucide-react";
-import type { DshTurnDiagnostic } from "@/src/core";
-import { Button } from "./ui/button";
+import { ChevronRight } from "lucide-react";
+import { diagnosticDisplayId, type DshTurnDiagnostic } from "@/src/core";
+import { DiagnosticCopy, safeDiagnosticText } from "./dsh/diagnostic-copy";
 import { useUiText } from "./ui-language";
 
 // Only app-authored explanations reach the UI and the clipboard. A 429 alone
@@ -51,9 +50,52 @@ const savedText = {
 };
 const stageText = { reply: "Generating reply", sync: "Synchronizing reply", handoff: "Starting the teaching step" };
 
+const detailClass = "my-2 max-h-[min(22dvh,10rem)] select-text overflow-y-auto overscroll-contain border-t border-current/15 py-2 text-xs [overflow-wrap:anywhere]";
+
+function DetailSummary() {
+	const t = useUiText();
+	return <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-xs font-medium focus-visible:outline-2">
+		<ChevronRight size={14} aria-hidden className="group-open/diagnostic:rotate-90" />{t("Error details")}
+	</summary>;
+}
+
+// A rejected API request can reach this legacy branch as a serialized
+// envelope. Show its public explanation, never copied request data.
+function publicMessage(message: string): string {
+	if (!message.trimStart().startsWith("{")) return message;
+	try {
+		const body = JSON.parse(message);
+		const error = body.error && typeof body.error === "object" ? body.error : body;
+		const explanation = typeof body.error === "string" ? body.error : error.message;
+		return [diagnosticDisplayId(error.code), typeof explanation === "string" && explanation]
+			.filter(Boolean).join("\n") || "DSH could not complete this turn.";
+	} catch { return message; }
+}
+
+/** Legacy turns and transport failures may only supply a message. Keep
+ * the alert small even when a server returns many lines of text. */
+export function DshMessageError({ message }: { message: string }) {
+	const t = useUiText();
+	const description = publicMessage(message);
+	const text = safeDiagnosticText(description.startsWith("Answer saved.") || description === "DSH could not complete this turn." ? t(description) : description).trim();
+	const details = text.includes("\n") || text.length > 100;
+	return <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]" data-testid="dsh-message-error">
+		<div className="flex flex-wrap items-start justify-between gap-2">
+			<div role="alert" className="min-w-0 flex-1 basis-40 select-text">
+				<strong>{t("Something went wrong:")}</strong>{" "}
+				{details ? <span className="line-clamp-2">{text.split("\n", 1)[0]}</span> : text}
+			</div>
+			<DiagnosticCopy text={text} />
+		</div>
+		{details && <details className="group/diagnostic pt-0.5">
+			<DetailSummary />
+			<pre tabIndex={0} className={detailClass + " whitespace-pre-wrap font-mono"}>{text}</pre>
+		</details>}
+	</div>;
+}
+
 export function DshTurnError({ diagnostic }: { diagnostic: DshTurnDiagnostic }) {
 	const t = useUiText();
-	const [copyStatus, setCopyStatus] = useState("");
 	const [title, action] = guidance(diagnostic).map(t);
 	const { code, status, reason, provider, model, at, stage, saved } = diagnostic;
 	const savedLabel = t(savedText[saved]);
@@ -62,40 +104,31 @@ export function DshTurnError({ diagnostic }: { diagnostic: DshTurnDiagnostic }) 
 		[t("Failed step"), t(stageText[stage])],
 		[t("HTTP status"), status === undefined ? t("Not reported") : String(status)],
 		[t("Error code"), reason ? code + " / " + reason : code],
-		[t("Provider"), provider ?? t("Not reported")],
-		[t("Model"), model ?? t("Not reported")],
+		[t("Provider"), diagnosticDisplayId(provider) ?? t("Not reported")],
+		[t("Model"), diagnosticDisplayId(model) ?? t("Not reported")],
 		[t("Failure time"), time.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" })],
 		[t("Save status"), savedLabel],
 	];
-	async function copy() {
-		try {
-			await navigator.clipboard.writeText([title, action, ...fields.map(row => row.join("  "))].join("\n"));
-			setCopyStatus("Copied");
-		} catch { setCopyStatus("Select the text to copy it."); }
-	}
 	return <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]" data-testid="dsh-turn-error">
-		<div role="alert" className="space-y-1">
-			<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-				<strong className="font-semibold">{title}</strong>
-				{status !== undefined && <span className="rounded border border-current/25 px-1.5 font-mono text-xs">HTTP {status}</span>}
-				<span className="text-xs text-muted-foreground">{savedLabel}</span>
+		<div className="flex flex-wrap items-start justify-between gap-2">
+			<div role="alert" className="min-w-0 flex-1 basis-40 select-text space-y-1">
+				<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+					<strong className="font-semibold">{title}</strong>
+					{status !== undefined && <span className="rounded border border-current/25 px-1.5 font-mono text-xs">HTTP {status}</span>}
+					<span className="text-xs text-muted-foreground">{savedLabel}</span>
+				</div>
+				<p>{action}</p>
 			</div>
-			<p>{action}</p>
+			<DiagnosticCopy text={[title, action, ...fields.map(row => row.join("  "))].join("\n")} />
 		</div>
 		<details className="group/diagnostic pt-0.5">
-			<summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-xs font-medium focus-visible:outline-2">
-				<ChevronRight size={14} aria-hidden className="group-open/diagnostic:rotate-90" />{t("Error details")}
-			</summary>
-			<dl className="my-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-current/15 pt-2 text-xs">
+			<DetailSummary />
+			<dl tabIndex={0} className={detailClass + " grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1"}>
 				{fields.map(([label, value]) => <div className="contents" key={label}>
 					<dt className="text-muted-foreground">{label}</dt>
 					<dd className="select-text font-mono" suppressHydrationWarning>{value}</dd>
 				</div>)}
 			</dl>
-			<div className="flex flex-wrap items-center gap-2">
-				<Button type="button" size="xs" variant="outline" onClick={copy}><Copy aria-hidden size={13}/>{t("Copy details")}</Button>
-				<span role="status" className="text-xs">{t(copyStatus)}</span>
-			</div>
 		</details>
 	</div>;
 }

@@ -74,7 +74,7 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 		<div data-testid="problem-card" className="lh-card-enter my-1 rounded-xl border bg-card p-4">
 			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? uiText("练习题") : uiText("Problem")}</div>
 			<div className="lh-prose text-[15px]">
-				<ToolContentResponse>{statement}</ToolContentResponse>
+				<ToolContentResponse className="lh-question-text">{statement}</ToolContentResponse>
 			</div>
 		</div>
 	);

@@ -35,7 +35,7 @@
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import { isNativePracticeTool, legacyPracticeReadback, type PracticeCardOccurrence } from "./legacy-practice-readback.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { LEGACY_COURSE_HEADER, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import { LEGACY_COURSE_HEADER, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -302,7 +302,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					if (practiceOwner) practiceParts?.set(practiceOwner, part);
 					const pluginProblem = pluginProblemForCall(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
 					if (pluginProblem) { part.pluginProblem = pluginProblem; part.input = pluginProblem.input; }
-					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
+					if (block.name === PRACTICE_PROBLEM_TOOL || (QUESTION_TOOLS as readonly string[]).includes(block.name)) {
 						part.sourceMessageId = m.id;
 						part.sourceContentIndex = contentIndex;
 					}

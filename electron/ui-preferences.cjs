@@ -7,6 +7,10 @@ const { RIGHT_PANEL_LAYOUT_KEY, readViews, writeViews } = require("./right-panel
 
 const MAX_FILE_BYTES = 1024 * 1024;
 const codecs = new Map([
+	["dsh:large-pdf-advice-hidden", raw => {
+		if (raw !== "true" && raw !== "false") throw new Error("Invalid UI preference value.");
+		return raw;
+	}],
 	[RIGHT_PANEL_LAYOUT_KEY, raw => {
 		const views = typeof raw === "string" && readViews(raw);
 		if (!views) throw new Error("Invalid UI preference value.");

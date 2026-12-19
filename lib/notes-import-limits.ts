@@ -1,6 +1,8 @@
 /** One import request: file bytes plus a bounded allowance for multipart metadata. */
 export const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 export const MAX_IMPORT_BODY_BYTES = 26 * 1024 * 1024;
+/** One explicitly confirmed scanned PDF. Each page is a separate model input. */
+export const IMAGE_RECOGNITION_MAX_PAGES = 40;
 
 /** The file types "Extract files" takes; the client check, server check and picker `accept` all derive from this list. */
 const IMPORT_EXTENSION_NAMES = ["txt", "md", "markdown", "rst", "org", "adoc", "tex", "pdf"];

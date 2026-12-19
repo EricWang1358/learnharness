@@ -33,7 +33,7 @@ import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, C
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
-import { normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
+import { normalizeBaseUrl, PROSE_FONT_MAX, PROSE_FONT_MIN, sanitizeDictationSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -249,7 +249,7 @@ function parseHexOrNull(value: unknown, field: string): { color?: string | null;
 }
 
 /** appearance: { theme?, background?, colors?, fontFamily?,
- *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering?,
+ *  proseFontSize?, questionFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering?,
  *  expandByDefault? } —
  *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check. */
 export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<AppearanceSettings> {
@@ -285,16 +285,13 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 		}
 		settings.fontFamily = raw.fontFamily as string | null;
 	}
-	if (raw.proseFontSize !== undefined) {
-		if (
-			typeof raw.proseFontSize !== "number" ||
-			!Number.isInteger(raw.proseFontSize) ||
-			raw.proseFontSize < 12 ||
-			raw.proseFontSize > 24
-		) {
-			return { ok: false, error: "proseFontSize must be an integer between 12 and 24" };
+	for (const key of ["proseFontSize", "questionFontSize"] as const) {
+		const size = raw[key];
+		if (size === undefined) continue;
+		if (typeof size !== "number" || !Number.isInteger(size) || size < PROSE_FONT_MIN || size > PROSE_FONT_MAX) {
+			return { ok: false, error: `${key} must be an integer between ${PROSE_FONT_MIN} and ${PROSE_FONT_MAX}` };
 		}
-		settings.proseFontSize = raw.proseFontSize;
+		settings[key] = size;
 	}
 	if (raw.codeLigatures !== undefined) {
 		if (typeof raw.codeLigatures !== "boolean") {

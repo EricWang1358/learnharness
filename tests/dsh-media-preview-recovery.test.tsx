@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { LargePdfAdviceProvider } from "../components/large-pdf-advice.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { LanguageProvider } from "../components/ui-language.tsx";
 import type { WorkspaceView } from "../src/core/dsh-workspace.ts";
@@ -22,8 +23,9 @@ const imagePath = "Fixture/diagram.png";
 const pdfPath = "Fixture/sample.pdf";
 const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
 
-function Entry() {
+function Entry({ references }: { references: string[] }) {
 	const w = useWorkspace()!;
+	React.useEffect(() => w.attachReference(course, path => { references.push(path); return true; }), [w.attachReference, references]);
 	return <>
 		<button data-testid="fixture-image" onClick={() => w.show({ tab: "files", course, path: imagePath })}>Open fixture image</button>
 		<button data-testid="fixture-pdf" onClick={() => w.show({ tab: "files", course, path: pdfPath })}>Open fixture PDF</button>
@@ -31,7 +33,7 @@ function Entry() {
 	</>;
 }
 
-async function mount(t: TestContext, lang: "en" | "zh" = "en") {
+async function mount(t: TestContext, lang: "en" | "zh" = "en", pdfBytes = 64) {
 	const dom = parseHTML('<!doctype html><html><body><main id="root"></main></body></html>');
 	const space = { id: "fixture-media", name: "Fixture", root: "/fixture-only", output: "/fixture-only/out" };
 	const state: WorkspaceView = {
@@ -41,6 +43,7 @@ async function mount(t: TestContext, lang: "en" | "zh" = "en") {
 	};
 	const previews: { path: string; response: PromiseWithResolvers<Response> }[] = [];
 	const urls = new Map<string, Blob>();
+	const references: string[] = [];
 	const revoked: string[] = [];
 	t.mock.method(URL, "createObjectURL", (blob: Blob) => {
 		const fake = "blob:fixture-" + (urls.size + 1);
@@ -50,7 +53,7 @@ async function mount(t: TestContext, lang: "en" | "zh" = "en") {
 	t.mock.method(URL, "revokeObjectURL", (url: string) => { assert.ok(urls.has(url)); revoked.push(url); });
 	const globals = {
 		React, document: dom.document, window: dom.window, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
-		Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true,
+		Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true, localStorage: { getItem: () => null },
 		fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
 			assert.equal(url, "/api/dsh-workspace", "only synthetic workspace requests");
 			if (init?.method !== "POST") return Response.json(state);
@@ -59,7 +62,7 @@ async function mount(t: TestContext, lang: "en" | "zh" = "en") {
 			if (body.action === "list") {
 				assert.equal(body.at, "Fixture");
 				return Response.json([{ name: "diagram.png", path: imagePath, folder: false, bytes: 32 },
-					{ name: "sample.pdf", path: pdfPath, folder: false, bytes: 64 }]);
+					{ name: "sample.pdf", path: pdfPath, folder: false, bytes: pdfBytes }]);
 			}
 			assert.equal(body.action, "preview", "a preview never writes or changes course state");
 			assert.ok(body.path === imagePath || body.path === pdfPath);
@@ -78,6 +81,7 @@ async function mount(t: TestContext, lang: "en" | "zh" = "en") {
 				app.unmount();
 				for (const p of previews) p.response.resolve(Response.json({ error: "Fixture ended." }, { status: 404 }));
 			});
+			await new Promise(resolve => setTimeout(resolve, 5)); // FocusScope's deferred cleanup.
 		} finally {
 			restore();
 			for (const [key, d] of previous) {
@@ -88,7 +92,9 @@ async function mount(t: TestContext, lang: "en" | "zh" = "en") {
 	});
 	await act(async () => app.render(
 		<PathnameContext.Provider value={"/chat/" + course}><ServerEventsProvider connect={connect}>
-			<InteractionLayersProvider><LanguageProvider initial={lang}><WorkspaceProvider><Entry /></WorkspaceProvider></LanguageProvider></InteractionLayersProvider>
+			<InteractionLayersProvider><LanguageProvider initial={lang}><WorkspaceProvider>
+				<LargePdfAdviceProvider><Entry references={references} /></LargePdfAdviceProvider>
+			</WorkspaceProvider></LanguageProvider></InteractionLayersProvider>
 		</ServerEventsProvider></PathnameContext.Provider>,
 	));
 	const node = <T extends HTMLElement = HTMLElement,>(selector: string) => dom.document.querySelector<T>(selector);
@@ -99,7 +105,7 @@ async function mount(t: TestContext, lang: "en" | "zh" = "en") {
 		el.click();
 	});
 	return {
-		previews, urls, revoked, control, click,
+		previews, urls, revoked, control, click, references,
 		status: () => node(pane + '[role="status"]'),
 		alert: () => node(pane + '[role="alert"]'),
 		image: () => node<HTMLImageElement>(pane + "img"),
@@ -108,6 +114,9 @@ async function mount(t: TestContext, lang: "en" | "zh" = "en") {
 		openPdf: () => click(node<HTMLButtonElement>('[data-testid="fixture-pdf"]')),
 		back: () => click(node<HTMLButtonElement>(pane + 'button[title="' + (lang === "en" ? "Back to folder" : "返回目录") + '"]')),
 		reopenImage: () => click(node<HTMLButtonElement>(pane + 'button[title="' + imagePath + '"]')),
+		reopenPdf: () => click(node<HTMLButtonElement>(pane + 'button[title="' + pdfPath + '"]')),
+		reference: () => click(node<HTMLButtonElement>('[data-testid="dsh-reference"]')),
+		accept: () => click(node<HTMLButtonElement>('[data-testid="large-pdf-action"]')),
 		active: () => dom.document.activeElement,
 		fail: (index: number) => act(async () => {
 			previews[index]!.response.resolve(Response.json({ error: "The synthetic file is not ready." }, { status: 404 }));
@@ -117,6 +126,43 @@ async function mount(t: TestContext, lang: "en" | "zh" = "en") {
 		}),
 	};
 }
+
+function enableAdvice(t: TestContext) {
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => {
+		if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = prefix;
+	});
+}
+
+test("only referencing a large PDF offers advice, using the existing listing even if preview failed", async t => {
+	enableAdvice(t);
+	const v = await mount(t, "zh", 29 * 1024 * 1024);
+	await v.openImage();
+	await v.back();
+	await v.reopenPdf();
+	await v.fail(1);
+	assert.ok(!document.querySelector('[data-testid="large-pdf-advice"]'));
+	await v.reference();
+	assert.match(document.querySelector('[data-testid="large-pdf-advice"]')?.textContent ?? "", /sample.pdf.*29.0 MB.*MinerU/);
+	assert.deepEqual(v.references, []);
+	await v.accept();
+	assert.deepEqual(v.references, [pdfPath]);
+	assert.deepEqual(v.previews.map(p => p.path), [imagePath, pdfPath]);
+});
+
+test("a direct preview uses its existing Blob size without another workspace request", async t => {
+	enableAdvice(t);
+	const v = await mount(t, "en");
+	await v.openPdf();
+	t.mock.getter(Blob.prototype, "size", () => 10 * 1024 * 1024);
+	await v.succeed(0, "synthetic PDF", "application/pdf");
+	await v.reference();
+	assert.match(document.querySelector('[data-testid="large-pdf-advice"]')?.textContent ?? "", /sample.pdf.*10.0 MB.*Markdown/);
+	await v.accept();
+	assert.deepEqual(v.references, [pdfPath]);
+	assert.deepEqual(v.previews.map(p => p.path), [pdfPath]);
+});
 
 test("a failed preview can be retried in place with one request and localized keyboard-visible feedback", async t => {
 	const v = await mount(t);

@@ -7,7 +7,7 @@
  * defaults) applies at the capture.
  */
 
-import type { Usage } from "@earendil-works/pi-ai";
+import type { ImageContent, Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { TSchema } from "typebox";
 import { invalidInputResult, toToolResult } from "../tool-execute.ts";
@@ -55,6 +55,8 @@ export async function runSubmitAgent<T>(opts: {
 	fill: (input: any) => T;
 	systemPrompt: string;
 	prompt: string;
+	/** A single confirmed scan, visible only to the extractor for this page. */
+	image?: ImageContent;
 	engine: PiEngine | undefined;
 	/** DSH-managed execution; takes precedence over the legacy Pi engine. */
 	managed?: ManagedSubagentExecution;
@@ -112,7 +114,8 @@ export async function runSubmitAgent<T>(opts: {
 			engine: opts.engine,
 			managed: opts.managed,
 			systemPrompt: opts.systemPrompt,
-			prompt: opts.prompt,
+			...(opts.image ? { messages: [{ role: "user" as const, timestamp: Date.now(),
+				content: [{ type: "text" as const, text: opts.prompt }, opts.image] }] } : { prompt: opts.prompt }),
 			maxTurns: opts.maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,

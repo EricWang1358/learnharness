@@ -1,6 +1,6 @@
 # LearnHarness DSH for Windows x64
 
-[下载 Windows x64 安装器](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.3/LearnHarness-DSH-1.0.3-x64-Setup.exe)，运行 EXE，选择安装目录。安装器使用 NSIS，为当前用户创建桌面和开始菜单快捷方式，并在 Windows 的「已安装的应用」中提供卸载入口。构建产物目前没有代码签名。
+[下载 Windows x64 安装器](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.4/LearnHarness-DSH-1.0.4-x64-Setup.exe)，运行 EXE，选择安装目录。安装器使用 NSIS，为当前用户创建桌面和开始菜单快捷方式，并在 Windows 的「已安装的应用」中提供卸载入口。构建产物目前没有代码签名。
 
 从 1.0.2 升级时，旧版仍可能自动下载并在退出时安装。请等安装窗口显示完成后再启动课堂。自 1.0.3 起，检查更新只读取版本信息并核对本地缓存。点「下载更新」才开始下载，下载完成后点「重启安装」才会安装。
 
@@ -10,7 +10,7 @@
 
 如果安装已结束、没有课堂窗口，先完全退出 LearnHarness DSH Release，再从原来的 Release 快捷方式重新打开。如果只剩无窗口的后台进程，可以在任务管理器确认程序路径和名称后，结束卡住的 `LearnHarness DSH.exe` 进程。保留正在运行的课堂和独立的 `LearnHarness DSH Main.exe`。若仍然失败，请检查 `%APPDATA%\LearnHarness DSH\logs\main.log` 中的启动错误。安装文件持续缺失时可重新运行正式安装包，不必删除课程、笔记或应用资料。
 
-1.0.3 启动时会核对安装完成标记和关键文件。安装未完成或课堂服务启动失败时，应用会提示原因并释放单实例锁，方便你在安装结束后重新打开。
+自 1.0.3 起，启动时会核对安装完成标记和关键文件。安装未完成或课堂服务启动失败时，应用会提示原因并释放单实例锁，方便你在安装结束后重新打开。
 
 ## 数据和模型
 

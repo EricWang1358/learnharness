@@ -33,7 +33,8 @@ import { dshOwned, handleDshChat, pendingLegacyDshInput, replayedDshText } from 
 import { dshCourseHistoryKind } from "./dsh-legacy-history.ts";
 import { privateDshBetaRequested, privateDshBetaRequestAuthorized } from "./desktop-access.ts";
 import { privateDshBetaApiMatches, privateDshBetaDenied, privateDshBetaHasCourseId, privateDshBetaOwnsCourse, privateDshBetaRuntimePresent, privateDshBetaUnavailable, privateDshBetaUnknownCourse } from "./private-dsh-beta.ts";
-import { dshSubagentFor, forkDshCourse, prepareDshChat, preparePrivateBetaDshChat, privateDshBetaSaveMode, startLegacyDshTurn, tauriDshCourseRefusal, tauriRequiresDsh } from "./dsh-runtime.ts";
+import { dshNotesSubagentFor, dshSubagentFor, forkDshCourse, prepareDshChat, preparePrivateBetaDshChat, privateDshBetaSaveMode, startLegacyDshTurn, tauriDshCourseRefusal, tauriRequiresDsh } from "./dsh-runtime.ts";
+import { classroomDesktop } from "./dsh-workspaces.ts";
 import { isPracticeInput, privatePracticeRequired, validatePracticeInput } from "./dsh-practice.ts";
 import { NativeConfirmedInputs } from "./pi/native-confirmed-inputs.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
@@ -197,6 +198,7 @@ const jobRunner = createJobRunner({
 export const extraction = createExtractionPipeline({
 	...stores,
 	managedFor: dshSubagentFor,
+	managedNotesFor: classroomDesktop() ? dshNotesSubagentFor : undefined,
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	stageProvider: (role) => resolveStageProvider(role),
 	prepareStages: () => {

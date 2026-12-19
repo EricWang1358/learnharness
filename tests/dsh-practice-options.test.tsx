@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React, { act } from "react";
+import { LanguageProvider } from "../components/ui-language.tsx";
+import { isPracticeFillBlank, parsePracticeOptions, practiceSelection } from "../src/core/practice-options.ts";
+
+const prefix = process.env.LH_RELEASE_PREFIX;
+process.env.LH_RELEASE_PREFIX = "dsh-";
+const { PracticeDock } = await import("../components/practice-dock.tsx");
+const { mountPluginChrome } = await import("./helpers/plugin-chrome.tsx");
+if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+else process.env.LH_RELEASE_PREFIX = prefix;
+
+const stem = "【单选题】若 n 的值为 10，循环结束后 i 的值为（ ）";
+const labels = ["A、5", "B、6", "C、4", "D、3"];
+const choice = [stem, ...labels].join("\n");
+
+test("DSH preserves authored practice labels and order in Chinese Word and Markdown layouts", () => {
+	for (const join of ["\n", "  \r\n\r\n", "　", ""]) {
+		const prompt = join ? stem : "1、循环的执行结果为3分";
+		assert.deepEqual(parsePracticeOptions([prompt, ...labels].join(join)), {
+			kind: "single", prompt,
+			options: labels.map(label => ({ answer: label[0], label })),
+		});
+	}
+	assert.deepEqual(parsePracticeOptions("判断题。2分A、√B、×")?.options.map(o => o.answer), ["A", "B"]);
+	assert.deepEqual(parsePracticeOptions(choice.replaceAll("\n", "\\n")), parsePracticeOptions(choice));
+	assert.deepEqual(parsePracticeOptions("关于 C、C++ 的选择题：A. 甲 B. 乙")?.options.map(o => o.answer), ["A", "B"]);
+	const source = "选择题\n```c\nA. a = 1;\nB. b = 2;\n```\n\n- **Ａ．** `i++`\n- **Ｂ．** $n/3$";
+	const parsed = parsePracticeOptions(source);
+	assert.equal(parsed?.prompt, source.split("\n\n")[0]);
+	assert.deepEqual(parsed?.options, [{ answer: "A", label: "**Ａ．** `i++`" }, { answer: "B", label: "**Ｂ．** $n/3$" }]);
+});
+
+test("no invented choices for plain blanks, code, formulas, partial lists or ambiguous prose", () => {
+	assert.ok(isPracticeFillBlank("程序的输出结果为________。"));
+	for (const text of [
+		"程序的输出结果为________。", "填空题：这里应该填什么？", "选择题\nA、1\nC、3",
+		"选择题\nA、\nB、2", "选择题\nA. x\nB. y\nA. z", "示例：`A. foo B. bar`", "计算 $A. x B. y$",
+		"阅读程序\n```c\nA. foo\nB. bar\n```", "Explain A. Smith and B. Jones.",
+		"选择题\nA. [a](https://example.org)\nB. other", "选择题\nA. first\nB. last\n解释原因。",
+		"填空 ___，备选词：1/2、3/4", "填空 ___，备选词：x、x",
+	]) assert.equal(parsePracticeOptions(text), null, text);
+});
+
+test("a click updates only the answer line of the existing editable draft", () => {
+	const single = parsePracticeOptions(choice)!;
+	assert.equal(practiceSelection(single, "先做整数除法").choose("C"), "C\n先做整数除法");
+	assert.equal(practiceSelection(single, "C\n保留这行\n和下一行").choose("B"), "B\n保留这行\n和下一行");
+	assert.equal(practiceSelection(single, "C\n").choose("A"), "A\n");
+	const multi = parsePracticeOptions("【多选】哪些正确？ (A) 甲 (B) 乙 (C) 丙")!;
+	assert.equal(multi.kind, "multiple");
+	assert.equal(practiceSelection(multi, "C").choose("A"), "A、C");
+	assert.equal(practiceSelection(multi, "a,c\n理由").choose("C"), "A\n理由");
+	assert.equal(practiceSelection(multi, "A").choose("A"), "");
+	const fill = parsePracticeOptions("填空题：循环语句是 ___。\n备选词：for、if、switch")!;
+	assert.equal(fill.kind, "bank");
+	assert.equal(practiceSelection(fill, "if").choose("for"), "for");
+});
+
+test("DSH option clicks edit the native field, restore focus and wait for explicit submission", async t => {
+	const fixture = await mountPluginChrome({ activate() {} }, null);
+	t.after(fixture.close);
+	const host = fixture.document.body;
+	const sent: string[] = [];
+	const show = async (statement: string) => {
+		const input = { statement, modelSolution: "PRIVATE SOLUTION" };
+		await fixture.render(<LanguageProvider initial="en">
+			<PracticeDock key={statement} problemCallId="p" input={input} expanded onExpand={() => {}} onSubmit={text => sent.push(text)} />
+		</LanguageProvider>);
+		assert.doesNotMatch(host.textContent!, /PRIVATE SOLUTION/);
+	};
+	const field = () => host.querySelector<HTMLElement>('[role="textbox"]')!;
+	const click = async (answer: string) => {
+		const button = host.querySelector<HTMLButtonElement>('[data-practice-option="' + answer + '"]')!;
+		assert.ok(button, answer);
+		await act(async () => { button.focus(); button.click(); });
+		assert.equal(document.activeElement, field());
+		assert.equal(button.getAttribute("aria-checked"), "true");
+	};
+	await show(choice);
+	assert.equal(host.querySelector("[role=radiogroup]")?.getAttribute("aria-label"), "Single choice");
+	assert.deepEqual(Array.from(host.querySelectorAll("[role=radio]"), el => el.textContent), labels);
+	assert.equal(host.textContent!.split("C、4").length, 2, "each option appears once");
+	await click("B");
+	await click("C");
+	assert.equal(field().textContent, "C");
+	assert.deepEqual(sent, []);
+	const enter = new window.Event("keydown", { bubbles: true, cancelable: true });
+	Object.defineProperty(enter, "key", { value: "Enter" });
+	await act(async () => { field().dispatchEvent(enter); });
+	assert.deepEqual(sent, ["C"]);
+	assert.equal(field().textContent, "");
+	assert.equal(host.querySelector('[aria-checked="true"]'), null);
+	await show("多选题\nA. 一\nB. 二\nC. 三");
+	await click("C");
+	await click("A");
+	assert.equal(host.querySelectorAll('[role="checkbox"][aria-checked="true"]').length, 2);
+	assert.equal(field().textContent, "A、C");
+	await show("填空：请选择 ___。\n备选词：甲、乙");
+	await click("乙");
+	assert.equal(field().textContent, "乙");
+	await show("程序输出为________。");
+	assert.equal(host.querySelector("[data-practice-option]"), null);
+	assert.equal(field().getAttribute("aria-placeholder"), "Type your answer…");
+});

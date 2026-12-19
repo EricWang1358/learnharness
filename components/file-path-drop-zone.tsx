@@ -6,6 +6,7 @@ import { FileSymlinkIcon, XIcon } from "lucide-react";
 import { directoryReferencePath, quoteFilePath } from "@/src/core";
 import { appendToPrimaryInput } from "@/components/dictation";
 import { INSERT_FILE_PATHS_EVENT } from "@/components/path-input";
+import { useLargePdfAdvice } from "./large-pdf-advice";
 
 export const BROWSER_NOTICE = "Local file paths can only be attached in the desktop app. You can paste a full path instead.";
 
@@ -17,6 +18,7 @@ export function FilePathDropZone({ children, className, onContentRoot }: {
 	onContentRoot?: (element: HTMLElement | null) => void;
 }) {
 	const uiText = useUiText();
+	const advise = useLargePdfAdvice();
 	const root = useRef<HTMLElement>(null);
 	useEffect(() => {
 		onContentRoot?.(root.current);
@@ -75,6 +77,7 @@ export function FilePathDropZone({ children, className, onContentRoot }: {
 				// Positively known directories get a durable trailing separator.
 				const entries = Array.from(event.dataTransfer.items).filter((item) => item.kind === "file");
 				const paths: string[] = [];
+				const accepted: File[] = [];
 				let skipped = 0;
 				for (const [index, file] of Array.from(event.dataTransfer.files).entries()) {
 					try {
@@ -85,6 +88,7 @@ export function FilePathDropZone({ children, className, onContentRoot }: {
 						const path = directory ? directoryReferencePath(original) : original;
 						quoteFilePath(path); // Same rooted-path validity rule as typed chips.
 						paths.push(path);
+						if (!directory) accepted.push(file);
 					} catch { skipped++; }
 				}
 				if (paths.length === 0) {
@@ -92,13 +96,17 @@ export function FilePathDropZone({ children, className, onContentRoot }: {
 					return;
 				}
 				const focused = document.activeElement?.closest<HTMLElement>("[data-file-path-input]");
-				if (focused && event.currentTarget.contains(focused)) {
-					focused.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: paths }));
-				} else if (!appendToPrimaryInput(paths.map(quoteFilePath).join(" "))) {
-					setNotice(uiText("Open a chat to attach file paths."));
-					return;
-				}
-				setNotice(skipped ? uiText("Some dropped items had no available file path.") : "");
+				const editor = focused && event.currentTarget.contains(focused) ? focused : null;
+				advise(accepted, "attachment", () => {
+					if (editor) {
+						if (!root.current?.contains(editor)) return;
+						editor.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: paths }));
+					} else if (!appendToPrimaryInput(paths.map(quoteFilePath).join(" "))) {
+						setNotice(uiText("Open a chat to attach file paths."));
+						return;
+					}
+					setNotice(skipped ? uiText("Some dropped items had no available file path.") : "");
+				});
 			}}
 		>
 			{children}

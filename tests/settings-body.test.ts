@@ -132,6 +132,18 @@ describe("parseAgentSettingsBody", () => {
 });
 
 describe("parseAppearanceSettingsBody", () => {
+	it("accepts an optional question size and rejects malformed overrides before saving", () => {
+		for (const questionFontSize of [12, 25, 48]) {
+			const body = { proseFontSize: 18, questionFontSize };
+			assert.deepEqual(parseAppearanceSettingsBody(body), { ok: true, settings: body });
+		}
+		for (const questionFontSize of [11, 49, 24.5, "32", "", null, true, NaN, Infinity]) {
+			const result = parseAppearanceSettingsBody({ proseFontSize: 18, questionFontSize });
+			assert.ok(!result.ok);
+			assert.match(result.error, /questionFontSize.*12.*48/);
+		}
+	});
+
 	it("parses every field; hex-or-null colors; clamps happen at sanitize, rejects here", () => {
 		const r = parseAppearanceSettingsBody({
 			theme: "catppuccin-latte",
@@ -159,8 +171,9 @@ describe("parseAppearanceSettingsBody", () => {
 			{ background: 42 },
 			{ fontFamily: "" },
 			{ fontFamily: 12 },
-			{ proseFontSize: 30 },
-			{ proseFontSize: 64.5 },
+			{ proseFontSize: 11 },
+			{ proseFontSize: 49 },
+			{ proseFontSize: 32.5 },
 			{ sessionNameSerif: 1 },
 			{ mdRendering: { headingWeight: 1000 } },
 			{ mdRendering: { boldColor: "red" } },
@@ -168,9 +181,9 @@ describe("parseAppearanceSettingsBody", () => {
 		for (const body of cases) {
 			assert.equal(parseAppearanceSettingsBody(body).ok, false, JSON.stringify(body));
 		}
-		// boundary values that MUST pass: 12 and 24, 100 and 900, #fff
-		assert.ok(parseAppearanceSettingsBody({ proseFontSize: 12 }));
-		assert.ok(parseAppearanceSettingsBody({ proseFontSize: 24 }));
+		for (const proseFontSize of [12, 24, 25, 32, 48]) {
+			assert.deepEqual(parseAppearanceSettingsBody({ proseFontSize }), { ok: true, settings: { proseFontSize } });
+		}
 		assert.ok(parseAppearanceSettingsBody({ mdRendering: { headingWeight: 100 } }));
 		assert.ok(parseAppearanceSettingsBody({ mdRendering: { headingWeight: 900 } }));
 		assert.ok(parseAppearanceSettingsBody({ background: "#abc" }));

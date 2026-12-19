@@ -889,7 +889,7 @@ async function startDesktop() {
 	if (dshDesktop && desktopAPISecret && !devUrl) {
 		const workspace = require("./dsh-workspace.cjs");
 		workspace.registerWorkspace({
-			ipcMain, BrowserWindow, trustedAppWindows, trustedSender, dialog, shell,
+			ipcMain, BrowserWindow, session, trustedAppWindows, trustedSender, dialog, shell,
 			origin: new URL(url).origin, secret: desktopAPISecret,
 			openDsh: (win, space) => dshWindow?.openInline(win, space) ?? false,
 			hideDsh: win => dshWindow?.hideInline(win),

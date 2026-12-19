@@ -34,6 +34,27 @@ afterEach(() => {
 });
 
 describe("the settings store", () => {
+	it("persists a question size and returns to inheritance when the next appearance write omits it", () => {
+		assert.equal(resolveSettings(null).appearance.questionFontSize, undefined);
+		for (const appearance of [
+			{ proseFontSize: 18 },
+			{ proseFontSize: 18, questionFontSize: 36 },
+			{ proseFontSize: 24, questionFontSize: 36 },
+			{ proseFontSize: 24 },
+		]) {
+			const parsed = parseAppearanceSettingsBody(appearance);
+			assert.ok(parsed.ok);
+			writeSettings({ version: 1, appearance: parsed.settings });
+			assert.deepEqual(JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8")).appearance, appearance);
+			const stored = readSettings();
+			assert.deepEqual(stored?.appearance, appearance);
+			const resolved = resolveSettings(stored).appearance;
+			assert.equal(resolved.proseFontSize, appearance.proseFontSize);
+			assert.equal(resolved.questionFontSize, appearance.questionFontSize);
+			assert.equal("questionFontSize" in resolved, "questionFontSize" in appearance);
+		}
+	});
+
 	it("persists worker concurrency, drops invalid disk values, and resets to 8 when unset", () => {
 		writeSettings({ version: 1, agent: { workerRequestConcurrency: 29, tools: { research: false } } });
 		assert.deepEqual(readSettings()?.agent, { workerRequestConcurrency: 29, tools: { research: false } });

@@ -71,7 +71,8 @@ import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMe
 import { createPortal } from "react-dom";
 import { GraphFolderFilterControl, useGraphFolderSelection } from "@/components/graph-folder-filter";
 import { useSourceDirectory } from "@/components/source-directory";
-import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
+import { NotesImportControl, useNotesImport } from "@/components/notes-import.tsx";
+import { NotesImportFeedback } from "@/components/dsh/import-feedback";
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
@@ -1742,8 +1743,7 @@ export function GraphView({
 			{snapshot?.courseTopics && <button type="button" onClick={() => rendererRef.current?.fit()} title={uiText("缩放至全部节点")} data-testid="course-graph-summary" className="rounded-lg border bg-card/90 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
 				{uiText("课程节点")} {Object.keys(snapshot.courseTopics).length} · {uiText("已测")} {Object.values(snapshot.courseTopics).filter(attempts => attempts.length > 0).length} · {uiText("箭头表示课程先修关系")}
 			</button>}
-			<NotesImportErrors errors={notesImport.errors} />
-			<NotesImportNotices notices={notesImport.notices} />
+			<NotesImportFeedback state={notesImport} />
 			{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
 			    just a number, hover-highlighted, dropdown breakdown — then
 			    the running-pipeline pills under it. Lives BELOW the actions

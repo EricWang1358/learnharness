@@ -67,6 +67,7 @@ const STORAGE_KEY = "lh:sidebar-open";
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
 import type { MainUpdateState, UpdateState } from "@/components/settings/update-settings.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
+import { LargePdfAdviceProvider } from "@/components/large-pdf-advice";
 import type { DesktopUIPreferences } from "@/components/ui-preferences";
 export const SIDEBAR_AUTOCLOSE = 928;
 
@@ -87,6 +88,8 @@ declare global {
 			openPluginsFolder?: () => Promise<void>;
 			selectWorkspace?: () => Promise<string | null>;
 			openWorkspaceFolder?: (space: string, at?: string) => Promise<void>;
+			openHtmlPreview?: (ticket: string, filename: string, html: string) => Promise<void>;
+			closeHtmlPreview?: (ticket: string) => Promise<void>;
 			openDshNative?: (space?: string) => Promise<boolean>;
 			hideDshNative?: () => Promise<void>;
 			pinDshDictation?: () => Promise<string | false>;
@@ -1409,9 +1412,11 @@ export function AppShell({ children, product = false }: { children: React.ReactN
 				<div className="relative isolate min-w-0 flex-1" ref={setContentRoot}>{children}</div>
 				<KeyboardShortcuts product />
 			</> : <WorkspaceProvider><SettingsDialogProvider>
-				<SessionsSidebar />
-				<FilePathDropZone className="relative isolate min-w-0 flex-1" onContentRoot={setContentRoot}>{children}</FilePathDropZone>
-				<WorkspacePanel />
+				<LargePdfAdviceProvider>
+					<SessionsSidebar />
+					<FilePathDropZone className="relative isolate min-w-0 flex-1" onContentRoot={setContentRoot}>{children}</FilePathDropZone>
+					<WorkspacePanel />
+				</LargePdfAdviceProvider>
 				<CourseLibrary />
 				<NativeWorkspaceLayer />
 				{/* The single document-level keydown listener (keyboard wave A) —

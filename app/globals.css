@@ -96,6 +96,7 @@
 	   change one, change both. (owner, typography round 4: snapped from
 	   the reskin's hand-tuned 16.5 to the ladder's 16.) */
 	--lh-prose-size: 16px;
+	--lh-question-size: var(--lh-prose-size);
 	--lh-prose-leading: 1.5;
 	/* Markdown heading weight (appearance settings; 900 = the Black cut). */
 	--lh-heading-weight: 900;
@@ -211,6 +212,15 @@ body {
 	font-size: var(--lh-prose-size);
 	line-height: var(--lh-prose-leading);
 }
+
+/* Keep these metrics on the rendered question itself. The layout probe
+   clones that node, and answers and explanations are separate siblings. */
+.lh-question-text {
+	--lh-prose-size: var(--lh-question-size);
+	font-size: var(--lh-prose-size);
+}
+.lh-question-text [data-streamdown="code-block-body"] { font-size: .875em; line-height: 1.5; }
+.lh-question-text :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; }
 
 /* Transcript width (Appearance → Transcript width; session pages). The
    setting X (rem, on <html> as --lh-transcript-max) is a DOCK-container

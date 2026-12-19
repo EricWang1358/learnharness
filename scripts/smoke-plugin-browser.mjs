@@ -1167,7 +1167,7 @@ export async function verifyPluginBrowser(url, options = {}) {
 		};
 		const numericCases = [
 			{ section: "agent", selector: CONCURRENCY_INPUT, key: "workerRequestConcurrency", valid: "3.0", canonical: 3, expectedMin: "1", expectedStep: "1" },
-			{ section: "appearance", selector: '[data-testid="input-prose-size"]', key: "proseFontSize", valid: "-5", canonical: 12, expectedMin: null, expectedStep: null },
+			{ section: "appearance", selector: '[data-testid="input-prose-size"]', key: "proseFontSize", valid: "-5", canonical: 12, expectedMin: "12", expectedStep: null },
 		];
 		try {
 			for (const sample of numericCases) {

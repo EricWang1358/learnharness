@@ -37,6 +37,9 @@ import {
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
 	EXTRACTION_CHUNK_TOKENS_FLOOR,
+	PROSE_FONT_MIN,
+	PROSE_FONT_MAX,
+	clampProseFontSize,
 	TRANSCRIPT_WIDTH_MAX_REM,
 	TRANSCRIPT_WIDTH_MIN_REM,
 	TRANSCRIPT_WIDTH_STEP_REM,
@@ -261,6 +264,25 @@ export function AppearanceSection({
 	const uiText = useUiText();
 	const { appearance: resolved, activeTheme, colors, themes, refreshThemes } = useAppearance();
 	const md = appearance?.mdRendering;
+	const sizeInput = (key: "proseFontSize" | "questionFontSize", label: string, placeholder: number) => (
+		<CommitInput
+			type="number"
+			min={PROSE_FONT_MIN}
+			max={PROSE_FONT_MAX}
+			value={String(appearance?.[key] ?? "")}
+			placeholder={String(placeholder)}
+			ariaLabel={label}
+			testid={key === "proseFontSize" ? "input-prose-size" : "input-question-size"}
+			onCommit={(value) => {
+				// An empty question size restores inheritance, not a fixed copy
+				// of today's reading size. Empty prose restores the factory size.
+				if (value === "") return onSectionChange({ ...appearance, [key]: undefined });
+				const size = Number(value);
+				if (!Number.isFinite(size)) return false;
+				return onSectionChange({ ...appearance, [key]: clampProseFontSize(size) });
+			}}
+		/>
+	);
 
 	// The font dropdown's open state + its enumeration cache. undefined =
 	// not enumerated yet (desktop: click-bound queryLocalFonts pending);
@@ -445,25 +467,15 @@ export function AppearanceSection({
 					)}
 				</span>
 			</SettingsRow>
-			<SettingsRow label={uiText("Reading font size")} hint={`${resolved.proseFontSize}px`} testid="row-prose-size">
-				<CommitInput
-					type="number"
-					value={String(appearance?.proseFontSize ?? "")}
-					placeholder="16"
-					ariaLabel="prose font size"
-					testid="input-prose-size"
-					onCommit={(v) => {
-						// Empty = factory default (owner, fix wave): omit the key so the record
-						// UNSETS and the field stays empty (absence, not null, is the
-						// unset for numbers). Number("") is 0, so the old clamp wrote 12.
-						if (v === "") {
-							return onSectionChange({ ...appearance, proseFontSize: undefined });
-						}
-						const n = Number(v);
-						if (!Number.isFinite(n)) return false; // bad input: no write, factory stays
-						return onSectionChange({ ...appearance, proseFontSize: Math.min(24, Math.max(12, Math.round(n))) });
-					}}
-				/>
+			<SettingsRow label={uiText("Reading font size")} hint={`${resolved.proseFontSize}px · ${PROSE_FONT_MIN}–${PROSE_FONT_MAX}px`} testid="row-prose-size">
+				{sizeInput("proseFontSize", uiText("Reading font size"), 16)}
+			</SettingsRow>
+			<SettingsRow
+				label={uiText("Question font size")}
+				hint={`${PROSE_FONT_MIN}–${PROSE_FONT_MAX}px · ${uiText("Questions and options only. Leave blank to use the reading size.")}`}
+				testid="row-question-size"
+			>
+				{sizeInput("questionFontSize", uiText("Question font size"), resolved.proseFontSize)}
 			</SettingsRow>
 			<SettingsRow label={uiText("Code ligatures")} testid="row-code-ligatures">
 				<Toggle

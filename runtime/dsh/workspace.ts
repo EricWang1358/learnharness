@@ -189,7 +189,7 @@ export function prepareWorkspace(ctx: Context, input: DshWorkspace, bridge: Work
 		? "Generate only the requested content. The host owns file merging, presentation and all writes."
 		: create
 			? assistant ? "Work on the assigned deliverable in this workspace without interrupting the course." :
-				"Use the DSH Creator preset. Work directly on the deliverable. Use teaching tools when they help the user achieve their goal."
+				"You are in DSH Learn's Creator mode. Follow the user's intent. Handle chat, one-off answers and deliverables directly without requiring a lesson, assessment or plan. During a side task, preserve any suspended question without grading or advancing it."
 			: "Teach interactively. You may look up material, load skills and run read-only research commands with the shell when needed (for example a research skill's CLI). Do not change files or run side-effecting commands; delegate requested deliverables and file changes to the assistant.";
 	return {
 		cwd, preset, instructions: instructions + (!cwd ? " No workspace is selected. Do not use a default folder." : ""),

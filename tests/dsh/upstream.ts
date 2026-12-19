@@ -20,7 +20,7 @@ export function gradedMessage(messages: unknown[], expectedCount: number) {
 
 /** Direct DSH DeepSeek routes use the Messages protocol. Send thinking
  * and its signature on separate events, closing the block before any prose. */
-async function serveMessages(res: ServerResponse, stream: AsyncIterable<Delta>) {
+async function serveMessages(res: ServerResponse, stream: AsyncIterable<Delta> | Delta[], calls: Call[] = []) {
 	const send = (type: string, data = {}) => {
 		if (!res.destroyed) res.write("event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n");
 	};
@@ -42,8 +42,15 @@ async function serveMessages(res: ServerResponse, stream: AsyncIterable<Delta>) 
 		}
 		if (fragment.content) send("content_block_delta", { index: 1, delta: { type: "text_delta", text: fragment.content } });
 	}
+	if (!prose) send("content_block_delta", { index: 0, delta: { type: "signature_delta", signature: "fixture-signature" } });
 	send("content_block_stop", { index: prose ? 1 : 0 });
-	send("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 15 } });
+	for (const [i, call] of calls.entries()) {
+		const index = i + (prose ? 2 : 1);
+		send("content_block_start", { index, content_block: { type: "tool_use", id: call.id ?? `tool-${index}`, name: call.name, input: {} } });
+		send("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: JSON.stringify(call.input) } });
+		send("content_block_stop", { index });
+	}
+	send("message_delta", { delta: { stop_reason: calls.length ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 15 } });
 	send("message_stop");
 	res.end();
 }
@@ -106,6 +113,10 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 		}
 		const calls: Call[] = typeof response === "string" ? [] : Array.isArray(response)
 			? response.map(input => ({ name: "probe", input })) : "calls" in response ? response.calls : [response];
+		if (req.url?.startsWith("/anthropic/v1/messages")) {
+			res.writeHead(200, { "Content-Type": "text/event-stream" });
+			return serveMessages(res, [{ reasoning_content: "Local test", content: typeof response === "string" ? response : undefined }], calls);
+		}
 		const delta = typeof response === "string" ? { role: "assistant", content: response } : {
 			role: "assistant", content: typeof response === "object" && !Array.isArray(response) ? response.text : undefined,
 			reasoning_content: "reasoning" in response ? response.reasoning : undefined,

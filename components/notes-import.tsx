@@ -3,10 +3,12 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { WaypointsIcon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
-import { IMPORT_ACCEPT } from "@/lib/notes-import-limits.ts";
+import { IMAGE_RECOGNITION_MAX_PAGES, IMPORT_ACCEPT } from "@/lib/notes-import-limits.ts";
 import { useInteractionLayer, useInteractionLayers } from "@/components/interaction-layers";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
-import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath } from "./notes-import-queue";
+import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath, type ImageRecognition, type ImportReport } from "./notes-import-queue";
+import { useUiText } from "./ui-language";
+import { useLargePdfAdvice } from "./large-pdf-advice";
 
 export { MAX_IMPORT_BYTES } from "@/lib/notes-import-limits.ts";
 export { notesPath } from "./notes-import-queue";
@@ -24,6 +26,9 @@ export interface NotesImportResult {
 	provider?: string;
 	slots?: string[];
 	notice?: string;
+	skippedImagePages?: number;
+	recognizedImagePages?: number;
+	imageModel?: { provider: string; id: string; supportsImages: boolean };
 }
 
 /** Contributor's strict attribution: validate the complete response before
@@ -41,14 +46,27 @@ export function parseNotesImportResults(body: unknown, files: readonly File[]): 
 		if (r.stats !== undefined && (!r.stats || typeof r.stats !== "object" || !Number.isFinite(r.stats.nodes) || r.stats.nodes < 0 || (r.stats.chains !== undefined && (!Number.isFinite(r.stats.chains) || r.stats.chains < 0)))) throw invalid();
 		if (r.ok && !r.stats) throw invalid();
 		if (!r.ok && typeof r.error !== "string") throw invalid();
+		if (r.skippedImagePages !== undefined && (!Number.isSafeInteger(r.skippedImagePages) || r.skippedImagePages < 0)) throw invalid();
+		if (r.recognizedImagePages !== undefined && (!Number.isSafeInteger(r.recognizedImagePages) ||
+			r.recognizedImagePages < 0 || r.recognizedImagePages > IMAGE_RECOGNITION_MAX_PAGES ||
+			(r.ok && !r.recognizedImagePages))) throw invalid();
+		if (r.imageModel !== undefined) {
+			const model = r.imageModel;
+			if (!model || !r.skippedImagePages || typeof model.provider !== "string" || !model.provider.trim() ||
+				typeof model.id !== "string" || !model.id.trim() || typeof model.supportsImages !== "boolean") throw invalid();
+		}
 		for (const field of ["error", "code", "provider", "notice"] as const) if (r[field] !== undefined && typeof r[field] !== "string") throw invalid();
 		for (const field of ["missing", "slots"] as const) if (r[field] !== undefined && (!Array.isArray(r[field]) || !r[field]!.every((v) => typeof v === "string"))) throw invalid();
 	}
 	return body.results as NotesImportResult[];
 }
 
-export async function postNotesImport(files: readonly File[]): Promise<NotesImportResult[]> {
+export async function postNotesImport(files: readonly File[], recognition?: ImageRecognition): Promise<NotesImportResult[]> {
 	const form = new FormData();
+	if (recognition) {
+		if (files.length !== 1) throw new Error("Confirm one PDF at a time.");
+		form.append("imageRecognition", JSON.stringify(recognition));
+	}
 	for (const file of files) {
 		form.append("files", file);
 		form.append("paths", notesPath(file));
@@ -68,6 +86,7 @@ export async function postNotesImport(files: readonly File[]): Promise<NotesImpo
 // SSR never appends Files, and uses the immutable empty server snapshot.
 const pageImportQueue = createNotesImportQueue(postNotesImport);
 export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () => void } = {}) {
+	const advise = useLargePdfAdvice();
 	const snapshot = useSyncExternalStore(pageImportQueue.subscribe, pageImportQueue.getSnapshot, () => EMPTY_IMPORT_QUEUE);
 	const latest = useRef(callbacks);
 	latest.current = callbacks;
@@ -80,10 +99,21 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 	}, [snapshot.completion]);
 	return {
 		errors: snapshot.errors, notices: snapshot.notices, importing: snapshot.importing,
+		...(process.env.LH_RELEASE_PREFIX === "dsh-" && { feedback: {
+			reports: snapshot.reports ?? [],
+			dismiss: pageImportQueue.dismiss,
+			recognize(report: ImportReport) {
+				if (pageImportQueue.recognize(report)) latest.current.onStart?.();
+			},
+		} }),
 		onImportFiles: (files: FileList | null) => {
 			if (!files || files.length === 0) return;
-			latest.current.onStart?.();
-			pageImportQueue.append(Array.from(files));
+			// The picker is reset immediately, before the optional advice closes.
+			const picked = Array.from(files);
+			advise(picked, "graph", () => {
+				latest.current.onStart?.();
+				pageImportQueue.append(picked);
+			});
 		},
 	};
 }
@@ -127,9 +157,9 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 			item.focus({ preventScroll: true });
 		}
 	}, [open, popupLayer.isTop, interactions]);
-	const dsh = process.env.LH_RELEASE_PREFIX === "dsh-";
-	const label = dsh ? "从文件提取知识点" : "Extract files into the graph";
-	const choices = [[dsh ? "文件" : "Files", filesRef], [dsh ? "文件夹" : "Folder", folderRef]] as const;
+	const t = useUiText();
+	const label = t("Extract files into the graph");
+	const choices = [[t("Files"), filesRef], [t("Folder"), folderRef]] as const;
 	return (
 		<div ref={rootRef} className="relative shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur"
 			onBlur={(event) => { if (interactions.isElementEligible(panelRef.current) && !event.currentTarget.contains(event.relatedTarget)) close(); }}>
@@ -138,7 +168,7 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 			<Hint label={label} side="bottom">
 				<button ref={triggerRef} type="button" onClick={() => { if (open) close(); else setOpen(true); }} aria-expanded={open} aria-haspopup="menu" data-testid="import-notes"
 					className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent">
-					<WaypointsIcon className="size-3" />{dsh ? importing ? "提取中…" : "提取文件…" : importing ? "Extracting…" : "Extract files…"}
+					<WaypointsIcon className="size-3" />{importing ? t("Extracting…") : t("Extract files…")}
 				</button>
 			</Hint>
 			{open && (
@@ -156,7 +186,7 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 						event.stopPropagation();
 						items[next]?.focus({ preventScroll: true });
 					}}>
-					<div role="none"><p id={hintId} className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">{dsh ? "课堂资料可直接添加到课程输入框。" : "For lessons, attach material to a session instead."}</p></div>
+					<div role="none"><p id={hintId} className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">{t("For lessons, attach material to a session instead.")}</p></div>
 					{choices.map(([label, input]) => <button key={label} type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
 						onClick={() => { close(true); input.current?.click(); }}>{label}</button>)}
 				</div>

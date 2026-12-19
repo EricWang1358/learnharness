@@ -48,8 +48,15 @@ export function isPracticeMarker(message: LhMessage | undefined): boolean {
 export function practicePrompt(record: ChatRecord, input: PracticeInput, tail: LhMessage | undefined): LessonPrompt {
 	const text = input.type === "text" ? input.text : isPracticeMarker(tail) && tail?.role === "custom" ? tail.content : undefined;
 	if (typeof text !== "string" || !tail?.dshInput) throw new Error("Missing practice input receipt");
+	// Some models announce the verdict in prose and leave the card open.
+	// Append only to this new model input. The saved answer, tool definitions,
+	// system prompt and prior messages retain their exact cacheable prefix.
+	const reminder = input.type === "thinking"
+		? "\n\n[Practice] For a correct answer (even one letter or a fill-in) or an explicit request to end, call conclude before giving closing feedback. Wait for success, then pause. Otherwise keep the problem open."
+		: "";
+	const dismissal = pendingProblemDismissalOf(record.messages) ? "[Session state] The learner dismissed the previous practice problem.\n\n" : "";
 	return {
-		text: pendingProblemDismissalOf(record.messages) ? "[Session state] The learner dismissed the previous practice problem.\n\n" + text : text,
+		text: dismissal + text + reminder,
 		images: input.type === "next" ? undefined : input.images,
 		graphContext: initialGraphContext(record),
 		inputId: tail.id,

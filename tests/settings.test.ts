@@ -88,6 +88,7 @@ describe("sanitizeUserSettings", () => {
 				background: "#ffffff",
 				fontFamily: "Some Font",
 				proseFontSize: 18,
+				questionFontSize: 32,
 				sessionNameSerif: false,
 				mdRendering: { headingWeight: 700, boldColor: "#ff8800", italicColor: null },
 			},
@@ -139,12 +140,24 @@ describe("sanitizeUserSettings", () => {
 		}
 	});
 
+	it("keeps the question size optional and repairs numeric overrides independently of reading size", () => {
+		for (const [questionFontSize, expected] of [[4, 12], [24.7, 25], [99, 48]]) {
+			const out = sanitizeUserSettings({ appearance: { proseFontSize: 18, questionFontSize } });
+			assert.deepEqual(out?.appearance, { proseFontSize: 18, questionFontSize: expected });
+		}
+		for (const questionFontSize of [undefined, null, "24", NaN, Infinity]) {
+			const out = sanitizeUserSettings({ appearance: { proseFontSize: 18, questionFontSize } });
+			assert.deepEqual(out?.appearance, { proseFontSize: 18 });
+		}
+	});
+
 	it("out-of-range numbers CLAMP (proseFontSize, headingWeight)", () => {
 		const out = sanitizeUserSettings({
 			appearance: { proseFontSize: 99, mdRendering: { headingWeight: 999 } },
 		});
 		assert.ok(out);
-		assert.equal(out.appearance?.proseFontSize, 24);
+		assert.equal(out.appearance?.proseFontSize, 48);
+		assert.equal(sanitizeUserSettings({ appearance: { proseFontSize: 32 } })?.appearance?.proseFontSize, 32);
 		assert.equal(out.appearance?.mdRendering?.headingWeight, 900);
 		const low = sanitizeUserSettings({ appearance: { proseFontSize: 4, mdRendering: { headingWeight: 5 } } });
 		assert.ok(low);

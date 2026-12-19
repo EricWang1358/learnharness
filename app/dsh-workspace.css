@@ -72,6 +72,10 @@
 [data-dsh-desktop] aside [data-testid="session-search"], [data-dsh-desktop] aside [data-testid="session-kind-filter"] { background: transparent; border-color: var(--ds-line); }
 [data-dsh-desktop] aside [data-testid="session-search"] { height: 30px; border-radius: 7px; }
 [data-dsh-desktop] [data-testid="session-list"] { color: var(--ds-ink); min-height: 60px; }
+/* The navigation column stays narrow even when reading at 48px. */
+[data-dsh-desktop] [data-testid=session-list] :is(.font-prose, .lh-input) {
+	font-size: min(var(--lh-prose-size), 1.5rem);
+}
 [data-dsh-desktop] [data-testid="session-list"] :is([data-session-id], [data-testid="session-rename-row"]) {
 	margin-inline: 6px 10px; width: calc(100% - 16px); padding-right: 8px; border-radius: 7px;
 }
@@ -96,6 +100,10 @@
 }
 [data-dsh-desktop] [data-testid="user-message"] > .ds-author { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 [data-dsh-desktop] [data-testid="user-message"] .lh-prose { font-family: var(--ds-font); }
+/* The inline C expression is part of the question, even at large sizes. */
+[data-dsh-desktop] [data-session-surface] .lh-prose code[data-streamdown=inline-code] {
+	font-size: .875em; line-height: inherit; overflow-wrap: anywhere;
+}
 [data-dsh-desktop] :is(div[data-attachment-composer]:has([data-testid=composer]), form[data-attachment-composer]) {
 	border: 1px solid var(--ds-line); border-radius: 21px; background: var(--ds-surface); box-shadow: 0 3px 14px #00000006;
 }
@@ -142,11 +150,33 @@
 	.lh-stats-input [data-testid=dictation-toggle]:not([data-error]) .truncate, .lh-stats-input .ds-voice-model { display: none; }
 	.lh-stats-input [data-testid=dictation-bar] { gap: 4px; }
 }
-[data-dsh-desktop] :is([data-dock-viewport]:has([data-testid=composer]),div[data-attachment-composer]:has([data-testid=composer]),form[data-attachment-composer]) + [data-testid="stats-bar"] {
+[data-dsh-desktop] :where([data-dock-viewport]:has([data-testid=composer]),div[data-attachment-composer]:has([data-testid=composer]),form[data-attachment-composer]) + [data-testid="stats-bar"] {
 	container: ds-controls / inline-size; font-family: var(--ds-font); display: grid; grid-template-columns: minmax(0,1fr) auto;
 	grid-template-rows: 42px auto; align-items: center; gap: 0 4px; padding: 0; margin: -47px 51px 0;
 }
-[data-dsh-desktop] [data-dock-viewport]:has([data-testid=next-problem-button]) + [data-testid="stats-bar"] { margin-right: 116px; }
+/* The toolbar floats between the attachment and submit buttons. Share the
+   actual Next width with the inset, including the longer English label.
+   A side panel or zoom can leave much less room than the window suggests. */
+[data-dsh-desktop] [data-dock-stack]:has([data-testid=next-problem-button]) {
+	container: ds-next / inline-size; --ds-next-width: 9rem;
+}
+[data-dsh-desktop]:lang(zh) [data-dock-stack]:has([data-testid=next-problem-button]) { --ds-next-width: 5.75rem; }
+[data-dsh-desktop] [data-testid=next-problem-button] {
+	width: min(100%, var(--ds-next-width)); padding-inline: 0.5rem; white-space: nowrap;
+	/* The small monospace label falls back to bitmap-like NSimSun on Windows. */
+	font: 600 14px/20px var(--ds-font); letter-spacing: normal; text-transform: none;
+}
+[data-dsh-desktop] [data-dock-viewport]:has([data-testid=next-problem-button]) + [data-testid=stats-bar] {
+	margin-right: calc(var(--ds-next-width) + 17px);
+}
+@container ds-next (max-width: 500px) {
+	[data-dsh-desktop] [data-dock-viewport]:has([data-testid=next-problem-button]) + [data-testid=stats-bar] { margin: 4px 0 0; }
+	/* Keep the whole next-step hint in the capped editor. Only the empty
+	   placeholder scales down, never the learner's actual text. */
+	[data-dsh-desktop] [data-testid=composer] [data-file-path-input][data-empty=true]::before {
+		display: block; font-size: min(1em, max(1rem, 8cqi));
+	}
+}
 [data-dsh-desktop] :where([data-dock-viewport]:has([data-testid=composer])) + [data-testid="stats-bar"] > :has(> [data-testid=stats-summary]) {
 	grid-column: 1 / -1; grid-row: 2; margin: 10px auto 0;
 }

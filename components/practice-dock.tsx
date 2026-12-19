@@ -8,9 +8,11 @@ import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
-import { useOptionalInteractionLayers } from "./interaction-layers";
+import { useOptionalInteractionLayers, type InteractionLayersController } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
+import { PracticeAnswer, isPracticeFillBlank } from "./practice-answer";
+import { STACKED_AREA_PAD } from "./question-layout";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
@@ -25,9 +27,8 @@ import { cn } from "@/lib/utils";
  * from the thinking itself; the agent reads it. One problem may carry
  * many submissions; each starts a turn.
  *
- * Collapse (scroll-up → slim bar) is owned by the DockOverlay; this
- * component is content only, and the expanded form stays MOUNTED while
- * collapsed (hidden) so a half-written trace survives scrolling.
+ * DockOverlay owns collapse (scroll-up → slim bar). The draft survives
+ * in PracticeDock even when the native answer field unmounts.
  *
  * The commitment (modelSolution, decisionPoints, …) rides the tool call's
  * arguments and is NOT rendered here — only the statement is the
@@ -69,13 +70,34 @@ export interface PracticeDockProps {
 }
 
 const dshPractice = process.env.LH_RELEASE_PREFIX === "dsh-";
+
+// A new exercise replaces the composer and grading replaces the answer
+// field. Restore only abandoned focus, never a newer editor or selection.
+export function resumePracticeInput(field: HTMLElement | null, controller: InteractionLayersController | null) {
+	if (!field) return;
+	const doc = field.ownerDocument;
+	const active = doc.activeElement;
+	if (active?.isConnected && active !== doc.body && active !== doc.documentElement) return;
+	if (doc.getSelection?.()?.isCollapsed === false || !isInteractionScopeEligible(field, controller)) return;
+	field.focus({ preventScroll: true });
+}
+
 export function PracticeDock({ viewReader, problemCallId, draftKey, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
+	const inputRef = useRef<HTMLDivElement>(null);
+	const nativeDsh = dshPractice && !customInput;
+	const focusInput = () => {
+		const field = inputRef.current;
+		if (field && isInteractionScopeEligible(field, controller)) field.focus({ preventScroll: true });
+	};
+	useLayoutEffect(() => {
+		if (nativeDsh && expanded) resumePracticeInput(inputRef.current, controller);
+	}, [nativeDsh, expanded, problemCallId, draftKey, controller]);
 	const [nativeThinking, setNativeThinking] = useState("");
-	const storageKey = !customInput && draftKey && process.env.LH_RELEASE_PREFIX === "dsh-" ? "lh.dsh.practice." + draftKey : undefined;
+	const storageKey = nativeDsh && draftKey ? "lh.dsh.practice." + draftKey : undefined;
 	useLayoutEffect(() => {
 		if (!storageKey) return;
 		try { setNativeThinking(window.sessionStorage.getItem(storageKey) ?? ""); }
@@ -97,6 +119,10 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 	// the tail, never a stale closure.
 	const thinkingRef = useRef(thinking); thinkingRef.current = thinking;
 	const editRevision = useRef(0);
+	const changeThinking = (value: string) => {
+		thinkingRef.current = value; editRevision.current++;
+		setThinking(value);
+	};
 	useLayoutEffect(() => {
 		if (!viewReader) return;
 		const read = () => thinkingRef.current;
@@ -158,6 +184,8 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 	if (!expanded && !customInput) return bar;
 
 	/* ── the expanded form ── */
+	const interactive = nativeDsh && typeof input.statement === "string";
+	const fillBlank = interactive && isPracticeFillBlank(input.statement);
 	return (
 		<div ref={element => { rootRef.current = element; }} data-testid="practice-dock" data-problem={problemCallId}>
 			{!expanded && bar}
@@ -166,11 +194,17 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 			    cards' label row — owner round, 2026-10-05) + the statement,
 			    markdown + LaTeX rendered, capped by the measured column
 			    (--dock-max-h; the old fixed 40vh cut long problems short). */}
-			<div data-dock-scroll-area="" className="max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2">
+			<div data-dock-scroll-area="" className={interactive
+				? cn("max-h-[var(--dock-max-h,55dvh)] overflow-y-auto border-b border-border/60", STACKED_AREA_PAD)
+				: "max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2"}>
 				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? uiText("练习题") : uiText("Problem")}</div>
-				<div className="lh-prose text-[15px]">
-					<ToolContentResponse>{input.statement}</ToolContentResponse>
-				</div>
+				{interactive ? (
+					<PracticeAnswer statement={input.statement} value={thinking} onChange={changeThinking} focusInput={focusInput} />
+				) : (
+					<div className="lh-prose text-[15px]">
+						<ToolContentResponse className="lh-question-text">{input.statement}</ToolContentResponse>
+					</div>
+				)}
 			</div>
 
 			{customInput?.editor}
@@ -182,16 +216,14 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 			>
 				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-					{uiText("YOUR THINKING")}
+					{fillBlank ? uiText("你的答案") : uiText("YOUR THINKING")}
 				</div>
 				<LearnerImageStrip clipboard={clipboard} />
 				<PathInput
+					ref={inputRef}
 					onPasteImages={clipboard.onPasteImages}
 					value={thinking}
-					onValueChange={(value) => {
-						thinkingRef.current = value; editRevision.current++;
-						setThinking(value);
-					}}
+					onValueChange={changeThinking}
 					onKeyDown={(e) => {
 						if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
 						// Esc ends dictation — stopPropagation claims it (the
@@ -210,7 +242,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 							submit();
 						}
 					}}
-					placeholder={dshPractice ? uiText("在这里写下或说出你的解题过程…") : uiText("Work here, think out loud.")}
+					placeholder={fillBlank ? uiText("输入你的答案…") : dshPractice ? uiText("在这里写下或说出你的解题过程…") : uiText("Work here, think out loud.")}
 					className={cn(
 						"field-sizing-content lh-input max-h-64 min-h-16 w-full resize-none bg-transparent px-2.5 pb-2 outline-none placeholder:text-muted-foreground",
 					)}
@@ -219,7 +251,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 				    question dock's — hint left, the SAME Button (h-9, px-3.5),
 				    one p-1 row. Corner radii concentric: shell 16 − m-1.5 (6) =
 				    field 10 − p-1 (4) = button 6. */}
-				<div className="flex items-center justify-between gap-2 p-1">
+				<div className="flex flex-wrap items-center justify-between gap-2 p-1">
 					<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
 						{dshPractice ? compactionRunning ? uiText("整理上下文…") : uiText("↵ 提交 · ⇧↵ 换行") : compactionRunning ? uiText("compacting session…") : uiText("↵ submits · ⇧↵ newline")}
 					</span>

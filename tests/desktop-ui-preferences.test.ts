@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { rightPanelLayouts } from "../components/right-panel-layout";
-import type { DesktopUIPreferences } from "../components/ui-preferences";
+import { LARGE_PDF_ADVICE_KEY, uiPreference, type DesktopUIPreferences } from "../components/ui-preferences";
 import { RIGHT_PANEL_LAYOUT_KEY as key } from "../electron/right-panel-layout-codec.cjs";
 
 const require = createRequire(import.meta.url);
@@ -50,6 +50,23 @@ function start(profile: string, origin: string) {
 	return { read, write, event, document, reads, writes };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("the large PDF opt-out survives a desktop restart on a new port and only persists a boolean", async t => {
+	const { profile, file } = scratch(t);
+	const first = start(profile, "http://127.0.0.1:41421");
+	const advice = uiPreference(first.document, LARGE_PDF_ADVICE_KEY);
+	assert.equal(advice.read(), null);
+	for (const invalid of [true, "1", '"file.pdf"', '{"path":"file.pdf"}']) {
+		assert.throws(() => first.write(first.event, LARGE_PDF_ADVICE_KEY, invalid), /Invalid UI preference value/);
+	}
+	first.write(first.event, key, raw);
+	await advice.write("true");
+	assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).values, { [key]: JSON.parse(raw), [LARGE_PDF_ADVICE_KEY]: true });
+	const next = start(profile, "http://127.0.0.1:41422");
+	assert.equal(uiPreference(next.document, LARGE_PDF_ADVICE_KEY).read(), "true");
+	assert.equal(next.read(next.event, key), raw);
+	assert.equal(uiPreference(start(scratch(t).profile, "http://127.0.0.1:41422").document, LARGE_PDF_ADVICE_KEY).read(), null);
+});
 
 test("trusted host preferences restore from the same profile at a different origin; a fresh profile is empty", async t => {
 	const { profile, file } = scratch(t);
