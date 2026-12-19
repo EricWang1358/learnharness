@@ -2,6 +2,7 @@
 import { DshPicker } from "./picker";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { useOptionalInteractionLayers } from "../interaction-layers";
+import { isInteractionScopeEligible } from "../plugin-input-focus";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, ArrowUpRight, Bot, Check, CircleHelp, FolderOpen, Network, Sparkles, Square, Workflow, X } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -325,7 +326,12 @@ export function WorkspacePanel() {
 			if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(Math.min(window.innerWidth * .62, Math.max(330, window.innerWidth - e.clientX)));
 		}} />
 		<header className="ds-head"><Icon size={17} /><h2>{uiText(tabs[tab].name)}</h2>
-			<button className="ds-icon" onClick={() => w.show()} title={uiText("关闭右栏")} aria-label={uiText("关闭右栏")} data-testid="dsh-close-panel"><X size={18} /></button>
+			<button className="ds-icon" onClick={event => {
+				const opener = w.panel?.tab === "mastery" ? w.panel.returnFocus : undefined;
+				if (opener && event.currentTarget.ownerDocument.activeElement === event.currentTarget &&
+					isInteractionScopeEligible(opener, layers)) opener.focus({ preventScroll: true });
+				w.show();
+			}} title={uiText("关闭右栏")} aria-label={uiText("关闭右栏")} data-testid="dsh-close-panel"><X size={18} /></button>
 		</header>
 		{session && tab !== "question" && <nav>{(["tasks","files","tools","mastery"] as const).map(v => <button key={v} onClick={() => jump(v)} aria-pressed={tab === v}>{uiText(tabs[v].name)}</button>)}</nav>}
 		<div className="ds-scroll">
