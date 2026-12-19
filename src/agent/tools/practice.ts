@@ -79,6 +79,7 @@ export type ProblemInput = Static<typeof problemInputObject>;
 export function problemTool(
 	gate: PracticeGate,
 	graphNodes?: PracticeToolContext["graphNodes"],
+	selectTargets?: (statement: string, targets: unknown[]) => unknown[],
 ): AgentTool<typeof problemInputObject> {
 	return {
 		name: "problem",
@@ -98,21 +99,20 @@ export function problemTool(
 			// UNTAGGED PROBLEMS (owner round 12): an explicit empty list is
 			// the model saying "no targets" — healed AWAY, so the record's
 			// canonical form is tagged-or-absent, never [].
-			if (!graphNodes) {
-				const bare = (healed as { target?: unknown }).target;
-				return Array.isArray(bare) && bare.length === 0
-					? ({ ...(healed as Record<string, unknown>), target: undefined } as never)
-					: (healed as never);
+			const { target, statement } = healed as { target?: unknown; statement?: unknown };
+			// Some providers fill the optional minItems array with [""].
+			// Keep non-string values for schema validation and real IDs for admission.
+			if (!graphNodes && !Array.isArray(target)) return healed as never;
+			const supplied = Array.isArray(target) ? target.filter(t => typeof t !== "string" || t.trim() !== "") : [];
+			let normalized = supplied;
+			if (selectTargets && typeof statement === "string") {
+				normalized = selectTargets(statement, supplied);
+			} else if (graphNodes && supplied.length) {
+				const list = graphNodes();
+				normalized = supplied.map(t => typeof t === "string" ? (resolveTargetId(t, list) ?? t) : t);
 			}
-			const target = (healed as { target?: unknown }).target;
-			if (!Array.isArray(target) || target.length === 0) {
-				return { ...(healed as Record<string, unknown>), target: undefined } as never;
-			}
-			const list = graphNodes();
-			const normalized = target.map((t) =>
-				typeof t === "string" ? (resolveTargetId(t, list) ?? t) : t,
-			);
-			if (normalized.every((t, i) => t === target[i])) return healed as never;
+			if (!normalized.length) return { ...(healed as Record<string, unknown>), target: undefined } as never;
+			if (Array.isArray(target) && normalized.length === target.length && normalized.every((t, i) => t === target[i])) return healed as never;
 			return { ...(healed as Record<string, unknown>), target: normalized } as never;
 		},
 		execute: async (_toolCallId, input) => {

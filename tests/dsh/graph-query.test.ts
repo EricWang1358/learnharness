@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { GraphNode } from "../../src/core/contracts/graph.ts";
 import { dshGraphTool } from "../../src/server/dsh-graph.ts";
+import { createPracticeLane } from "../../src/server/dsh-practice.ts";
 
 const node = (id: string, name: string): GraphNode => ({
 	id, name, statement: "hidden statement", aliases: ["hidden alias"], createdAt: "2026-12-10",
@@ -12,6 +13,31 @@ const sample = () => ({
 	nodeSessions: { n1: ["src_a", "src_b", "c"], n2: ["src_a"], "plan:c:3": ["c"] },
 	sessions: { c: "期末复习" },
 	fileSources: { src_a: "D:\\private\\Stats.PDF", src_b: "/private/other/Stats.PDF" },
+});
+
+test("practice links an explicit unique topic but never guesses from a choice, solution, or duplicate name", async () => {
+	const nodes = [...sample().propositions, node("n3", "独立性"), node("n1", "概率分布"), node("n1", "后续表述")];
+	let enabled = true;
+	const lane = createPracticeLane(() => nodes, () => enabled);
+	lane.begin([], () => true);
+	const problem = lane.tools.find(tool => tool.name === "problem")!;
+	const prepare = (statement: string, target?: string[]) => problem.prepareArguments!({
+		statement, target, mode: "recall", modelSolution: "知识点：概率分布",
+	}) as { target?: string[] };
+	assert.deepEqual(prepare("【知识点：概率分布】\n问题", [""]).target, ["n1"]);
+	assert.equal(prepare("知识点：后续表述\n问题").target, undefined);
+	assert.deepEqual(prepare("题目", ["独立性", "概率分布"]).target, ["n1"]);
+	assert.deepEqual(prepare("题目", ["n3"]).target, ["n3"]);
+	assert.equal(prepare("题目", ["独立性"]).target, undefined);
+	assert.equal(prepare("考点：独立性\n问题").target, undefined);
+	assert.equal(prepare("考点：新知识点\n问题").target, undefined);
+	assert.equal(prepare("选出正确答案。\nA. 概率分布\nB. 其他").target, undefined);
+	assert.equal(prepare("题目").target, undefined);
+	enabled = false;
+	assert.equal(prepare("知识点：概率分布\n问题").target, undefined);
+	assert.equal((await problem.execute("bad", prepare("题目", ["unknown"]))).isError, true);
+	assert.equal((await problem.execute("ok", prepare("题目", [""]))).terminate, true);
+	lane.end();
 });
 
 test("global lookup maps every source, preserves distinct same-name files, and only exports names and IDs", async () => {

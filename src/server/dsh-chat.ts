@@ -26,7 +26,7 @@ import { createTurnStream } from "./pi/ui-stream.ts";
 import { DshLiveReply } from "./dsh-live-reply.ts";
 import type { AssistantQueue } from "./dsh-assistants.ts";
 import { RENAME_PROMPT, renameCourseTool } from "./dsh-rename.ts";
-import { CREATOR_DELEGATION_PROMPT, DELEGATION_PROMPT, delegationTool } from "./dsh-delegate.ts";
+import { CREATOR_DELEGATION_PROMPT, DELEGATION_PROMPT, assistantStatusTool, delegationTool } from "./dsh-delegate.ts";
 import { LESSON_END_PROMPT, markLessonComplete, noteEvent, practiceNoteEvent } from "./dsh-note-events.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
@@ -115,6 +115,7 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const graphAccess = desktop && desktop.workspace.role !== "assistant" && graphToolsEnabled(settings);
 	const desktopTools = desktop ? [
 		delegationTool(chatId, desktop.tasks),
+		...(desktop.workspace.role !== "assistant" ? [assistantStatusTool(chatId, desktop.tasks)] : []),
 		renameCourseTool(chatId, stores.chatStore, () => binding.turnTitle ?? binding.nativeBefore?.title),
 		...(graphAccess ? [dshGraphTool(() => graphToolsEnabled(effectiveSettings()), () => pickerGraph())] : []),
 	] : [];
@@ -223,7 +224,8 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 		(p.id.startsWith("plan:") || isCourseAnswer(p.id)) && typeof p.name === "string") : [];
 	const binding: Binding = {
 		classroom, model, desktop, ready: false, legacyProvisioning: !!legacy,
-		practice: privatePractice ? createPracticeLane(() => [...stores.graphStore.readNodes(), ...topics]) : undefined,
+		practice: privatePractice ? createPracticeLane(() => [...stores.graphStore.readNodes(), ...topics],
+			desktop ? () => graphToolsEnabled(effectiveSettings()) : undefined) : undefined,
 	};
 	bindings.set(chatId, binding);
 	let opened = false;

@@ -1,8 +1,24 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { serverExecute } from "../agent/tool-execute.ts";
 import type { AssistantQueue } from "./dsh-assistants.ts";
 import type { AssistantKind } from "../core/dsh-workspace.ts";
 import { CourseError } from "./dsh-workspaces.ts";
+
+export const ASSISTANT_STATUS_TOOL = "query_assistant_tasks";
+
+export function assistantStatusTool(chatId: string, queue: AssistantQueue): AgentTool<any> {
+	const parameters = Type.Object({
+		offset: Type.Optional(Type.Integer({ minimum: 0, description: "Use nextOffset for older tasks." })),
+	}, { additionalProperties: false });
+	return {
+		name: ASSISTANT_STATUS_TOOL, label: "查询本课助教进度",
+		description: "Check this course's assistant progress or timing on request, newest first. Read only. " +
+			"elapsedMs is wall time from first start including waits and retries, not compute time. Null means unknown. Never infer runtime from chat gaps or updatedAt.",
+		parameters,
+		execute: serverExecute(ASSISTANT_STATUS_TOOL, parameters, ({ offset }) => queue.taskStatus(chatId, offset)),
+	};
+}
 
 const DELEGATION_RULES = [
 	"Handle the learner's message yourself by default. Keep answers, questions, discussion, reading and grading with you. A learner describing steps, tool use or analysis in an answer is not asking you to perform those steps.",

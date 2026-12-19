@@ -154,6 +154,22 @@ describe("target validation — names normalize to ids, unknowns reject", () => 
 		assert.deepEqual(healed.target, ["n_parity", "n_pairing"], "case-insensitive name → id, whole-graph set");
 	});
 
+	it("heals blank provider placeholders without dropping real or invalid targets", async () => {
+		for (const nodes of [graphNodes, undefined]) {
+			const tool = problemTool(createPracticeGate(ctxOf([])), nodes);
+			const prepare = (target: unknown[]) => tool.prepareArguments!({ ...PROBLEM_INPUT, target }) as { target?: unknown[] };
+			assert.equal(prepare([""]).target, undefined);
+			assert.equal(prepare(["  ", "\t", "　"]).target, undefined);
+			assert.deepEqual(prepare(["", "n_parity", " "]).target, ["n_parity"]);
+			assert.deepEqual(prepare(["", 0]).target, [0]);
+			if (nodes) {
+				assert.deepEqual(prepare(["", "pairing"]).target, ["n_pairing"]);
+				assert.equal((await tool.execute("bad", prepare(["", "unknown"]) as never)).isError, true);
+			}
+			assert.equal((await tool.execute("good", prepare([""]) as never)).terminate, true);
+		}
+	});
+
 	it("an id target passes through untouched (already canonical)", async () => {
 		const healed = problemTool(createPracticeGate(ctxOf([])), graphNodes).prepareArguments!({
 			...PROBLEM_INPUT,

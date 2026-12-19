@@ -10,13 +10,29 @@ const answer = '[data-testid="practice-thinking-field"] [contenteditable="true"]
 const next = '[data-testid="next-problem-button"]';
 const choice = "【01卷 · 单选题】\n\n若 n 为 10，执行 for(i=0; ; i++) if(i>n/3) break; 后，i 为（ ）\n\nA、5\nB、6\nC、4\nD、3";
 const blank = "【02卷 · 填空题】\n\n表达式 8 / 3 的整数结果为________。";
+const variants = [
+	{ name: "single", statement: "### 第 1 题 · 简单·单选题\n\n大语言模型生成文本时，本质上最接近下列哪一项？\n\nA. 精确数据库查询  \nB. 下一词（token）概率预测  \nC. 符号逻辑证明  \nD. 规则引擎匹配\n\n请选择答案，并简要说明理由。",
+		count: 4, clicks: ["B"], text: "B" },
+	{ name: "multiple", statement: "多选题：哪些是质数？\n\n- **Ａ．** 2\n- **Ｂ．** 4\n- **Ｃ．** 7\n- **Ｄ．** 9\n\n请从 A、B、C、D 中选择。",
+		count: 4, clicks: ["C", "B", "B", "A"], text: "A、C" },
+	{ name: "judge", statement: "判断题：所有偶数都是合数。\nA、正确\nB、错误\n请给出判断。", count: 2, clicks: ["B"], text: "B" },
+	{ name: "bank", statement: "填空：循环可使用 ___ 语句。\n备选词：for、if、switch\n\n每个词限用一次。", count: 3, clicks: ["for"], text: "for" },
+	{ name: "short", statement: "简答题：什么是幂等性？\n\n请举例说明。", count: 0, clicks: [], text: "Setting x to 1 twice has the same effect as once." },
+	{ name: "code", statement: "代码阅读：输出几行？\n\n```python\n# A. alpha\n# B. beta\nprint(42)\n```", count: 0, clicks: [], text: "1" },
+];
 
 test("DSH new practice keeps the next keystroke, a single question and a clickable Next button", {
 	timeout: 150_000, skip: process.env.LH_DSH_BROWSER_TEST !== "1" && "Requires Chrome with LH_DSH_BROWSER_TEST=1",
 }, async t => {
 	let turn = 0;
+	let variant: typeof variants[number] | undefined;
 	const fixture = await tutorFixture(t, n => {
 		if (!fixture.requests[n - 1]!.tools?.some(x => x.function.name === "problem")) return "C 语言练习";
+		if (variant && turn === 0) {
+			turn++;
+			const mode = variant.name === "single" ? "recall" : variant.name === "code" ? "composition" : "discrimination";
+			return { name: "problem", input: { mode, statement: variant.statement, target: [""], modelSolution: variant.text } };
+		}
 		// The fixture deliberately reuses the problem tool id. Both occurrences
 		// must survive in history while only the current one belongs in the dock.
 		switch (++turn) {
@@ -150,6 +166,61 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 			await page.waitForSelector(next, { visible: true });
 			assert.deepEqual(inputs, ["C", "next", "2"]);
 			assert.equal((await page.$$('[data-testid="problem-card"]')).length, 2);
+		}
+		await api("/api/settings/general", { uiLanguage: "zh" }, "PUT");
+		await api("/api/settings/appearance", { proseFontSize: 18, questionFontSize: 18 }, "PUT");
+		await page.goto(base + "/chat/new?mode=practice");
+		await page.waitForSelector('[data-testid="practice-props-chip"]', { visible: true });
+		for (const example of variants) {
+			variant = example;
+			turn = 0;
+			if (example === variants[0]) {
+				await page.locator(editor).click();
+				await page.keyboard.type("逐题练习");
+			}
+			await page.keyboard.press("Enter");
+			await page.waitForSelector(answer, { visible: true });
+			await checkDock();
+			assert.equal((await page.$$("[data-practice-option]")).length, example.count, example.name);
+			for (const label of example.clicks) await page.locator('[data-practice-option="' + label + '"]').click();
+			if (!example.count) await page.keyboard.type(example.text);
+			if (example.name === "single") {
+				assert.equal(await page.evaluate(() => document.body.innerText.split("请选择答案，并简要说明理由。").length - 1), 1);
+				assert.doesNotMatch(await page.$eval('[data-practice-option="D"]', el => el.textContent ?? ""), /请选/);
+			}
+			assert.equal(await page.$eval(answer, el => el.textContent), example.text);
+			await checkDock();
+			await capture(example.name);
+			await page.keyboard.press("Enter");
+			await page.waitForSelector(next, { visible: true });
+			assert.equal(inputs.at(-1), example.text);
+			const modes: Record<string, string> = { single: "知识回忆", multiple: "概念辨析", code: "综合运用" };
+			const expectedMode = modes[example.name];
+			if (expectedMode) {
+				const toggle = (await page.$$('[data-testid="metadata-toggle"]')).at(-1)!;
+				await settle();
+				// Metadata closes on any scroll. Wait for the transcript to
+				// finish following the newly graded answer before clicking it.
+				await toggle.evaluate(async el => {
+					el.scrollIntoView({ block: "center", behavior: "instant" });
+					let top = el.getBoundingClientRect().top, stable = performance.now();
+					const deadline = stable + 4000;
+					while (performance.now() - stable < 250 && performance.now() < deadline) {
+						await new Promise(requestAnimationFrame);
+						const current = el.getBoundingClientRect().top;
+						if (current !== top) { top = current; stable = performance.now(); }
+					}
+				});
+				await toggle.click();
+				const details = '[data-testid="metadata-box"]';
+				await page.waitForSelector(details, { visible: true });
+				const content = await page.$eval(details, el => el.textContent ?? "");
+				assert.ok(content.includes(expectedMode) && content.includes("按课程记录，未关联图谱节点"), content);
+				if (example.name === "single") await capture("details");
+				await toggle.click();
+				await page.focus(editor);
+			}
+			t.diagnostic("Submitted " + example.name);
 		}
 	} finally { await browser.close(); }
 });

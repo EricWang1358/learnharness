@@ -28,7 +28,9 @@ for (const kind of ["handout","notes"] as const) test("packaged DSH · read, dis
 				question:"曲线在 x = 2 处的切线斜率是多少？", explanation:"导数为 2x，代入 2 得到 4。",
 				options: JSON.stringify([{ value:"four", label:"斜率是 4" }, { value:"two", label:"斜率是 2" }]), correctAnswer:"four",
 			}, text:"先看看资料中的例子。" };
-			case 5: return "回答正确，下一题可以改变切点。";
+			case 5:
+			case 7: return { name: "query_assistant_tasks", input: {} };
+			case 6: return "回答正确，下一题可以改变切点。";
 			default: return "再看一个例子。";
 		}
 	});
@@ -97,7 +99,11 @@ for (const kind of ["handout","notes"] as const) test("packaged DSH · read, dis
 			(rows.find(r => r.textContent?.includes("斜率是 4")) as HTMLButtonElement).click());
 		await page.locator('[data-testid="question-dock"] button[type="submit"]:enabled').click();
 		await see("回答正确，下一题");
-		assert.equal(teacher, 5);
+		assert.equal(teacher, 6);
+		assert.match(JSON.stringify(requests.at(-1)?.messages), /助教正在处理/);
+		assert.match(JSON.stringify(requests.at(-1)?.messages), /elapsedMs/);
+		assert.ok(!requests.some(r => JSON.stringify(r.messages).includes("本课输出目录") &&
+			r.tools?.some(tool => tool.function.name === "query_assistant_tasks")));
 		assert.equal((await workspace()).tasks[0]?.status, "running");
 		assert.ok(!JSON.stringify(requests).includes("已完成的助教任务"));
 		const editor = '[data-testid="composer"] [contenteditable="true"]';
@@ -112,7 +118,7 @@ for (const kind of ["handout","notes"] as const) test("packaged DSH · read, dis
 		assert.match(await readFile(resolve(dir, result.file!), "utf8"), /切线复习/);
 		assert.equal(await readFile(resolve(dir, "课程资料.txt"), "utf8"), original);
 		await wait(500);
-		assert.equal(teacher, 5);
+		assert.equal(teacher, 6);
 		assert.equal(writers, 1);
 		assert.equal(await page.$eval(editor, e => e.textContent), "继续讲解");
 		assert.equal(await page.$eval(editor, e => e === document.activeElement), true);
@@ -121,10 +127,11 @@ for (const kind of ["handout","notes"] as const) test("packaged DSH · read, dis
 		assert.equal((await workspace()).tasks[0]?.reported, true);
 		await page.locator('[data-testid="dsh-tasks"]').click();
 		await page.waitForFunction(() => document.querySelector('[data-testid="dsh-task-report"]')?.textContent === "摘要已随本课消息发送");
-		assert.equal(teacher, 6);
+		assert.equal(teacher, 8);
+		assert.match(JSON.stringify(requests.at(-1)?.messages), /completed/);
 		assert.match(JSON.stringify(requests.at(-1)?.messages), /已完成的助教任务/);
 		assert.match(JSON.stringify(requests.at(-1)?.messages), kind === "notes" ? /课堂笔记\.md/ : /复习讲义\.md/);
-		assert.equal(requests.length, 7);
+		assert.equal(requests.length, 9);
 		assert.deepEqual(errors, []);
 	} catch (error) {
 		t.diagnostic(JSON.stringify({teacher,writers,errors,tasks:(await workspace()).tasks.map(j => [j.kind,j.status,j.stage])}));

@@ -32,6 +32,31 @@ test("DSH preserves authored practice labels and order in Chinese Word and Markd
 	assert.deepEqual(parsed?.options, [{ answer: "A", label: "**Ａ．** `i++`" }, { answer: "B", label: "**Ｂ．** $n/3$" }]);
 });
 
+test("directions stay outside the button list, including repeated letters, Markdown and extra line breaks", () => {
+	const prompt = "### 第 1 题 · 单选题\n\n选择正确的结果。";
+	const rows = ["A. 1", "B. 2", "C. 3", "D. 4"];
+	for (const [gap, instruction] of [
+		["\n\n", "请选择答案，并简要说明理由。"],
+		["\n", "请从 A、B、C、D 中选择一项。"],
+		["\r\n", "**作答要求**：写出推理。"],
+		["\r\n \r\n", "给出依据。\n\n保留两位小数。"],
+		["\n", "Please select one answer."],
+	] as const) {
+		const statement = [prompt, ...rows].join("  \n") + gap + instruction;
+		assert.deepEqual(parsePracticeOptions(statement), {
+			kind: "single", prompt, options: rows.map(label => ({ answer: label[0], label })), afterOptions: instruction,
+		});
+	}
+	const escaped = "多选题\\nA. 甲\\nB. 乙\\nC. 丙\\n\\n请说明理由。";
+	assert.equal(parsePracticeOptions(escaped)?.afterOptions, "请说明理由。");
+	assert.equal(parsePracticeOptions(escaped)?.kind, "multiple");
+	assert.deepEqual(parsePracticeOptions("判断题\nA、对\n\nB、错\n\n理由是什么？")?.options.map(o => o.answer), ["A", "B"]);
+	const bank = parsePracticeOptions("填空 ___\n**候选词：** 甲、乙、丙\n请选择一个词。");
+	assert.equal(bank?.kind, "bank");
+	assert.equal(bank?.afterOptions, "请选择一个词。");
+	assert.deepEqual(bank?.options.map(o => o.answer), ["甲", "乙", "丙"]);
+});
+
 test("no invented choices for plain blanks, code, formulas, partial lists or ambiguous prose", () => {
 	assert.ok(isPracticeFillBlank("程序的输出结果为________。"));
 	for (const text of [
@@ -40,6 +65,8 @@ test("no invented choices for plain blanks, code, formulas, partial lists or amb
 		"阅读程序\n```c\nA. foo\nB. bar\n```", "Explain A. Smith and B. Jones.",
 		"选择题\nA. [a](https://example.org)\nB. other", "选择题\nA. first\nB. last\n解释原因。",
 		"填空 ___，备选词：1/2、3/4", "填空 ___，备选词：x、x",
+		"填空 ___\n备选词：甲、乙\n丙、丁", "简答题：解释流式输出。\n\n请举例。",
+		"选择题\nA. 一\n\nB. 二\n\nD. 四\n\n请选择。", "判断题：这个命题是否成立？请说明理由。",
 	]) assert.equal(parsePracticeOptions(text), null, text);
 });
 
@@ -92,12 +119,14 @@ test("DSH option clicks edit the native field, restore focus and wait for explic
 	assert.deepEqual(sent, ["C"]);
 	assert.equal(field().textContent, "");
 	assert.equal(host.querySelector('[aria-checked="true"]'), null);
-	await show("多选题\nA. 一\nB. 二\nC. 三");
+	await show("多选题\nA. 一\nB. 二\nC. 三\n\n请说明理由。");
+	assert.equal(host.textContent!.split("请说明理由。").length, 2);
+	assert.doesNotMatch(host.querySelector('[role="group"]')!.textContent!, /请说明理由/);
 	await click("C");
 	await click("A");
 	assert.equal(host.querySelectorAll('[role="checkbox"][aria-checked="true"]').length, 2);
 	assert.equal(field().textContent, "A、C");
-	await show("填空：请选择 ___。\n备选词：甲、乙");
+	await show("填空：请选择 ___。\n备选词：甲、乙\n\n每个词使用一次。");
 	await click("乙");
 	assert.equal(field().textContent, "乙");
 	await show("程序输出为________。");

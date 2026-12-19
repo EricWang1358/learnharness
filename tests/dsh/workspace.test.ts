@@ -11,6 +11,7 @@ import { mergeNote } from "../../src/core/dsh-merge.ts";
 import { browseWorkspace, writeNote, workspaceFile } from "../../src/server/dsh-files.ts";
 import { CourseDirectory, hashText, relativeName, resolveMember } from "../../src/server/dsh-workspaces.ts";
 import { AssistantQueue } from "../../src/server/dsh-assistants.ts";
+import { assistantStatusTool } from "../../src/server/dsh-delegate.ts";
 import { noteEvent, practiceNoteEvent } from "../../src/server/dsh-note-events.ts";
 import { appendNote, buildNote, lessonExcerpt, managedSection, noteChange, taskUsage } from "../../src/server/dsh-task-context.ts";
 import { collectEvidence, planTopics, teachingAttempts } from "../../src/server/dsh-evidence.ts";
@@ -759,6 +760,47 @@ test("old folders require an exact preview, reject changed sources and recover a
 		assert.equal(dir.read().moving?.class1, undefined);
 	}
 	await repaired.pause();
+});
+
+test("teachers can check only this course's task times without reading payloads or consuming reports", async t => {
+	const { dir } = fixture(t);
+	const gate = Promise.withResolvers<{ text: string }>();
+	const deps = {
+		courses: dir, read: graded, model: async () => ({ provider: "test", model: "test" }),
+		runtime: () => ({ open: async () => ({}), release: async () => {}, cancel: async () => {}, prompt: () => gate.promise }),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0];
+	let queue = new AssistantQueue(deps);
+	const id = queue.add("class1", "work", "private request");
+	await settled(() => queue.taskStatus("class1").tasks[0]?.stage === "助教正在处理");
+	const running = queue.taskStatus("class1").tasks[0]!;
+	assert.equal(running.status, "running");
+	assert.ok(running.startedAt && running.elapsedMs != null && running.elapsedMs >= 0);
+	assert.equal(running.finishedAt, null);
+	assert.deepEqual(queue.taskStatus("").tasks, []);
+	const other = await assistantStatusTool("class2", queue).execute("other", { course: "class1" });
+	assert.ok(!JSON.stringify(other).includes(id));
+	gate.resolve({ text: "private result" });
+	await settled(() => queue.taskStatus("class1").tasks[0]?.status === "completed");
+	const done = queue.taskStatus("class1").tasks[0]!;
+	assert.equal(done.startedAt, running.startedAt);
+	assert.equal(done.elapsedMs, Date.parse(done.finishedAt!) - Date.parse(running.startedAt));
+	const seen = JSON.stringify(await assistantStatusTool("class1", queue).execute("own", {}));
+	assert.ok(seen.includes(id));
+	assert.doesNotMatch(seen, /private|workspace-write|ta-\w/);
+	assert.match(queue.results("class1"), /private result/);
+	queue.pendingReports("class1")!.acknowledge();
+	await queue.pause();
+	queue = new AssistantQueue(deps);
+	assert.deepEqual(queue.taskStatus("class1").tasks, [done]);
+	await queue.pause();
+	const path = join(dir.folder, "tasks", id + ".json");
+	const old = JSON.parse(fs.readFileSync(path, "utf8"));
+	delete old.startedAt;
+	delete old.finishedAt;
+	fs.writeFileSync(path, JSON.stringify(old));
+	queue = new AssistantQueue(deps);
+	assert.deepEqual(queue.taskStatus("class1").tasks, [{ ...done, startedAt: null, finishedAt: null, elapsedMs: null }]);
+	await queue.pause();
 });
 
 test("the common ancestor protects manual edits made before regeneration and only delivered reports are acknowledged", async t => {

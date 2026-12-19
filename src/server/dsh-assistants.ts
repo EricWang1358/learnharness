@@ -18,6 +18,8 @@ type Task = AssistantInfo & {
 	spaceId: string; directory: string; request: string; checkpoint: "idle" | "inference" | "generated" | "writing" | "done";
 	model?: AssistantModel; cursor?: string; session: string; base?: WorkspaceFile; text?: string; digest?: string;
 	automatic?: boolean;
+	startedAt?: number;
+	finishedAt?: number;
 	/** Only the incremental writer may resume a previous incremental turn. */
 	incremental?: boolean;
 	// Last assistant-authored section only. Never store an entire historical
@@ -125,7 +127,10 @@ export class AssistantQueue {
 		if (loaded % 20 && !this.paused) changed();
 	}
 	private save(t: Task, status: Task["status"], stage: string) {
-		Object.assign(t, { status, stage, updated: Date.now() });
+		const updated = Date.now();
+		if (status === "running") t.startedAt ??= updated;
+		t.finishedAt = terminal.has(status) ? updated : undefined;
+		Object.assign(t, { status, stage, updated });
 		this.persist(t);
 		changed();
 		if (terminal.has(status)) queueMicrotask(() => this.folders.settled(t.course));
@@ -147,6 +152,21 @@ export class AssistantQueue {
 	}
 	private jobs(course?: string) {
 		return [...this.tasks.values()].filter(t => !course || t.course === course).sort((a,b) => b.created - a.created);
+	}
+	/** Read-only teacher view. Never consume a report or expose the task payload. */
+	taskStatus(course: string, offset = 0) {
+		const now = Date.now();
+		const jobs = course ? this.jobs(course) : [];
+		const page = jobs.slice(offset, offset + 10);
+		const tasks = page.map(t => ({
+			id: t.id, kind: t.kind, status: t.status, stage: t.status === "failed" ? "任务失败，请查看助教任务" : t.stage,
+			createdAt: new Date(t.created).toISOString(), updatedAt: new Date(t.updated).toISOString(),
+			startedAt: t.startedAt == null ? null : new Date(t.startedAt).toISOString(),
+			finishedAt: t.finishedAt == null ? null : new Date(t.finishedAt).toISOString(),
+			// Wall time includes waits and retries. Older records have no reliable start.
+			elapsedMs: t.startedAt == null ? null : Math.max(0, (t.finishedAt ?? now) - t.startedAt),
+		}));
+		return { asOf: new Date(now).toISOString(), tasks, nextOffset: offset + page.length < jobs.length ? offset + page.length : null };
 	}
 	list(): AssistantInfo[] {
 		return this.jobs().map(({ id, course, spaceId, title, kind, status, stage, permission, created, updated, file, summary, change, usage, unchanged, reported }) =>

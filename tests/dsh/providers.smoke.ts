@@ -54,6 +54,7 @@ test("desktop graph lookup reaches the model on demand in creator, teaching and 
 		if (practice) answers.push({ name: "problem", input: { mode: "recall", statement: "1+1=?", modelSolution: "2" } });
 		const [first, second] = await turn(id, question);
 		assert.ok(first && first.tools.some(t => t.function.name === tool), mode);
+		assert.ok(first.tools.some(t => t.function.name === "query_assistant_tasks"), mode);
 		assert.match(JSON.stringify(first.messages), /query_knowledge_graph/);
 		assert.doesNotMatch(JSON.stringify(first.messages), /离散分布|src_alpha|src_beta|list_propositions/);
 		assert.ok(second, mode);
@@ -80,6 +81,36 @@ test("desktop graph lookup reaches the model on demand in creator, teaching and 
 			}
 		}
 	}
+});
+
+test("creator practice can check an assistant then pose a booklet question with a blank target", { timeout: 90000 }, async t => {
+	const answers: ReturnType<Parameters<typeof tutorFixture>[1]>[] = [];
+	const fixture = await tutorFixture(t, () => answers.shift() ?? "已完成。");
+	const { select, api, workspace } = await desktopFixture(t, fixture);
+	const folder = resolve(fixture.home, "题册");
+	await mkdir(folder);
+	await select(await realpath(folder));
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	const provider = "booklet-test";
+	await api("/api/dsh-providers", { action: "add", provider, name: "Fixture", baseURL: fixture.endpoint,
+		api: "openai-completions", models: ["tutor"], vision: false, revision, key: "local-fixture" });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const { id } = await (await api("/api/chats", { title: "题册", kind: "practice" })).json();
+	await workspace({ action: "course", course: id, mode: "create", permission: "read-only", notes: false });
+	const turn = async (input: object) => {
+		await (await api("/api/chat", { chatId: id, input })).text();
+		assert.match(await (await api("/api/chats/" + id + "/stream")).text(), /\[DONE\]/);
+		return activeProblemOf((await (await api("/api/chats/" + id)).json()).messages);
+	};
+	answers.push({ name: "query_assistant_tasks", input: {} },
+		{ name: "problem", input: { mode: "recall", target: [""], statement: "1+1=?", modelSolution: "2" } });
+	const problem = await turn({ type: "text", text: "看一下助教进度，再从题册第一题开始。" });
+	assert.ok(problem);
+	assert.deepEqual(problem.input, { mode: "recall", statement: "1+1=?", modelSolution: "2" });
+	assert.ok(fixture.requests.some(r => JSON.stringify(r.messages).includes("nextOffset") &&
+		JSON.stringify(r.messages).includes("asOf")));
+	answers.push({ name: "conclude", input: { outcome: "solved", verdict: "正确", rung: null, missClass: null, retest: false } });
+	assert.equal(await turn({ type: "thinking", problemCallId: problem.toolCallId, text: "2" }), null);
 });
 
 test("the bundled DeepSeek adapter can open deepseek-flash with max reasoning", { timeout: 60000 }, async t => {

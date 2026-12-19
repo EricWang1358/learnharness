@@ -41,5 +41,8 @@ export function PracticeAnswer({ statement, value, onChange, focusInput }: {
 				<ToolContentResponse className="lh-question-text">{label}</ToolContentResponse>
 			</QuestionOptionRow>)}
 		</div>}
+		{problem?.afterOptions && <div className="mt-3 font-medium">
+			<ToolContentResponse className="lh-question-text">{problem.afterOptions}</ToolContentResponse>
+		</div>}
 	</>;
 }

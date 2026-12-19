@@ -219,6 +219,8 @@ function MetadataPopover({
 	}, [open, interactions]);
 
 	const mode = typeof problemInput.mode === "string" ? problemInput.mode : "";
+	const modeLabel = mode === "recall" ? uiText("知识回忆") : mode === "discrimination" ? uiText("概念辨析")
+		: mode === "composition" ? uiText("综合运用") : mode;
 	const rung = typeof concludeInput.rung === "string" ? concludeInput.rung : "";
 	const miss = typeof concludeInput.missClass === "string" ? concludeInput.missClass : "";
 	const retest = typeof concludeInput.retest === "boolean" ? concludeInput.retest : undefined;
@@ -266,11 +268,11 @@ function MetadataPopover({
 					>
 				<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
 						<dt className="text-muted-foreground">{dshPractice ? uiText("练习方式") : uiText("Mode")}</dt>
-						<dd className="font-mono">{mode || "—"}</dd>
+						<dd className="font-mono">{(dshPractice ? modeLabel : mode) || "—"}</dd>
 						<dt className="text-muted-foreground">{dshPractice ? uiText("知识点") : uiText("Targets")}</dt>
 						<dd className="font-mono">
 							{targets.length === 0 ? (
-								dshPractice ? uiText("未关联") : uiText("untagged")
+								dshPractice ? uiText("按课程记录，未关联图谱节点") : uiText("untagged")
 							) : (
 								<span>
 									{targets.map((t, i) => (

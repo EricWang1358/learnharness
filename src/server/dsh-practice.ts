@@ -1,9 +1,11 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { classroomDesktop } from "./dsh-workspaces.ts";
 import { DSH_GRAPH_TOOL } from "./dsh-graph.ts";
+import { ASSISTANT_STATUS_TOOL } from "./dsh-delegate.ts";
 import { invalidInputResult } from "../agent/tool-execute.ts";
 import { concludeTool, problemTool, type PracticeToolContext } from "../agent/tools/practice.ts";
 import type { ChatRecord } from "../core/contracts.ts";
+import { stripModelValueDebris } from "../core/value-debris.ts";
 import type { CompletedTool, LessonPrompt, LessonResult, PracticeImageInput } from "../core/contracts/dsh-classroom.ts";
 import { ChatInputError, assertNativeSubmissionTarget, inputAppends, type TurnInput } from "../core/input-events.ts";
 import { activeProblemOf, pendingProblemDismissalOf, type LhMessage } from "../core/native-messages.ts";
@@ -64,11 +66,45 @@ export function practicePrompt(record: ChatRecord, input: PracticeInput, tail: L
 	};
 }
 
+type PracticeNodes = NonNullable<PracticeToolContext["graphNodes"]>;
+
+// Only explicit handles can affect mastery. Never mine the answers, solution,
+// or arbitrary keywords in a question. A repeated name cannot identify a node.
+function desktopTargets(statement: string, targets: unknown[], graphNodes: PracticeNodes, enabled: () => boolean) {
+	const header = !targets.length && enabled() && statement.trimStart().split(/\r?\n/, 1)[0];
+	const topic = header && /^(?:#{1,6}\s+)?(?:【|\*\*)?(?:知识点|考点|topic|concept)\s*[:：]\s*(.+?)(?:】|\*\*)?\s*$/i.exec(header)?.[1];
+	if (!targets.length && !topic) return targets;
+	// The graph ledger can repeat an ID. As in getGraph, the first
+	// occurrence defines its name, later lines only add evidence.
+	const ids = new Set<string>();
+	const byName = new Map<string, string | null>();
+	for (const node of graphNodes()) {
+		if (ids.has(node.id)) continue;
+		ids.add(node.id);
+		const name = stripModelValueDebris(node.name).toLowerCase();
+		byName.set(name, byName.has(name) ? null : node.id);
+	}
+	const selected: unknown[] = [];
+	for (const value of topic ? [topic] : targets) {
+		if (typeof value !== "string") { selected.push(value); continue; }
+		const key = stripModelValueDebris(value);
+		if (!key) continue;
+		const id = ids.has(key) ? key : byName.get(key.toLowerCase());
+		if (id) selected.push(id);
+		else if (id === undefined && !topic) selected.push(value); // explicit unknown IDs still fail admission
+	}
+	return selected;
+}
+
 /** No native caret, plugin job, shell, or resumed receipt can authorize a practice tool. */
-export function createPracticeLane(graphNodes: NonNullable<PracticeToolContext["graphNodes"]>) {
+export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () => boolean) {
 	const gate = { problemActive: false };
 	let active: { current(): boolean; terminalAction: boolean } | undefined;
-	const tools = [problemTool(gate, graphNodes), concludeTool(gate)].map((tool): AgentTool<any> => ({
+	const problem = problemTool(gate, graphNodes, graphEnabled
+		? (statement, targets) => desktopTargets(statement, targets, graphNodes, graphEnabled) : undefined);
+	problem.description += " DSH renders clickable choices. Put each labeled option (A. …, B. …) on its own line in the original order, then a blank line before any instructions. Do not assume the learner lacks buttons.";
+	if (graphEnabled) problem.description += " Use target only for a clear match to a known node ID or unique exact name. Otherwise omit it. Never invent nodes.";
+	const tools = [problem, concludeTool(gate)].map((tool): AgentTool<any> => ({
 		...tool,
 		async execute(callId, input, signal) {
 			if (!active?.current() || signal?.aborted) return invalidInputResult(tool.name, ["there is no active practice turn"]);
@@ -105,7 +141,7 @@ export function createPracticeLane(graphNodes: NonNullable<PracticeToolContext["
 
 export function practiceToolResults(tools: CompletedTool[]): CompletedTool[] {
 	return tools.map(tool => {
-		if (classroomDesktop() && (tool.name === "delegate_to_assistant" || tool.name === "rename_course" || tool.name === DSH_GRAPH_TOOL)) return tool;
+		if (classroomDesktop() && ["delegate_to_assistant", "rename_course", DSH_GRAPH_TOOL, ASSISTANT_STATUS_TOOL].includes(tool.name)) return tool;
 		const args = (tool.details as { practiceArgs?: unknown } | null)?.practiceArgs;
 		if ((tool.name !== "problem" && tool.name !== "conclude") || !args || typeof args !== "object" || Array.isArray(args)) {
 			throw new Error("Unrecognized practice tool receipt");

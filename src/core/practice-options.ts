@@ -6,6 +6,7 @@ import { optionLetterAt } from "./question-core.ts";
 type PracticeOptions = {
 	kind: "single" | "multiple" | "bank";
 	prompt: string;
+	afterOptions?: string;
 	options: { answer: string; label: string }[];
 };
 
@@ -13,19 +14,28 @@ export function isPracticeFillBlank(statement: string): boolean {
 	return /填空|选词填|fill[- ]in[- ]the[- ]blank|[_＿]{3,}/i.test(statement);
 }
 
+// A new paragraph or a clearly marked instruction ends the choices. Keep
+// ambiguous wrapped lines as ordinary Markdown rather than losing content.
+const instructionBreak = /\r?\n[ \t]*(?:\r?\n|(?:>\s*)?(?:\*\*|__)?(?:请|作答要求|答题要求|回答要求|要求[：:]|please\b|instructions?:|choose\b|select\b|explain\b))/i;
+const leadingBreaks = /^(?:[ \t]*\r?\n)+/;
+
 // A word bank is useful only when the question actually supplies one.
 // Don't split code, math, or arbitrary prose into guessed alternatives.
 function wordBank(statement: string, visible: string): PracticeOptions | null {
 	if (!isPracticeFillBlank(visible)) return null;
-	const bank = /(?:备选(?:词语?|项|答案)?|候选(?:词语?|项)?|词库|选项|word bank|options|choices)[ \t]*[：:]\s*([^\r\n]+)$/i.exec(visible);
+	const bank = /(?:备选(?:词语?|项|答案)?|候选(?:词语?|项)?|词库|选项|word bank|options|choices)(?:\*\*|__)?[ \t]*[：:](?:\*\*|__)?\s*([^\r\n]+)/i.exec(visible);
 	if (!bank) return null;
+	const end = bank.index + bank[0].length;
+	if (end < visible.length && visible.slice(end).search(instructionBreak) !== 0) return null;
+	const afterOptions = statement.slice(end).replace(leadingBreaks, "");
 	const words = bank[1]!.split(/[、，,|]|\s+\/\s+/).map(word => word.trim());
 	if (words.length < 2 || words.length > 26 || new Set(words).size !== words.length ||
 		words.some(word => !/^[\p{L}\p{N} '’_+-]+$/u.test(word))) return null;
 	return {
 		kind: "bank",
-		prompt: statement.slice(0, -bank[1]!.length).trimEnd(),
+		prompt: statement.slice(0, end - bank[1]!.length).trimEnd(),
 		options: words.map(word => ({ label: word, answer: word })),
+		...(afterOptions && { afterOptions }),
 	};
 }
 
@@ -49,23 +59,38 @@ export function parsePracticeOptions(source: string): PracticeOptions | null {
 	if (start < 0) return wordBank(statement, visible);
 	const labels = candidates.slice(start);
 	const first = labels[0];
-	if (!first || labels.length < 2 || !optionLetterAt(labels.length)) return null;
+	if (!first || labels.length < 2) return null;
 	const before = visible.slice(0, first.index).trimEnd();
 	if (!before || (!/[\r\n]/.test(visible.slice(before.length, first.index)) &&
 		!/[?？]|[（(]\s*[）)]|单选|多选|选择|选项|填空|\d分|choose|which|select|[：:]$/i.test(before))) return null;
 	const options: PracticeOptions["options"] = [];
+	let afterOptions: string | undefined;
 	for (const [i, match] of labels.entries()) {
 		const { answer, index, markerLength, bulletLength } = match;
 		if (answer !== optionLetterAt(i + 1)) return null;
-		const raw = statement.slice(index, labels[i + 1]?.index).trimEnd();
+		let end = labels[i + 1]?.index;
+		if (i > 0 && (end === undefined || labels[i + 1]?.answer !== optionLetterAt(i + 2))) {
+			// Instructions can themselves mention letters ("请从 A、B、C 中选").
+			const block = visible.slice(index, end);
+			const boundary = block.search(instructionBreak);
+			if (boundary >= 0 && block.slice(boundary).trim()) {
+				end = index + boundary;
+				afterOptions = statement.slice(end).replace(leadingBreaks, "");
+			}
+		}
+		const raw = statement.slice(index, end).trimEnd();
 		const body = raw.slice(markerLength).trim();
 		// Don't put interactive links inside buttons, swallow a trailing
 		// paragraph, or split ambiguous multiline Markdown.
 		if (!body || /[\r\n]|\]\(|https?:\/\//i.test(raw)) return null;
 		options.push({ answer, label: raw.slice(bulletLength) });
+		if (afterOptions) break;
 	}
 	const multiple = /多选|多项选择|不定项|select all|multiple[- ](?:select|answers)/i.test(before);
-	return { kind: multiple ? "multiple" : "single", prompt: statement.slice(0, before.length), options };
+	return {
+		kind: multiple ? "multiple" : "single", prompt: statement.slice(0, before.length), options,
+		...(afterOptions && { afterOptions }),
+	};
 }
 
 /** No separate answer state. Restored drafts, typing, dictation and clicks
