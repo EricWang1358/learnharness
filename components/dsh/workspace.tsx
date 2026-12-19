@@ -1,6 +1,6 @@
 "use client";
 import { useUiText } from "../ui-language";
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
@@ -22,6 +22,7 @@ export type Panel = { course?: string; path?: string; task?: string; focus?: boo
 export type Birth = { mode?: DshMode; permission?: AccessLevel; space?: string | null; confirmed?: boolean };
 type Payload = Record<string, unknown>;
 type Feedback = { text: string; error: boolean; course?: string };
+type EntryRefusal = { course: string; space: string; text: string };
 type Workspace = {
 	state?: WorkspaceView; space?: LearningSpace; current?: string;
 	draft: Birth; setDraft: (v: Birth) => void;
@@ -60,6 +61,16 @@ function Desktop({ children }: { children: ReactNode }) {
 	const [state, setState] = useState<WorkspaceView>();
 	const [panel, show] = useState<Panel>();
 	const [library, manage] = useState<string>();
+	const [entryRefusal, setEntryRefusal] = useState<EntryRefusal>();
+	const entryVisit = useRef({ pathname, live: false });
+	// A return to the same URL is a different visit. Keep this visit in
+	// Strict Mode's effect replay so the existing one attempt can still report.
+	useLayoutEffect(() => {
+		if (entryVisit.current.pathname !== pathname) entryVisit.current = { pathname, live: false };
+		const visit = entryVisit.current;
+		visit.live = true;
+		return () => { visit.live = false; };
+	}, [pathname]);
 	const [native, setNative] = useState<{ space?: string }>();
 	const [access, setAccess] = useState<{ course?: string; requested?: AccessLevel }>();
 	const composer = useRef<{ owner: string; append: (path: string) => boolean } | undefined>(undefined);
@@ -125,13 +136,24 @@ function Desktop({ children }: { children: ReactNode }) {
 		const t = setTimeout(() => setFeedback(undefined), feedback.error ? 9000 : 3500);
 		return () => clearTimeout(t);
 	}, [feedback]);
-	const act = useCallback(async <T,>(payload: Payload, message?: string) => {
+	const entryRecovery = entryRefusal && current && state && current === entryRefusal.course
+		&& state.active !== entryRefusal.space && state.courses[current]?.spaceId === entryRefusal.space
+		&& state.spaces.some(s => s.id === entryRefusal.space) ? entryRefusal : undefined;
+	useEffect(() => {
+		if (entryRefusal && !entryRecovery) setEntryRefusal(previous => previous === entryRefusal ? undefined : previous);
+	}, [entryRefusal, entryRecovery]);
+	const showEntryRecovery = entryRecovery && !feedback && !loadError ? entryRecovery : undefined;
+	const act = useCallback(async <T,>(payload: Payload, message?: string, onFailure?: (text: string) => void) => {
 		try {
 			const result = await workspaceRequest<T>(payload);
 			await reload();
 			if (message) notice(message);
 			return result;
-		} catch (e) { notice(errorText(e), true); }
+		} catch (e) {
+			const text = errorText(e);
+			if (onFailure) onFailure(text);
+			else notice(text, true);
+		}
 	}, [notice, reload]);
 	// A history jump or desktop deep link can open a course from a different
 	// folder. Activate its pinned folder once on entry. A later manual switch
@@ -143,7 +165,14 @@ function Desktop({ children }: { children: ReactNode }) {
 		const prefs = state.courses[current];
 		if (!prefs) return;
 		visited.current = current;
-		if (prefs.spaceId !== state.active) void act({ action:"switch", space:prefs.spaceId ?? null });
+		if (prefs.spaceId === state.active) return;
+		const space = prefs.spaceId ?? null;
+		const payload = { action: "switch", space };
+		if (!space || !state.spaces.some(s => s.id === space)) { void act(payload); return; }
+		const visit = entryVisit.current;
+		void act(payload, undefined, text => {
+			if (visit.live && entryVisit.current === visit) setEntryRefusal({ course: current, space, text });
+		});
 	}, [current, state, act]);
 	const pick = useCallback(async () => {
 		try {
@@ -193,10 +222,13 @@ function Desktop({ children }: { children: ReactNode }) {
 	}}>
 		{children}
 		{access && state && <Permissions {...access} state={state} close={() => setAccess(undefined)} />}
-		{(feedback || loadError) && <div className="ds ds-feedback" role={feedback?.error || loadError ? "alert" : "status"}>
-			{feedback?.text || loadError}
+		{(feedback || loadError || showEntryRecovery) && <div className="ds ds-feedback" role={feedback?.error || loadError || showEntryRecovery ? "alert" : "status"}>
+			{showEntryRecovery ? <>
+				<span>{uiText("未能确认切换到本课工作区。侧栏还没有显示本课的工作区。可在全局课程里重新打开本课。")} {showEntryRecovery.text}</span>
+				<button type="button" className="ds-button shrink-0 self-start" data-testid="dsh-entry-recovery" onClick={() => manage("*")}>{uiText("打开全局课程")}</button>
+			</> : feedback?.text || loadError}
 			{loadError && <button onClick={() => void reload()}>{uiText("重试")}</button>}
-			{feedback && <button aria-label={uiText("关闭提示")} onClick={() => setFeedback(undefined)}>×</button>}
+			{(feedback || showEntryRecovery) && <button aria-label={uiText("关闭提示")} onClick={() => showEntryRecovery ? setEntryRefusal(undefined) : setFeedback(undefined)}>×</button>}
 		</div>}
 	</Context.Provider>;
 }
