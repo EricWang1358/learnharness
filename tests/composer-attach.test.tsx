@@ -36,7 +36,7 @@ async function fixture({ desktop = true } = {}) {
 	const backingPaths = new Map<File, string>();
 	let pickerClicks = 0;
 	let folderCalls = 0;
-	let folderResult: string | null | Error = null;
+	let folderResult: string | null | Error | Promise<string | null> = null;
 	let byteReads = 0;
 	let sends = 0;
 	let value = "readthis";
@@ -76,6 +76,7 @@ async function fixture({ desktop = true } = {}) {
 	const editor = doc.querySelector<HTMLElement>("[data-file-path-input]")!;
 	return {
 		button: doc.querySelector<HTMLButtonElement>('[data-testid="attach-files"]')!,
+		editor,
 		get value() { return value; },
 		doc,
 		controller,
@@ -208,6 +209,7 @@ describe("composer attach button", () => {
 		assert.equal(f.value, "read `/course/empty folder/` this");
 		assert.ok(f.doc.querySelector(".lucide-folder"));
 		assert.equal(f.folderCalls, 1);
+		assert.ok(f.doc.activeElement === f.editor, "successful insertion still focuses the composer");
 		assert.equal(f.pickerClicks, 0);
 		assert.equal(f.byteReads, 0);
 		assert.equal(f.sends, 0);
@@ -225,6 +227,52 @@ describe("composer attach button", () => {
 		assert.equal(f.sends, 0);
 		assert.equal(f.pickerClicks, 0);
 		assert.equal(f.doc.querySelector('[role="status"]') !== null, result !== null);
+	});
+
+	for (const failed of [false, true]) {
+		it(`Folder ${failed ? "refusal" : "cancellation"} retains the pulldown's own focus before and after one native request`, async () => {
+			const f = await fixture();
+			let finish!: (value: string | null) => void;
+			let refuse!: (error: Error) => void;
+			f.setFolderResult(new Promise((resolve, reject) => { finish = resolve; refuse = reject; }));
+			f.button.focus();
+			await act(async () => { f.button.click(); });
+			await f.key("ArrowDown");
+			assert.equal(f.doc.activeElement!.textContent, "Folder");
+			await f.choice("Folder");
+			assert.equal(f.folderCalls, 1);
+			assert.equal(f.doc.querySelector('[role="menu"]'), null);
+			assert.ok(f.doc.activeElement === f.button, "closing the menu must not drop its focus during the native chooser");
+			// Reopening the menu cannot start another chooser before the first settles.
+			await act(async () => { f.button.click(); });
+			await f.key("ArrowDown");
+			await f.choice("Folder");
+			assert.equal(f.folderCalls, 1);
+			await f.key("Escape");
+			await act(async () => { if (failed) refuse(new Error("synthetic refusal")); else finish(null); });
+			assert.ok(f.doc.activeElement === f.button, "the returned focus remains on the same button after a no-insert result");
+			assert.equal(f.doc.querySelector('[role="status"]') !== null, failed);
+			assert.equal(f.value, "readthis");
+			assert.equal(f.sends, 0);
+		});
+	}
+
+	it("a late Folder refusal never steals focus already moved to another control", async () => {
+		const f = await fixture();
+		let refuse!: (error: Error) => void;
+		f.setFolderResult(new Promise((_, reject) => { refuse = reject; }));
+		await act(async () => { f.button.click(); });
+		await f.key("ArrowDown");
+		await f.choice("Folder");
+		const other = f.doc.createElement("button");
+		f.doc.body.append(other);
+		other.focus();
+		await act(async () => { refuse(new Error("synthetic refusal")); });
+		assert.ok(f.doc.activeElement === other, "the late refusal must not refocus the attachment button");
+		assert.equal(f.folderCalls, 1);
+		assert.equal(f.value, "readthis");
+		assert.match(f.doc.querySelector('[role="status"]')?.textContent ?? "", /Try again/);
+		assert.equal(f.sends, 0);
 	});
 
 	it("choices and errors portal outside the dock's clipping boundary, without removing dock clipping", async () => {

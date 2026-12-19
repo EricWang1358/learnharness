@@ -132,6 +132,13 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 		if (choosingFolder.current) return;
 		const editor = editorRef.current;
 		const choose = window.lh?.chooseAttachmentFolder;
+		const origin = buttonRef.current;
+		// The focused menu item goes away before the native chooser settles.
+		// Hand focus back now; cancellation or refusal must not refocus it
+		// later if the learner has since moved elsewhere.
+		if (origin && popupRef.current?.contains(origin.ownerDocument.activeElement) && controller?.isPopupOrigin(origin)) {
+			origin.focus();
+		}
 		setOpen(false);
 		setNotice("");
 		if (!choose) { setNotice(BROWSER_NOTICE); return; }
