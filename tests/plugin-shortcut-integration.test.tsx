@@ -14,7 +14,13 @@ const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve();
 
 function storage() {
 	const values = new Map<string, string>();
-	Object.defineProperty(window, "localStorage", { configurable: true, value: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) } });
+	const writes: string[] = [];
+	Object.defineProperty(window, "localStorage", { configurable: true, value: {
+		getItem: (key: string) => values.get(key) ?? null,
+		setItem: (key: string, value: string) => { writes.push(key); values.set(key, value); },
+		removeItem: (key: string) => { writes.push(key); values.delete(key); },
+	} });
+	return writes;
 }
 
 async function domFixture(settings = false) {
@@ -30,7 +36,7 @@ async function domFixture(settings = false) {
 		actionOff = ctx.registerAction({ id: "draw", name: "Draw", shortcut: { scope: { views: ["overview"] }, defaultBinding: "mod+shift+d" }, disabled: () => !enabled, run: context => { calls.push(context); } });
 		ctx.registerAction({ id: "library", name: "Library", shortcut: { scope: "app" }, run: context => { calls.push(context); } });
 	} }, <><Probe />{settings ? <KeyboardSection /> : <KeyboardShortcuts />}</>);
-	storage();
+	const keymapWrites = storage();
 	const lifetime = new AbortController();
 	registerSurfaceBoundary(f.document.querySelector<HTMLElement>("[data-testid=pane]")!, lifetime.signal, controller);
 	const key = async (name: string, extra: Record<string, unknown> = {}, target: HTMLElement = f.document.body) => {
@@ -39,7 +45,7 @@ async function domFixture(settings = false) {
 		await act(async () => { controller.captureKeyDown(event as KeyboardEvent); target.dispatchEvent(event); });
 		return event;
 	};
-	return { ...f, calls, controller, key, disable: () => { enabled = false; }, unregister: () => actionOff(), async finish() { lifetime.abort(); await f.close(); } };
+	return { ...f, calls, controller, key, keymapWrites, disable: () => { enabled = false; }, unregister: () => actionOff(), async finish() { lifetime.abort(); await f.close(); } };
 }
 
 test("keyboard invokes the registered action with a truthful current-page context and claims the event", async () => {
@@ -110,6 +116,36 @@ test("Settings rebinds, clears and resets plugin overrides in the existing keyma
 		await f.click(button("kbd-clear-plugin:fixture:draw")); assert.equal(loadOverrides()["plugin:fixture:draw"], "");
 		await f.click(button("kbd-reset-plugin:fixture:draw")); assert.equal(loadOverrides()["plugin:fixture:draw"], undefined);
 		assert.equal(loadOverrides()["open-settings"], "mod+shift+,");
+	} finally { await f.finish(); }
+});
+
+for (const transition of ["begin", "escape", "cancel"] as const) test(`Settings plugin rebind preserves row focus on ${transition}`, async () => {
+	const f = await domFixture(true);
+	try {
+		const row = f.document.querySelector('[data-testid="kbd-row-plugin:fixture:draw"]')!;
+		const rebindButton = () => row.querySelector<HTMLButtonElement>('[data-testid="kbd-rebind-plugin:fixture:draw"]')!;
+		const first = rebindButton();
+		first.focus();
+		await f.click(first);
+		const cancel = row.querySelector<HTMLButtonElement>("button")!;
+		assert.equal(cancel.textContent, "Cancel");
+		if (transition === "begin") {
+			assert.ok(f.document.activeElement === cancel, "activating Rebind keeps focus in the same row");
+		} else {
+			cancel.focus();
+			if (transition === "escape") {
+				assert.equal((await f.key("Escape", {}, cancel)).defaultPrevented, true);
+			} else {
+				await f.key("k", { metaKey: true }, cancel);
+				assert.match(f.document.querySelector("[role=alert]")!.textContent!, /core shortcut/);
+				await f.click(cancel);
+				assert.equal(f.document.querySelector("[role=alert]"), null);
+			}
+			assert.ok(f.document.activeElement === rebindButton(), "cancel restores the row's Rebind focus");
+		}
+		assert.deepEqual(f.keymapWrites, []);
+		assert.deepEqual(loadOverrides(), {});
+		assert.deepEqual(f.calls, []);
 	} finally { await f.finish(); }
 });
 
