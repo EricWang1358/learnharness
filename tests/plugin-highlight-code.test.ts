@@ -37,12 +37,15 @@ it("validates inputs and does not prepare a grammar for aborted, empty, plain, u
 	assert.equal(prepare.mock.callCount(), 0);
 });
 
-it("styles exact UTF-16 slices through emoji, tabs, CRLF, empty lines and a multiline comment", async () => {
+it("styles exact UTF-16 slices through emoji, tabs, CRLF, empty lines and a multiline comment", async t => {
 	const { highlight } = fixture();
 	const text = '\tconst x = "🎨"; /* first\r\n\tsecond */\r\n\r\nconst y = 42;\r\n';
 	const engine = await codeRuntime.prepare("javascript", false);
 	assert.ok(engine);
 	engine.privateMarkdownTokens(text, "javascript"); // Warm exact grammar paths; clock tests cover the cold budget.
+	// Range correctness should not depend on host scheduling; other tests cover the deadline.
+	t.mock.method(performance, "now", () => 0);
+	t.mock.method(Date, "now", () => 0);
 	const result = await highlight(text, " JS ");
 	assert.equal(result.status, "highlighted");
 	assert.deepEqual(await highlight(text, "javascript"), result);
