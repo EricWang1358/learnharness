@@ -67,7 +67,7 @@ import { GraphScope } from "./dsh/course-controls";
  * camera never moves.
  */
 
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GraphFolderFilterControl, useGraphFolderSelection } from "@/components/graph-folder-filter";
 import { useSourceDirectory } from "@/components/source-directory";
@@ -984,14 +984,25 @@ export function GraphView({
 	onChainSelectClose?: () => void;
 }) {
 	const uiText = useUiText();
+	const graphSpace = useWorkspace()?.graphSpace;
+	const viewportRef = useRef<HTMLDivElement>(null);
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
 	const cardRef = useRef<HTMLDivElement | null>(null);
 	const { resolvedMode, colors } = useAppearance();
-	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
-	// Until the first successful /api/graph answer, the graph is unknown, not empty.
-	const [loadFailed, setLoadFailed] = useState(false);
+	const [graphRead, setGraphRead] = useState<{
+		space: string | undefined;
+		snapshot: GraphSnapshot | null;
+		phase: "loading" | "ready" | "failed" | "retrying" | "recovered";
+	}>({ space: graphSpace, snapshot: null, phase: "loading" });
+	// Unknown is not empty, and a previous workspace is not this workspace.
+	const snapshot = graphRead.space === graphSpace ? graphRead.snapshot : null;
+	const readPhase = graphRead.space === graphSpace ? graphRead.phase : "loading";
+	const readPending = useRef(true);
+	const readStatusId = useId();
+	const retryButton = useRef<HTMLButtonElement>(null);
+	const retryFocusFrom = useRef<{ space: string | undefined; button: HTMLButtonElement }>(null);
 	const [selected, setSelected] = useState<Selection | null>(null);
 	// The latest snapshot for the renderer's click callbacks (they are
 	// constructed once, so they read through this ref, never a closure).
@@ -1121,32 +1132,61 @@ export function GraphView({
 	useEffect(() => {
 		if (chainSelectOpen) setChainsOpen(true);
 	}, [chainSelectOpen]);
-	const graphSpace = useWorkspace()?.graphSpace;
 	const selectedAttempts = selected && snapshot?.courseTopics?.[selected.node.id];
 	useEffect(() => {
 		setSelected(null);
 		setCtxNode(null);
-		setSnapshot(null);
-		setLoadFailed(false);
 	}, [graphSpace]);
+	const retryGraph = () => {
+		if (readPhase !== "failed" || readPending.current) return;
+		readPending.current = true;
+		setGraphRead(previous => previous.space === graphSpace ? { ...previous, phase: "retrying" } : previous);
+		setRefreshTick(t => t + 1);
+	};
 	useEffect(() => {
 		let cancelled = false;
+		readPending.current = true;
+		setGraphRead(previous => previous.space !== graphSpace ? { space: graphSpace, snapshot: null, phase: "loading" }
+			: previous.phase === "failed" ? { ...previous, phase: "retrying" } : previous);
 		fetch(graphSpace ? "/api/graph?space=" + encodeURIComponent(graphSpace) : "/api/graph")
 			.then((res) => {
 				if (!res.ok) throw new Error(`Graph request failed (${res.status})`);
 				return res.json() as Promise<GraphSnapshot>;
 			})
 			.then((data) => {
-				if (!cancelled) { setSnapshot(data); setLoadFailed(false); }
+				if (cancelled) return;
+				readPending.current = false;
+				const focused = retryButton.current;
+				if (focused && document.activeElement === focused) retryFocusFrom.current = { space: graphSpace, button: focused };
+				setGraphRead(previous => ({
+					space: graphSpace, snapshot: data,
+					phase: previous.space === graphSpace && previous.phase === "retrying" ? "recovered" : "ready",
+				}));
 			})
 			.catch((err) => {
+				if (cancelled) return;
+				readPending.current = false;
 				console.error("[graph] fetch failed:", err);
-				if (!cancelled) setLoadFailed(true);
+				setGraphRead(previous => ({
+					space: graphSpace, snapshot: previous.space === graphSpace ? previous.snapshot : null, phase: "failed",
+				}));
 			});
 		return () => {
 			cancelled = true;
 		};
 	}, [refreshTick, graphSpace]);
+	useLayoutEffect(() => {
+		const from = retryFocusFrom.current;
+		if (!from) return;
+		if (from.space !== graphSpace) { retryFocusFrom.current = null; return; }
+		if (readPhase !== "recovered" && readPhase !== "ready") return;
+		retryFocusFrom.current = null;
+		// Only restore a lost Retry focus; leave any intervening focus move alone.
+		const active = document.activeElement;
+		if (active !== document.body && active !== from.button) return;
+		const target = searchInputRef.current ?? viewportRef.current;
+		if (target && isInteractionScopeEligible(target, interactions)) target.focus({ preventScroll: true });
+	}, [readPhase, graphSpace, interactions]);
 
 	// Notes import (the format-agnostic front door): file picker → POST
 	// /api/graph/import; the runs surface in the status chips below, and the
@@ -1352,7 +1392,11 @@ export function GraphView({
 	// away (the empty-graph placeholder replaces it). The callbacks are
 	// created once and read through refs, so they never go stale.
 	const isEmpty = snapshot === null || snapshot.nodes.length === 0;
-	const loading = snapshot === null && !loadFailed;
+	const loading = readPhase === "loading";
+	const showReadFeedback = readPhase === "failed" || readPhase === "retrying";
+	const readFeedback = readPhase === "failed"
+		? uiText(snapshot === null ? "Unable to load knowledge graph." : "Unable to refresh the knowledge graph. Showing the last loaded view.")
+		: readPhase === "retrying" ? uiText("Retrying…") : readPhase === "recovered" ? uiText("Knowledge graph loaded.") : "";
 	const cameraKey = snapshot?.courseTopics ? CAMERA_STORAGE_KEY + ".lessons." + (graphSpace || "all") + "." + snapshot.nodes.length : CAMERA_STORAGE_KEY;
 	useEffect(() => {
 		if (isEmpty) return;
@@ -1555,15 +1599,12 @@ export function GraphView({
 	) : null;
 
 	return (
-		<div className="relative h-full w-full">
+		<div ref={viewportRef} data-testid="graph-view" role="region" aria-label={uiText("Knowledge graph")} tabIndex={-1}
+			className="relative h-full w-full">
 			{loading ? (
 				// Not loaded yet: the empty-graph prompt would flash over a graph that has nodes.
 				<div className="h-full w-full" aria-busy="true" />
-			) : snapshot === null ? (
-				<div className="flex h-full w-full items-center justify-center px-4 text-center text-sm text-muted-foreground" role="status">
-					{uiText("Unable to load knowledge graph.")}
-				</div>
-			) : isEmpty ? (
+			) : snapshot === null ? null : isEmpty ? (
 				<GraphEmptyState />
 			) : (
 				<div ref={containerRef} className="relative h-full w-full">
@@ -1628,6 +1669,22 @@ export function GraphView({
 
 
 			<PluginGraphActions folderFilterVisible={folderFilter !== null} />
+
+			<div className={showReadFeedback
+				? "pointer-events-none absolute z-10 flex " + (snapshot === null ? "inset-0 items-center justify-center px-4" : "inset-x-3 top-14 items-start")
+				: "sr-only"}>
+				<div className={snapshot === null
+					? "pointer-events-auto flex max-w-sm flex-col items-center gap-2 text-center text-sm text-muted-foreground"
+					: "pointer-events-auto flex max-w-sm flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs text-muted-foreground shadow-sm"}>
+					<p id={readStatusId} data-testid="graph-read-status" role="status" aria-atomic="true">{readFeedback}</p>
+					{showReadFeedback && <button ref={retryButton} type="button" data-testid="graph-read-retry"
+						aria-label={uiText("Retry loading the knowledge graph")} aria-describedby={readStatusId}
+						aria-disabled={readPhase === "retrying" || undefined} onClick={retryGraph}
+						className="lh-no-drag shrink-0 rounded-md border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:opacity-50">
+						{uiText("Retry")}
+					</button>}
+				</div>
+			</div>
 
 			{/* Legend + filters: search box and per-state toggle rows. */}
 			{/* Top-right controls — separate floating containers (owner,
