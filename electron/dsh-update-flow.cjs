@@ -6,6 +6,28 @@ const { lstat, readFile } = require("node:fs/promises");
 const { basename, join } = require("node:path");
 const { CancellationToken } = require("builder-util-runtime");
 const { validateManifest } = require("./dsh-windows-updates.cjs");
+const codes = require("./dsh-update-codes.json");
+
+// HttpError can include headers, signed redirects and even the response body.
+// Only a known token or a three-digit HTTP status may cross the IPC boundary.
+function updateErrorCode(error) {
+	for (let depth = 0; error && depth < 4; depth++, error = error.cause) {
+		const { code, statusCode } = error;
+		if (Number.isInteger(statusCode) && statusCode >= 400 && statusCode <= 599) return "HTTP " + statusCode;
+		if (typeof code === "string" && Object.hasOwn(codes, code)) return code;
+		const message = typeof error === "string" ? error : error.message;
+		if (typeof message !== "string") continue;
+		// Chromium often supplies only "net::ERR_…". builder-util-runtime
+		// also uses plain Errors for file transfers and socket timeouts.
+		const net = /^(?:Error: )?net::(ERR_[A-Z0-9_]+)\b/.exec(message)?.[1];
+		if (net && Object.hasOwn(codes, net)) return net;
+		const http = /^Cannot download "[^"]+", status ([45]\d\d):/.exec(message)?.[1];
+		if (http) return "HTTP " + http;
+		if (message === "Request timed out") return "ETIMEDOUT";
+		if (message === "Request has been aborted by the server") return "ERR_CONNECTION_ABORTED";
+		if (message.startsWith("Too many redirects (> ")) return "ERR_TOO_MANY_REDIRECTS";
+	}
+}
 
 // The expected name, size and digest come from the pinned release feed,
 // never the renderer or a local update-info.json. Check again on install:
@@ -49,25 +71,37 @@ async function restoreInstaller(updater, info) {
 // ticket, so a late click from another window cannot accept a newer offer.
 // Use promises for terminal transitions: NSIS can emit update-downloaded
 // before finishing cache writes and even after a late cancellation.
-function createDshUpdateFlow(updater, report, log, install) {
+function createDshUpdateFlow(updater, report, log, install, quick) {
 	let phase = "idle";
 	let info = null;
 	let ticket = 0;
 	let transfer = null;
+	let route = {};
+	let prepared = null;
 	function show(status, extra = {}) {
 		phase = status;
 		report(status, info?.version, extra.progress, {
-			requiresConfirmation: true, ticket, fullSize: info?.files[0].size, ...extra,
+			requiresConfirmation: true, ticket, fullSize: info?.files[0].size, ...route, ...extra,
 		});
 	}
 	function fail(action, error) {
 		log("DSH update " + action + " failed: " + (error?.message ?? error));
-		show("error", { failed: action });
+		show("error", { failed: action, errorCode: updateErrorCode(error) });
+	}
+	function fallback(error, failed) {
+		prepared?.dispose();
+		prepared = null;
+		// No implicit retry with the full installer. A distinct ticket and
+		// user action are required after a failed lightweight update.
+		ticket++;
+		route = { fallback: updateErrorCode(error) || "DSH_QUICK_INVALID", failed };
+		show("available");
 	}
 	async function check() {
 		if (phase === "checking" || transfer || phase === "downloaded" || phase === "installing") return;
 		ticket++;
 		info = null;
+		route = {};
 		show("checking");
 		try {
 			const result = await updater.checkForUpdates();
@@ -79,13 +113,14 @@ function createDshUpdateFlow(updater, report, log, install) {
 			// Drop only that in-memory shortcut if verification failed. The
 			// next explicit download will validate the on-disk cache again.
 			if (!restored && updater.downloadedUpdateHelper?.file) updater.downloadedUpdateHelper = null;
+			if (!restored && quick) route = quick.offer(info);
 			show(restored ? "downloaded" : "available");
 		} catch (error) {
 			fail("check", error);
 		}
 	}
 	updater.on("download-progress", progress => {
-		if (!transfer || transfer.cancelled || phase !== "downloading") return;
+		if (route.quick || !transfer || transfer.cancelled || phase !== "downloading") return;
 		const { transferred, total, bytesPerSecond } = progress ?? {};
 		if (!Number.isFinite(transferred) || transferred < 0) return;
 		show("downloading", { progress: {
@@ -99,14 +134,30 @@ function createDshUpdateFlow(updater, report, log, install) {
 		const token = transfer = new CancellationToken();
 		show("downloading");
 		try {
+			if (route.quick) {
+				const controller = new AbortController();
+				token.onCancel(() => controller.abort());
+				prepared = await quick.prepare(info, controller.signal,
+					progress => { if (!token.cancelled) show("downloading", { progress }); },
+					() => { if (!token.cancelled) show("downloading", { preparing: true }); });
+				if (token.cancelled) {
+					prepared.dispose();
+					prepared = null;
+					return show("available");
+				}
+				return show("downloaded");
+			}
 			const [file] = await updater.downloadUpdate(token);
 			if (token.cancelled) return show("available");
-			if (!file || file !== updater.installerPath || !await verifyInstaller(file, info)) throw new Error("Unexpected installer");
+			if (!file || file !== updater.installerPath || !await verifyInstaller(file, info)) {
+				throw Object.assign(new Error("Unexpected installer"), { code: "DSH_INSTALLER_INVALID" });
+			}
 			if (token.cancelled) return show("available");
 			log("DSH update downloaded: " + info.version);
 			show("downloaded");
 		} catch (error) {
 			if (token.cancelled) show("available");
+			else if (route.quick) fallback(error, "download");
 			else fail("download", error);
 		} finally {
 			transfer = null;
@@ -117,15 +168,36 @@ function createDshUpdateFlow(updater, report, log, install) {
 		show("cancelling");
 		transfer.cancel();
 	}
+	// NSIS may report a failed launch by event instead of throwing.
+	// Check/download errors are already handled by their promises.
+	updater.on("error", error => {
+		if (phase === "installing" && !route.quick) fail("install", error);
+	});
 	async function installReady(id) {
 		if (id !== ticket || !info || phase !== "downloaded") return;
 		ticket++;
 		show("installing");
 		try {
+			if (route.quick) {
+				await prepared.verify();
+				const idle = await quick.idle().catch(() => null);
+				if (!idle) return show("downloaded", { blocked: idle === false ? "busy" : "unknown" });
+				await prepared.arm();
+				quick.quit();
+				return;
+			}
 			const file = updater.installerPath;
-			if (!await verifyInstaller(file, info) || file !== updater.installerPath) throw new Error("Installer unavailable or changed");
+			if (!await verifyInstaller(file, info) || file !== updater.installerPath) {
+				throw Object.assign(new Error("Installer unavailable or changed"), { code: "DSH_INSTALLER_INVALID" });
+			}
+			if (phase !== "installing") return;
+			if (quick) {
+				const idle = await quick.idle().catch(() => null);
+				if (!idle) return show("downloaded", { blocked: idle === false ? "busy" : "unknown" });
+			}
 			install();
 		} catch (error) {
+			if (route.quick) return fallback(error, "install");
 			fail("install", error);
 		}
 	}

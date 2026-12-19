@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stageInstallerServer } from "./dsh-installer-payload.mjs";
+import { writeQuickPack } from "./dsh-quick-pack.mjs";
 
 const require = createRequire(import.meta.url);
 const yaml = require("js-yaml");
@@ -122,14 +123,16 @@ async function main() {
 	writeFileSync(config, JSON.stringify(settings, null, 2));
 	await build({ projectDir: root, config, targets: Platform.WINDOWS.createTarget(["nsis"], Arch.x64), publish: "never" });
 	const name = installerName(release.version);
-	restoreUnpacked(join(output, name));
+	const pristine = restoreUnpacked(join(output, name));
 	// Refuse to finalize distribution checksums if the packaged classroom
 	// cannot start or the updater's consent and lock regressions fail.
 	const unpacked = join(output, "win-unpacked");
+	const quick = writeQuickPack(unpacked, pristine, settings.extraMetadata.dshQuick, output);
 	const testElectron = process.env.LH_DSH_TEST_ELECTRON || join(root, "node_modules/electron/dist/electron.exe");
 	execFileSync(process.execPath, [
 		"--import", "tsx", "--test", "--test-concurrency=1",
-		"tests/dsh-startup.test.ts", "tests/dsh-update-flow.test.cjs", "tests/dsh/standalone.smoke.ts",
+		"tests/dsh-startup.test.ts", "tests/dsh-update-flow.test.cjs", "tests/dsh-quick.test.mjs",
+		"tests/dsh-upgrade.test.mjs", "tests/dsh/standalone.smoke.ts", "tests/dsh/restart.smoke.ts",
 	], {
 		cwd: root, stdio: "inherit", windowsHide: true,
 		env: { ...process.env, LH_BUILD_DSH_WINDOWS: "1", LH_DSH_SMOKE_SERVER: join(unpacked, "resources/server"),
@@ -142,9 +145,11 @@ async function main() {
 	if (manifest.path !== name || manifest.sha512 !== await digest(join(output, name), "sha512", "base64")) {
 		throw new Error("Installer does not match the DSH update manifest");
 	}
+	manifest.dshQuick = quick.descriptor;
+	writeFileSync(join(output, generated), yaml.dump(manifest, { lineWidth: -1, noRefs: true }));
 	if (channel !== generated) renameSync(join(output, generated), join(output, channel));
 	const checksums = [];
-	for (const file of [name, name + ".blockmap", channel]) {
+	for (const file of [name, name + ".blockmap", quick.name, channel]) {
 		checksums.push(await digest(join(output, file), "sha256", "hex") + "  " + file);
 	}
 	writeFileSync(join(output, "SHA256SUMS-windows.txt"), checksums.join("\n") + "\n");

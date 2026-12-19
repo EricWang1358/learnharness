@@ -5,7 +5,7 @@
 import { useUiLanguage, useUiText } from "./ui-language";
 import { useState } from "react";
 import { Package, XIcon } from "lucide-react";
-import { DshUpdateAction, UpdateProgress, updateStatusText, useUpdateState } from "@/components/settings/update-settings.tsx";
+import { DshUpdateAction, UpdateProgress, offerHint, updateStatusText, useUpdateState } from "@/components/settings/update-settings.tsx";
 
 export default function UpdateBanner() {
 	const uiText = useUiText();
@@ -27,7 +27,7 @@ export default function UpdateBanner() {
 				{updateStatusText(ready, zh)}
 			</p>
 			{status === "available" && <p className="text-xs leading-relaxed text-muted-foreground">
-				{zh ? "优先下载差分，实际流量可能更小。" : "Delta updates may use less data."}
+				{offerHint(ready, zh)}
 			</p>}
 			<UpdateProgress state={ready} />
 			{status !== "installing" && <div className="mt-3 flex items-center justify-end gap-2">

@@ -3,6 +3,9 @@
 # goes through the temporary directory's per-file Explorer copy operation.
 !ifndef BUILD_UNINSTALLER
   !include "LogicLib.nsh"
+  !ifndef LH_TEST_DIR
+    !include "${BUILD_RESOURCES_DIR}\dsh-upgrade.nsh"
+  !endif
   !define /math LH_INSTALL_KIB ${APP_64_UNPACKED_SIZE} + ${LH_SERVER_KIB}
   !undef APP_64_UNPACKED_SIZE
   !define APP_64_UNPACKED_SIZE ${LH_INSTALL_KIB}

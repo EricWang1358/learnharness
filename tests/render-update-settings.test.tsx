@@ -13,6 +13,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { UpdateSettings, updateStatusText, MANUAL_UPDATE_HINT, AUTO_UPDATE_HINT, type UpdateState } from "../components/settings/update-settings.tsx";
 import UpdateBanner from "../components/update-banner.tsx";
+import { LanguageProvider } from "../components/ui-language.tsx";
+import { updatePrompt } from "../components/settings/update-diagnostics.ts";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import nextConfig from "../next.config.ts";
 
@@ -344,6 +346,121 @@ it("Main update polling re-enables controls unless a restart is required", async
 });
 
 describe("DSH update consent", () => {
+	it("shows a lightweight download estimate, an explicit restart and a separate regular fallback", async () => {
+		const light = state({ requiresConfirmation: true, version: "1.0.5", quick: true, quickSize: 9 * 1048576,
+			ticket: 9, status: "available", fullSize: 326 * 1048576 });
+		const b = bridge(light);
+		const actions: number[] = [];
+		window.lh!.downloadUpdate = async id => { actions.push(id!); };
+		window.lh!.installUpdate = id => { actions.push(id!); };
+		const host = await mount(<LanguageProvider initial="zh"><UpdateSettings {...props} /><UpdateBanner /></LanguageProvider>);
+		assert.match(host.textContent!, /轻量更新约 9 MiB/);
+		assert.match(q(host, "update-download")!.textContent!, /下载并准备/);
+		await click(q(host, "update-download"));
+		await b.push({ ...light, status: "downloading", preparing: true, revision: 1, ticket: 10 });
+		assert.match(host.textContent!, /继续学习/);
+		assert.equal(q(host, "update-restart"), null);
+		await b.push({ ...light, status: "downloaded", revision: 2, ticket: 11 });
+		assert.deepEqual(actions, [9]);
+		assert.match(q(host, "update-restart")!.textContent!, /快速重启/);
+		await click(q(host, "update-restart"));
+		await b.push({ ...light, status: "downloaded", blocked: "busy", revision: 3, ticket: 12 });
+		assert.match(host.textContent!, /任务结束/);
+		assert.deepEqual(actions, [9, 11]);
+		await b.push({ ...light, quick: false, fallback: "DSH_QUICK_LOCAL", revision: 4, ticket: 13 });
+		assert.match(host.textContent!, /程序文件与当前版本不一致/);
+		assert.match(q(host, "update-download")!.textContent!, /下载常规更新/);
+		assert.ok(q(host, "copy-diagnostic"));
+		assert.ok(q(host, "update-check"));
+		assert.deepEqual(actions, [9, 11]);
+	});
+
+	it("explains the failure and copies public troubleshooting steps only on request", async t => {
+		const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+		const writes: string[] = [];
+		let refuse = false;
+		Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
+			clipboard: { async writeText(value: string) { writes.push(value); if (refuse) throw new Error("refused"); } },
+		} });
+		t.after(() => { if (original) Object.defineProperty(globalThis, "navigator", original); else Reflect.deleteProperty(globalThis, "navigator"); });
+		const error = state({ requiresConfirmation: true, status: "error", failed: "check", errorCode: "ERR_PROXY_CONNECTION_FAILED" });
+		const b = bridge(error);
+		const host = await mount(<LanguageProvider initial="zh"><UpdateSettings {...props} version="1.0.3" /></LanguageProvider>);
+		assert.match(q(host, "update-status")!.textContent!, /代理连接失败/);
+		assert.equal(q(host, "release-notes")!.getAttribute("href"), "https://github.com/EricWang1358/learnharness/releases/latest");
+		assert.match(q(host, "copy-diagnostic")!.textContent!, /复制排查提示词/);
+		assert.equal(writes.length, 0);
+		await click(q(host, "copy-diagnostic"));
+		assert.equal(writes.length, 1);
+		assert.match(writes[0]!, /Release 1\.0\.3/);
+		assert.match(writes[0]!, /检查更新失败 · ERR_PROXY_CONNECTION_FAILED/);
+		assert.match(writes[0]!, /releases\/latest\/download\/learnharness-dsh-win-x64\.yml/);
+		assert.match(writes[0]!, /release-assets\.githubusercontent\.com/);
+		assert.match(writes[0]!, /只读检查/);
+		assert.equal(b.calls.check, 0);
+		assert.match(q(host, "copy-diagnostic")!.textContent!, /已复制/);
+		await b.push({ ...error, revision: 1, failed: "download", version: "1.0.4", errorCode: "ENOSPC" });
+		assert.match(q(host, "update-status")!.textContent!, /磁盘空间不足/);
+		refuse = true;
+		await click(q(host, "copy-diagnostic"));
+		const manual = host.querySelector("textarea")!;
+		assert.equal(manual.defaultValue, writes[1]);
+		assert.match(writes[1]!, /1\.0\.3 → 1\.0\.4/);
+		assert.doesNotMatch(writes[1]!, /代理|清单|ERR_PROXY/);
+		await b.push({ ...error, revision: 2, failed: "install", version: "1.0.4", errorCode: "DSH_INSTALLER_INVALID" });
+		assert.equal(host.querySelector("textarea"), null);
+		assert.match(q(host, "update-status")!.textContent!, /安装包未通过校验/);
+		await click(q(host, "update-check"));
+		assert.equal(b.calls.check, 1);
+		await b.push(state({ requiresConfirmation: true, revision: 3, status: "checking" }));
+		assert.equal(q(host, "copy-diagnostic"), null);
+		assert.doesNotMatch(host.textContent!, /ENOSPC|未通过校验/);
+	});
+
+	it("does not guess a proxy outage or share an unrecognized code, private URL or path", () => {
+		const failure = (errorCode?: string) => updateStatusText(state({ requiresConfirmation: true, status: "error", failed: "check", errorCode }), true)!;
+		assert.match(failure("ERR_TIMED_OUT"), /超时.*若使用代理/);
+		assert.match(failure("HTTP 429"), /限流/);
+		assert.match(failure("HTTP 503"), /服务或网关/);
+		assert.doesNotMatch(failure("HTTP 403"), /限流|代理/);
+		assert.match(failure("ERR_CERT_DATE_INVALID"), /系统时间/);
+		assert.match(failure("ENOTFOUND"), /DNS/);
+		assert.match(failure("ERR_UPDATER_CHANNEL_FILE_NOT_FOUND"), /未找到/);
+		assert.match(failure(), /原因未知/);
+		const prompt = updatePrompt("check", "https://hidden.invalid/?token=hidden", "C:\\hidden", "1.0.4\nhidden", false);
+		assert.match(prompt, /No recognized error code/);
+		assert.doesNotMatch(prompt, /hidden|token=/);
+	});
+
+	it("distinguishes a desktop bridge failure and ignores stale command errors", async () => {
+		const idle = state({ requiresConfirmation: true });
+		const b = bridge(idle);
+		const host = await mount(<UpdateSettings {...props} />);
+		b.failCheck();
+		await click(q(host, "update-check"));
+		assert.match(q(host, "update-status")!.textContent!, /desktop updater/);
+		assert.ok(q(host, "copy-diagnostic"));
+		const available = { ...idle, status: "available" as const, version: "1.0.4", ticket: 1, revision: 1 };
+		await b.push(available);
+		const late = deferred<void>();
+		window.lh!.downloadUpdate = () => late.promise;
+		await click(q(host, "update-download"));
+		await b.push({ ...available, ticket: 2, revision: 2 });
+		await act(async () => { late.reject(new Error("sensitive raw diagnostics")); });
+		assert.equal(q(host, "copy-diagnostic"), null);
+		window.lh!.downloadUpdate = async () => { throw new Error("sensitive raw diagnostics"); };
+		await click(q(host, "update-download"));
+		assert.match(q(host, "update-status")!.textContent!, /Update download failed/);
+		assert.ok(q(host, "update-download"));
+		await b.push({ ...available, status: "downloaded", ticket: 3, revision: 3 });
+		window.lh!.installUpdate = () => { throw new Error("sensitive raw diagnostics"); };
+		await click(q(host, "update-restart"));
+		assert.match(q(host, "update-status")!.textContent!, /Update installation failed/);
+		assert.ok(q(host, "copy-diagnostic"));
+		assert.ok(q(host, "update-restart"));
+		assert.doesNotMatch(host.textContent!, /sensitive raw diagnostics/);
+	});
+
 	it("Later leaves settings available, download is explicit, delta bytes and cancellation use the current ticket", async () => {
 		const offer = state({ requiresConfirmation: true, version: "1.0.2", ticket: 5, status: "available", fullSize: 360 * 1048576 });
 		const b = bridge(offer);

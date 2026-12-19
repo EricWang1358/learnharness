@@ -17,9 +17,13 @@ export function safeDiagnosticText(text: string): string {
 		.replace(/(?:[A-Za-z]:[\\/]|\\\\|(?<![\p{L}\p{N}_.-])~?\/(?=[^\s/]))[^\n]*/gu, "[…]");
 }
 
-/** Never move the user's focus after an asynchronous clipboard response.
- * If writing fails, the same sanitized text remains selectable in place. */
 export function DiagnosticCopy({ text }: { text: string }) {
+	return <CopyTextButton text={safeDiagnosticText(text)} />;
+}
+
+/** Accept only public, display-ready text. On failure allow manual selection
+ * without moving focus after an asynchronous clipboard response. */
+export function CopyTextButton({ text, label, title }: { text: string; label?: string; title?: string }) {
 	const t = useUiText();
 	const [result, setResult] = useState<{ source: string; copied: boolean }>();
 	const attempt = useRef(0);
@@ -34,7 +38,7 @@ export function DiagnosticCopy({ text }: { text: string }) {
 		window.clearTimeout(timer.current);
 		setResult(undefined);
 		try {
-			await navigator.clipboard.writeText(safeDiagnosticText(text));
+			await navigator.clipboard.writeText(text);
 			if (id !== attempt.current) return;
 			setResult({ source: text, copied: true });
 			timer.current = window.setTimeout(() => setResult(undefined), 1500);
@@ -43,15 +47,15 @@ export function DiagnosticCopy({ text }: { text: string }) {
 		}
 	};
 	const Icon = current?.copied ? Check : Copy;
-	return <span className="inline-flex min-w-0 max-w-full flex-col items-start gap-1">
-		<Button type="button" data-testid="copy-diagnostic" variant="outline" size="xs" onClick={copy}>
-			<Icon aria-hidden size={13} />{t(current?.copied ? "Copied" : "Copy details")}
+	return <span className={current?.copied === false && label ? "inline-flex w-full min-w-0 flex-col items-start gap-1" : "inline-flex min-w-0 max-w-full flex-col items-start gap-1"}>
+		<Button type="button" data-testid="copy-diagnostic" variant="outline" size={label ? "sm" : "xs"} onClick={copy} title={title}>
+			<Icon aria-hidden size={13} />{current?.copied ? t("Copied") : label ?? t("Copy details")}
 		</Button>
 		<span role="status" aria-atomic="true" className={current?.copied === false ? "text-xs" : "sr-only"}>
 			{current && t(current.copied ? "Copied" : "Select the text to copy it.")}
 		</span>
-		{current?.copied === false && <textarea readOnly rows={3} aria-label={t("Error details")}
+		{current?.copied === false && <textarea readOnly rows={3} aria-label={label ?? t("Error details")}
 			className="max-h-24 w-full min-w-0 resize-none select-text overflow-auto overscroll-contain rounded-md border bg-background p-1.5 font-mono text-xs"
-			value={safeDiagnosticText(text)} onFocus={event => event.currentTarget.select()} />}
+			value={text} onFocus={event => event.currentTarget.select()} />}
 	</span>;
 }

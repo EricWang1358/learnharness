@@ -79,6 +79,10 @@ const SIDEBAR_AUTOCLOSE = 928;
 const dshMain = packagedMetadata.name === "learnharness-dsh-main" && process.platform === "win32";
 const dshDesktop = dshMain || (packagedMetadata.name === "learnharness-dsh" && process.platform === "win32");
 const dshRelease = dshDesktop && !dshMain && app.isPackaged;
+const quickStart = dshRelease && /^\.dsh-quick-[a-zA-Z0-9]{6}$/.test(process.env.LH_DSH_QUICK_START) && process.env.LH_DSH_QUICK_START;
+const rolledBack = dshRelease && /^\d+\.\d+\.\d+$/.test(process.env.LH_DSH_ROLLED_BACK) && process.env.LH_DSH_ROLLED_BACK;
+delete process.env.LH_DSH_QUICK_START;
+delete process.env.LH_DSH_ROLLED_BACK;
 const PRODUCT_NAME = dshMain ? "LearnHarness DSH Main" : dshDesktop ? "LearnHarness DSH" : "LearnHarness";
 if (dshDesktop) {
 	const release = require("../dsh-windows.json");
@@ -600,7 +604,7 @@ function installUpdateNow() {
 	autoUpdater?.quitAndInstall();
 }
 
-function setupAutoUpdater() {
+function setupAutoUpdater(origin) {
 	if (dshMain) {
 		log("Main follows local builds only");
 		reportUpdateStatus("disabled");
@@ -644,8 +648,24 @@ function setupAutoUpdater() {
 	};
 	if (dshDesktop) {
 		autoUpdater.on("error", err => log("DSH updater error: " + (err?.message ?? err)));
-		dshUpdateFlow = require("./dsh-update-flow.cjs").createDshUpdateFlow(autoUpdater, reportUpdateStatus, log, installUpdateNow);
-		reportUpdateStatus("idle", null, null, { requiresConfirmation: true });
+		const quick = require("./dsh-quick-update.cjs").createQuickUpdater({
+			local: packagedMetadata.dshQuick, exe: process.execPath, rolledBack,
+			request: (url, init) => electron.net.fetch(url, init),
+			idle: async () => {
+				const response = await fetch(origin + "/api/dsh-workspace", {
+					method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+					headers: { "content-type": "application/json", "x-lh-workspace": "1",
+						"x-learnharness-desktop": desktopAPISecret, "x-lh-picker": desktopAPISecret },
+					body: JSON.stringify({ action: "reserve-restart" }),
+				});
+				if (!response.ok) throw new Error("Cannot confirm classroom state");
+				return (await response.json()).idle === true;
+			},
+			quit: () => app.quit(),
+		});
+		dshUpdateFlow = require("./dsh-update-flow.cjs").createDshUpdateFlow(autoUpdater, reportUpdateStatus, log, installUpdateNow, quick);
+		if (rolledBack) reportUpdateStatus("error", rolledBack, null, { requiresConfirmation: true, failed: "install", errorCode: "DSH_QUICK_ROLLBACK" });
+		else reportUpdateStatus("idle", null, null, { requiresConfirmation: true });
 		return;
 	}
 	autoUpdater.on("checking-for-update", () => reportUpdateStatus("checking"));
@@ -790,7 +810,8 @@ async function main() {
 				: error?.code === "LH_DSH_FIRST_WINDOW"
 					? "课堂窗口未能打开。请重新打开 LearnHarness DSH。若问题持续，请查看启动日志。"
 					: "课堂服务启动失败。请重新打开 LearnHarness DSH。如果问题持续，请检查安装是否完成或重新安装。";
-			dialog.showErrorBox("LearnHarness DSH 暂时无法启动", message);
+			// A failed fast restart is restored by the waiting update helper.
+			if (!quickStart) dialog.showErrorBox("LearnHarness DSH 暂时无法启动", message);
 		} finally {
 			app.exit(1);
 		}
@@ -939,7 +960,7 @@ async function startDesktop() {
 	// banner channel is live from first paint; the first check and the 24h
 	// interval fire after it below. setupAutoUpdater's contract: failures
 	// are log lines — this can never block boot.
-	setupAutoUpdater();
+	setupAutoUpdater(new URL(url).origin);
 	// Same sender rule as lh:update:get/check. ipcMain.on has no reply channel,
 	// so an untrusted request is dropped and logged.
 	if (dshUpdateFlow) {
@@ -1027,12 +1048,19 @@ async function startDesktop() {
 	// Startup + 24h checks stay main-owned and read the current preference.
 	// Keep their scheduling independent of first-window navigation.
 	if (autoUpdater) {
-		checkForUpdates();
+		if (!rolledBack) checkForUpdates();
 		setInterval(() => checkForUpdates(), UPDATE_CHECK_INTERVAL_MS);
 	}
 	if (dshInitialLoad) {
 		try {
-			if (await dshInitialLoad) log(`window open: ${url}`);
+			if (await dshInitialLoad) {
+				log(`window open: ${url}`);
+				if (quickStart) {
+					const { directory, member } = require("./dsh-quick-files.cjs");
+					const stage = directory(path.join(process.resourcesPath, quickStart));
+					fs.writeFileSync(member(stage, "ready"), app.getVersion(), { flag: "wx" });
+				}
+			}
 		} catch (error) {
 			// A failed initial handle is not an already-open classroom.
 			trustedAppWindows.delete(initialWindow);

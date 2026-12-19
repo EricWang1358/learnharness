@@ -10,23 +10,31 @@ const feed = Object.freeze({
 	useMultipleRangeRequest: false,
 });
 
+function invalidManifest(message) {
+	return Object.assign(new Error(message), { code: "ERR_UPDATER_INVALID_UPDATE_INFO" });
+}
+
 function installerName(version) {
 	if (typeof version !== "string" || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-alpha\.(?:0|[1-9]\d*))?$/.test(version)) {
-		throw new Error("Expected a stable or numbered alpha DSH release version");
+		throw invalidManifest("Expected a stable or numbered alpha DSH release version");
 	}
 	return "LearnHarness-DSH-" + version + "-x64-Setup.exe";
+}
+
+function quickName(version) {
+	return installerName(version).replace("-Setup.exe", "-Update.lhp");
 }
 
 function validateManifest(info, { packagedVersion } = {}) {
 	const name = installerName(info?.version);
 	// Only the offline packager can validate its own alpha. The live
 	// updater always consumes the stable channel, even from an alpha build.
-	if (info.version.includes("-") && info.version !== packagedVersion) throw new Error("Expected a stable DSH update");
+	if (info.version.includes("-") && info.version !== packagedVersion) throw invalidManifest("Expected a stable DSH update");
 	const file = info.files?.[0];
 	if (!Array.isArray(info.files) || info.files.length !== 1 || file?.url !== name ||
 		info.path !== name || info.packages != null || !Number.isSafeInteger(file.size) || file.size < 1 ||
 		typeof file.sha512 !== "string" || !/^[A-Za-z0-9+/]{86}==$/.test(file.sha512) ||
-		info.sha512 !== file.sha512) throw new Error("Invalid LearnHarness DSH Windows installer manifest");
+		info.sha512 !== file.sha512) throw invalidManifest("Invalid LearnHarness DSH Windows installer manifest");
 	return info;
 }
 
@@ -94,4 +102,4 @@ function createUpdater(app) {
 	return updater;
 }
 
-module.exports = { cleanInstalledCopy, createUpdater, feed, installerName, validateManifest };
+module.exports = { cleanInstalledCopy, createUpdater, feed, installerName, quickName, validateManifest };

@@ -9,11 +9,27 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { beginTurn, endTurn, isTurnRunning } from "../src/server/turn-liveness.ts";
+import { beginTurn, endTurn, isTurnRunning, reserveIdleRestart, restartPending } from "../src/server/turn-liveness.ts";
 import { subscribe, type ServerEvent } from "../src/core/events.ts";
 import { rememberTurnFailure, settledTurnResponse } from "../src/server/turn-runs.ts";
 
 describe("turn liveness registry", () => {
+	it("protects active grading across chats and releases a stale restart reservation", t => {
+		const id = "chat_restart_grade";
+		const owner = {};
+		const now = Date.now();
+		t.mock.method(Date, "now", () => now);
+		assert.equal(beginTurn(id, owner), true);
+		assert.equal(reserveIdleRestart(), false);
+		endTurn(id, owner);
+		assert.equal(reserveIdleRestart(), true);
+		assert.equal(beginTurn("another_chat"), false);
+		t.mock.method(Date, "now", () => now + 6100);
+		assert.equal(restartPending(), false);
+		assert.ok(beginTurn(id));
+		endTurn(id);
+		delete (globalThis as { __lhRestartUntil?: number }).__lhRestartUntil;
+	});
 	it("retains a late-attach failure notice until the next accepted begin", async () => {
 		const id = "chat_failure_notice_unit";
 		rememberTurnFailure(id, "The reply could not be saved.");

@@ -94,6 +94,10 @@ export function nativeTurnRunning(chatId: string) {
 	return !!bindings.get(chatId)?.nativeBefore;
 }
 
+export function classroomWorkRunning() {
+	return Array.from(bindings.values()).some(b => b.active || b.nativeBefore || b.legacyProvisioning);
+}
+
 export function peerCheckpoint(chatId: string, view: string) {
 	const binding = bindings.get(chatId);
 	// The app's pre-migration cut has no corresponding native history.

@@ -1,4 +1,6 @@
 import { desktopAPIAuthorized } from "./desktop-access.ts";
+import { restartPending, reserveIdleRestart } from "./turn-liveness.ts";
+import { classroomWorkRunning } from "./dsh-chat.ts";
 import { assistantQueue, runWhilePaused, desktopClassroom, defaultCoursePermission, dshPickerModels, dshProviders } from "./dsh-runtime.ts";
 import { classroomDesktop, courses, CourseError, relativeName, requireCourse, resolveMember,
 	spaceById, spaceForCourse, validId } from "./dsh-workspaces.ts";
@@ -65,6 +67,12 @@ async function permission(input: Record<string, unknown>, global = false) {
 function ok(payload: object = {}) { changed(); return respond({ ok: true, ...payload }); }
 async function handle(req: Request, b: Record<string, unknown>) {
 	const { action, course, task } = b;
+	if (action === "reserve-restart") {
+		requireCourse(process.env.LH_DESKTOP_API_SECRET && req.headers.get("x-lh-picker") === process.env.LH_DESKTOP_API_SECRET, "仅限桌面更新器。", 403);
+		const busy = classroomWorkRunning() || interludesRunning().length > 0 || activity.approvals.size > 0 || assistantQueue().workRunning();
+		return respond({ idle: !busy && reserveIdleRestart() });
+	}
+	requireCourse(!restartPending(), "应用即将重启，请稍后再试。", 409);
 	if (action === "register" || action === "folder") {
 		requireCourse(process.env.LH_DESKTOP_API_SECRET && req.headers.get("x-lh-picker") === process.env.LH_DESKTOP_API_SECRET, "请使用系统文件夹选择器。", 403);
 		if (action === "register") return ok({ space: courses.register(checkedString(b.root, 2048)) });

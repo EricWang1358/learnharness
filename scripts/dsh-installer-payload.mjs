@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { basename, join, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import packDshServer from "./pack-dsh-server.cjs";
+import { addQuickCatalog } from "./dsh-quick-pack.mjs";
 import restore from "../build/dsh-restore.cjs";
 
 const { BATCHES, PER_BATCH, MAX_FILE, digest, isTextAsset } = restore;
@@ -125,6 +126,8 @@ export async function stageInstallerServer(project, config) {
 		withoutDir: true, compression: "normal", installTimeDecodable: true, solid: false, dictSize: 1,
 	});
 	const verified = await verifyPayload(project, stage, header, config.toolsets.nsis);
+	addQuickCatalog(verified, stage, config);
+	config.afterExtract = "./scripts/dsh-quick-pack.mjs";
 	delete config.afterPack;
 	config.nsis.include = header;
 	config.nsis.preCompressedFileExtensions = [];
@@ -137,5 +140,6 @@ export async function stageInstallerServer(project, config) {
 		}
 		// Retain a complete win-unpacked tree for the installer smoke tests.
 		renameSync(verified, target);
+		return join(stage, "electron-blocks.json");
 	};
 }

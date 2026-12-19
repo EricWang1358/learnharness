@@ -50,6 +50,10 @@ export class AssistantQueue {
 	private readonly running = new Set<string>();
 	private paused = false;
 	private checking = false;
+
+	workRunning() {
+		return this.checking || this.running.size > 0 || Array.from(this.tasks.values()).some(t => t.status === "queued");
+	}
 	constructor(deps: Dependencies) {
 		this.deps = deps;
 		this.dir = path.join(/* turbopackIgnore: true */ deps.courses.folder, "tasks");

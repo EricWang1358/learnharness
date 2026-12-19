@@ -32,6 +32,7 @@ interface TurnOwner {
 interface LhGlobal {
 	__lhTurnRegistry?: Map<string, number>;
 	__lhTurnOwners?: Map<string, TurnOwner>;
+	__lhRestartUntil?: number;
 }
 
 function registry(): Map<string, number> {
@@ -47,6 +48,18 @@ function owners(): Map<string, TurnOwner> {
 const inFlight = registry();
 const MAX_TURN_MS = 30 * 60_000;
 
+// Fence the short gap from the desktop's last idle check through shutdown.
+// A failed handoff must not leave the classroom permanently locked.
+export function restartPending() {
+	return ((globalThis as typeof globalThis & LhGlobal).__lhRestartUntil ?? 0) > Date.now();
+}
+
+export function reserveIdleRestart() {
+	if (restartPending() || Array.from(inFlight.keys()).some(isTurnRunning)) return false;
+	(globalThis as typeof globalThis & LhGlobal).__lhRestartUntil = Date.now() + 5000;
+	return true;
+}
+
 /**
  * Mark a turn as starting. Returns false if one is already running for the
  * chat — the caller rejects the request (only one turn may own a chat).
@@ -57,7 +70,7 @@ const MAX_TURN_MS = 30 * 60_000;
  * the existing TTL behavior and need not pass an owner.
  */
 export function beginTurn(chatId: string, preparationOwner?: object): boolean {
-	if (isTurnRunning(chatId)) return false;
+	if (restartPending() || isTurnRunning(chatId)) return false;
 	clearTurnFailure(chatId);
 	if (preparationOwner) owners().set(chatId, { token: preparationOwner, preparing: true });
 	else owners().delete(chatId);

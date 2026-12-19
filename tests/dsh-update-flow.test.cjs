@@ -15,7 +15,7 @@ function manifest(version) {
 	return { version, path, sha512, files: [{ url: path, size: body.length, sha512 }] };
 }
 
-async function fixture(t, real = false) {
+async function fixture(t, real = false, quick) {
 	const dir = await mkdtemp(join(tmpdir(), "lh-consent-"));
 	t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 4 }));
 	const info = manifest("1.0.2");
@@ -49,9 +49,116 @@ async function fixture(t, real = false) {
 	};
 	const states = [];
 	const flow = createDshUpdateFlow(updater, (status, version, progress, details) =>
-		states.push({ status, version, progress, ...details }), () => {}, () => calls.installs++);
+		states.push({ status, version, progress, ...details }), () => {}, () => calls.installs++, quick);
 	return { updater, flow, file, pending, info, calls, states, latest: () => states.at(-1), active: () => transfer };
 }
+
+test("a verified lightweight update cannot restart a busy classroom, and never implicitly runs NSIS", async t => {
+	const actions = [];
+	let idle = false;
+	const quick = {
+		offer: () => ({ quick: true, quickSize: 12 }),
+		async prepare(_info, signal, progress, preparing) {
+			assert.equal(signal.aborted, false);
+			progress({ transferred: 4, total: 12 });
+			preparing();
+			return { verify: async () => actions.push("verify"), arm: async () => actions.push("arm") };
+		},
+		idle: async () => idle, quit: () => actions.push("quit"),
+	};
+	const f = await fixture(t, true, quick);
+	await f.flow.check();
+	const ticket = f.latest().ticket;
+	assert.equal(f.latest().quickSize, 12);
+	await f.flow.download(ticket);
+	assert.ok(f.states.some(s => s.preparing));
+	assert.equal(f.latest().status, "downloaded");
+	assert.deepEqual(actions, []);
+	await f.flow.installReady(ticket);
+	assert.deepEqual(actions, []);
+	await f.flow.installReady(f.latest().ticket);
+	assert.equal(f.latest().blocked, "busy");
+	quick.idle = async () => { throw new Error("state unavailable"); };
+	await f.flow.installReady(f.latest().ticket);
+	assert.equal(f.latest().blocked, "unknown");
+	assert.deepEqual(actions, ["verify", "verify"]);
+	quick.idle = async () => (idle = true);
+	const ready = f.latest().ticket;
+	await Promise.all([f.flow.installReady(ready), f.flow.installReady(ready)]);
+	assert.deepEqual(actions, ["verify", "verify", "verify", "arm", "quit"]);
+	assert.equal(f.calls.downloads + f.calls.installs, 0);
+});
+
+test("a failed pre-restart check reports the installation stage and invalidates the previous ticket", async t => {
+	let disposed = 0;
+	const f = await fixture(t, false, {
+		offer: () => ({ quick: true, quickSize: 12 }),
+		prepare: async () => ({
+			verify: async () => { throw Object.assign(new Error("changed"), { code: "DSH_QUICK_INVALID" }); },
+			dispose: () => disposed++,
+		}),
+	});
+	await f.flow.check();
+	await f.flow.download(f.latest().ticket);
+	const ticket = f.latest().ticket;
+	await f.flow.installReady(ticket);
+	assert.equal(disposed, 1);
+	assert.equal(f.latest().failed, "install");
+	assert.equal(f.latest().fallback, "DSH_QUICK_INVALID");
+	assert.equal(f.latest().status, "available");
+	await f.flow.installReady(ticket);
+	await f.flow.download(ticket);
+	assert.equal(f.calls.downloads + f.calls.installs, 0);
+});
+
+test("low space and changed files require explicit consent for regular installation", async t => {
+	for (const code of ["ENOSPC", "DSH_QUICK_LOCAL"]) {
+		const f = await fixture(t, false, {
+			offer: () => ({ quick: true, quickSize: 12 }),
+			prepare: async () => { throw Object.assign(new Error("private"), { code }); },
+		});
+		await f.flow.check();
+		const ticket = f.latest().ticket;
+		await f.flow.download(ticket);
+		assert.equal(f.latest().fallback, code);
+		assert.equal(f.latest().failed, "download");
+		assert.ok(!f.latest().quick);
+		await f.flow.download(ticket);
+		assert.equal(f.calls.downloads, 0);
+		const task = f.flow.download(f.latest().ticket);
+		assert.equal(f.calls.downloads, 1);
+		f.flow.cancel(f.latest().ticket);
+		f.active().reject(new Error("cancelled"));
+		await task;
+		assert.equal(f.latest().status, "available");
+		assert.equal(f.calls.installs, 0);
+	}
+});
+
+test("cancelling while preparing drops a late result without offering a restart", async t => {
+	let ready, disposed = false;
+	const f = await fixture(t, false, {
+		offer: () => ({ quick: true, quickSize: 12 }),
+		prepare(_info, signal, _progress, preparing) {
+			preparing();
+			return new Promise(resolve => {
+				ready = () => {
+					assert.equal(signal.aborted, true);
+					resolve({ dispose() { disposed = true; } });
+				};
+			});
+		},
+	});
+	await f.flow.check();
+	const active = f.flow.download(f.latest().ticket);
+	f.flow.cancel(f.latest().ticket);
+	ready();
+	await active;
+	assert.ok(disposed);
+	assert.equal(f.latest().status, "available");
+	assert.equal(f.latest().quick, true);
+	assert.equal(f.calls.downloads + f.calls.installs, 0);
+});
 
 test("real DSH checks never download; verified pending installers survive a restart without a download", async t => {
 	const f = await fixture(t, true);
@@ -172,6 +279,63 @@ test("new offers invalidate old clicks, download is single-flight and late cance
 	assert.ok(!JSON.stringify(f.states).includes("disk full"));
 });
 
+test("only known update codes cross IPC, including wrapped Chromium and HTTP errors", async t => {
+	const f = await fixture(t, true);
+	const provider = await f.updater.clientPromise;
+	const { HttpError } = require("builder-util-runtime");
+	const secret = "https://user:hidden@private.invalid/path?signature=hidden";
+	for (const [error, code] of [
+		[new Error("net::ERR_PROXY_CONNECTION_FAILED at " + secret), "ERR_PROXY_CONNECTION_FAILED"],
+		[new Error("request error", { cause: Object.assign(new Error(secret), { code: "EAI_AGAIN" }) }), "EAI_AGAIN"],
+		[new HttpError(429, secret), "HTTP 429"],
+		[new HttpError(404, secret), "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND"],
+		[new Error("Request timed out"), "ETIMEDOUT"],
+		[Object.assign(new Error(secret), { code: "ERR_HIDDEN_TOKEN" }), undefined],
+		[new Error("net::ERR_PRIVATE_SECRET"), undefined],
+	]) {
+		provider.httpRequest = async () => { throw error; };
+		await f.flow.check();
+		assert.equal(f.latest().failed, "check");
+		assert.equal(f.latest().errorCode, code);
+	}
+	for (const data of ["[hidden", JSON.stringify({ ...f.info, path: secret })]) {
+		provider.httpRequest = async () => data;
+		await f.flow.check();
+		assert.equal(f.latest().errorCode, "ERR_UPDATER_INVALID_UPDATE_INFO");
+	}
+	provider.httpRequest = async () => JSON.stringify(f.info);
+	await f.flow.check();
+	assert.equal(f.latest().status, "available");
+	assert.equal(f.latest().errorCode, undefined);
+	assert.doesNotMatch(JSON.stringify(f.states), /hidden|private|signature/i);
+	assert.equal(f.calls.downloads, 0);
+});
+
+test("file transfer errors and installer launch events keep their own stage and omit paths", async t => {
+	const f = await fixture(t);
+	for (const [error, code] of [
+		[new Error('Cannot download "https://hidden.invalid?token=hidden", status 403: Forbidden'), "HTTP 403"],
+		[Object.assign(new Error("hidden"), { code: "ENOSPC" }), "ENOSPC"],
+	]) {
+		await f.flow.check();
+		const task = f.flow.download(f.latest().ticket);
+		f.active().reject(error);
+		await task;
+		assert.equal(f.latest().failed, "download");
+		assert.equal(f.latest().errorCode, code);
+	}
+	await f.flow.check();
+	const download = f.flow.download(f.latest().ticket);
+	await writeFile(f.file, body);
+	f.active().resolve([f.file]);
+	await download;
+	await f.flow.installReady(f.latest().ticket);
+	f.updater.emit("error", Object.assign(new Error("hidden"), { code: "EACCES" }));
+	assert.equal(f.latest().failed, "install");
+	assert.equal(f.latest().errorCode, "EACCES");
+	assert.doesNotMatch(JSON.stringify(f.states), /hidden/);
+});
+
 test("a lost or modified download cannot stop the classroom, and checking again is possible", async t => {
 	const f = await fixture(t);
 	for (const value of [undefined, body.toUpperCase()]) {
@@ -186,6 +350,7 @@ test("a lost or modified download cannot stop the classroom, and checking again 
 		else await rm(f.file);
 		await f.flow.installReady(f.latest().ticket);
 		assert.equal(f.latest().failed, "install");
+		assert.equal(f.latest().errorCode, value ? "DSH_INSTALLER_INVALID" : "ENOENT");
 		assert.equal(f.calls.installs, 0);
 	}
 });

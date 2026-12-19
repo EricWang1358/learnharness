@@ -47,7 +47,7 @@ Main 默认对打包后的模型适配器及课程请求做隔离测试。构建
 
 ## Alpha 预发布
 
-编号示例为 `1.0.1-alpha.1`，标签为 `dsh-1.0.1-alpha.1`。在 GitHub 勾选 Pre-release，保留原稳定版为 Latest。上传安装器、同名 .blockmap、`learnharness-dsh-win-x64-alpha.yml` 和本次校验文件。稳定更新器拒绝 Alpha 清单。
+编号示例为 `1.0.1-alpha.1`，标签为 `dsh-1.0.1-alpha.1`。在 GitHub 勾选 Pre-release，保留原稳定版为 Latest。上传安装器、同名 .blockmap、轻量包、`learnharness-dsh-win-x64-alpha.yml` 和本次校验文件。稳定更新器拒绝 Alpha 清单。
 
 Alpha 需要手动安装，与正式版共用安装位置、课程和设置，安装前请备份。Main 仍使用独立目录。Alpha 也只自动检查后续更高的稳定版。
 
@@ -90,27 +90,53 @@ Main 和 Release 都要验证首轮加载。新课发送 `hi`，在首个片段�
 
 ## 发布和更新
 
-在 `dsh-windows.json` 中递增稳定版版本号，然后重新完整构建。构建命令不会发布。经审核后，在 EricWang1358/learnharness 的 `dsh-<version>` 稳定版 Release 上传 `dist/dsh-windows` 中的四个文件并将该版本设为 Latest。
+在 `dsh-windows.json` 中递增稳定版版本号，然后重新完整构建。构建命令不会发布。经审核后，在 EricWang1358/learnharness 的 `dsh-<version>` 稳定版 Release 上传 `dist/dsh-windows` 中的五个文件。核对同一构建产出的四项 SHA-256 后再设为 Latest。
 
 - `LearnHarness-DSH-<version>-x64-Setup.exe`
 - `LearnHarness-DSH-<version>-x64-Setup.exe.blockmap`
+- `LearnHarness-DSH-<version>-x64-Update.lhp`
 - `learnharness-dsh-win-x64.yml`
 - `SHA256SUMS-windows.txt`
 
-Windows DSH 的新构建默认在启动及每 24 小时检查一次版本。在「设置 → 通用」可关闭自动检查，手动检查仍然可用。两种检查只读取版本信息和核实已有缓存。点「下载更新」才会请求安装包或差分块，过程中可取消，也可隐藏进度。完整包大小和实际下载量分开显示。下载后选择「重启安装」才会退出安装，点「稍后」或正常退出会保留缓存。重新检查发现已验证的同版本缓存，可直接重启安装。Main 和其他平台的更新方式保持原样。
+Windows DSH 的新构建默认在启动及每 24 小时检查一次版本。在「设置 → 通用」可关闭自动检查，手动检查仍然可用。两种检查只读取版本信息和核实已有缓存。下载和重启均需单独确认。Main 和其他平台的更新方式保持原样。
+
+### 轻量更新和快速重启
+
+1.0.4 及更早的已发布版本仍会使用常规安装。首次装入支持轻量更新的客户端后，后续兼容版本才能走快速重启。新安装或修复时运行完整安装器，`.lhp` 由客户端使用，无需手动解压。
+
+1. 检查版本时，应用会比对本机清单和新版运行环境标识。两者匹配时显示预计的轻量下载量。点「下载并准备」后仍可使用课堂，也可取消或隐藏进度。
+2. 应用按需下载变动的分组，在后台核对本机文件，复用原有 Node、DSH 和课堂依赖。下载源不支持分段时，可能会取回整份轻量包。若底层有变、校验失败或空间不足，应用会说明原因。选择常规更新需要再次点击。
+3. 准备就绪后请保存当前内容，方便时点「快速重启」。课堂生成、批改或助教仍在工作，或无法确认任务状态时，应用会暂停重启。任务结束后请再次点击。直接退出不会安装，下次需要重新准备轻量更新。
+4. 新版服务和首个课堂窗口成功打开后，更新程序会清理备份。如果新版提前退出，会尝试还原旧文件并重开旧版。旧版恢复后，重新检查同一版本可选常规安装。如新版仍运行但未确认就绪，更新程序保留备份，不会强行覆盖使用中的文件。
+
+轻量更新的临时空间包括压缩分组、变化的应用文件和桌面主程序的本地副本。旧文件在同一磁盘上改名保留，便于启动失败时还原。个人课程和设置位于程序目录之外。保留安装目录中的 `resources/dsh-app.br` 和 `resources/server/.lh-ready`，以便校验。
+
+### 常规更新
+
+点「下载更新」或「下载常规更新」后才会请求安装包或差分块。完整包大小和实际下载量分开显示。下载后选择「重启安装」才会退出安装，点「稍后」或正常退出会保留安装器缓存。重新检查发现已验证的同版本缓存，可直接重启安装。
 
 更新器请求 [DSH 专用清单](https://github.com/EricWang1358/learnharness/releases/latest/download/learnharness-dsh-win-x64.yml)，只接受版本更高且安装器名称匹配的 Windows x64 稳定版。Latest 缺少该清单时检查会失败，应用不会转到上游 LearnHarness 更新源。
 
-检查版本使用 Latest，安装器和差分文件按确认过的版本从 `releases/download/dsh-<version>/` 获取。新旧两个版本各自的 `.blockmap` 需要保留在对应的 Release 中。更新器优先复用本地安装包能匹配的部分。首次发布前的候选包缺少公开的旧差分文件，或本地缓存已移除时，可能要下载完整安装包。
+检查版本使用 Latest，安装器、差分文件和轻量包按确认过的版本从 `releases/download/dsh-<version>/` 获取。清单的 `files` 仍只列出原有安装器，轻量包的分组长度、摘要和底层标识单独列在 `dshQuick` 中，便于旧客户端继续使用。新旧两个版本各自的 `.blockmap` 需要保留在对应的 Release 中。常规更新优先复用本地安装包能匹配的部分。缺少旧差分文件或本地缓存时，可能要下载完整安装包。
+
+### 更新失败时如何排查
+
+在包含诊断功能的 Windows Release 中，打开「设置 → 通用 → 版本」，查看失败阶段、错误码和对应的建议。点「复制排查提示词」可把版本、失败阶段、可识别的错误码和公开地址复制给支持人员或 AI 助手。应用不会自动发送内容。剪贴板不可用时可在文本框内手动选择复制。安装阶段的提示覆盖应用退出前的校验和启动安装器时能收到的错误，退出后请以安装器的提示为准。
+
+1. 旧版只显示「无法检查更新」时，先分别访问[发行页](https://github.com/EricWang1358/learnharness/releases/latest)和[版本清单](https://github.com/EricWang1358/learnharness/releases/latest/download/learnharness-dsh-win-x64.yml)。清单是很小的文本文件，无需运行安装包。
+2. 若能打开发行页却拿不到清单，请检查 GitHub 跳转后的下载域名（如 `release-assets.githubusercontent.com`）是否可达。使用代理时比较两个域名的分流规则。若浏览器两项都正常，请对比应用的网络环境并重新检查。
+3. 对外反馈只需要版本、阶段、错误码和上述检查的结果。请勿发送完整日志、带签名的临时下载地址或代理凭据。安装包校验失败时请重新检查并下载，保留校验。
 
 ### 判断更新慢在哪一步
 
-Windows 正式版默认使用 [NSIS 差分下载](https://www.electron.build/docs/api/electron-updater.class.nsisupdater/#disabledifferentialdownload)。在 `%APPDATA%\LearnHarness DSH\logs\main.log` 中查找 `Full:` 和 `To download:`，分别对应完整安装包大小和差分计划下载量。再检查同次更新有无 `fallback to full download`。设置中的进度来自当前下载，不包含退出后的安装时间。
+Windows 常规更新使用 [NSIS 差分下载](https://www.electron.build/docs/api/electron-updater.class.nsisupdater/#disabledifferentialdownload)。在 `%APPDATA%\LearnHarness DSH\logs\main.log` 中查找 `Full:` 和 `To download:`，分别对应完整安装包大小和差分计划下载量。再检查同次更新有无 `fallback to full download`。设置中的进度来自当前下载，不包含退出后的安装时间。
 
 例如，0.9.2 → 1.0.0 的两个公开版本按现有更新器计算，1,088 个变化块合并成 54 个下载区间，共 22,355,014 字节，约占完整包的 5.8%。当前 GitHub 源逐段请求，网络往返、从磁盘复制未变化的数据、校验都会耗时。一次本机记录从差分开始到下载完成约 134 秒。评估提速时分别记录下载和退出安装时间，避免把区间数当成变化块数。
+
+重启安装时，旧版卸载器逐个迁移课堂程序文件可能占用数分钟。新版安装器在同一用户、同一目录的 Release 升级中，核对注册信息、旧版组件和就绪标记后，尝试在同一卷上整体暂存 `resources/server`。条件不符或无法移动时沿用原流程。旧版卸载失败时会尝试还原暂存目录，遇到目标被占用等情况会保留原件并提示路径。新组件仍须解压和校验。测量时请分别记录新组件就绪和安装器退出时间，临时文件清理可能在就绪后继续。
 
 ### 缓存与安装空间
 
 - `%LOCALAPPDATA%\learnharness-dsh-updater\installer.exe` 与同目录的 `current.blockmap` 用于下次差分。清空缓存会失去本地基包。
 - 新版在 `pending` 里重建完整安装器，确认重启后由 NSIS 安装。更新时仍要给重建和解包留足空间。正式版启动后异步核对当前版本的待安装 EXE，仅在它与基包大小和 SHA-512 一致时删除该副本。其他版本、个人下载目录和 Main 构建不受影响。
-- 若要减少退出后的等待，可先试验把变更频繁的前端与服务端资源独立打包，配套签名校验、兼容版本检查、原子切换与启动失败回滚。Electron、原生模块及安装器变更继续走 NSIS。此方案尚未启用。
+- 支持轻量更新的版本会在后台准备变动的应用文件，临时占用见「轻量更新和快速重启」。运行环境不兼容时仍需为常规安装预留空间。

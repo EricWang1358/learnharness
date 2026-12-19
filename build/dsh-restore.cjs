@@ -5,7 +5,7 @@
 const fs = require("node:fs");
 const { createHash } = require("node:crypto");
 const { brotliDecompressSync } = require("node:zlib");
-const { dirname, join, resolve } = require("node:path");
+const { basename, dirname, join, resolve } = require("node:path");
 
 const BATCHES = 8;
 const PER_BATCH = 8;
@@ -77,9 +77,42 @@ function verifyServer(server, expected) {
 	return count;
 }
 
+// NSIS cleans its own scratch directory after the finish page, but its
+// recursive cleanup can miss entries beyond MAX_PATH. Shorten only deep
+// paths in the retired tree after uninstall AND verification succeeded.
+// No caller-supplied paths, link traversal, recursive deletion or changes
+// to either the active installation or the rollback copy.
+function shortenRetiredPaths() {
+	if (process.platform !== "win32" || basename(__dirname) !== "lh-text") return;
+	const scratch = dirname(__dirname);
+	const retired = join(scratch, "lh-previous");
+	if (!fs.lstatSync(retired, { throwIfNoEntry: false })?.isDirectory() ||
+		fs.realpathSync.native(retired) !== retired || !fs.lstatSync(join(retired, ".lh-ready")).isFile()) return;
+	const dirs = [retired];
+	let short, index = 0;
+	for (const dir of dirs) {
+		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			if (!entry.isFile() && !entry.isDirectory()) continue;
+			let file = join(dir, entry.name);
+			// Leave room for the wildcard NSIS uses to enumerate children.
+			if (file.length >= 248) {
+				short ??= fs.mkdtempSync(join(scratch, "lh-"));
+				const target = join(short, String(index++));
+				fs.renameSync(file, target);
+				file = target;
+			}
+			if (entry.isDirectory()) dirs.push(file);
+		}
+	}
+}
+
 if (require.main === module) {
 	const [server, action, value] = process.argv.slice(2);
-	if (action === "verify") verifyServer(server, Number(value));
+	if (action === "verify") {
+		verifyServer(server, Number(value));
+		// Locked old files must not make a verified replacement unlaunchable.
+		try { shortenRetiredPaths(); } catch { /* NSIS still attempts normal cleanup. */ }
+	}
 	else restoreBatch(server, __dirname, value, Number(action));
 }
 
