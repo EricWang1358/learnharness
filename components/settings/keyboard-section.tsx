@@ -142,35 +142,25 @@ export function KeyboardSection() {
 											<kbd className="rounded-sm border border-border bg-muted px-1.5 py-0.5 font-ui text-xs">
 												{rebinding === def.id ? uiText("Press keys…") : effective ? formatBinding(effective) : uiText("Unbound")}
 											</kbd>
-											{def.displayOnly ? null : rebinding === def.id ? (
+											{!def.displayOnly && <button
+												type="button"
+												onClick={() => rebinding === def.id ? setRebinding(null) : beginRebind(def.id)}
+												data-testid={rebinding === def.id ? undefined : `kbd-rebind-${def.id}`}
+												className={rebinding === def.id
+													? "text-xs text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+													: "text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"}
+											>
+												{uiText(rebinding === def.id ? "Cancel" : "Rebind")}
+											</button>}
+											{!def.displayOnly && rebinding !== def.id && overridden(def.id) && (
 												<button
 													type="button"
-													onClick={() => setRebinding(null)}
+													onClick={() => resetOne(def.id)}
+													data-testid={`kbd-reset-${def.id}`}
 													className="text-xs text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
 												>
-													{uiText("Cancel")}
+													{uiText("Reset")}
 												</button>
-											) : (
-												<>
-													<button
-														type="button"
-														onClick={() => beginRebind(def.id)}
-														data-testid={`kbd-rebind-${def.id}`}
-														className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-													>
-														{uiText("Rebind")}
-													</button>
-													{overridden(def.id) && (
-														<button
-															type="button"
-															onClick={() => resetOne(def.id)}
-															data-testid={`kbd-reset-${def.id}`}
-															className="text-xs text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
-														>
-															{uiText("Reset")}
-														</button>
-													)}
-												</>
 											)}
 										</span>
 									</SettingsRow>

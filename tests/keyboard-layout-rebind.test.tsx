@@ -5,11 +5,13 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
+import { installModalDom } from "./modal-dom.ts";
 import type { Root } from "react-dom/client";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import { actionForBinding, eventBinding, formatBinding, loadOverrides } from "../src/core/keyboard.ts";
 
-const { window, document } = parseHTML("<html><body></body></html>");
+const dom = parseHTML("<html><body></body></html>");
+const { window, document } = dom;
 const storage = new Map<string, string>();
 Object.assign(window, { localStorage: {
 	getItem: (key: string) => storage.get(key) ?? null,
@@ -56,6 +58,47 @@ afterEach(async () => {
 });
 
 describe("keyboard rebind shares layout normalization with dispatch", () => {
+
+	it("keeps keyboard focus while a core row enters or cancels Rebind", async () => {
+		const restoreFocus = installModalDom(dom);
+		try {
+			const host = await mount();
+			const row = host.querySelector('[data-testid="kbd-row-find"]')!;
+			const rebind = () => row.querySelector<HTMLElement>('[data-testid="kbd-rebind-find"]')!;
+			rebind().focus();
+			await act(async () => rebind().click());
+			const cancel = row.querySelector<HTMLElement>("button")!;
+			assert.equal(cancel.textContent, "Cancel");
+			assert.ok(document.activeElement === cancel, "focus remains on the active row action");
+			await press({ key: "Escape", code: "Escape" });
+			assert.ok(document.activeElement === rebind(), "Escape returns to the same row's Rebind action");
+
+			await act(async () => rebind().click());
+			await act(async () => row.querySelector<HTMLElement>("button")!.click());
+			assert.ok(document.activeElement === rebind(), "explicit Cancel returns to the same row's Rebind action");
+			assert.deepEqual(loadOverrides(), {});
+		} finally {
+			restoreFocus();
+		}
+	});
+
+	it("does not steal focus when a row's Rebind and Cancel are clicked without focus", async () => {
+		const restoreFocus = installModalDom(dom);
+		try {
+			const host = await mount();
+			const other = host.querySelector<HTMLElement>('[data-testid="kbd-reset-all"]')!;
+			const row = host.querySelector('[data-testid="kbd-row-find"]')!;
+			other.focus();
+			await click(host, "kbd-rebind-find");
+			assert.ok(document.activeElement === other);
+			await act(async () => row.querySelector<HTMLElement>("button")!.click());
+			assert.ok(document.activeElement === other);
+			assert.deepEqual(loadOverrides(), {});
+		} finally {
+			restoreFocus();
+		}
+	});
+
 	it("captures a Russian modified key as an ordinary binding and resets it normally", async () => {
 		const host = await mount();
 		await click(host, "kbd-rebind-find");
