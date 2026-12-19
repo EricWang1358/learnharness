@@ -201,7 +201,7 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 					<button className="ds-tool" data-testid="dsh-tasks" title={uiText("后台助教")} onClick={() => w.show({ course, tab: "tasks" })}><Bot size={17} /><span>{uiText("助教")}</span>{waiting > 0 && <em>{waiting}</em>}</button>
 					<button className="ds-tool" data-testid="dsh-files" title={uiText("工作区文件")} onClick={() => w.show({ course, tab: "files" })}><FolderOpen size={17} /><span>{uiText("文件")}</span></button>
 				</>}
-				{!course && <button className="ds-tool" title={uiText("掌握证据")} onClick={() => w.show({ tab: "mastery" })}><Waypoints size={16} /><span>{practice ? uiText("练习记录") : uiText("掌握证据")}</span></button>}
+				{!course && <button className="ds-tool" title={uiText("掌握证据")} onClick={event => w.show({ tab: "mastery", returnFocus: practice ? event.currentTarget : undefined })}><Waypoints size={16} /><span>{practice ? uiText("练习记录") : uiText("掌握证据")}</span></button>}
 			</div>
 		</div>
 		{main?.map(a => <Approval key={a.requestId} approval={a} />)}

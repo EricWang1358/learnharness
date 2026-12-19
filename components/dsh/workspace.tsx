@@ -16,7 +16,8 @@ const NativeDictation = lazy(() => import("./native-dictation").then(module => (
 export const isDsh = process.env.LH_RELEASE_PREFIX === "dsh-";
 export type QuestionTarget = { messageId: string; toolCallId: string };
 export type Panel = { course?: string; path?: string; task?: string; focus?: boolean } & (
-	| { tab: "tasks" | "files" | "tools" | "mastery" | "create" }
+	| { tab: "tasks" | "files" | "tools" | "create" }
+	| { tab: "mastery"; returnFocus?: HTMLButtonElement }
 	| { tab: "question"; course: string; question: QuestionTarget }
 );
 export type Birth = { mode?: DshMode; permission?: AccessLevel; space?: string | null; confirmed?: boolean };

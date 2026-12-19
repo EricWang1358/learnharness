@@ -90,7 +90,9 @@ for (const [language, locale, opener, heading, labels] of [
 		));
 		const trigger = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(el => el.textContent === opener);
 		assert.ok(trigger);
+		trigger.focus();
 		await act(async () => trigger.click());
+		assert.equal(dom.document.activeElement, trigger, "opening a non-modal panel does not steal focus");
 		const panel = host.querySelector('[data-testid="dsh-panel"]');
 		assert.equal(panel?.querySelector("h2")?.textContent, heading);
 		const attempts = Array.from(panel!.querySelectorAll("button.ds-attempt"));
@@ -101,5 +103,21 @@ for (const [language, locale, opener, heading, labels] of [
 			return { outcome: attempt.textContent?.trimEnd().slice(0, -timestamp.length), timestamp };
 		}), evidence[0]!.attempts.map((attempt, index) => ({ outcome: labels[index], timestamp: dateFormat.format(attempt.time) })));
 		assert.deepEqual(reads, ["overview", { action: "mastery", space: "" }]);
+
+		const closeSelector = '[data-testid="dsh-close-panel"]';
+		const close = host.querySelector<HTMLButtonElement>(closeSelector)!;
+		close.focus();
+		await act(async () => close.click());
+		assert.equal(host.querySelector('[data-testid="dsh-panel"]'), null);
+		assert.equal(dom.document.activeElement, trigger, "closing from the panel restores focus to Practice History");
+
+		await act(async () => trigger.click());
+		const secondClose = host.querySelector<HTMLButtonElement>(closeSelector)!;
+		secondClose.focus();
+		trigger.disabled = true;
+		const unexpectedFocus = t.mock.method(trigger, "focus", () => {});
+		await act(async () => secondClose.click());
+		assert.equal(host.querySelector('[data-testid="dsh-panel"]'), null);
+		assert.equal(unexpectedFocus.mock.callCount(), 0, "a disabled opener must not be focused");
 	});
 }
