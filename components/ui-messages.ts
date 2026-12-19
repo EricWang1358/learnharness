@@ -1189,6 +1189,8 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"正在加载 DSH 权限，请稍后重试。": "Loading DSH permissions. Try again shortly.",
 		"请从桌面版打开 DSH 工作区。": "Open the DSH workspace in the desktop app.",
 		"关闭提示": "Dismiss",
+		"未能确认切换到本课工作区。侧栏还没有显示本课的工作区。可在全局课程里重新打开本课。": "Couldn't confirm the workspace switch for this lesson. The sidebar isn't showing this lesson's workspace. Reopen this lesson from All lessons.",
+		"打开全局课程": "Open all lessons",
 		"本课权限已更新": "Lesson access updated",
 		"只影响这节课接下来的操作。已派发的助教任务仍使用原权限。": "Only future actions in this lesson are affected. Existing assistant tasks retain their permissions.",
 		"当前": "Current",
