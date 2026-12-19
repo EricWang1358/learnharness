@@ -22,6 +22,7 @@ const fakePage=fakeURL+"/chat/new";
 async function run(mode, { lock = { held: false }, name = "learnharness-dsh" } = {}) {
  const trace = [], lines = [], windows = [];
  const simulateUpdater = mode === "aborted-replacement";
+ const quickUpdater = {offer:denied("release lookup"),prepare:denied("update download")};
  let navigationObservers = 0, fakeCreateCount = 0, pendingLoad;
  const app=Object.assign(new EventEmitter(),{
   isPackaged:true, setAppUserModelId:nop,setName:nop,setPath:nop,
@@ -121,7 +122,15 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh" } =
   "./dsh-workspace.cjs":{registerWorkspace:nop},
   "./dsh-startup.cjs":startupModule.exports,
   "./dsh-windows-updates.cjs":{createUpdater:()=>new EventEmitter(),cleanInstalledCopy:async()=>0},
-  "./dsh-update-flow.cjs":{createDshUpdateFlow:()=>({check:()=>trace.push("mock startup check")})},
+  "./dsh-quick-update.cjs":{createQuickUpdater(options){
+   assert.equal(options.exe,"fixture-only.exe");
+   assert.equal(typeof options.idle,"function");
+   return quickUpdater;
+  }},
+  "./dsh-update-flow.cjs":{createDshUpdateFlow(_updater,_report,_log,_install,quick){
+   assert.equal(quick,quickUpdater);
+   return {check:()=>trace.push("mock startup check")};
+  }},
   "../package.json":{name},
   "../dsh-windows.json":{appId:"fixture.test"},
   "electron":electron,
