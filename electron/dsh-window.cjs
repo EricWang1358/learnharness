@@ -86,6 +86,9 @@ function createSurface(server, { BrowserWindow, WebContentsView, session, dialog
 		window.webContents.focus();
 	}
 	function hide() {
+		// Only fully loaded views are kept warm. A canceled first load
+		// may already own a renderer even though it was never attached.
+		const abandoned = parent && pending && !loadedOrigin ? window : undefined;
 		draftTicket = undefined;
 		pending?.controller.abort();
 		pending = undefined;
@@ -94,6 +97,10 @@ function createSurface(server, { BrowserWindow, WebContentsView, session, dialog
 			parent.webContents.focus();
 		}
 		visible = false;
+		if (abandoned) {
+			window = undefined;
+			if (!abandoned.webContents.isDestroyed()) abandoned.webContents.close();
+		}
 	}
 	function onNavigation(_event, _url, isInPlace, isMainFrame) {
 		if (isMainFrame && !isInPlace) hide();
@@ -163,6 +170,11 @@ function createSurface(server, { BrowserWindow, WebContentsView, session, dialog
 			const prior = window;
 			window = win;
 			if (parent) {
+				// Loaded/attached state belongs to the retired renderer, not
+				// to its still-loading replacement.
+				if (prior && visible && !parent.isDestroyed()) parent.contentView.removeChildView(prior);
+				visible = false;
+				registered = loadedOrigin = draftTicket = undefined;
 				if (prior && !prior.webContents.isDestroyed()) prior.webContents.close();
 				const lost = () => { if (window === win) retire(); };
 				win.webContents.once("destroyed", lost);

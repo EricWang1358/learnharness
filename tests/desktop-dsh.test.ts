@@ -100,3 +100,108 @@ test("H40–H41, H43: desktop DSH uses one isolated window and retires it with t
 	assert.ok(windows[3]!.closed);
 	assert.equal(server.listenerCount("message"), 0);
 });
+
+test("hiding an unfinished inline DSH launch closes its renderer without discarding a loaded view", async () => {
+	const { createDshWindow } = require("../electron/dsh-window.cjs");
+	const origin = "http://127.0.0.1:47001";
+	const replacementOrigin = "http://127.0.0.1:47002";
+	let entryOrigin = origin;
+	let requestId = "";
+	const server = Object.assign(new EventEmitter(), {
+		send: ({ id }: { id: string }) => { requestId = id; },
+	});
+	const views: View[] = [];
+	const attached = new Set<View>();
+	const closeNotice: string[] = [];
+	const parent = Object.assign(new EventEmitter(), {
+		isDestroyed: () => false,
+		getContentSize: () => [800, 600],
+		webContents: Object.assign(new EventEmitter(), {
+			getZoomFactor: () => 1,
+			focus() {},
+			send: (channel: string) => closeNotice.push(channel),
+		}),
+		contentView: {
+			addChildView: (view: View) => attached.add(view),
+			removeChildView: (view: View) => attached.delete(view),
+		},
+	});
+	class View {
+		closed = false;
+		loading = (() => {
+			let resolve!: () => void;
+			const promise = new Promise<void>(done => { resolve = done; });
+			return { promise, resolve };
+		})();
+		webContents = Object.assign(new EventEmitter(), {
+			isDestroyed: () => this.closed,
+			close: () => {
+				this.closed = true;
+				this.webContents.emit("destroyed");
+			},
+			loadURL: (url: string) => {
+				assert.equal(url, entryOrigin + "/");
+				return this.loading.promise;
+			},
+			focus() {},
+			setWindowOpenHandler() {},
+		});
+		constructor() { views.push(this); }
+		setBounds() {}
+	}
+	const bridge = createDshWindow(server, {
+		WebContentsView: View,
+		session: { fromPartition: () => ({ fetch: async () => new Response("ok") }) },
+	});
+	const answer = () => server.emit("message", { channel: "lh:dsh", op: "entry", id: requestId, url: entryOrigin + "/" });
+
+	try {
+		const abandoned = bridge.openInline(parent, "course");
+		answer();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(views.length, 1);
+		bridge.hideInline(parent);
+		assert.equal(await abandoned, false);
+		assert.equal(views[0]!.closed, true);
+		views[0]!.loading.resolve();
+		assert.deepEqual(closeNotice, [], "intentional hide is not a runtime close");
+		assert.equal(attached.size, 0);
+
+		const retried = bridge.openInline(parent, "course");
+		answer();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(views.length, 2);
+		views[1]!.loading.resolve();
+		assert.equal(await retried, true);
+		assert.deepEqual([...attached], [views[1]]);
+		bridge.hideInline(parent);
+		assert.equal(attached.size, 0);
+		assert.equal(views[1]!.closed, false, "normal hide preserves the loaded course");
+		assert.equal(await bridge.openInline(parent, "course"), true);
+		assert.deepEqual([...attached], [views[1]]);
+
+		// The dedicated native runtime can restart on a new port while the
+		// classroom host stays alive. This view is not the previously loaded one.
+		entryOrigin = replacementOrigin;
+		const replaced = bridge.openInline(parent, "other-course");
+		answer();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(views.length, 3);
+		assert.equal(views[1]!.closed, true);
+		assert.equal(attached.size, 0);
+		bridge.hideInline(parent);
+		assert.equal(await replaced, false);
+		assert.equal(views[2]!.closed, true);
+		assert.deepEqual(closeNotice, []);
+
+		const reopened = bridge.openInline(parent, "other-course");
+		answer();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(views.length, 4);
+		views[3]!.loading.resolve();
+		assert.equal(await reopened, true);
+		assert.deepEqual([...attached], [views[3]]);
+	} finally {
+		bridge.dispose();
+	}
+});
