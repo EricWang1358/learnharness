@@ -1,5 +1,6 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { classroomDesktop } from "./dsh-workspaces.ts";
+import { DSH_GRAPH_TOOL } from "./dsh-graph.ts";
 import { invalidInputResult } from "../agent/tool-execute.ts";
 import { concludeTool, problemTool, type PracticeToolContext } from "../agent/tools/practice.ts";
 import type { ChatRecord } from "../core/contracts.ts";
@@ -104,7 +105,7 @@ export function createPracticeLane(graphNodes: NonNullable<PracticeToolContext["
 
 export function practiceToolResults(tools: CompletedTool[]): CompletedTool[] {
 	return tools.map(tool => {
-		if (classroomDesktop() && (tool.name === "delegate_to_assistant" || tool.name === "rename_course")) return tool;
+		if (classroomDesktop() && (tool.name === "delegate_to_assistant" || tool.name === "rename_course" || tool.name === DSH_GRAPH_TOOL)) return tool;
 		const args = (tool.details as { practiceArgs?: unknown } | null)?.practiceArgs;
 		if ((tool.name !== "problem" && tool.name !== "conclude") || !args || typeof args !== "object" || Array.isArray(args)) {
 			throw new Error("Unrecognized practice tool receipt");

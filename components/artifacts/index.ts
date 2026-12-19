@@ -54,6 +54,7 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	// discipline (their results are pre-formatted strings too).
 	list_sessions: ToolCallCard,
 	list_propositions: ToolCallCard,
+	query_knowledge_graph: ToolCallCard,
 };
 
 export function artifactToolDisplay(Builtin: ComponentType<ArtifactPartProps>, part: LhViewPart): "plain-tool" | "visible" {

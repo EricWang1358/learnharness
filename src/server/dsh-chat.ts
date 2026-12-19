@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { composeInstructions } from "../agent/teacher-agent.ts";
+import { composeInstructions, type AgentKind } from "../agent/teacher-agent.ts";
 import { questionResult } from "../agent/tool-execute.ts";
 import { probeQuizTool, probeExplainTool, quizMechanics, teachQuizToolFor, teachExplainToolFor } from "../agent/tools.ts";
 import { withArgumentHeal } from "../agent/tools/heal.ts";
@@ -18,6 +18,7 @@ import { asAgentMessages, isNeutralTailMarker, hasProbeDone, nativeInlineImageCo
 import { toolQuestionKind } from "../core/pending.ts";
 import { dismissedAnswer } from "../core/question-core.ts";
 import { isCourseAnswer } from "../core/dsh-workspace.ts";
+import { graphToolsEnabled } from "../core/settings-resolution.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
 import { dshCourseHistoryKind, dshOwned, dshTextInputId, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import { dshResponse, lessonUsage, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
@@ -30,6 +31,8 @@ import { LESSON_END_PROMPT, markLessonComplete, noteEvent, practiceNoteEvent } f
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { evidenceForTeacher } from "./dsh-evidence.ts";
+import { DSH_GRAPH_PROMPT, dshGraphTool } from "./dsh-graph.ts";
+import { pickerGraph } from "./graph.ts";
 import { recoverCreator } from "./dsh-interlude.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
@@ -102,24 +105,33 @@ export function peerCheckpoint(chatId: string, view: string) {
 }
 
 function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
-	const { agent } = effectiveSettings();
+	const settings = effectiveSettings();
+	const { agent } = settings;
 	const desktop = binding.desktop;
+	const graphAccess = desktop && desktop.workspace.role !== "assistant" && graphToolsEnabled(settings);
 	const desktopTools = desktop ? [
 		delegationTool(chatId, desktop.tasks),
 		renameCourseTool(chatId, stores.chatStore, () => binding.turnTitle ?? binding.nativeBefore?.title),
+		...(graphAccess ? [dshGraphTool(() => graphToolsEnabled(effectiveSettings()), () => pickerGraph())] : []),
 	] : [];
 	const canCloseLesson = !binding.practice && desktop?.workspace.mode === "learn";
 	if (canCloseLesson) desktopTools.push(markLessonComplete);
 	const workspace = desktop?.workspace;
 	const canMakeDemo = workspace?.mode === "create" && workspace.role !== "assistant" && workspace.cwd &&
 		(workspace.permission === "workspace-write" || workspace.permission === "danger-full-access");
-	const desktopPrompt = [canMakeDemo ? CREATOR_DELEGATION_PROMPT : DELEGATION_PROMPT, RENAME_PROMPT, canCloseLesson && LESSON_END_PROMPT].filter(Boolean).join(" ");
+	const desktopPrompt = [canMakeDemo ? CREATOR_DELEGATION_PROMPT : DELEGATION_PROMPT, RENAME_PROMPT,
+		canCloseLesson && LESSON_END_PROMPT, graphAccess && DSH_GRAPH_PROMPT].filter(Boolean).join(" ");
+	function coursePrompt(kind: AgentKind) {
+		const prompt = composeInstructions(kind, agent.prompts);
+		// The shared coverage paragraph names the two legacy Pi tools.
+		return desktop ? prompt.replace(" (`list_sessions`, `list_propositions`)", "") : prompt;
+	}
 	if (binding.practice) return {
 		...(desktop ? { workspace: desktop.workspace } : { practice: true as const }),
-		sessionId: chatId, instructions: !desktop ? composeInstructions("practice", agent.prompts)
+		sessionId: chatId, instructions: !desktop ? coursePrompt("practice")
 			: desktop.workspace.mode === "create"
 				? "For practice, use problem for one interactive exercise. Call conclude only when solved or the learner asks to end it, then wait. Never conclude during a separate task. " + desktopPrompt
-				: composeInstructions("practice", agent.prompts) + "\n\n" + desktopPrompt,
+				: coursePrompt("practice") + "\n\n" + desktopPrompt,
 		model: binding.model, tools: [...binding.practice.tools, ...desktopTools],
 	};
 	const ctx = { chatId, chatStore: stores.chatStore };
@@ -130,7 +142,7 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 		: [question, ...Object.values(probeDoneTool({
 			...ctx, deliver: steer => { binding.handoff = steer; },
 		}))];
-	const teaching = composeInstructions(teacher ? "teacher" : "prober", agent.prompts);
+	const teaching = coursePrompt(teacher ? "teacher" : "prober");
 	const instructions = !desktop ? teaching : desktop.workspace.mode === "create"
 		? (teacher
 			? `For guided study, teach in steps. Use plan_init when a course needs a plan and ${question.name} for interactive checks on existing plan nodes. `

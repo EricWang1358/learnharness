@@ -8,8 +8,79 @@ import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { DshPanel } from "../../src/core/contracts/dsh-classroom.ts";
 import { localDeepSeekPatch, tutorFixture } from "./upstream.ts";
-import { appendFile } from "node:fs/promises";
+import { appendFile, mkdir, realpath, writeFile } from "node:fs/promises";
+import { activeProblemOf } from "../../src/core/native-messages.ts";
 import { startClassroom } from "../../src/server/dsh-classroom.ts";
+
+test("desktop graph lookup reaches the model on demand in creator, teaching and practice and follows live settings", { timeout: 120000 }, async t => {
+	const tool = "query_knowledge_graph";
+	const answers: ReturnType<Parameters<typeof tutorFixture>[1]>[] = [];
+	const fixture = await tutorFixture(t, () => answers.shift() ?? "完成。");
+	const { data, select, api, workspace } = await desktopFixture(t, fixture);
+	const folder = resolve(fixture.home, "课堂");
+	await mkdir(folder);
+	await select(await realpath(folder));
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	const provider = "graph-test";
+	await api("/api/dsh-providers", { action: "add", provider, name: "Fixture", baseURL: fixture.endpoint,
+		api: "openai-completions", models: ["tutor"], vision: false, revision, key: "local-fixture" });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const createdAt = "2026-12-01T00:00:00.000Z";
+	const dir = resolve(data, "graph");
+	await mkdir(dir, { recursive: true });
+	const ids = ["src_alpha", "src_beta"];
+	await writeFile(resolve(dir, "sources.json"), JSON.stringify(Object.fromEntries(ids.map(id => [id, {
+		id, filePath: "/private-fixture/" + id + ".pdf", importedAt: createdAt,
+	}]))));
+	// Two independently imported files link to the same proposition.
+	await writeFile(resolve(dir, "nodes.jsonl"), ids.map(chatId => JSON.stringify({
+		id: "n1", name: "离散分布", statement: "private-statement", aliases: [], createdAt,
+		provenance: [{ chatId, messageId: "" }],
+	})).join("\n") + "\n");
+	const snapshot = await (await api("/api/graph")).json();
+	assert.deepEqual(snapshot.nodeSessions.n1, ids);
+	const question = { type: "text", text: "你能看到全局node和对应的那个文件吗" };
+	const turn = async (chatId: string, input: unknown) => {
+		const start = fixture.requests.length;
+		await (await api("/api/chat", { chatId, input })).text();
+		assert.match(await (await api("/api/chats/" + chatId + "/stream")).text(), /\[DONE\]/);
+		return fixture.requests.slice(start);
+	};
+	for (const mode of ["create", "learn", "practice"]) {
+		const practice = mode === "practice";
+		const { id } = await (await api("/api/chats", { title: "图谱测试", ...(practice && { kind: "practice" }) })).json();
+		await workspace({ action: "course", course: id, mode: practice ? "learn" : mode, permission: "read-only", notes: false });
+		answers.push({ name: tool, input: {} });
+		if (practice) answers.push({ name: "problem", input: { mode: "recall", statement: "1+1=?", modelSolution: "2" } });
+		const [first, second] = await turn(id, question);
+		assert.ok(first && first.tools.some(t => t.function.name === tool), mode);
+		assert.match(JSON.stringify(first.messages), /query_knowledge_graph/);
+		assert.doesNotMatch(JSON.stringify(first.messages), /离散分布|src_alpha|src_beta|list_propositions/);
+		assert.ok(second, mode);
+		const seen = JSON.stringify(second.messages);
+		assert.match(seen, /离散分布/);
+		for (const source of ids) assert.ok(seen.includes(source + ".pdf"));
+		assert.doesNotMatch(seen, /private-fixture|private-statement/);
+		const record = async () => (await api("/api/chats/" + id)).json();
+		if (practice) {
+			const problem = activeProblemOf((await record()).messages);
+			assert.ok(problem);
+			answers.push({ name: "conclude", input: { outcome: "solved", verdict: "正确", rung: null, missClass: null, retest: false } });
+			await turn(id, { type: "thinking", problemCallId: problem.toolCallId, text: "2" });
+			assert.equal(activeProblemOf((await record()).messages), null);
+		}
+		if (mode === "create") {
+			for (const [section, body, enabled] of [
+				["agent", { graphTools: { enabled: false } }, false], ["agent", { graphTools: { enabled: true } }, true],
+				["graph", { enabled: false }, false], ["graph", { enabled: true }, true],
+			] as const) {
+				await api("/api/settings/" + section, body, "PUT");
+				const [next] = await turn(id, { type: "text", text: "继续" });
+				assert.equal(next?.tools.some(t => t.function.name === tool), enabled, section);
+			}
+		}
+	}
+});
 
 test("the bundled DeepSeek adapter can open deepseek-flash with max reasoning", { timeout: 60000 }, async t => {
 	const root = resolve(process.env.LH_DSH_SMOKE_SERVER ?? ".next", "dsh");

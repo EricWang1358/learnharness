@@ -471,7 +471,7 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 			for (const tool of lesson.tools ?? []) {
 				if (scope.tools.get(tool.name, privatePractice || ownedScope || workspace ? agent : undefined)) throw new Error(`Tool already registered: ${tool.name}`);
 				const entry = teachingTool(tool, explanation);
-				if (!interludes || tool.name === "delegate_to_assistant" || tool.name === "rename_course") {
+				if (!interludes || tool.name === "delegate_to_assistant" || tool.name === "rename_course" || tool.name === "query_knowledge_graph") {
 					scope.tools.register(entry);
 				} else {
 					// Hide the classroom definitions at both declaration and dispatch.

@@ -17,7 +17,7 @@ import type { DshModel, LessonSpec } from "../core/contracts/dsh-classroom.ts";
 import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messages.ts";
 import type { ModelCatalogEntry } from "../core/contracts/models.ts";
 import { modelsNotConfigured, ModelsNotConfiguredError, ROLE_SLOT, THINKING_LEVELS } from "../core/settings.ts";
-import { resolveConversationSpec, resolveModelSpec, resolveRoleSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
+import { graphToolsEnabled, resolveConversationSpec, resolveModelSpec, resolveRoleSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
 import { bindDshChat, dshLegacyGateHeld, dshOwned, handleDshChat, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, pendingLegacyDshInput, releaseDshBindings, repairLegacyDshReply, supportsDshCourse, unconfirmedLegacyReply, writeLegacyInput, type LegacyDshHandoff } from "./dsh-chat.ts";
 import { boundedDshLegacyContext, dshTextInputId } from "./dsh-legacy-history.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
@@ -931,7 +931,7 @@ async function activate(
 		if (isTurnRunning(id) || nativeTurnRunning(id)) return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 		const prepared = await courseWorkspace(record, input);
 		const workspace = prepared?.workspace;
-		const key = JSON.stringify([model, settings.agent.tools, settings.agent.prompts, workspace]);
+		const key = JSON.stringify([model, settings.agent.tools, settings.agent.prompts, workspace, workspace && graphToolsEnabled(settings)]);
 		const runtime = privatePractice && !workspace ? (shared.__lhDshPracticeRuntime ??= createRuntime(directory, true))
 			: (shared.__lhDshRuntime ??= createRuntime(directory));
 		if (runtime.closing) return Response.json({ error: "DSH is closing" }, { status: 503 });
