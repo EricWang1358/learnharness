@@ -39,8 +39,11 @@ import type { ExtraProps } from "streamdown";
 import { MERMAID_FONT_SIZE, renderMermaid } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { chartSize, useChartFont, useSessionMermaid } from "@/components/session-overlay";
 import { Hint } from "@/components/ui/hint";
+import { useUiText } from "@/components/ui-language";
 import { BUILTIN_MERMAID_LANGUAGE, PluginCodeBlock } from "@/components/plugin-renderers";
 
 /** Local rendering profile for host-mounted, display-only Markdown. Ordinary
@@ -54,16 +57,17 @@ export const MarkdownDisplayOnlyContext = createContext(false);
  *  handler (electron/main.cjs) must grant from the loopback origin — and
  *  browsers with a stale/absent API reject too. The hidden-textarea
  *  execCommand path is the belt under that: a failed write would otherwise
- *  be a silent no-op, which is exactly what the owner saw. Returns whether
- *  the copy landed (drives the Copied pill). */
-async function copyText(text: string): Promise<boolean> {
+ *  be a silent no-op, which is exactly what the owner saw. The fallback
+ *  also reports whether removing its textarea displaced the keyboard origin. */
+async function copyText(text: string, origin?: HTMLButtonElement): Promise<{ ok: boolean; lostOrigin: boolean }> {
 	try {
 		await navigator.clipboard.writeText(text);
-		return true;
+		return { ok: true, lostOrigin: false };
 	} catch {
 		/* fall through to the legacy path */
 	}
 	try {
+		const heldOrigin = origin?.ownerDocument === document && document.activeElement === origin;
 		const ta = document.createElement("textarea");
 		ta.value = text;
 		ta.setAttribute("readonly", "");
@@ -72,10 +76,11 @@ async function copyText(text: string): Promise<boolean> {
 		document.body.appendChild(ta);
 		ta.select();
 		const ok = document.execCommand("copy");
+		const tookOrigin = heldOrigin && document.activeElement === ta;
 		ta.remove();
-		return ok;
+		return { ok, lostOrigin: tookOrigin && document.activeElement === document.body };
 	} catch {
-		return false;
+		return { ok: false, lostOrigin: false };
 	}
 }
 
@@ -85,8 +90,9 @@ async function copyText(text: string): Promise<boolean> {
  *  the message at once, the all-at-once the owner saw) and positions this
  *  via className; the icon self-hides until hover (opacity-0 →
  *  group-hover/md:opacity-100). Copies getText() on click; the icon flips
- *  to a check for a beat — enough feedback on its own (a "Copied" pill was
- *  tried and removed by owner ask, 2026-09-19). */
+ *  to a check for a beat (the visible "Copied" pill was removed by owner
+ *  ask, 2026-09-19). The live status announces the result, and only a
+ *  failed copy gets visible text. */
 export function CopyCorner({
 	getText,
 	label,
@@ -96,9 +102,15 @@ export function CopyCorner({
 	label: string;
 	className?: string;
 }) {
-	const [copied, setCopied] = useState(false);
+	const uiText = useUiText();
+	const layers = useOptionalInteractionLayers();
+	const [feedback, setFeedback] = useState<"idle" | "copied" | "failed">("idle");
+	const attemptRef = useRef(0);
 	const timerRef = useRef<number | undefined>(undefined);
-	useEffect(() => () => window.clearTimeout(timerRef.current), []);
+	useEffect(() => () => {
+		attemptRef.current++;
+		window.clearTimeout(timerRef.current);
+	}, []);
 	return (
 		<span className={cn("relative inline-flex", className)}>
 			<button
@@ -108,16 +120,34 @@ export function CopyCorner({
 				className="flex size-6 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/md:opacity-100"
 				onClick={(e) => {
 					blurAfterPointerClick(e);
-					void copyText(getText()).then((ok) => {
-						if (!ok) return;
-						setCopied(true);
-						window.clearTimeout(timerRef.current);
-						timerRef.current = window.setTimeout(() => setCopied(false), 1500);
+					const button = e.currentTarget;
+					const doc = button.ownerDocument;
+					const origin = e.detail === 0 && doc.activeElement === button ? button : undefined;
+					const owner = origin && layers?.ownerOf(origin);
+					const foreground = origin && layers?.getTopLayerFor(origin);
+					const attempt = ++attemptRef.current;
+					window.clearTimeout(timerRef.current);
+					setFeedback("idle");
+					void copyText(getText(), origin).then(({ ok, lostOrigin }) => {
+						if (attempt !== attemptRef.current) return;
+						// Only undo focus displacement caused by this copy's own temporary selection.
+						if (origin && lostOrigin && doc.activeElement === doc.body && doc.hasFocus?.() !== false &&
+							owner === layers?.ownerOf(origin) && foreground === layers?.getTopLayerFor(origin) &&
+							isInteractionScopeEligible(origin, layers)) origin.focus({ preventScroll: true });
+						setFeedback(ok ? "copied" : "failed");
+						if (ok) timerRef.current = window.setTimeout(() => {
+							if (attempt === attemptRef.current) setFeedback("idle");
+						}, 1500);
 					});
 				}}
 			>
-				{copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+				{feedback === "copied" ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
 			</button>
+			<span role="status" aria-atomic="true" className={feedback === "failed"
+				? "pointer-events-none absolute right-0 top-full z-20 mt-1 w-max max-w-40 rounded-md border border-destructive/30 bg-card px-2 py-1 text-xs text-destructive shadow-sm"
+				: "sr-only"}>
+				{feedback === "copied" ? uiText("Copied") : feedback === "failed" ? uiText("Copy failed. Try again.") : ""}
+			</span>
 		</span>
 	);
 }
