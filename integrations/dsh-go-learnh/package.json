@@ -1,0 +1,32 @@
+{
+  "name": "dsh-go-learnh",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LearnH · 导入电脑题单和资料，离线练习、复测，按需请 DSH 讲解。",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": ["lib", "cordis.patch.yml", "README.md", "LICENSE"],
+  "scripts": { "test": "node --test test/*.test.js" },
+  "engines": { "node": ">=22.19", "dsh": ">=0.2.1-rc.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "dshGo": {
+    "v": 1,
+    "title": { "zh": "LearnH 随身练习", "en": "LearnH Study" },
+    "icon": "school",
+    "capabilities": ["files"],
+    "contributes": {
+      "panels": [{
+        "id": "study",
+        "title": { "zh": "随身练习", "en": "Study" },
+        "icon": "school",
+        "placement": ["session.tab", "features", "chat.panel"]
+      }]
+    }
+  }
+}

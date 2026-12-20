@@ -1,0 +1,265 @@
+import { LIMITS, letter, optionText, readingPages } from './pack.js'
+import { counts, current, reference } from './practice.js'
+import { routeName } from './tutor.js'
+
+const compact = (str, n = 74) => str.length > n ? str.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '') + '…' : str
+const text = (value, style) => ({ type: 'text', text: value, ...(style ? { style } : {}) })
+const small = value => ({ ...text(value, { size: 'caption' }), tone: 'muted' })
+const title = value => text(value, { size: 'subtitle', weight: 'semibold' })
+const section = value => text(value, { weight: 'semibold' })
+const note = (value, tone = 'info') => ({ type: 'callout', text: value, tone })
+const stack = (children, card = 'plain') => ({
+  type: 'stack', style: { card, gap: 'S', ...(card === 'plain' ? {} : { padding: 'M' }) },
+  children: children.flat().filter(Boolean),
+})
+const body = (...children) => ({ ...stack(children), v: 2, accent: 'app', style: { gap: 'M' } })
+const actions = (...buttons) => ({ type: 'actions', items: buttons.filter(Boolean) })
+const list = items => ({ type: 'list', items })
+const meter = (value, max, label, caption) => ({ type: 'progress', value, max, label, caption })
+const has = (caps, type) => caps.components?.includes(type)
+export const canType = caps => has(caps, 'form') && has(caps, 'textField') && has(caps, 'chips')
+
+// Native text nodes are capped at 2000 UTF-16 units. Keep the original
+// statement, including code and blank lines. Never shorten it to a title.
+function paragraphs(str) {
+  if (!str) return []
+  const nodes = []
+  for (let offset = 0; offset < str.length;) {
+    let end = Math.min(str.length, offset + 1860)
+    if (end < str.length) {
+      const newline = str.lastIndexOf('\n', end - 1)
+      if (newline - offset > 960) end = newline + 1
+      if (/[\uD800-\uDBFF]/.test(str[end - 1])) end--
+    }
+    nodes.push(text(str.slice(offset, end)))
+    offset = end
+  }
+  return nodes
+}
+
+const choices = q => q.choices?.length ? stack(q.choices.map((s, i) => text(optionText(s, i))), 'surface') : null
+const kind = (q, t) => ({
+  single: t('单选', 'Single choice'), multiple: t('多选', 'Multiple choice'),
+  bank: t('选词填空', 'Word bank'), write: t('自由作答', 'Written response'),
+})[q.kind]
+
+const outcome = (r, t) => ({
+  passed: t('独立通过', 'Passed'), helped: t('借助提示完成', 'Solved with help'),
+  review: t('需要再练', 'Try again'), unrated: t('待核对', 'Check your work'), skipped: t('已跳过', 'Skipped'),
+})[r.outcome]
+
+function summary(deck, t) {
+  const { progress: p, pack } = deck
+  const { passed, redo, remaining } = counts(p)
+  const parts = []
+  if (pack.questions.length) parts.push(t('独立通过 ', 'Passed ') + passed + ' / ' + p.results.length)
+  if (redo) parts.push(t('待复测 ', 'Review ') + redo)
+  if (remaining) parts.push(t('未做 ', 'New ') + remaining)
+  if (pack.materials.length) parts.push(t('资料 ', 'Readings ') + pack.materials.length)
+  return parts.join('   ·   ')
+}
+
+export function pageOf(deck, index) {
+  const item = deck.pack.materials[index]
+  const pages = readingPages(item.text)
+  const page = Math.min(deck.progress.pages[index], pages.length - 1)
+  return { heading: item.title, page, count: pages.length, excerpt: pages[page] }
+}
+
+export function render({ s, caps, deck, shelf, teacher, command }) {
+  const t = (zh, en) => caps.locale?.startsWith('en') ? en : zh
+  // V2 reserves primary styling for the app. Use familiar native icons.
+  const button = (label, op, style, index) => ({
+    label, action: command(op, index),
+    ...(style === 'primary' ? { icon: op === 'explain' ? 'sparkle' : op === 'show' ? 'list' : 'play' } :
+      style === 'plain' ? { style } : op === 'pickFile' ? { icon: 'folder' } : {}),
+  })
+  const link = (label, op, index) => button(label, op, 'plain', index)
+  const primary = (label, op, index) => button(label, op, 'primary', index)
+  const home = () => link(t('题单', 'Library'), 'home')
+  const back = () => link(t('返回题单概览', 'Pack overview'), 'back')
+  const demo = id => id === 'demo' ? t('内置示例', 'Sample') : t('本机题单', 'On device')
+  const files = caps.features?.includes('files')
+
+  if (s.screen === 'home') {
+    const { decks, unreadable } = shelf
+    const current = decks[0]
+    return body(
+      current && stack([
+        small(current.progress.updated ? t('上次学习', 'Recently opened') : demo(current.id)),
+        title(current.pack.title),
+        text(summary(current, t)),
+        actions(primary(current.progress.updated ? t('继续学习', 'Resume') : t('打开题单', 'Open pack'), 'open', 0)),
+      ], 'tinted'),
+      decks.length > 1 && stack([
+        section(t('其他题单', 'More packs')),
+        list(decks.slice(1).map((d, i) => ({
+          title: compact(d.pack.title), subtitle: summary(d, t),
+          trailing: demo(d.id), action: command('open', i + 1),
+        }))),
+      ]),
+      unreadable > 0 && note(t('有题单无法读取，原文件已保留。', 'Some packs could not be read. Files kept.'), 'warn'),
+      stack([
+        section(t('从电脑带到手机', 'Bring a pack from your computer')),
+        small(files
+          ? t('支持 LearnH 题单（.json）、Markdown 和 TXT，每份最多 1 MiB。', 'LearnH JSON packs, Markdown or TXT, up to 1 MiB each.')
+          : t('当前连接不支持选文件。请在新版 DSH-go 本机引擎中打开。', 'Use a recent DSH-go local engine to enable file selection.')),
+        actions(files && button(t('导入题单或资料', 'Import a file'), 'pickFile'), link(t('使用说明', 'How it works'), 'help')),
+      ], 'outlined'),
+    )
+  }
+
+  if (s.screen === 'help') return body(
+    title(t('手机上怎么练', 'Study on your phone')),
+    section(t('1　准备题目', '1　Prepare')),
+    text(t('在电脑端的「错题复测」选题，点「带到手机」。也能用随包的制题页整理自己的题目。', 'Select questions in Retest on your computer and export to your phone. You can also use the offline editor.')),
+    section(t('2　用文件传递', '2　Transfer')),
+    text(t('把 JSON 题单发到自己的手机，在本页选择文件。重复导入同一内容会保留进度。纯文字资料可直接导入 .md 或 .txt。', 'Transfer the JSON file to your phone. Importing the same pack again keeps your progress. You can also open .md and .txt readings.')),
+    section(t('3　随时接着做', '3　Resume')),
+    text(t('提交后本机会保存本题的最近一次答案。只有标准选项能自动判分，主观题可以自评或请 AI 讲解。错题、借助提示、跳过和待核对的题可单独复测。', 'The latest submitted answer is saved on this host. Explicit keys are graded locally. Check other answers yourself or ask AI. Revisit missed, assisted, skipped and unchecked questions.')),
+    note(t('文件保存在当前 DSH 主机，不回写电脑课程。按确认键才调用模型。发往对话框的草稿由你检查后发送。', 'Saved on this DSH host. Desktop courses are unchanged. AI requires confirmation. Review chat drafts before sending.')),
+    actions(primary(t('返回题单', 'Back to library'), 'home')),
+  )
+
+  const { id, pack, progress: p } = deck
+  const run = p.run
+  const totals = counts(p)
+  if (s.screen === 'overview') {
+    const started = p.results.some(Boolean)
+    const done = run?.phase === 'done'
+    const n = pack.questions.length
+    return body(
+      stack([small(done ? t('本轮完成', 'Round complete') : demo(id)), title(pack.title),
+        n > 0 && meter(totals.passed, n, t('独立通过', 'Passed'), totals.passed + ' / ' + n),
+        n > 0 && small(summary(deck, t))]),
+      n > 0 && stack([
+        actions(!done && primary(!started && !run.review ? t('开始练习', 'Start') : run.phase === 'feedback'
+          ? t('继续核对', 'Check answer') : t('继续练习', 'Resume'), 'study'),
+        totals.redo > 0 && !(!done && run.review) && button(t('复测 ', 'Retry ') + totals.redo + t(' 题', ''), 'review', done ? 'primary' : undefined),
+        done && totals.remaining > 0 && button(t('做未答题', 'New questions'), 'remaining'),
+        done && button(t('从头再练', 'Practice again'), 'restart', !totals.redo ? 'primary' : undefined)),
+        started && actions(link(t('查看练习记录', 'See results'), 'results')),
+      ]),
+      pack.materials.length > 0 && stack([section(t('阅读资料', 'Readings')), list(pack.materials.map((m, i) => ({
+        title: compact(m.title),
+        subtitle: p.pages[i] ? t('续读第 ', 'Resume on page ') + (p.pages[i] + 1) + t(' 页', '') : t('开始阅读', 'Read'),
+        icon: 'book', action: command('read', i),
+      })))]),
+      !canType(caps) && note(t('升级 DSH-go 可使用输入框。此版本可在心里作答，再对照解析。', 'Update DSH-go for typed answers. You can recall and compare here.')),
+      actions(home(), link(id === 'demo' ? t('重置示例', 'Reset sample') : t('移除题单', 'Remove pack'), 'remove')),
+    )
+  }
+
+  if (s.screen === 'remove') return body(
+    title(pack.title),
+    note(id === 'demo' ? t('将清空示例题的作答记录和阅读进度。', 'Clear the sample answers and reading position?') :
+      t('将删除此主机中的这份题单、作答记录和阅读进度。电脑上的文件和课程会保留。', 'Remove this pack and its progress from this host? Your original files and courses will stay intact.'), 'warn'),
+    actions(primary(t('取消', 'Cancel'), 'back'), button(id === 'demo' ? t('确认重置', 'Reset sample') : t('确认移除', 'Remove pack'), 'confirmRemove')),
+  )
+
+  if (s.screen === 'reading') {
+    const { heading, page, count, excerpt } = pageOf(deck, s.reading)
+    return body(
+      title(heading),
+      meter(page + 1, count, t('阅读进度', 'Reading'), (page + 1) + ' / ' + count),
+      text(excerpt),
+      count > 1 && actions(page > 0 && button(t('上一页', 'Previous'), 'previousPage'),
+        page + 1 < count && primary(t('下一页', 'Next page'), 'nextPage'), page + 1 === count && primary(t('读完了', 'Finish'), 'back')),
+      actions(button(t('用本页出题', 'Quiz me'), 'teach'), link(t('复制本页', 'Copy page'), 'copyPage')),
+      small(t('「用本页出题」会把本页和要求填进对话框，由你确认发送。', 'Quiz me drafts a request using this page only. You decide whether to send.')),
+      actions(back()),
+    )
+  }
+
+  if (s.screen === 'results') {
+    const completed = p.results.flatMap((r, i) => r ? [i] : [])
+    const start = Math.min(s.start, Math.max(0, Math.floor((completed.length - 1) / 8) * 8))
+    return body(
+      title(t('练习记录', 'Results')),
+      small(t('每题展示最近一次作答。', 'Latest attempt per question.')),
+      completed.length > 0 && list(completed.slice(start, start + 8).map(i => ({
+        title: compact((i + 1) + '. ' + pack.questions[i].prompt.replace(/\s+/g, ' ')),
+        subtitle: outcome(p.results[i], t), action: command('inspect', i),
+      }))),
+      completed.length > 8 && actions(start > 0 && link(t('上一页', 'Previous'), 'listPrev'),
+        start + 8 < completed.length && link(t('下一页', 'Next'), 'listNext')),
+      actions(back(), button(t('复制复习清单', 'Copy review list'), 'copyResults')),
+      small(t('只复制题单标识、题号和状态。可在电脑制题页打开原题单，粘贴清单筛出待复测题。', 'Copy pack identity and results without answers. Paste into the offline editor with the original pack.')),
+    )
+  }
+
+  const inspecting = s.screen === 'inspect'
+  const i = inspecting ? s.index : current(p)
+  const q = pack.questions[i]
+  const r = p.results[i]
+  const isFeedback = inspecting || run.phase === 'feedback'
+  const first = q.recallFirst && !run.shown && !isFeedback
+  const questions = stack([paragraphs(q.context), paragraphs(q.prompt), !first && choices(q), !first && q.after && text(q.after)])
+  const number = t('第 ', 'Question ') + (i + 1) + t(' 题', '') + ' · ' + kind(q, t)
+  const header = stack([small(compact(pack.title)), inspecting ? section(number) :
+    meter(run.position + (isFeedback ? 1 : 0), run.list.length,
+      (run.review ? t('复测 · ', 'Retry · ') : '') + number, (run.position + 1) + ' / ' + run.list.length)])
+  if (!isFeedback) {
+    const bind = suffix => 'data.form.' + suffix + s.form
+    const cards = [
+      header, questions,
+      run.hinted && q.hint && note(q.hint),
+      first && small(t('先在心里答一遍，再展开选项。', 'Try recalling an answer before revealing the options.')),
+      first ? actions(primary(t('查看选项', 'Show options'), 'show')) :
+        canType(caps) ? {
+          type: 'form', submitLabel: t('提交作答', 'Check answer'), submit: command('submit'),
+          children: [
+            q.choices && {
+              type: 'chips', bind: bind('c'), required: true, label: q.kind === 'multiple' ?
+                t('选择所有符合的项', 'Select all that apply') : t('选择一项', 'Select one'),
+              multi: q.kind === 'multiple',
+              options: q.choices.map((_, i) => ({ label: letter(i), value: letter(i) })),
+            },
+            {
+              type: 'textField', bind: bind('t'), label: q.choices ? t('理由（可选）', 'Reason (optional)') : t('你的回答', 'Your answer'),
+              required: !q.choices, multiline: true, maxLines: q.choices ? 2 : 5, maxLength: LIMITS.response,
+              placeholder: t('写下你的思路…', 'Write your reasoning…'),
+            },
+          ].filter(Boolean),
+        } : actions(primary(t('我已想好，查看解析', 'Compare answer'), 'recall')),
+      actions(!run.hinted && q.hint && link(t('看提示', 'Hint'), 'hint'),
+        link(t('跳过', 'Skip'), 'skip'), back()),
+    ]
+    return body(...cards)
+  }
+
+  const ref = reference(q)
+  const selected = [...r.selected.map(letter), r.text].filter(Boolean).join('　')
+  const grade = r.judge === 'key' ? t('标准答案核对', 'Answer key') : r.judge === 'self' ? t('自评', 'Self-check') : ''
+  const marked = stack([
+    note([outcome(r, t), grade].filter(Boolean).join(' · '), r.outcome === 'passed' ? 'good' : r.outcome === 'unrated' ? 'info' : 'warn'),
+    selected && section(t('你的回答', 'Your answer')),
+    selected && text(selected),
+    ref && section(t('参考答案', 'Reference')),
+    paragraphs(ref),
+    !ref && small(t('本题没有附参考答案，可请 AI 核对。', 'No reference was supplied. You can ask AI to check.')),
+  ], 'outlined')
+  if (s.screen === 'teacher') {
+    return body(
+      title(t('请 AI 核对并讲解', 'Ask AI to check')),
+      teacher ? stack([
+        section(compact(routeName(teacher), 160)),
+        small(t('确认后将本题、你的本次回答和参考答案发给上面的模型，可能产生费用。不会发送其他题目或课程。', 'Only this question, answer and reference go to the model above. Provider charges may apply.')),
+        !s.comment && actions(primary(t('确认并讲解', 'Confirm and explain'), 'explain')),
+        text({ $: 'data.note.' + s.note }),
+        small(t('AI 建议仅供参考。你可以回到本题自评。', 'AI feedback is advisory. Return to check your work.')),
+      ], 'outlined') : note(t('当前主机未配置可用的默认模型。', 'No default model is available.')),
+      actions(button(t('回到本题', 'Back to result'), 'study'), link(t('写入对话框', 'Draft in chat'), 'discuss')),
+    )
+  }
+  const controls = !inspecting && (!q.key || !r.selected.length) && r.judge !== 'skip' && actions(
+    button(t('我答对了', 'Got it'), 'passed'), button(t('还需再练', 'Retry later'), 'missed'))
+  return body(header, questions, marked,
+    controls,
+    !inspecting && r.judge !== 'skip' && actions(link(t('AI 核对与讲解', 'Ask AI'), 'teacher'), link(t('继续追问', 'Draft follow-up'), 'discuss')),
+    !inspecting && r.judge !== 'skip' && small(t('「继续追问」只填写对话草稿。', 'Follow-up only drafts a message.')),
+    inspecting ? actions(primary(t('返回记录', 'Back to results'), 'results')) :
+      actions(primary(run.position === run.list.length - 1 ? t('本轮小结', 'Finish round') : t('下一题', 'Next question'), 'next'), back()),
+    actions(link(t('复制本题', 'Copy question'), 'copyQuestion')),
+  )
+}
