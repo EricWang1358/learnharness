@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { sample } from '../integrations/dsh-go-learnh/lib/sample.js'
+import { readPack } from '../integrations/dsh-go-learnh/lib/pack.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 // Like scripts/dsh-markdown-preview, reuse the exact compiler already
@@ -41,9 +42,12 @@ const [info] = JSON.parse(execFileSync(process.execPath, [
 if (info.files.some(({ path }) => !/^lib\/[a-z-]+(?:\.d\.ts|\.js)$|^(?:cordis\.patch\.yml|package\.json|README\.md|LICENSE)$/.test(path))) {
   throw new Error('Unexpected file in mobile plugin package')
 }
-const files = ['LearnH-editor.html', 'LearnH-sample.json', info.filename]
-await writeFile(join(destination, files[0]), html)
-await writeFile(join(destination, files[1]), JSON.stringify(sample))
+const lab = 'Agent-Lab.zh-CN.json'
+const cases = readPack(await readFile(join(plugin, 'examples', lab)), lab)
+const files = ['LearnH-editor.html', 'LearnH-sample.json', lab, info.filename]
+await writeFile(join(destination, 'LearnH-editor.html'), html)
+await writeFile(join(destination, 'LearnH-sample.json'), JSON.stringify(sample))
+await writeFile(join(destination, lab), JSON.stringify(cases))
 const sums = []
 for (const name of files) {
   const bytes = await readFile(join(destination, name))
