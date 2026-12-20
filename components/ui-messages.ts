@@ -38,6 +38,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Undo drawing": "撤销绘制",
 		"Toggle pen/eraser": "切换画笔和橡皮擦",
 		"Hand": "抓手",
+		"Folder created, but the folder list couldn't refresh.": "文件夹已创建，但未能刷新文件夹列表。",
 		"Folder name": "文件夹名称",
 		"Source or folder name": "来源或文件夹名称",
 		"This check has no accompanying explanation. You can answer directly or ask a side question.": "这道题没有附带讲解，可以直接作答，也可以先侧问。",
