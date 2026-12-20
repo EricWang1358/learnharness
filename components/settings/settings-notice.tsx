@@ -1,9 +1,10 @@
 "use client";
 
 import { useLayoutEffect, useState } from "react";
-import { TriangleAlert, X } from "lucide-react";
+import { Mic, AudioLines, TriangleAlert, X } from "lucide-react";
 import { CopyTextButton, safeDiagnosticText } from "../dsh/diagnostic-copy";
 import { useDictationLanguage } from "../dictation-preference";
+import { useDictationActivity } from "../dictation-state";
 import { useUiText } from "../ui-language";
 
 export type SettingsIssue =
@@ -13,11 +14,27 @@ export type SettingsIssue =
 
 /** The header is outside the long panel's scroll area. Keep the field that
  * initiated the change in view when the available height shrinks. */
-function useKeepFieldVisible() {
+function useKeepFieldVisible(visible = true) {
 	useLayoutEffect(() => {
+		if (!visible) return;
 		const el = document.activeElement;
 		if (el?.closest("[data-testid=settings-content]")) el.scrollIntoView?.({ block: "nearest" });
-	}, []);
+	}, [visible]);
+}
+
+export function VoiceActivityNotice() {
+	const phase = useDictationActivity();
+	const t = useUiText();
+	useKeepFieldVisible(!!phase);
+	if (!phase) return null;
+	const recording = phase === "recording" || phase === "trial";
+	return <div role="status" data-testid="voice-active-status" data-phase={phase} className="ds-settings-notice ds-voice-activity">
+		{recording ? <Mic size={15} aria-hidden /> : <AudioLines size={15} aria-hidden />}
+		{phase === "trial" ? t("正在试录，结束后可更改语音设置。")
+			: phase === "recording" ? t("正在录音，语音设置暂时锁定。关闭设置可返回录音处。")
+			: phase === "connecting" ? t("正在准备录音，语音设置暂时锁定。")
+			: t("正在转写，完成后可更改语音设置。")}
+	</div>;
 }
 
 export function SettingsNotice({ issue, dismiss }: { issue: SettingsIssue; dismiss: () => void }) {

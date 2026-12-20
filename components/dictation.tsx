@@ -155,7 +155,13 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const [clock, setClock] = useState<RecordingClock>();
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
 	const phaseRef = useRef<DictationPhase>("idle");
-	const setPhase = useCallback((next: DictationPhase) => { phaseRef.current = next; setPhaseState(next); }, []);
+	const setPhase = useCallback((next: DictationPhase) => {
+		phaseRef.current = next;
+		if (recordingOwner === owner && next !== "idle") {
+			setDictationActive(true, next === "recording" && localTrial ? "trial" : next);
+		}
+		setPhaseState(next);
+	}, [owner, localTrial]);
 	const [destinationId, setDestinationId] = useState("main");
 	const destinationRef = useRef<DictationDestination | null>(null);
 	const disabledRef = useRef(disabled || !enabled);
@@ -266,7 +272,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		if (recordingOwner !== null && recordingOwner !== owner) { setError(DICTATION_ACTIVE_ELSEWHERE); return; }
 		const target = destination ?? { id: "main", append: primary ? questionTarget ?? appendRef.current : (text: string) => appendRef.current(text) };
 		destinationRef.current = target; setDestinationId(target.id);
-		recordingOwner = owner; recordingTarget = target.append; setDictationActive(true);
+		recordingOwner = owner; recordingTarget = target.append;
 		setError(null); setSetupRow(null); appendFailureRef.current = null;
 		setPhase("connecting");
 		const gen = ++genRef.current;

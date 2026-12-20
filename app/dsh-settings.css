@@ -13,6 +13,8 @@
 	padding: 8px 12px; border: 1px solid var(--line); border-radius: 11px; font-size: 13px;
 }
 .ds-settings-notice > svg { flex: none; color: var(--warn); }
+.ds-voice-activity { padding-block: 6px; }
+.ds-voice-activity:is([data-phase=connecting], [data-phase=stopping]) > svg { color: var(--quiet); }
 .ds-settings-notice > [role=alert] {
 	flex: 1; min-width: 0; max-height: min(16vh, 104px); overflow: auto; overscroll-behavior: contain;
 	overflow-wrap: anywhere; user-select: text;

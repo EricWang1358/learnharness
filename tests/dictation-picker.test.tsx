@@ -2,7 +2,8 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
-import { setDictationActive } from "../components/dictation-state.ts";
+import { isDictationActive, setDictationActive } from "../components/dictation-state.ts";
+import { VoiceActivityNotice } from "../components/settings/settings-notice.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { AUTH_KEYS, DICTATION_LANGUAGES, selectedDictationEngine, type DictationEngineId, type AuthKeyStatus, type ModelCatalogEntry, type UserSettings } from "../src/core/index.ts";
 import { ModelMenuList } from "../components/settings/model-menu.tsx";
@@ -431,4 +432,22 @@ for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} show
 	await click(byTest("dictation-language-multi"));
 	assert.equal(f.state.record.dictation?.language, "multi");
 	assert.match(trigger().textContent!, /Automatic/);
+});
+
+test("settings keep the recorder visible through setup, live capture and transcription", async () => {
+	const f = await fixture();
+	const notice = () => document.querySelector<HTMLElement>('[data-testid="voice-active-status"]');
+	await f.render(<VoiceActivityNotice />);
+	assert.ok(!notice());
+	for (const phase of ["connecting", "recording", "stopping", "trial"] as const) {
+		await act(async () => setDictationActive(true, phase));
+		assert.equal(isDictationActive(), true);
+		assert.equal(notice()?.dataset.phase, phase);
+		assert.equal(notice()?.getAttribute("role"), "status");
+		assert.ok(notice()?.textContent?.trim());
+		assert.ok(!notice()?.querySelector("button"));
+	}
+	await act(async () => setDictationActive(false));
+	assert.ok(!notice());
+	assert.equal(isDictationActive(), false);
 });

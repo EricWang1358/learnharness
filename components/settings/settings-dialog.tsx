@@ -68,7 +68,7 @@ import { ClassroomPreferencesPanel } from "./classroom-preferences";
 import { replaySettingsEdit } from "./pending-edits";
 import { TeachingPreferencesPanel } from "./teaching-preferences";
 import { useSettingDestination, useSettingsFinder } from "./settings-finder";
-import { SettingsNotice, VoiceSettingsNotice, type SettingsIssue } from "./settings-notice";
+import { SettingsNotice, VoiceActivityNotice, VoiceSettingsNotice, type SettingsIssue } from "./settings-notice";
 import { PreferenceDefaultsPanel } from "./preference-defaults";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
@@ -512,6 +512,7 @@ export function SettingsDialogBody({
 				</button>
 					</Hint>
 			</header>
+			{dshWindows && <VoiceActivityNotice />}
 			{dshWindows && visibleError && <SettingsNotice issue={visibleError} dismiss={() => setError(null)} />}
 			{dshWindows && record && active === "voice" && <VoiceSettingsNotice />}
 
