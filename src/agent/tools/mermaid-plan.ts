@@ -43,8 +43,22 @@ export interface PlanParseResult {
 
 const HEADER_RE = /^(graph|flowchart)\s+(td|tb|lr|rl|bt)\s*$/i;
 const SLUG_RE = /^[a-z0-9]+([_-][a-z0-9]+)*$/;
-/** Any arrow spelling counts as a requires-edge; chains split on it. */
-const ARROW_RE = /-->|==>|-\.->/;
+// Share the label grammar so an arrow in a title cannot split the chain.
+const LABEL_RE = /\[([^\[\]]*)\]|\(\s*"([^"]*)"\s*\)|\(([^()]*)\)/;
+const LABEL_OR_ARROW_RE = new RegExp(LABEL_RE.source + "|" + /-->|==>|-\.->/.source, "g");
+
+function chainSegments(line: string): string[] {
+	const parts: string[] = [];
+	let from = 0;
+	for (const token of line.matchAll(LABEL_OR_ARROW_RE)) {
+		if (token[0].startsWith("[") || token[0].startsWith("(")) continue;
+		parts.push(line.slice(from, token.index));
+		from = token.index + token[0].length;
+	}
+	parts.push(line.slice(from));
+	return parts;
+}
+
 /** One edge endpoint: `id`, `id[title]`, or `id("title")`. */
 // The id CANDIDATE class is deliberately broad — anything but whitespace,
 // brackets, parens — so EVERY bad id (UPPER, dots, underscores…) reaches
@@ -52,7 +66,7 @@ const ARROW_RE = /-->|==>|-\.->/;
 // with a generic parse error. The muscle-protein post-mortem: underscores
 // failed HERE, the actionable message never fired, and the teacher spent
 // four attempts hunting punctuation the parser didn't care about.
-const ENDPOINT_RE = /^([^\s()\[\]]+)\s*(?:\[([^\[\]]*)\]|\(\s*"([^"]*)"\s*\)|\(([^()]*)\))?$/;
+const ENDPOINT_RE = new RegExp(/^([^\s()\[\]]+)\s*/.source + "(?:" + LABEL_RE.source + ")?$");
 
 interface Endpoint {
 	id: string;
@@ -108,9 +122,9 @@ export function parseMermaidPlan(mermaid: string): PlanParseResult {
 		const no = i + 1;
 		if (line.length === 0 || line.startsWith("%%")) continue;
 
-		// Edges (incl. chains): split on any arrow spelling; every segment is
+		// Edges (incl. chains): split on arrows outside labels. Every segment is
 		// an endpoint, consecutive pairs become requires-edges.
-		const segments = line.split(ARROW_RE);
+		const segments = chainSegments(line);
 		if (segments.length >= 2) {
 			const endpoints: Endpoint[] = [];
 			let unreadable = false;

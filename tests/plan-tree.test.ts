@@ -222,6 +222,20 @@ describe("parseMermaidPlan (the constrained mermaid subset)", () => {
 		]);
 	});
 
+	it("treats arrow spellings inside titles as content while preserving real chains", () => {
+		const result = parse('graph TD\na[Input --> output] --> b["A ==> B"] -.-> c("f(x) -.-> g(y)")\nd(独立 --> 练习)');
+		assert.equal(result.ok, true, result.problems.join("\n"));
+		assert.deepEqual(result.plan!.nodes, [
+			{ id: "a", title: "Input --> output" },
+			{ id: "b", title: "A ==> B" },
+			{ id: "c", title: "f(x) -.-> g(y)" },
+			{ id: "d", title: "独立 --> 练习" },
+		]);
+		assert.deepEqual(result.plan!.edges, [{ from: "a", to: "b" }, { from: "b", to: "c" }]);
+		assert.equal(parse("graph LR\na[unclosed --> b").ok, false);
+		assert.equal(parse("graph LR\na[title --> here] --> a").ok, false);
+	});
+
 	it("edges register bare endpoints as nodes and dedupe duplicate edges", () => {
 		const res = parse("graph TD\n  a --> b[Bee]\n  a --> b[Bee]\n");
 		assert.deepEqual(res.plan!.nodes, [
