@@ -1,7 +1,7 @@
 "use client";
 import { useUiText } from "../ui-language";
 import { DshPicker } from "../dsh/picker";
-import { Settings2 } from "lucide-react";
+import { AlertCircle, Settings2 } from "lucide-react";
 import { LOCAL_DICTATION_ENGINES, isDictationEngineId, isLocalDictationEngine, type DictationEngineId } from "@/src/core";
 import { useDictationActive } from "@/components/dictation-state";
 import { useDictationLanguage } from "@/components/dictation-preference";
@@ -29,9 +29,17 @@ export function VoiceSourcePicker({ openSettings, compact = false }: { openSetti
 	const active = useDictationActive();
 	const local = LOCAL_DICTATION_ENGINES.filter(id => availableEngines.includes(id));
 	const cloud = CLOUD.filter(id => availableEngines.includes(id));
+	if (!local.length && !cloud.length) {
+		if (!openSettings) return null;
+		const label = error ? uiText("请检查语音设置") : uiText("配置语音输入");
+		return <button type="button" data-testid="dsh-voice-setup" className="inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-xs hover:bg-accent"
+			aria-label={label} title={label} onClick={openSettings}>
+			{error && <AlertCircle className="size-3.5 text-destructive" aria-hidden />}
+			{uiText("设置语音")}
+		</button>;
+	}
 	const selected = selectedEngine && availableEngines.includes(selectedEngine) ? sources[selectedEngine] : null;
 	return <span className="inline-flex min-w-0 items-center gap-1">
-		{!local.length && !cloud.length ? <button type="button" className="text-xs" disabled={!openSettings} onClick={openSettings}>{uiText("配置语音输入")}</button> :
 		<DshPicker variant="compact" className="text-xs" side="up" testId="dsh-voice-picker" label={uiText("选择语音识别服务")}
 			title={selected ? uiText(selected.label) + " · " + uiText(selected.hint) : uiText("选择语音服务")}
 			value={selected && selectedEngine ? selectedEngine : ""} disabled={active || saving} onChange={engine => {
@@ -42,8 +50,10 @@ export function VoiceSourcePicker({ openSettings, compact = false }: { openSetti
 			]}>
 			<span className="truncate">{selected && selectedEngine ? (isLocalDictationEngine(selectedEngine) ? uiText("本机") : uiText("上传")) : uiText("语音")}
 				{!compact && selected && <span className="ds-voice-model"> · {uiText(selected.label)}</span>}</span>
-		</DshPicker>}
+		</DshPicker>
 		{openSettings && <button type="button" className="ds-voice-settings inline-flex items-center justify-center rounded p-1 hover:bg-accent" aria-label={uiText("语音输入设置")} title={uiText("语音输入设置")} onClick={openSettings}><Settings2 size={14}/></button>}
-		{error && <small role="alert">{uiText("请检查语音设置")}</small>}
+		{error && openSettings && <span role="alert" title={uiText("请检查语音设置")}>
+			<AlertCircle className="size-3.5 text-destructive" aria-hidden /><span className="sr-only">{uiText("请检查语音设置")}</span>
+		</span>}
 	</span>;
 }

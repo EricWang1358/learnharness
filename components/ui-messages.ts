@@ -1651,6 +1651,8 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"工作区内修改": "Workspace write",
 		"完全权限": "Full access",
 		"配置语音输入": "Set up voice input",
+		"设置语音": "Set up",
+		"先在下方下载或导入本机模型，即可离线转写。也可以手动配置云端服务。": "Download or import a local model below for offline transcription. You can also configure a cloud service.",
 		"请先安装本机模型或配置语音服务": "Install a local model or configure a voice service first.",
 		"答题": "Answer",
 		"会话": "Session",

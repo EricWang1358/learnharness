@@ -109,6 +109,9 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		await page.waitForNetworkIdle({ idleTime: 600, concurrency: 3 });
 		const picker = '[data-testid="dsh-voice-picker"]';
 		assert.equal(await page.$(picker), null, "no unconfigured services");
+		const setup = '[data-testid="dsh-voice-setup"]';
+		await page.waitForSelector(setup, { visible: true });
+		assert.equal(await page.$eval(setup, b => b.getAttribute("aria-label")), "配置语音输入");
 		// Starting with no weights must take the user directly to local
 		// setup. Installing the model must leave the microphone off.
 		await page.locator(mic).click();
@@ -125,6 +128,7 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		await page.waitForFunction(s => document.querySelector(s)?.textContent?.includes("校验通过"), {}, config);
 		assert.equal((await (await api(statusPath)).json()).model.state, "ready");
 		await page.waitForSelector(picker);
+		assert.equal(await page.$(setup), null);
 		await page.locator('[data-testid="voice-settings"] ' + picker).click();
 		const menu = '[data-testid="dsh-voice-picker-menu"]';
 		await page.waitForSelector(menu, { visible: true });

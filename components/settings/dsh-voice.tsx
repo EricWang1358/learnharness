@@ -282,7 +282,9 @@ export function DshVoiceSettings() {
 	const props = (id: DictationEngineId) => ({ id, selected: id === engine, locked, select: () => void pref.savePatch({ engine: id }) });
 	return <div className="dsh-panel" data-testid="voice-settings">
 		<div className="dsh-line"><strong>{uiText("语音输入")}</strong><div className="dsh-actions"><VoiceSourcePicker/></div></div>
-		<p className="text-sm">{uiText("说完点击停止，文字会填入草稿。每次最长")} {pref.section?.controls?.clipSeconds ?? DSH_CLIP_SECONDS} {uiText("秒，修改后自行发送。")}</p>
+		{!pref.error && pref.availableEngines?.length === 0
+			? <p className="text-sm">{uiText("先在下方下载或导入本机模型，即可离线转写。也可以手动配置云端服务。")}</p>
+			: <p className="text-sm">{uiText("说完点击停止，文字会填入草稿。每次最长")} {pref.section?.controls?.clipSeconds ?? DSH_CLIP_SECONDS} {uiText("秒，修改后自行发送。")}</p>}
 		<div className="dsh-card dsh-editor">
 			<label>{uiText("麦克风")}<DshPicker testId="voice-device" label={uiText("麦克风")} value={mic} disabled={active} onChange={v => { setMic(v); localStorage.setItem(micKey, v); }}
 				options={[{ value: "", label: uiText("跟随系统") },
