@@ -8,6 +8,7 @@ import {
 import { downloadFile } from "../artifacts/download";
 import { HostDialog } from "../host-dialog";
 import { useUiLanguage, useUiText } from "../ui-language";
+import { CoursePhonePicker, type MobileCourse } from "./mobile-course";
 import { mobilePack, packFilename } from "./mobile-pack";
 import { readMobileTool, type MobileTool } from "./mobile-tools";
 import { errorText, workspaceRequest } from "./workspace";
@@ -22,15 +23,19 @@ export function MobileExport({ space, items, locked }: { space?: string; items: 
 	</>;
 }
 
-export function RetestMobile({ space, items, close }: { space?: string; items: RetestRef[]; close: () => void }) {
+export function RetestMobile({ space, items, course, close }: { space?: string; close: () => void } & (
+	{ items: RetestRef[]; course?: never } | { items?: never; course: MobileCourse }
+)) {
 	const t = useUiText();
 	const english = useUiLanguage() === "en";
 	const id = useId();
 	const heading = useRef<HTMLHeadingElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
 	const pending = useRef<AbortController | null>(null);
-	const hasQuestions = items.length > 0;
-	const [title, setTitle] = useState(() => t(hasQuestions ? "错题复测" : "阅读资料") + " " + new Date().toLocaleDateString("sv-SE"));
+	const [picked, choose] = useState<string[]>([]);
+	const count = items?.length ?? picked.length;
+	const hasQuestions = count > 0;
+	const [title, setTitle] = useState(() => t(course ? "课程复习" : hasQuestions ? "错题复测" : "阅读资料") + " " + new Date().toLocaleDateString("sv-SE"));
 	const [references, include] = useState(true);
 	const [recall, think] = useState(true);
 	const [materials, attach] = useState<StudyMaterial[]>([]);
@@ -78,11 +83,13 @@ export function RetestMobile({ space, items, close }: { space?: string; items: R
 
 	function save() {
 		void run(async signal => {
-			const source = hasQuestions ? await workspaceRequest<RetestQuestion[]>({
+			const source = hasQuestions ? await workspaceRequest<RetestQuestion[]>(course ? {
+				action: "course-phone-export", course: course.id, space: space ?? null, ids: picked, references,
+			} : {
 				action: "retest-export", space, items: items.map(({ id, course }) => ({ id, course })),
 			}, AbortSignal.any([signal, AbortSignal.timeout(30000)])) : [];
 			signal.throwIfAborted();
-			if (source.length !== items.length) throw new Error(t("题目数量有变化，请重新选择。"));
+			if (source.length !== count) throw new Error(t("题目数量有变化，请重新选择。"));
 			const pack = mobilePack(title, source, materials, references, recall);
 			const filename = packFilename(pack.title);
 			downloadFile(filename, JSON.stringify(pack), "application/json");
@@ -111,8 +118,10 @@ export function RetestMobile({ space, items, close }: { space?: string; items: R
 			<button type="button" className="ds-icon" aria-label={t("关闭")} onClick={close}><X size={17} /></button>
 		</header>
 		<div className="ds-mobile-content">
-			<p>{hasQuestions ? t("按列表顺序导出 {count} 道原题。只在本机生成文件，复测进度保持不变。").replace("{count}", String(items.length))
-				: t("还没有选题。可以直接附上阅读资料，或返回列表勾选错题。")}</p>
+			{course ? <CoursePhonePicker course={course} space={space} selected={picked} busy={busy}
+				change={ids => { choose(ids); reset(); }} /> :
+				<p>{hasQuestions ? t("按列表顺序导出 {count} 道原题。只在本机生成文件，复测进度保持不变。").replace("{count}", String(count))
+					: t("还没有选题。可以直接附上阅读资料，或返回列表勾选错题。")}</p>}
 			<label className="ds-mobile-title">{t("题单名称")}
 				<input data-testid="mobile-title" maxLength={LIMITS.title} value={title} disabled={busy}
 					onChange={e => { setTitle(e.target.value); reset(); }} />
@@ -142,7 +151,7 @@ export function RetestMobile({ space, items, close }: { space?: string; items: R
 			<div className="ds-mobile-tip">
 				{saved && <strong role="status" data-testid="mobile-saved">{t("已请求保存")} · {saved}</strong>}
 				<p>{t("把 JSON 文件传到手机，在 DSH Go 的「全部功能 → 随身练习」里点「导入题单或资料」。")}</p>
-				<details className="ds-mobile-help" open={!hasQuestions}>
+				<details className="ds-mobile-help" open={!course && !hasQuestions}>
 					<summary data-testid="mobile-help"><ChevronRight size={15} />{t("首次使用？安装插件或自己编题")}</summary>
 					<p>{t("把 .tgz 原样传到安卓手机。在 DSH Go 启动本机引擎，进入「设置 → 插件 → 已安装 → 从本地导入」。按提示重启引擎。")}</p>
 					<button type="button" className="ds-button" data-testid="mobile-plugin" disabled={busy}
@@ -156,7 +165,10 @@ export function RetestMobile({ space, items, close }: { space?: string; items: R
 			{error && <p role="alert" className="ds-error">{error}</p>}
 		</div>
 		<footer>
-			<button type="button" className="ds-button" data-testid="mobile-back" onClick={close}>{t("返回选题")}</button>
+			{hasQuestions && <small data-testid="mobile-summary">
+				{t("已选 {count} 题").replace("{count}", String(count))} · {t(references ? "附已有答案" : "不附答案")}
+			</small>}
+			<button type="button" className="ds-button" data-testid="mobile-back" onClick={close}>{t(course ? "关闭" : "返回选题")}</button>
 			<button type="button" className="ds-button primary" data-testid="mobile-save"
 				disabled={busy || !title.trim() || (!hasQuestions && !materials.length)} onClick={save}>
 				<Download size={16} />{t(busy ? "正在准备…" : saved ? "再次保存" : hasQuestions ? "保存题单" : "保存资料")}

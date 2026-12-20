@@ -7,7 +7,7 @@ import type { ChatRecord } from "../../src/core/contracts/chat.ts";
 import type { RetestDetail, RetestItem, RetestPage, RetestRef } from "../../src/core/dsh-workspace.ts";
 import { concludedByDismissalPair } from "../../src/core/native-messages.ts";
 import { clearRetests } from "../../src/server/dsh-retest-store.ts";
-import { exportRetestQuestions, getRetestBatch, retestCandidates, retestRequest } from "../../src/server/dsh-retest.ts";
+import { coursePhoneRequest, exportRetestQuestions, getRetestBatch, retestCandidates, retestRequest } from "../../src/server/dsh-retest.ts";
 import { CourseDirectory, CourseError } from "../../src/server/dsh-workspaces.ts";
 import { assistedPractice, cuedCheck, dismissedPractice, incompleteChecks, legacyRecall, pluginCheck } from "../helpers/session-query-fixtures.ts";
 
@@ -59,6 +59,48 @@ function practice(i: number, outcome: string, retest?: boolean, statement = "原
 		{ id: "closed" + i, role: "toolResult", timestamp: i * 10 + 2, toolName: "conclude", toolCallId: "c", isError: false },
 	] as unknown as ChatRecord["messages"];
 }
+
+test("course picker includes correctly answered questions in course order without exporting attempts or changing retests", t => {
+	const record = structuredClone(cuedCheck);
+	record.messages = [
+		...practice(1, "solved", false, "答对的原题\n答案：已存参考答案"),
+		...quiz(2, { correct: true, thinking: "个人笔记", readingThinking: "阅读私记", text: "之前作答" }),
+		...practice(3, "surrendered"), ...practice(4, "solved").slice(0, 2),
+	];
+	const original = structuredClone(record);
+	const { space, directory, chats, reads, list } = fixture(t, record, pluginCheck);
+	const before = list();
+	assert.equal(before.items.filter(r => r.course === record.id).length, 1);
+	const run = (args: Record<string, unknown> = {}) =>
+		coursePhoneRequest(directory, chats, { course: record.id, space, action: "course-phone-list", ...args });
+	const rows = run() as { id: string; preview: string; format: string }[];
+	assert.equal(rows.length, 3);
+	assert.deepEqual(rows.map(r => r.preview), ["答对的原题", quizInput.question, "原题 3？"]);
+	assert.equal(rows[1]!.format, "多选题");
+	assert.doesNotMatch(JSON.stringify(rows), /笔记|私记|作答|判词|参考|原题 4/);
+	assert.deepEqual(run({ course: pluginCheck.id }), []);
+	const args = { action: "course-phone-export", ids: rows.toReversed().map(r => r.id), references: true };
+	const full = run(args) as { question: string; solution?: string }[];
+	assert.deepEqual(full.map(q => q.question.split("\n")[0]), rows.map(r => r.preview));
+	assert.match(full[0]!.solution!, /已存参考答案/);
+	assert.doesNotMatch(JSON.stringify(full), /笔记|私记|作答|判词|readingThinking|previous|messageId|verdict/);
+	const blind = run({ ...args, references: false });
+	assert.doesNotMatch(JSON.stringify(blind), /correct|solution|参考|笔记|私记|作答|判词/);
+	assert.deepEqual(record, original);
+	assert.deepEqual(list(), before);
+	assert.throws(() => run({ ...args, ids: [rows[0]!.id, rows[0]!.id] }), status(400));
+	assert.throws(() => run({ ...args, ids: Array(201).fill(rows[0]!.id) }), status(400));
+	assert.throws(() => run({ ...args, ids: [] }), status(400));
+	assert.throws(() => run({ ...args, references: "no" }), status(400));
+	reads.length = 0;
+	assert.throws(() => run({ space: undefined }), status(400));
+	assert.throws(() => run({ space: null }), status(404));
+	assert.throws(() => run({ ...args, space: null }), status(404));
+	assert.throws(() => run({ course: "../secret" }), status(404));
+	assert.deepEqual(reads, []);
+	record.messages.splice(0, 4);
+	assert.throws(() => run(args), status(409));
+});
 
 test("mobile exports resolve only scoped records and project question data in checked order", t => {
 	const record = structuredClone(cuedCheck);

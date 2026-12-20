@@ -30,6 +30,7 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import { NativeWorkspaceLayer, WorkspaceProvider, useWorkspace, isDsh } from "./dsh/workspace";
 import { WorkspaceNav, WorkspaceFooter, CourseLibrary } from "./dsh/navigator";
 import { WorkspacePanel } from "./dsh/panel";
+import { RetestMobile } from "./dsh/retest-mobile";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
@@ -508,6 +509,8 @@ function SessionsSidebar() {
 	const [kbdId, setKbdId] = useState<string | null>(null);
 	const [movingId, setMovingId] = useState<string | null>(null);
 	const moving = movingId ? chats?.find(c => c.id === movingId) : null;
+	const [mobileId, setMobileId] = useState<string | null>(null);
+	const mobileCourse = mobileId ? chats?.find(c => c.id === mobileId) : null;
 	const workspaceScope = w?.state ? w.state.active ?? null : undefined;
 	const [walkScope, setWalkScope] = useState(workspaceScope);
 	if (walkScope !== workspaceScope) {
@@ -515,6 +518,7 @@ function SessionsSidebar() {
 		setWalkScope(workspaceScope);
 		setKbdId(null);
 		setMovingId(null);
+		setMobileId(null);
 	}
 	useEffect(() => {
 		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
@@ -1262,6 +1266,11 @@ function SessionsSidebar() {
 						>
 							{uiText("Export as Markdown…")}
 						</button>
+						{w?.state && <button type="button" data-testid="ctx-to-phone" aria-haspopup="dialog"
+							onClick={() => { setMobileId(ctxChatId); setCtxChatId(null); }}
+							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent">
+							{uiText("带到手机")}…
+						</button>}
 						<button
 							type="button"
 							data-testid="ctx-delete"
@@ -1326,6 +1335,8 @@ function SessionsSidebar() {
 					</MenuShell>
 				)}
 
+				{mobileCourse && w?.state && <RetestMobile key={mobileCourse.id} course={mobileCourse}
+					space={w.state.active} close={() => setMobileId(null)} />}
 				{moving && organization && <SessionDestinationDialog key={moving.id} chat={moving} organization={organization}
 					onClose={() => setMovingId(null)}
 					onMove={async (parentId, trail) => {

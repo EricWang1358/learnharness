@@ -154,6 +154,62 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 			field.dispatchEvent(new Event("change", { bubbles: true }));
 		}, date);
 		await page.goto(base + "/chat/new");
+		const downloads = resolve(fixture.home, "mobile");
+		await mkdir(downloads);
+		const cdp = await page.createCDPSession();
+		await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+		const downloaded = async (name: string) => {
+			const path = resolve(downloads, name);
+			for (let n = 0; n < 55; n++) {
+				const bytes = await readFile(path).catch(() => null);
+				if (bytes?.length) return bytes;
+				await delay(100);
+			}
+			throw new Error("Download did not arrive: " + name);
+		};
+		const mobile = '[data-testid="retest-mobile-dialog"]';
+		const mobileInput = (id: string) => mobile + ' [data-testid="mobile-' + id + '"]';
+		// Course export works without going through the retest list. Selecting
+		// a search result must keep any earlier picks and save in course order.
+		const session = '[data-session-id="' + course + '"]';
+		await page.waitForSelector(session, { visible: true });
+		await page.click(session, { button: "right" });
+		await click("[data-testid=ctx-to-phone]");
+		await page.waitForSelector(mobileInput("question"));
+		assert.equal(await page.$$eval(mobileInput("question"), all => all.length), 42);
+		await click(mobileInput("select"));
+		await contains(mobileInput("course"), "已选 42 题");
+		await click(mobileInput("clear"));
+		await page.locator(mobileInput("search")).fill("知识截止");
+		await click(mobileInput("question"));
+		await page.locator(mobileInput("search")).fill("中等 单选");
+		await click(mobileInput("select"));
+		await contains(mobileInput("course"), "已选 11 题");
+		await click(mobileInput("chosen"));
+		await contains(mobileInput("course"), "知识截止");
+		assert.equal(await page.$$eval(mobileInput("question"), all => all.length), 11);
+		await click(mobileInput("chosen"));
+		assert.equal(await page.$eval(mobileInput("search"), el => (el as HTMLInputElement).value), "中等 单选");
+		await page.locator(mobileInput("title")).fill("随堂复习");
+		await click(mobileInput("reference"));
+		await contains(mobileInput("summary"), "不附答案");
+		await capture("course-export");
+		await page.setViewport({ width: 640, height: 600 });
+		assert.ok(await page.$eval(mobile, el => el.scrollWidth === el.clientWidth &&
+			el.getBoundingClientRect().bottom <= window.innerHeight));
+		await capture("course-export-narrow");
+		await click(mobileInput("save"));
+		const study = readPack(await downloaded("LearnH-随堂复习.json"), "随堂复习.json");
+		assert.equal(study.questions.length, 11);
+		assert.ok(study.questions[0]!.prompt.includes("第 39 次重试"));
+		assert.ok(study.questions.at(-1)!.prompt.includes(first));
+		assert.ok(study.questions.every(q => !q.solution && !q.key));
+		assert.ok(!JSON.stringify(study).includes(previous));
+		assert.equal(created.length, 0);
+		assert.equal(sent.length, 0);
+		await click(mobileInput("back"));
+		await page.waitForSelector(mobile, { hidden: true });
+		await page.setViewport({ width: 1500, height: 960 });
 		await click('[data-testid="dsh-retest"]');
 		await pending(42);
 		await contains(control("preview"), first);
@@ -193,24 +249,9 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		// Export the full, cross-page selection and an explicitly picked
 		// reading. The file must round-trip through the phone decoder without
 		// first launching a chat or mutating any study records.
-		const downloads = resolve(fixture.home, "mobile");
-		await mkdir(downloads);
-		const cdp = await page.createCDPSession();
-		await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
-		const downloaded = async (name: string) => {
-			const path = resolve(downloads, name);
-			for (let n = 0; n < 55; n++) {
-				const bytes = await readFile(path).catch(() => null);
-				if (bytes?.length) return bytes;
-				await delay(100);
-			}
-			throw new Error("Download did not arrive: " + name);
-		};
 		const note = resolve(folder, "复习提纲.md");
 		await writeFile(note, "章节一\n\n工具调用的重试策略");
 		await click(control("mobile"));
-		const mobile = '[data-testid="retest-mobile-dialog"]';
-		const mobileInput = (id: string) => mobile + ' [data-testid="mobile-' + id + '"]';
 		await page.waitForSelector(mobile, { visible: true });
 		await page.locator(mobileInput("title")).fill("Agent 复习");
 		await (await page.$(mobile + ' input[type="file"]'))!.toElement("input").then(input => input.uploadFile(note));

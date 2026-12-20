@@ -60,7 +60,7 @@ function splitStatement(original: string) {
 /** Pair physical tool occurrences rather than node IDs or reusable call IDs.
  * The evidence projection already excludes failed calls, draft prompts and
  * the synthetic replay of an explicit skip. */
-function* occurrences(record: ChatRecord): Generator<Occurrence> {
+function* closedQuestions(record: ChatRecord, includeCorrect = false): Generator<Omit<Occurrence, "reason"> & { reason?: RetestReason }> {
 	if (typeof record.title !== "string" || !Array.isArray(record.messages)) return;
 	const events = projectSessionEvidence(record)?.events ?? [];
 	const poses = new Map<string, { pose: SessionEvidenceEvent; previousWork?: string }>();
@@ -83,10 +83,16 @@ function* occurrences(record: ChatRecord): Generator<Occurrence> {
 			: type === "ask" ? "plugin" : type;
 		const saved = savedResult(record, result);
 		const reason = reasonFor(result, kind, saved);
-		if (!reason) continue;
+		if (!reason && !includeCorrect) continue;
 		const id = hashText(JSON.stringify([record.id, record.createdAt, pose.messageId, pose.partIndex, pose.tool, pose.callId,
 			pose.text, pose.context, pose.options, result.messageId, result.options, saved?.correctIndices]));
 		yield { id, kind, reason, ...splitStatement(pose.text), pose, result, previousWork };
+	}
+}
+
+function* occurrences(record: ChatRecord): Generator<Occurrence> {
+	for (const row of closedQuestions(record)) {
+		if (row.reason) yield { ...row, reason: row.reason };
 	}
 }
 
@@ -142,18 +148,25 @@ function questionInput(record: ChatRecord, pose: SessionEvidenceEvent) {
 	return block?.type === "toolCall" ? block.arguments : undefined;
 }
 
-function detail(record: ChatRecord, row: Occurrence, last?: RetestAttempt): RetestDetail {
-	const { pose, result, question, previousWork } = row;
-	if (row.kind === "plugin") return { ...item(record, row, last), question };
+function questionFields(record: ChatRecord, row: Omit<Occurrence, "reason">): RetestQuestion {
+	const { pose, result, question, kind } = row;
 	const input = questionInput(record, pose);
 	const saved = savedResult(record, result);
-	const previous = result.choices?.map(option => option.label).join("、") ?? result.text ?? result.otherText;
 	const quiz = row.kind === "quiz" ? quizFields(input, saved, result) : undefined;
 	const solution = quiz?.solution ?? result.revealText ?? (row.kind === "explain" ? text(saved?.committed) ?? text(parseExplainInput(input)?.correctAnswer)
 		: row.kind === "practice" ? text(input?.modelSolution) : undefined);
 	return {
-		...item(record, row, last), question, context: pose.context, ...quiz,
+		kind, question, context: pose.context, ...quiz,
 		solution: [...new Set([row.embeddedSolution, solution].filter(Boolean))].join("\n\n") || undefined,
+	};
+}
+
+function detail(record: ChatRecord, row: Occurrence, last?: RetestAttempt): RetestDetail {
+	const { result, question, previousWork } = row;
+	if (row.kind === "plugin") return { ...item(record, row, last), question };
+	const previous = result.choices?.map(option => option.label).join("、") ?? result.text ?? result.otherText;
+	return {
+		...item(record, row, last), ...questionFields(record, row),
 		previous: result.kind === "outcome" ? previousWork : previous, thinking: result.thinking,
 		readingThinking: result.readingThinking,
 		verdict: result.kind === "outcome" ? result.text : undefined, missClass: result.missClass,
@@ -162,7 +175,7 @@ function detail(record: ChatRecord, row: Occurrence, last?: RetestAttempt): Rete
 
 // Only add labels supported by the question format. In particular, difficulty
 // can be searched verbatim in the question, never inferred from prior answers.
-function questionType(record: ChatRecord, row: Occurrence, parsed: ReturnType<typeof parsePracticeOptions>) {
+function questionType(record: ChatRecord, row: Omit<Occurrence, "reason">, parsed: ReturnType<typeof parsePracticeOptions>) {
 	if (row.kind === "quiz") {
 		const quiz = quizFields(questionInput(record, row.pose), savedResult(record, row.result), row.result);
 		if (quiz.multiple) return "多选题";
@@ -310,6 +323,45 @@ export function exportRetestQuestions(directory: CourseDirectory, chats: Sources
 	return getRetestBatch(directory, chats, items, space)
 		.map(({ kind, question, context, options, multiple, correct, solution }) =>
 			({ kind, question, context, options, multiple, correct, solution }));
+}
+
+/** Course export includes correct answers to completed checks, but never
+ * creates a retest record. Re-check membership and the physical questions on
+ * both requests. A global course (space: null) is a scope of its own here. */
+export function coursePhoneRequest(directory: CourseDirectory, chats: Sources, input: Record<string, unknown>) {
+	const { action, space, course, ids, references } = input;
+	const index = directory.read();
+	requireCourse(space === null || typeof space === "string", "工作区编号无效。");
+	if (space !== null) spaceById(index, space);
+	requireCourse(validId(course) && (index.courses[course]?.spaceId ?? null) === space, missing, 404);
+	const record = chats.getChat(course);
+	requireCourse(record?.id === course, missing, 404);
+	if (action === "course-phone-list") {
+		const rows = [];
+		for (const row of closedQuestions(record, true)) {
+			if (row.kind === "plugin") continue;
+			const parsed = parsePracticeOptions(row.question);
+			rows.push({ id: row.id, preview: practicePreview(parsed?.prompt ?? row.question), format: questionType(record, row, parsed) });
+		}
+		return rows;
+	}
+	requireCourse(action === "course-phone-export" && Array.isArray(ids) && ids.length > 0 &&
+		ids.every(validRetestId) && typeof references === "boolean", "请重新选择要导出的题目。");
+	requireCourse(ids.length <= 200, "每个手机题单最多 200 题，请分批导出。");
+	const selected = new Set(ids);
+	requireCourse(ids.length === selected.size, "请重新选择要导出的题目。");
+	const questions: RetestQuestion[] = [];
+	for (const row of closedQuestions(record, true)) {
+		if (row.kind === "plugin" || !selected.delete(row.id)) continue;
+		const original = questionFields(record, row);
+		if (!references) {
+			delete original.correct;
+			delete original.solution;
+		}
+		questions.push(original);
+	}
+	requireCourse(!selected.size, "题目数量有变化，请重新选择。", 409);
+	return questions;
 }
 
 export function retestRequest(directory: CourseDirectory, chats: Sources, input: Record<string, unknown>): RetestPage | RetestDetail | RetestItem {

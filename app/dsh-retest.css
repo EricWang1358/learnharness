@@ -111,6 +111,7 @@
 .ds-mobile-export header { border-bottom: 1px solid var(--ds-line); }
 .ds-mobile-export header h2, .ds-mobile-content li span { flex: 1; }
 .ds-mobile-export footer { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--ds-line); }
+.ds-mobile-export footer small { color: var(--ds-muted); margin-right: auto; font-size: 12.5px; }
 .ds-mobile-export footer .ds-button { min-height: 36px; padding-inline: 14px; font-size: 14px; }
 .ds-mobile-content {
 	overflow-y: auto;
@@ -129,6 +130,27 @@
 .ds-mobile-content .ds-mobile-files { flex-wrap: wrap; }
 .ds-mobile-content .ds-mobile-files input[hidden] { display: none; }
 .ds-mobile-content li { padding-block: 2px; border-bottom: 1px solid var(--ds-line); }
+.ds-mobile-export:has(.ds-mobile-course) { width: min(580px, 94vw); }
+.ds-mobile-course { display: grid; min-width: 0; gap: 7px; }
+.ds-mobile-course > strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ds-mobile-find { position: relative; margin-top: 3px; }
+.ds-mobile-find > svg { position: absolute; top: 50%; left: 11px; transform: translateY(-50%); pointer-events: none; color: var(--ds-muted); }
+.ds-mobile-course .ds-mobile-find input { width: 100%; padding-left: 34px; }
+.ds-mobile-select { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
+.ds-mobile-select span { margin-right: auto; font-variant-numeric: tabular-nums; }
+.ds-mobile-select .ds-link { min-height: 28px; }
+.ds-mobile-choices {
+	max-height: clamp(126px, 24dvh, 210px);
+	overflow-y: auto;
+	border: 1px solid var(--ds-line);
+	border-radius: 10px;
+	scroll-padding-block: 8px;
+}
+.ds-mobile-choices label { min-height: 40px; padding: 10px 12px; font-size: 14px; }
+.ds-mobile-choices label + label { border-top: 1px solid var(--ds-line); }
+.ds-mobile-choices label:has(:checked) { background: var(--ds-side); }
+.ds-mobile-choices label:hover:has(:enabled), .ds-mobile-choices label:focus-within { background: var(--ds-hover); }
+.ds-mobile-choices span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ds-mobile-tip { background: var(--ds-side); padding: 12px 14px; border-radius: 10px; font-size: 13px; }
 .ds-mobile-tip strong { display: block; margin-bottom: 6px; }
 .ds-mobile-help { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ds-line); }
