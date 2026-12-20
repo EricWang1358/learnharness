@@ -4,7 +4,28 @@ import test from "node:test";
 import type { RetestDetail } from "../src/core/dsh-workspace.ts";
 import { checkRetest, retestProblem, retestResponse, retestSource, variantDraft } from "../components/dsh/retest-problem.ts";
 import { matchPhoneReview, mobilePack, packFilename, phoneReview } from "../components/dsh/mobile-pack.ts";
+import { unpackMobileTool } from "../components/dsh/mobile-tools.ts";
 import { readPack } from "../integrations/dsh-go-learnh/lib/pack.js";
+
+test("phone downloads keep exact bytes and reject stale, corrupted or misnamed assets", async () => {
+	const bytes = Buffer.from([31, 139, 8, 0, 0, 127, 128, 255]);
+	const asset = { data: bytes.toString("base64"), name: "dsh-go-learnh-0.1.0.tgz",
+		sha256: createHash("sha256").update(bytes).digest("hex") };
+	assert.deepEqual((await unpackMobileTool("plugin", asset)).bytes, new Uint8Array(bytes));
+	await assert.rejects(unpackMobileTool("editor", asset));
+	for (const change of [
+		null, { data: "MTIz" }, { sha256: "." }, { data: "!" }, { data: "A".repeat(2_000_001) },
+		{ name: "../" + asset.name }, { name: asset.name + ".exe" }, { name: "dsh-go-learnh-latest.tgz" },
+	]) await assert.rejects(unpackMobileTool("plugin", change && { ...asset, ...change }));
+});
+
+test("reading-only packs work with a completely empty review history", () => {
+	const materials = [{ title: "幂等", text: "同一请求的多次提交应产生与单次相同的效果。" }];
+	const pack = mobilePack("复习资料", [], materials, false, false);
+	const phone = readPack(Buffer.from(JSON.stringify(pack)), "资料.json");
+	assert.deepEqual(phone.materials, materials);
+	assert.deepEqual(phone.questions, []);
+});
 
 const sample: RetestDetail = {
 	id: "source", course: "class-4", messageId: "msg #42", title: "C语言", kind: "quiz",

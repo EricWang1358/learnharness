@@ -34,6 +34,17 @@ try {
 	], { cwd: directory, stdio: "inherit" });
 	copyFileSync(process.execPath, node);
 	copyFileSync(license, join(directory, "LICENSE-node"));
+	// Only the two portable, inert downloads belong in the classroom.
+	// Do not include our build tree, example decks or any learner files.
+	const standalone = join(root, ".next", "standalone");
+	if (existsSync(join(standalone, "server.js"))) {
+		const kit = join(staging, "phone");
+		execFileSync(process.execPath, [join(root, "scripts", "package-learnh-phone.mjs"), kit, "--desktop"],
+			{ cwd: root, stdio: "inherit" });
+		const assets = join(standalone, "public", "learnh-phone");
+		mkdirSync(assets, { recursive: true });
+		for (const file of ["plugin.json", "editor.json"]) copyFileSync(join(kit, file), join(assets, file));
+	}
 	rmSync(target, { recursive: true, force: true });
 	renameSync(directory, target);
 	console.log(`[build-dsh] ${process.platform}-${process.arch} with Node ${process.version} ready`);

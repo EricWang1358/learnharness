@@ -117,6 +117,7 @@
 	overscroll-behavior: contain;
 	padding: 18px 20px;
 	display: grid;
+	grid-auto-rows: max-content;
 	gap: 16px;
 	line-height: 1.55;
 	overflow-wrap: anywhere;
@@ -130,6 +131,13 @@
 .ds-mobile-content li { padding-block: 2px; border-bottom: 1px solid var(--ds-line); }
 .ds-mobile-tip { background: var(--ds-side); padding: 12px 14px; border-radius: 10px; font-size: 13px; }
 .ds-mobile-tip strong { display: block; margin-bottom: 6px; }
+.ds-mobile-help { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ds-line); }
+.ds-mobile-help summary { display: flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 600; list-style: none; }
+.ds-mobile-help summary::-webkit-details-marker { display: none; }
+.ds-mobile-help[open] summary svg { transform: rotate(90deg); }
+.ds-mobile-help p { margin: 12px 0 7px; color: var(--ds-muted); }
+.ds-mobile-help strong { margin: 10px 0 0; }
+.ds-retest-empty .ds-link { padding: 8px; }
 .ds-mobile-return textarea {
 	display: block;
 	width: 100%;

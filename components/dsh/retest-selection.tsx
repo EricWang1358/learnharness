@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, LoaderCircle, Plus, Smartphone } from "lucide-react";
+import { ArrowRight, Check, LoaderCircle, Plus } from "lucide-react";
 import type { RetestBatch, RetestDetail, RetestRef } from "@/src/core";
 import { HostMarkdown } from "../host-markdown";
 import { selectedModelUnavailable, useModelSetup } from "../setup-cta";
 import { SessionStarter } from "../start-session";
 import { useUiText } from "../ui-language";
 import { retestProblem } from "./retest-problem";
-import { RetestMobile } from "./retest-mobile";
+import { MobileExport } from "./retest-mobile";
 import { DshPicker } from "./picker";
 import { errorText, useWorkspace } from "./workspace";
 
@@ -46,7 +46,6 @@ export function RetestLaunch({ space, items, order, arrange, clear, locked, setL
 	const [starter] = useState(() => new SessionStarter());
 	const running = useRef<AbortController | null>(null);
 	const [starting, setStarting] = useState(false);
-	const [mobile, setMobile] = useState(false);
 	const [error, fail] = useState("");
 	const { catalog, zeroKeys } = useModelSetup(false);
 	const model = catalog?.slots.strong?.model;
@@ -90,8 +89,7 @@ export function RetestLaunch({ space, items, order, arrange, clear, locked, setL
 			<strong data-testid="retest-selected" aria-live="polite">{t("已选 {count} 题").replace("{count}", String(items.length))}</strong>
 			<button type="button" className="ds-link" data-testid="retest-clear" disabled={!items.length || locked}
 				onClick={() => { clear(); fail(""); }}>{t("清空选择")}</button>
-			<button type="button" className="ds-link" data-testid="retest-mobile" disabled={!items.length || locked}
-				aria-haspopup="dialog" onClick={() => setMobile(true)}><Smartphone size={14} />{t("带到手机")}</button>
+			<MobileExport space={space} items={items} locked={locked} />
 		</div>
 		<DshPicker label={t("练习顺序")} testId="retest-order" optionPrefix="retest-order-" side="up"
 			className="ds-retest-order" value={order} disabled={locked}
@@ -102,6 +100,5 @@ export function RetestLaunch({ space, items, order, arrange, clear, locked, setL
 		</button> :
 			<button type="button" className="ds-button primary" data-testid="retest-start" disabled={locked || !items.length || blocked}
 				onClick={() => void start()}>{t(confirm ? "确认并开练" : "开始练习")}{starting ? <LoaderCircle className="animate-spin" size={15} /> : <ArrowRight size={15} />}</button>}
-		{mobile && <RetestMobile space={space} items={items} close={() => setMobile(false)} />}
 	</footer>;
 }

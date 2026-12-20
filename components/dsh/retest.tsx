@@ -9,6 +9,7 @@ import { DshPicker } from "./picker";
 import { RetestCard, type RetestDraft } from "./retest-card";
 import { RetestAdvisor, type Suggestion } from "./retest-advisor";
 import { RetestLaunch, RetestPreview } from "./retest-selection";
+import { MobileExport } from "./retest-mobile";
 import { RetestMobileReturn } from "./retest-mobile-return";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
@@ -134,6 +135,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 		{!page && !error ? <LoaderCircle className="animate-spin" size={22} /> : <>
 			<ListChecks size={32} /><h3>{t(error ? "题单暂时无法读取" : filtered ? "试试其他关键词或日期" : status === "pending" ? "暂时没有待复测的题" : "这一栏暂时没有题目。")}</h3>
 			{!filtered && status === "pending" && !error && <p>{t("答错、不会或借助提示完成的题会出现在这里。跳过的题单独存放。")}</p>}
+			{!offline && !error && <MobileExport space={space} items={[]} locked={locked} />}
 		</>}
 	</div>;
 	return <div className="ds-retest-layout">

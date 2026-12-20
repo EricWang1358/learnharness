@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { gunzipSync } from "node:zlib";
 import test from "node:test";
 import { readPack } from "../../integrations/dsh-go-learnh/lib/pack.js";
 import type { RetestPage } from "../../src/core/dsh-workspace.ts";
@@ -196,6 +197,15 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		await mkdir(downloads);
 		const cdp = await page.createCDPSession();
 		await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+		const downloaded = async (name: string) => {
+			const path = resolve(downloads, name);
+			for (let n = 0; n < 55; n++) {
+				const bytes = await readFile(path).catch(() => null);
+				if (bytes?.length) return bytes;
+				await delay(100);
+			}
+			throw new Error("Download did not arrive: " + name);
+		};
 		const note = resolve(folder, "复习提纲.md");
 		await writeFile(note, "章节一\n\n工具调用的重试策略");
 		await click(control("mobile"));
@@ -209,11 +219,7 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		await click(mobileInput("save"));
 		await contains(mobileInput("saved"), "LearnH-Agent-复习.json");
 		const target = resolve(downloads, "LearnH-Agent-复习.json");
-		for (let n = 0; n < 50; n++) {
-			if (await readFile(target).catch(() => null)) break;
-			await delay(100);
-		}
-		const bytes = await readFile(target);
+		const bytes = await downloaded("LearnH-Agent-复习.json");
 		const pack = readPack(bytes, target);
 		assert.equal(pack.questions.length, 42);
 		assert.equal(pack.questions[0]!.prompt, question(0).statement);
@@ -229,6 +235,55 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		assert.deepEqual(await list("pending").then(r => r.items), items);
 		await page.keyboard.press("Escape");
 		await page.waitForSelector(mobile, { hidden: true });
+		await selected(42);
+		// An empty status tab has no question preview or launch footer.
+		// The phone kit and a readings-only export should still work here.
+		await click(dialog + ' [data-retest-status="skipped"]');
+		await click(dialog + ' .ds-retest-empty [data-testid="retest-mobile"]');
+		await page.waitForSelector(mobileInput("save") + ":disabled");
+		assert.equal(await page.$(mobileInput("reference")), null);
+		await capture("phone-help");
+		await page.setViewport({ width: 640, height: 600 });
+		await page.focus(mobileInput("help"));
+		await page.keyboard.press("Enter");
+		// Chromium keeps layout boxes for the collapsed contents of <details>.
+		// Check the actual disclosure state and effective visibility.
+		await page.waitForSelector(mobile + " details:not([open])");
+		assert.equal(await page.$eval(mobileInput("plugin"), el => el.checkVisibility()), false);
+		await page.keyboard.press("Enter");
+		await page.waitForSelector(mobile + " details[open]");
+		assert.equal(await page.$eval(mobileInput("plugin"), el => el.checkVisibility()), true);
+		await page.focus(mobileInput("editor"));
+		assert.ok(await page.$eval(mobile, el => {
+			const body = el.querySelector(".ds-mobile-content")!;
+			const button = el.querySelector("footer .primary")!.getBoundingClientRect();
+			return body.scrollWidth <= body.clientWidth && el.getBoundingClientRect().top >= 0 &&
+				button.right < innerWidth && button.bottom < innerHeight;
+		}));
+		await capture("phone-help-narrow");
+		for (const tool of ["plugin", "editor"]) {
+			await click(mobileInput(tool));
+			await contains(mobileInput("tool-saved"), tool === "plugin" ? ".tgz" : ".html");
+			const name = await page.$eval(mobileInput("tool-saved"), el => el.textContent!.split(" · ").at(-1)!);
+			assert.match(name, tool === "plugin" ? /^dsh-go-learnh-\d+\.\d+\.\d+\.tgz$/ : /^LearnH-editor\.html$/);
+			const data = await downloaded(name);
+			if (tool === "plugin") assert.ok(gunzipSync(data).includes("package/cordis.patch.yml"));
+			else assert.ok(data.includes("Content-Security-Policy") && data.includes("connect-src 'none'"));
+			assert.ok(!data.includes(course) && !data.includes(folder));
+		}
+		await page.locator(mobileInput("title")).fill("资料包");
+		await (await page.$(mobile + ' input[type="file"]'))!.toElement("input").then(input => input.uploadFile(note));
+		await click(mobileInput("save") + ":enabled");
+		const reading = readPack(await downloaded("LearnH-资料包.json"), "资料包.json");
+		assert.deepEqual(reading.questions, []);
+		assert.deepEqual(reading.materials, pack.materials);
+		assert.equal(created.length, 0);
+		assert.equal(sent.length, 0);
+		await click(mobileInput("back"));
+		await page.setViewport({ width: 1500, height: 960 });
+		await click(dialog + ' [data-retest-status="pending"]');
+		await contains(control("preview"), first);
+		await click(control("all"));
 		await selected(42);
 		await cdp.detach();
 		// Bring back a review list. Neither the pasted text nor the portable
