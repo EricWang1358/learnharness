@@ -276,17 +276,31 @@ describe("Settings integration", () => {
 
 it("Main uses only its own bridge, shows build progress and guards duplicate clicks", async () => {
 	const old = process.env.LH_DSH_MAIN_BUILD;
+	const prefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
 	process.env.LH_DSH_MAIN_BUILD = "1111111111-20261217T061111111Z";
 	try {
 		const fixture = bridge(state({ status: "disabled" }));
 		const calls: string[] = [];
 		window.lh!.mainUpdate = async op => {
 			calls.push(op);
-			return { phase: op === "update" ? "build" : "idle", busy: op === "update", keep: false, previous: null };
+			return { phase: op === "update" ? "build" : "idle", busy: op === "update", keep: false, previous: null, alpha: 2 };
 		};
 		const host = await mount(<UpdateSettings {...props} />);
 		assert.deepEqual(calls, ["get"]);
-		const start = [...host.querySelectorAll("button")].find(el => el.textContent === "Update now");
+		assert.match(q(host, "row-version")!.textContent!, /Main 0\.3\.7-alpha\.2/);
+		assert.ok(q(host, "row-version")!.textContent!.includes(process.env.LH_DSH_MAIN_BUILD));
+		const steps = host.querySelector<HTMLButtonElement>("button[aria-controls]")!;
+		const instructions = document.getElementById(steps.getAttribute("aria-controls")!)!;
+		assert.equal(steps.getAttribute("aria-expanded"), "false");
+		assert.equal(instructions.hidden, true);
+		await click(steps);
+		assert.equal(instructions.hidden, false);
+		assert.match(instructions.textContent!, /Git and npm/);
+		await click(steps);
+		assert.equal(instructions.hidden, true);
+		assert.deepEqual(calls, ["get"]);
+		const start = [...host.querySelectorAll("button")].find(el => el.textContent === "Check and update Main");
 		assert.ok(start);
 		await click(start);
 		assert.ok(start.disabled && host.querySelector("progress"));
@@ -294,6 +308,8 @@ it("Main uses only its own bridge, shows build progress and guards duplicate cli
 		assert.deepEqual(calls, ["get", "update"]);
 		assert.equal(fixture.calls.check, 0);
 	} finally {
+		if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = prefix;
 		if (old === undefined) delete process.env.LH_DSH_MAIN_BUILD;
 		else process.env.LH_DSH_MAIN_BUILD = old;
 	}
@@ -306,6 +322,7 @@ it("Main update polling re-enables controls unless a restart is required", async
 		bridge(state({ status: "disabled" }));
 		const outcomes = [
 			["latest", /Up to date/],
+			["unverified", /Current build kept/],
 			["preview", /Local preview/],
 			["error", /Failed\./],
 			["ready", /Quit and reopen/],
@@ -322,7 +339,7 @@ it("Main update polling re-enables controls unless a restart is required", async
 		};
 		const host = await mount(<UpdateSettings {...props} />);
 		const buttons = [...host.querySelectorAll("button")];
-		const start = buttons.find(el => el.textContent === "Update now");
+		const start = buttons.find(el => el.textContent === "Check and update Main");
 		const rollback = buttons.find(el => el.textContent?.startsWith("Roll back"));
 		const keep = host.querySelector<HTMLInputElement>('input[aria-label="Keep previous build"]');
 		assert.ok(start && rollback && keep);

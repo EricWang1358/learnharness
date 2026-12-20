@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
-const { createMainUpdater } = require("../electron/main-updater.cjs");
+const { createMainUpdater, fetchMain } = require("../electron/main-updater.cjs");
 
 const before = "1111111111-20261217T061111111Z";
 const after = "2222222222-20261217T062222222Z";
@@ -27,9 +27,57 @@ function fixture(t) {
 		writeShortcutLink(i, op, value) { shortcuts[i] = value; return true; },
 	};
 	const compile = async ({ temp, report }) => { report("build"); create(after, temp); return after; };
-	const open = (id = before, job = compile) => createMainUpdater({ exe: target(id), shell, links: [0, 1], compile: job });
+	const open = (id = before, job = compile, version) => createMainUpdater({ exe: target(id), shell, links: [0, 1], compile: job, version });
 	return { open, folder, root, shortcuts, shell, target, compile };
 }
+test("Main alpha numbers belong to managed builds and survive restart and rollback", async t => {
+	const f = fixture(t);
+	const open = (id = before, version = "1.0.5") => f.open(id, f.compile, version);
+	const first = open();
+	assert.equal(first.state().alpha, 1);
+	assert.equal(open().state().alpha, 1);
+	await first.action("keep");
+	await first.action("update");
+	assert.equal(first.state().alpha, 1);
+	const second = open(after);
+	assert.equal(second.state().alpha, 2);
+	assert.equal(open(after, "1.0.6").state().alpha, 1);
+	await second.action("rollback");
+	assert.equal(open().state().alpha, 1);
+	assert.equal(open(after).state().alpha, 2);
+	fs.unlinkSync(join(f.folder(before), ".main-managed"));
+	assert.equal(open().state().alpha, undefined);
+});
+
+test("Main materializes only a verified descendant, never a matching short prefix", async () => {
+	const tip = "a".repeat(40), parent = "b".repeat(40);
+	const phases = [], commands = [];
+	const cmd = async (_, args) => {
+		commands.push(args[0]);
+		if (args[0] === "ls-remote" || args[0] === "rev-parse") return tip;
+		if (args[0] === "rev-list") return tip + "\r\n" + parent;
+	};
+	const run = commit => fetchMain(cmd, "src", commit, phase => phases.push(phase));
+	assert.equal(await run(tip), null);
+	for (const id of [undefined, tip.slice(0, 10), tip.slice(0, 39) + "b", "c".repeat(40)]) {
+		assert.equal(await run(id), null);
+		assert.equal(phases.at(-1), "unverified");
+	}
+	assert.ok(!commands.includes("checkout"));
+	assert.equal(await run(parent), tip);
+	assert.equal(commands.at(-1), "checkout");
+});
+
+test("an unverified Main leaves both links and rollback preferences intact", async t => {
+	const f = fixture(t);
+	const app = f.open(before, async ({ report }) => { report("unverified"); return null; });
+	await app.action("keep");
+	await app.action("update");
+	assert.equal(app.state().phase, "unverified");
+	assert.equal(app.state().keep, true);
+	assert.ok(f.shortcuts.every(link => link.target === f.target(before)));
+	assert.deepEqual(fs.readdirSync(join(f.root, "builds")), [before]);
+});
 test("switch, persist preference and roll back without changing the profile", async t => {
 	const f = fixture(t);
 	const first = f.open();

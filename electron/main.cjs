@@ -982,7 +982,7 @@ async function startDesktop() {
 	if (dshMain && app.isPackaged) {
 		try {
 			const updater = require("./main-updater.cjs").createMainUpdater({
-				exe: process.execPath, shell,
+				exe: process.execPath, shell, version: app.getVersion(), commit: packagedMetadata.dshMainCommit,
 				links: [app.getPath("desktop"), path.join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs")]
 					.map(folder => path.join(folder, PRODUCT_NAME + ".lnk")),
 			});

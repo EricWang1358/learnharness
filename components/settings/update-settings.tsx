@@ -2,7 +2,7 @@
 
 import { Package, RefreshCw } from "lucide-react";
 import { useUiLanguage, useUiText } from "../ui-language";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { CopyTextButton } from "../dsh/diagnostic-copy";
@@ -239,6 +239,8 @@ export function UpdateSettings({
 	const status = state?.status === "downloaded" ? updateStatusText(state, chinese)
 		: ipcStage ? UPDATE_ERROR : updateStatusText(state, chinese);
 	const mainBuild = process.env.LH_DSH_MAIN_BUILD;
+	const main = useMainUpdate(!!mainBuild);
+	const alpha = main.state?.alpha;
 	const desktop = process.env.LH_RELEASE_PREFIX === "dsh-";
 	const quickFailure = state?.status === "available" && state.fallback && state.fallback !== "DSH_QUICK_RUNTIME";
 	const showHelp = !mainBuild && (consent || desktop) && (state?.status === "error" || !!ipcStage || !!quickFailure);
@@ -260,7 +262,7 @@ export function UpdateSettings({
 	return (
 		<>
 			<SettingsRow
-				label={desktop ? <span className="dsh-setting-label"><Package size={17} aria-hidden />{uiText("Version")} · {mainBuild ? "Main" : "Release"} {version}</span>
+				label={desktop ? <span className="dsh-setting-label"><Package size={17} aria-hidden />{uiText("Version")} · {mainBuild ? "Main" : "Release"} {version}{mainBuild && alpha ? `-alpha.${alpha}` : ""}</span>
 					: `${uiText("Version")} ${version || "unknown"}`}
 				testid="row-version"
 				hint={
@@ -288,7 +290,7 @@ export function UpdateSettings({
 					</Button>
 				))}
 			</SettingsRow>
-			{mainBuild && <MainUpdates zh={chinese} />}
+			{mainBuild && <MainUpdates zh={chinese} {...main} />}
 			{active && (
 				<SettingsRow label={desktop ? <span className="dsh-setting-label"><RefreshCw size={17} aria-hidden />{automaticLabel}</span> : automaticLabel} hint={automaticHint} testid="row-auto-update">
 					<Toggle checked={autoUpdate} label={consent ? automaticLabel : uiText("auto update")} onChange={onAutoUpdateChange} />
@@ -299,7 +301,7 @@ export function UpdateSettings({
 }
 
 const stages = {
-	idle: ["需 Git 和 npm，自动清理临时构建。", "Requires Git and npm. Temporary builds are removed automatically."],
+	idle: ["", ""],
 	check: ["1/6 检查 GitHub main", "1/6 Checking GitHub main"],
 	fetch: ["2/6 拉取源码", "2/6 Fetching source"],
 	deps: ["3/6 安装依赖", "3/6 Installing dependencies"],
@@ -309,15 +311,17 @@ const stages = {
 	clean: ["正在清理", "Cleaning up"],
 	preview: ["本机为预览版，等待 GitHub main 合入更新功能。", "Local preview. Waiting for the updater to land on main."],
 	latest: ["已是最新版本", "Up to date"],
+	unverified: ["已保留当前版本。无法确认 GitHub main 包含本机版本的提交，可能是本机领先或分支已分叉。请先核对并同步提交，再检查更新。", "Current build kept. GitHub main could not be verified to include this build’s commit. Your build may be ahead or the branches may have diverged. Check and sync the commits before retrying."],
 	ready: ["请完全退出后从 Main 快捷方式重新打开。", "Quit and reopen from the Main shortcut."],
 	error: ["操作失败，请检查网络、Git、npm 和磁盘空间后重试。", "Failed. Check network, Git, npm and free space, then retry."],
 };
-export type MainUpdateState = { phase: keyof typeof stages; failed?: keyof typeof stages; busy: boolean; keep: boolean; previous: string | null };
+export type MainUpdateState = { phase: keyof typeof stages; failed?: keyof typeof stages; busy: boolean; keep: boolean; previous: string | null; alpha?: number };
 
-function MainUpdates({ zh }: { zh: boolean }) {
+function useMainUpdate(enabled: boolean) {
 	const [state, setState] = useState<MainUpdateState | null>(null);
 	const [op, setOp] = useState("get");
 	useEffect(() => {
+		if (!enabled) return;
 		let live = true;
 		let timer: ReturnType<typeof setTimeout>;
 		async function request(action: string) {
@@ -328,20 +332,36 @@ function MainUpdates({ zh }: { zh: boolean }) {
 				if (next.busy) timer = setTimeout(() => void request("get"), 800);
 				else if (op !== "get") setOp("get");
 			} catch {
-				if (live) { setOp("get"); setState({ phase: "error", busy: false, keep: false, previous: null }); }
+				if (live) { setOp("get"); setState(old => ({ phase: "error", busy: false, keep: false, previous: null, alpha: old?.alpha })); }
 			}
 		}
 		void request(op);
 		return () => { live = false; clearTimeout(timer); };
-	}, [op]);
+	}, [enabled, op]);
 	const locked = !state || state.busy || state.phase === "ready" || op !== "get";
+	return { state, locked, setOp };
+}
+
+function MainUpdates({ zh, state, locked, setOp }: { zh: boolean } & ReturnType<typeof useMainUpdate>) {
+	const [expanded, setExpanded] = useState(false);
+	const stepsId = useId();
 	const lang = zh ? 0 : 1;
 	return <>
-		<SettingsRow label={zh ? "更新 Main" : "Update Main"} hint={<span role="status">
-			{state?.failed && stages[state.failed][lang] + " · "}{state && stages[state.phase][lang]}
-			{state?.busy && <progress className="block w-full" aria-label={stages[state.phase][lang]} />}
-		</span>}>
-			<Button type="button" size="xs" disabled={locked} onClick={() => setOp("update")}>{zh ? "一键更新" : "Update now"}</Button>
+		<SettingsRow label={zh ? "更新 Main" : "Update Main"} hint={<>
+			{zh ? "从 GitHub 获取新版并在本机编译，约需几分钟。" : "Build the latest Main from GitHub on this computer. This may take a few minutes."}
+			<button type="button" className="ml-1 text-foreground underline underline-offset-2" aria-expanded={expanded} aria-controls={stepsId}
+				onClick={() => setExpanded(!expanded)}>{expanded ? (zh ? "收起步骤" : "Hide steps") : (zh ? "更新步骤" : "Show steps")}</button>
+			<span id={stepsId} hidden={!expanded}>
+				<span className="mt-2 block">{zh ? "1. 确保已安装 Git 和 npm，并能访问 GitHub。" : "1. Install Git and npm and make sure GitHub is reachable."}</span>
+				<span className="mt-1 block">{zh ? "2. 点击「检查并更新 Main」。只有远端包含当前提交且有新版时，才会下载源码、编译并测试。分叉时保留当前版本。" : "2. Select “Check and update Main”. Source is downloaded, built and tested only when GitHub main extends this build. Diverged builds stay unchanged."}</span>
+				<span className="mt-1 block">{zh ? "3. 更新完成后，完全退出应用，再从 Main 快捷方式打开。正式版、课程和本地源码不受影响。" : "3. When ready, quit the app and reopen it from the Main shortcut. Release, courses and local source files stay unchanged."}</span>
+			</span>
+			<span role="status" className="block">
+				{state?.failed && stages[state.failed][lang] + " · "}{state && stages[state.phase][lang]}
+				{state?.busy && <progress className="block w-full" aria-label={stages[state.phase][lang]} />}
+			</span>
+		</>}>
+			<Button type="button" size="xs" disabled={locked} onClick={() => setOp("update")}>{zh ? "检查并更新 Main" : "Check and update Main"}</Button>
 		</SettingsRow>
 		<SettingsRow label={zh ? "保留上一版" : "Keep previous build"} hint={zh ? "关闭后自动清理托管旧版。回退仅切换程序，不回滚课程。" : "Turning off removes managed old builds. Rollback only switches the app."}>
 			{state?.previous && <Button type="button" variant="outline" size="xs" disabled={locked} onClick={() => setOp("rollback")}>{zh ? "回退" : "Roll back"} {state.previous.slice(0, 10)}</Button>}

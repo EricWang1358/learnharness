@@ -12,7 +12,45 @@ function directory(path) {
 		throw new Error("Unexpected Main directory");
 }
 
-async function build({ temp, running, report }) {
+// Keep launch order outside disposable build directories. The Main instance
+// lock serializes launches. Staged smoke tests have no managed marker.
+function alphaNumber(builds, running, version) {
+	if (!/^\d+\.\d+\.\d+$/.test(version)) return;
+	try {
+		if (fs.readFileSync(join(builds, running, ".main-managed"), "utf8") !== running) return;
+		const file = join(dirname(builds), ".main-alpha-" + version + ".json");
+		const ids = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
+		if (!Array.isArray(ids) || !ids.every(id => typeof id === "string" && pattern.test(id))) return;
+		const index = ids.indexOf(running);
+		if (index >= 0) return index + 1;
+		ids.push(running);
+		const tmp = file + "." + require("node:crypto").randomUUID();
+		fs.writeFileSync(tmp, JSON.stringify(ids), { flag: "wx" });
+		fs.renameSync(tmp, file);
+		return ids.length;
+	} catch {
+		// Missing or read-only preview metadata must not block startup or updates.
+		return undefined;
+	}
+}
+
+async function fetchMain(cmd, src, commit, report) {
+	if (!/^[a-f0-9]{40}$/.test(commit)) { report("unverified"); return null; }
+	const sha = (await cmd("git.exe", ["ls-remote", repo, "refs/heads/main"])).split(/\s/)[0];
+	if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("Invalid revision");
+	if (sha === commit) return null;
+	report("fetch");
+	// A depth-one clone cannot prove ancestry. Fetch the commit graph first,
+	// then materialize only the selected tip in our new temporary directory.
+	await cmd("git.exe", ["clone", "--filter=blob:none", "--no-checkout", "--branch=main", "--single-branch", "--no-tags", repo, "src"]);
+	if (await cmd("git.exe", ["rev-parse", "HEAD"], src) !== sha) throw new Error("Revision changed");
+	const history = await cmd("git.exe", ["rev-list", "HEAD"], src);
+	if (!history.split(/\r?\n/).includes(commit)) { report("unverified"); return null; }
+	await cmd("git.exe", ["checkout", "main"], src);
+	return sha;
+}
+
+async function build({ temp, commit, report }) {
 	const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
 		/^(systemroot|windir|comspec|pathext|programfiles(\(x86\))?|programw6432|temp|tmp|userprofile|localappdata|appdata|username|processor_architecture|number_of_processors|homedrive|homepath)$/i.test(key)));
 	Object.assign(env, { PATH: temp + delimiter + process.env.PATH, GIT_TERMINAL_PROMPT: "0",
@@ -21,12 +59,8 @@ async function build({ temp, running, report }) {
 	const src = join(temp, "src");
 	const cmd = async (file, args, cwd = temp, timeout = 120000) =>
 		(await run(file, args, { cwd, env, timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
-	const sha = (await cmd("git.exe", ["ls-remote", repo, "refs/heads/main"])).split(/\s/)[0];
-	if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("Invalid revision");
-	if (sha.startsWith(running.split("-")[0])) return null;
-	report("fetch");
-	await cmd("git.exe", ["clone", "--depth=1", "--branch=main", "--single-branch", repo, "src"]);
-	if (await cmd("git.exe", ["rev-parse", "HEAD"], src) !== sha) throw new Error("Revision changed");
+	const sha = await fetchMain(cmd, src, commit, report);
+	if (!sha) return null;
 	// Never replace a local preview with a pre-updater build.
 	if (!fs.existsSync(join(src, "electron", "main-updater.cjs")) ||
 		!fs.readFileSync(join(src, "scripts", "package-windows-dsh.mjs"), "utf8").includes("LH_MAIN_STAGE_ONLY")) {
@@ -53,7 +87,7 @@ async function build({ temp, running, report }) {
 	return ids[0];
 }
 
-function createMainUpdater({ exe, links, shell, compile = build }) {
+function createMainUpdater({ exe, links, shell, version, commit, compile = build }) {
 	const runningDir = dirname(dirname(exe));
 	const builds = dirname(runningDir);
 	const running = require("node:path").basename(runningDir);
@@ -63,6 +97,7 @@ function createMainUpdater({ exe, links, shell, compile = build }) {
 	if (!valid(running) || target(running) !== exe || require("node:path").basename(builds) !== "builds")
 		throw new Error("Not a Main installation");
 	directory(builds);
+	const alpha = alphaNumber(builds, running, version);
 	const read = () => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { keep: false, retired: [] };
 	const save = data => {
 		const tmp = file + "." + require("node:crypto").randomUUID();
@@ -79,7 +114,7 @@ function createMainUpdater({ exe, links, shell, compile = build }) {
 	const linked = () => links.every(path => shell.readShortcutLink(path).target.toLowerCase() === exe.toLowerCase());
 	let data = read();
 	let phase = "idle", busy = false, failed = "";
-	const state = () => ({ phase, busy, failed, keep: !!data.keep, previous: data.keep && valid(data.previous) &&
+	const state = () => ({ phase, busy, failed, alpha, keep: !!data.keep, previous: data.keep && valid(data.previous) &&
 		data.current === running && fs.existsSync(target(data.previous)) ? data.previous : null });
 	const report = next => { phase = next; };
 	async function clean() {
@@ -148,8 +183,8 @@ function createMainUpdater({ exe, links, shell, compile = build }) {
 			if (op === "update") {
 				report("check");
 				temp = fs.mkdtempSync(join(dirname(builds), ".main-stage-"));
-				const id = await compile({ temp, running, report });
-				if (!id) { if (phase !== "preview") report("latest"); return; }
+				const id = await compile({ temp, running, commit: commit?.startsWith(running.split("-")[0]) ? commit : undefined, report });
+				if (!id) { if (phase === "check") report("latest"); return; }
 				if (!valid(id)) throw new Error("Invalid output");
 				const output = join(temp, "builds", id);
 				directory(output);
@@ -176,4 +211,4 @@ function createMainUpdater({ exe, links, shell, compile = build }) {
 	}
 	return { action, state };
 }
-module.exports = { createMainUpdater };
+module.exports = { createMainUpdater, fetchMain };

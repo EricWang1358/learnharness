@@ -93,7 +93,11 @@ async function main() {
 		if (existsSync(directory)) throw new Error("Main build already exists");
 		const config = join(root, "dist", "dsh-main-builder.json");
 		mkdirSync(output, { recursive: true });
-		writeFileSync(config, JSON.stringify(mainConfiguration(directory), null, 2));
+		const mainConfig = mainConfiguration(directory);
+		const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+		if (!/^[a-f0-9]{40}$/.test(commit) || !commit.startsWith(id.split("-")[0])) throw new Error("Main revision changed during build");
+		mainConfig.extraMetadata.dshMainCommit = commit;
+		writeFileSync(config, JSON.stringify(mainConfig, null, 2));
 		await build({ projectDir: root, config, targets: Platform.WINDOWS.createTarget(["dir"], Arch.x64), publish: "never" });
 		const app = join(directory, "win-unpacked");
 		const exe = join(app, "LearnHarness DSH Main.exe");
