@@ -374,8 +374,9 @@
 	[data-testid=dsh-access-menu][tabindex] { animation: ds-access-open 160ms ease-out; }
 }
 @keyframes ds-access-open {
-	from { opacity: 0; clip-path: inset(65% 65% 0 0 round 12px); }
-	to { opacity: 1; clip-path: inset(0 round 12px); }
+	/* The full menu must receive clicks from its first frame. */
+	from { opacity: .75; }
+	to { opacity: 1; }
 }
 .ds-intro { text-align: center; display: flex; flex-direction: column; align-items: center; max-width: 490px; margin: auto; padding-inline: 20px; gap: 12px; }
 .ds-intro h2 { color: var(--foreground); font-size: clamp(24px,3.5vw,34px); line-height: 1.4; font-weight: 600; }

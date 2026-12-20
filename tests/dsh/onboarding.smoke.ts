@@ -174,6 +174,19 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		await click("dsh-access");
 		await page.waitForSelector(sel("dsh-access-menu"), { visible: true });
 		assert.equal(await page.$$eval(sel("dsh-access-menu") + ' [role="menuitemradio"]', options => options.filter(o => o.textContent?.trim()).length), 3);
+		const blocked = await page.$eval(sel("dsh-access-menu"), menu => {
+			// Probe the first animation frame deterministically. A clip can pass
+			// a fast click through a visible menu to an unrelated panel tab.
+			const effects = menu.getAnimations();
+			for (const effect of effects) { effect.pause(); effect.currentTime = 0; }
+			const misses = Array.from(menu.querySelectorAll("button")).filter(option => {
+				const r = option.getBoundingClientRect();
+				return !option.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+			}).map(option => option.value);
+			for (const effect of effects) effect.finish();
+			return misses;
+		});
+		assert.deepEqual(blocked, [], "Every permission choice should receive clicks as soon as the menu opens");
 		await shot("access-options");
 		await page.keyboard.press("ArrowDown");
 		await page.keyboard.press("Escape");
