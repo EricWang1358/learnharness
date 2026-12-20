@@ -571,7 +571,7 @@ export function SettingsDialogBody({
 								openMechanics={() => setActive("agent", "quiz-mechanics-row")} />}
 							{dshWindows && active === "classroom" && <ClassroomPreferencesPanel
 								appearance={record.appearance} save={next => write("appearance", next)}
-								openAppearance={() => setActive("appearance")} />}
+								openAppearance={() => setActive("appearance", "row-prose-size")} />}
 							{dshWindows && active === "flavor" && <FlavorSettings />}
 							{!dshWindows && active === "keys" && (
 								<SettingsSection title={uiText("Providers")} testid="section-keys">

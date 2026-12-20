@@ -91,6 +91,16 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		await page.keyboard.type("7");
 		await click("settings-entry");
 		await click("settings-nav-classroom");
+		const sizes = await page.$eval(selector("classroom-preview"), el => {
+			const rows = el.querySelectorAll('[data-testid="classroom-preview-options"] > div');
+			const size = (s: string) => getComputedStyle(el.querySelector(s)!).fontSize;
+			return [size("p.lh-prose"), size(".lh-question-text"), size('[data-testid="classroom-preview-answer"]'),
+				rows[0]!.getBoundingClientRect().bottom <= rows[1]!.getBoundingClientRect().top];
+		});
+		assert.deepEqual(sizes, ["18px", "26px", "18px", true]);
+		await click("classroom-open-appearance");
+		await focused("input-prose-size");
+		await click("settings-nav-classroom");
 		await page.focus(selector("settings-search"));
 		await page.keyboard.sendCharacter(privateQuery);
 		await page.keyboard.press("Escape");

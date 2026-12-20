@@ -5,6 +5,7 @@ import { ArrowUpRight } from "lucide-react";
 import { CLASSROOM_LINE_HEIGHTS, CLASSROOM_NOTES_LIMITS, PROSE_FONT_MIN, PROSE_FONT_MAX,
 	clampProseFontSize, type AppearanceSettings, type ClassroomPreferences } from "@/src/core";
 import { useUiText } from "../ui-language";
+import { QC_OPTION_LIST, QC_OPTION_ROW, QuestionOptionMark } from "../question-option-presentation";
 import { DshPicker } from "../dsh/picker";
 import { CommitInput } from "./controls";
 import { useAppearance } from "./appearance";
@@ -64,11 +65,24 @@ export function ClassroomPreferencesPanel({ appearance, save, openAppearance }: 
 				{ label: t("标准"), setting: "regular" },
 				{ label: t("宽松"), setting: "roomy" },
 			])}
-			<div className="ds-classroom-sample" data-testid="classroom-preview">
-				<span>{t("预览")}</span>
-				<p className="lh-prose">{t("从 1 开始，每次加 1。")}</p>
-				<p className="lh-question-text">{t("加了三次后，结果是多少？")}</p>
-				<div className="ds-sample-options" aria-hidden="true"><div className="lh-question-text">A.  3</div><div className="lh-question-text">B.  4</div></div>
+			<div className="ds-classroom-sample" data-testid="classroom-preview" role="group" aria-label={t("预览")}>
+				<div className="ds-sample-sizes">
+					<span className="mr-auto">{t("预览")}</span>
+					<span>{t("Chat")} {resolved.proseFontSize} px</span>
+					<span>{t("题目")} {resolved.questionFontSize} px</span>
+					<span>{t("Answer")} {prefs.answerFontSize ?? resolved.proseFontSize} px</span>
+				</div>
+				<div className="ds-sample-page">
+					<p className="lh-prose">{t("从 1 开始，每次加 1。")}</p>
+					<p className="lh-prose lh-question-text">{t("加了三次后，结果是多少？")}</p>
+					<div className={QC_OPTION_LIST} data-testid="classroom-preview-options">
+						{["A. 3", "B. 4"].map((option, i) => <div key={option} className={QC_OPTION_ROW}>
+							<QuestionOptionMark multiple={false} selected={i === 1} />
+							<span className="lh-prose lh-question-text">{option}</span>
+						</div>)}
+					</div>
+					<div className="lh-input ds-sample-answer" data-testid="classroom-preview-answer">B. 1 + 3 = 4</div>
+				</div>
 			</div>
 		</div>
 		<div className="dsh-card">

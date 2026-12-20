@@ -113,14 +113,20 @@
 .ds-preference-row :is(input,button):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .ds-preference-row .ds-picker-field:hover:enabled { background: var(--selected); }
 .ds-classroom-sample {
-	max-height: clamp(230px, 34vh, 310px); overflow: auto; margin-top: 14px; padding: 12px 14px;
+	margin-top: 14px; padding: 10px 12px;
 	border-radius: 12px; border: 1px solid var(--border); color: var(--foreground); background: var(--background);
 	overflow-wrap: anywhere;
 }
-.ds-classroom-sample > span { color: var(--muted-foreground); font-size: 12px; }
+.ds-sample-sizes {
+	display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px;
+	color: var(--muted-foreground); font: 400 12px/18px var(--ds-font);
+}
+.ds-sample-page { max-height: clamp(235px, 36vh, 345px); overflow: auto; }
 .ds-classroom-sample p { margin: 6px 0; }
-.ds-sample-options { display: grid; grid-template-columns: 1fr 1fr; gap: var(--lh-choice-spacing, 8px); }
-.ds-sample-options > div { border-radius: 8px; border: 1px solid var(--border); padding: var(--lh-choice-spacing, 8px) 12px; }
+.ds-classroom-sample .ds-sample-answer {
+	padding: 6px 12px; border-radius: 8px; background: var(--muted);
+	font-size: var(--lh-answer-size, var(--lh-prose-size));
+}
 @container ds-preferences (max-width: 405px) {
 	.ds-preference-row { grid-template-columns: minmax(0,1fr); gap: 8px; }
 	.ds-preference-row > div:last-child { justify-content: flex-start; }
