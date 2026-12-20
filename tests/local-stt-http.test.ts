@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { localSttDownloadResponse, localSttRemoveResponse, localSttStatusResponse, transcribeParakeet, type LocalSttDeps } from "../src/server/local-stt/http.ts";
 import { PARAKEET_V3 } from "../src/server/local-stt/model.ts";
+import { readBoundedJson, readOptionalJson } from "../src/server/custom-provider-body.ts";
+
+test("a desktop mic or download POST with an empty stream is distinct from an import payload", async () => {
+	const empty = () => new Request("http://localhost/stt", { method: "POST", body: new Uint8Array() });
+	assert.ok(empty().body);
+	assert.equal(await readOptionalJson(empty(), 0), undefined);
+	assert.equal(await readOptionalJson(empty(), 8192), undefined);
+	assert.deepEqual(await readBoundedJson(empty(), 8192, true), {});
+	await assert.rejects(readBoundedJson(empty(), 8192), SyntaxError);
+	for (const value of [null, {}, { folder: "D:\\Models" }]) {
+		assert.deepEqual(await readOptionalJson(Response.json(value), 8192), value);
+		await assert.rejects(readOptionalJson(Response.json(value), 0), /byte limit/);
+	}
+	await assert.rejects(readOptionalJson(new Response(" "), 8192), SyntaxError);
+});
 
 function fixture() {
 	let ready = true;

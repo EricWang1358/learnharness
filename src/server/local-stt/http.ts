@@ -7,6 +7,7 @@ import QWEN from "./qwen-manifest.cjs";
 import { createLocalSttModel, PARAKEET_V3, SENSEVOICE, WHISPER_TURBO, type LocalSttModel } from "./model.ts";
 import { isLocalDictationEngine, type LocalDictationEngine } from "../../core/dictation.ts";
 import { apiRequestRefusal } from "../desktop-access.ts";
+import { readOptionalJson } from "../custom-provider-body.ts";
 import { createLocalTranscriber, type LocalTranscriber } from "./runtime.ts";
 
 export interface LocalSttDeps {
@@ -57,10 +58,10 @@ export function preloadSelectedVoice() {
 
 /** An explicit microphone press only prepares the already selected model.
  * This endpoint can neither download a model nor change the saved choice. */
-export function prepareLocalStt(request: Request) {
+export async function prepareLocalStt(request: Request) {
 	const refusal = apiRequestRefusal(request);
 	if (refusal) return Response.json({ error: refusal }, { status: 403, headers });
-	if (request.method !== "POST" || request.body || !qwenSupported() ||
+	if (request.method !== "POST" || !qwenSupported() || (await readOptionalJson(request, 0).catch(() => null)) !== undefined ||
 		new URL(request.url).searchParams.get("engine") !== "qwen3-asr" || readSettings()?.dictation?.engine !== "qwen3-asr") {
 		return Response.json({ error: "请确认当前语音模型" }, { status: 409, headers });
 	}
@@ -85,13 +86,14 @@ export async function manageLocalStt(request: Request) {
 		return Response.json({ ok }, { headers });
 	}
 	if (request.method === "POST") {
+		const body = await readOptionalJson(request, 8192).catch(() => null);
 		if (deps.removal) return Response.json({ error: "正在移除模型" }, { status: 409, headers });
 		let folder: string | undefined;
-		if (request.body) {
-			const body = await request.json().catch(() => undefined);
+		if (body !== undefined) {
 			if (process.env.LH_DSH_DESKTOP_PROVIDERS !== "1" || process.env.LH_DESKTOP_SERVER !== "1" ||
 				!request.headers.get("content-type")?.startsWith("application/json") ||
-				typeof body?.folder !== "string" || !/^[a-z]:[\\/]/i.test(body.folder) || body.folder.length > 1024) {
+				!body || typeof body !== "object" || !("folder" in body) ||
+				typeof body.folder !== "string" || !/^[a-z]:[\\/]/i.test(body.folder) || body.folder.length > 1024) {
 				return Response.json({ error: "请选择本机的模型目录" }, { status: 400, headers });
 			}
 			folder = body.folder;

@@ -60,6 +60,12 @@ test("packaged Qwen voice installs offline, preloads only by choice, releases an
 	await api(settings, selected, "PUT");
 	await restart();
 	assert.equal((await current()).runtime, "idle");
+	assert.equal((await send(status, {})).status, 409);
+	assert.equal((await send(model, {})).status, 400);
+	// A bodyless installer request against an already installed copy must be
+	// idempotent, with no implicit switch, load, or additional download.
+	await api(model, undefined, "POST");
+	assert.equal((await current()).runtime, "idle");
 	assert.ok((await (await api("/api/settings")).json()).availableEngines.includes(selected.engine));
 	await api(status, undefined, "POST");
 	await transcribe(); // the first clip may arrive before preload completes
