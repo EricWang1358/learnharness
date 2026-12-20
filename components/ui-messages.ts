@@ -536,7 +536,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Tools": "工具",
 		"Graph tools": "图谱工具",
 		"Lets the tutor consult your knowledge map between sessions": "允许老师跨课程查阅知识图谱",
-		"Graph is disabled": "图谱已关闭",
+		"Graph tools require automatic extraction to be on.": "图谱工具需要开启自动提取。",
 		"graph tools": "图谱工具",
 		"Session tools": "会话工具",
 		"Lets the main session agent search and query saved learning sessions.": "允许主代理搜索和查询已保存的课程。",
