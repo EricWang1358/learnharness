@@ -594,7 +594,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Adapt question layout": "自动调整题目布局",
 		"Start expanded": "默认展开",
 		"Extraction": "知识提取",
-		"Off = the graph stops growing": "关闭后图谱停止更新",
+		"Off: automatic extraction stops. You can still extract manually.": "关闭后停止自动提取，仍可手动提取。",
 		"extraction enabled": "启用知识提取",
 		"Graph rendering": "图谱渲染",
 		"Off = home shows the chains view": "关闭后首页显示推理链",

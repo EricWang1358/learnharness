@@ -26,6 +26,7 @@ import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
 import { DictationLanguageSetting } from "../components/dictation-language.tsx";
 import { SettingsMenuTrigger } from "../components/settings/controls.tsx";
 import { SubscriptionConnections } from "../components/settings/subscription-connections.tsx";
+import { LanguageProvider } from "../components/ui-language.tsx";
 
 function renderToStaticMarkup(node: React.ReactNode) {
 	return renderStatic(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
@@ -356,6 +357,21 @@ describe("GraphSection — master switch + chunk budget (wave 7 + 2026-10-02)", 
 	it("a stored off record shows the extraction switch off", () => {
 		const html = renderToStaticMarkup(<GraphSection graph={{ enabled: false }} onSectionChange={() => true} />);
 		assert.ok(tagOf(html, "toggle-extraction-enabled").includes('aria-checked="false"'));
+	});
+
+	it("explains that the extraction switch stops only automatic extraction", () => {
+		const section = <GraphSection graph={{ enabled: false }} onSectionChange={() => true} />;
+		const englishHint = "Off: automatic extraction stops. You can still extract manually.";
+		for (const [node, hint] of [
+			[section, englishHint],
+			[<LanguageProvider initial="en">{section}</LanguageProvider>, englishHint],
+			[<LanguageProvider initial="zh">{section}</LanguageProvider>, "关闭后停止自动提取，仍可手动提取。"],
+		] as const) {
+			const { document } = parseHTML(renderToStaticMarkup(node));
+			const row = document.querySelector('[data-testid="graph-row-enabled"]');
+			assert.ok(row?.textContent.includes(hint));
+			assert.equal(row.querySelector('[role="switch"]')?.getAttribute("aria-checked"), "false");
+		}
 	});
 
 	it("the GRAPH RENDERING row (2026-10-06): display-only — absent record = factory ON, stored off shows off", () => {
