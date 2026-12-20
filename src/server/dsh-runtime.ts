@@ -931,7 +931,9 @@ async function activate(
 		if (isTurnRunning(id) || nativeTurnRunning(id)) return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 		const prepared = await courseWorkspace(record, input);
 		const workspace = prepared?.workspace;
-		const key = JSON.stringify([model, settings.agent.tools, settings.agent.prompts, workspace, workspace && graphToolsEnabled(settings)]);
+		// Rebind at the next clean turn so edits also reach an open lesson.
+		const teaching = workspace?.mode === "learn" ? settings.agent.teaching : undefined;
+		const key = JSON.stringify([model, settings.agent.tools, settings.agent.prompts, workspace, workspace && graphToolsEnabled(settings), teaching]);
 		const runtime = privatePractice && !workspace ? (shared.__lhDshPracticeRuntime ??= createRuntime(directory, true))
 			: (shared.__lhDshRuntime ??= createRuntime(directory));
 		if (runtime.closing) return Response.json({ error: "DSH is closing" }, { status: 503 });

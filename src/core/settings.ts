@@ -38,6 +38,7 @@ import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, parseDictationControls, type DictationControls, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
+import { parseTeachingPreferences, type TeachingPreferences } from "./teaching-preferences.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
 
@@ -382,6 +383,8 @@ export function sanitizeDictationSettings(raw: Record<string, unknown>): Dictati
 
 /** Agent settings — everything about the non-conversation machinery. */
 export interface AgentSettings {
+	/** Preferences for new desktop learning and practice turns. */
+	teaching?: TeachingPreferences;
 	/** Maximum simultaneous background-worker model requests (default 8).
 	 *  Direct conversations bypass this limit. Positive safe integers only:
 	 *  no arbitrary ceiling, rounding, or clamping. */
@@ -866,6 +869,8 @@ function sanitizeBooleanMap(raw: unknown): Record<string, boolean> | undefined {
 
 function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 	const out: AgentSettings = {};
+	const teaching = parseTeachingPreferences(raw.teaching, "disk");
+	if (teaching && Object.keys(teaching).length) out.teaching = teaching;
 	// Invalid disk values drop: absence resolves to 8, never a silent clamp.
 	if (typeof raw.workerRequestConcurrency === "number" && Number.isSafeInteger(raw.workerRequestConcurrency) && raw.workerRequestConcurrency > 0) {
 		out.workerRequestConcurrency = raw.workerRequestConcurrency;

@@ -30,6 +30,7 @@ import { CREATOR_DELEGATION_PROMPT, DELEGATION_PROMPT, assistantStatusTool, dele
 import { LESSON_END_PROMPT, markLessonComplete, noteEvent, practiceNoteEvent } from "./dsh-note-events.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
+import { teachingPreferenceSuffix } from "./dsh-teaching-preferences.ts";
 import { evidenceForTeacher, probeFollowup } from "./dsh-evidence.ts";
 import { DSH_GRAPH_PROMPT, dshGraphTool } from "./dsh-graph.ts";
 import { pickerGraph } from "./graph.ts";
@@ -122,6 +123,7 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const canCloseLesson = !binding.practice && desktop?.workspace.mode === "learn";
 	if (canCloseLesson) desktopTools.push(markLessonComplete);
 	const workspace = desktop?.workspace;
+	const preferences = teachingPreferenceSuffix(agent.teaching, binding.practice ? "practice" : teacher ? "teacher" : "prober", workspace);
 	const canMakeDemo = workspace?.mode === "create" && workspace.role !== "assistant" && workspace.cwd &&
 		(workspace.permission === "workspace-write" || workspace.permission === "danger-full-access");
 	const desktopPrompt = [canMakeDemo ? CREATOR_DELEGATION_PROMPT : DELEGATION_PROMPT, RENAME_PROMPT,
@@ -136,7 +138,7 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 		sessionId: chatId, instructions: !desktop ? coursePrompt("practice")
 			: desktop.workspace.mode === "create"
 				? "For practice, use problem for one interactive exercise. Call conclude only when solved or the learner asks to end it, then wait. Never conclude during a separate task. " + desktopPrompt
-				: coursePrompt("practice") + "\n\n" + desktopPrompt,
+				: coursePrompt("practice") + "\n\n" + desktopPrompt + preferences,
 		model: binding.model, tools: [...binding.practice.tools, ...desktopTools],
 	};
 	const ctx = { chatId, chatStore: stores.chatStore };
@@ -170,7 +172,7 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 			" In graded choices, index and letter are displayed positions. originalIndex and value identify the authored option. Trust correct. Confidence is a self-rating that may be unchanged from the default. Never re-grade from a letter." +
 			" After a prediction, teach the step in normal learner-facing prose before a check. Reasoning, tool arguments and post-answer explanations do not deliver the lesson. " +
 			"If a tool call failed, check for visible text since the last learner answer. Supply any missing explanation before retrying. If the check was already answered, repair the gap without asking the same question again.";
-	return { sessionId: chatId, instructions: instructions + formatHint, ...(desktop && { workspace: desktop.workspace }),
+	return { sessionId: chatId, instructions: instructions + formatHint + preferences, ...(desktop && { workspace: desktop.workspace }),
 		model: binding.model, tools: [...tools.map(withArgumentHeal), ...desktopTools] };
 }
 

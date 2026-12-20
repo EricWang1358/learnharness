@@ -28,6 +28,7 @@ import {
 	useContext,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useRef,
 	useState,
 	type ReactElement,
@@ -63,8 +64,9 @@ import { DshVoiceSettings } from "./dsh-voice.tsx";
 import { DshSettings, DshOpenFile, dshWindows, dshFrame } from "./dsh-panel.tsx";
 import { FlavorSettings, PermissionSetting } from "../dsh/flavor";
 import { SlidersHorizontal } from "lucide-react";
-import { UserRound, DatabaseZap, Workflow, FileCode, BookOpenText } from "lucide-react";
+import { UserRound, DatabaseZap, Workflow, FileCode, BookOpenText, GraduationCap } from "lucide-react";
 import { ClassroomPreferencesPanel } from "./classroom-preferences";
+import { TeachingPreferencesPanel } from "./teaching-preferences";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
@@ -85,7 +87,7 @@ const SECTIONS = [
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
 	{ id: "general", label: "General", icon: SettingsIcon },
 ] as const;
-type SectionId = (typeof SECTIONS)[number]["id"] | "flavor" | "voice" | "classroom" | "account" | "presets" | "skills" | "plugins" | "core-plugins" | `plugin:${string}`;
+type SectionId = (typeof SECTIONS)[number]["id"] | "flavor" | "voice" | "classroom" | "teaching" | "account" | "presets" | "skills" | "plugins" | "core-plugins" | `plugin:${string}`;
 const dshSections = [
 	{ id: "account", label: "账号与余额", icon: UserRound },
 	{ id: "general", label: "通用设置", icon: SettingsIcon },
@@ -95,6 +97,7 @@ const dshSections = [
 	{ id: "voice", label: "语音输入", icon: MicIcon },
 	{ id: "flavor", label: "风味", icon: SlidersHorizontal },
 	{ id: "agent", label: "教学与模型分工", icon: BotIcon },
+	{ id: "teaching", label: "学习偏好", icon: GraduationCap },
 	{ id: "classroom", label: "阅读与作答", icon: BookOpenText },
 	{ id: "appearance", label: "外观", icon: PaletteIcon },
 	{ id: "graph", label: "知识图谱", icon: WaypointsIcon },
@@ -268,6 +271,19 @@ export function SettingsDialogBody({
 		};
 	}, []);
 	const [active, setActive] = useState<SectionId>(initialSection);
+	const scrollTarget = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		const content = contentRef.current;
+		if (!dshWindows || !content) return;
+		const id = scrollTarget.current;
+		scrollTarget.current = null;
+		content.scrollTop = 0;
+		if (id) {
+			const row = content.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+			row?.scrollIntoView?.({ block: "center" });
+			row?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)")?.focus({ preventScroll: true });
+		}
+	}, [active]);
 	// A deep-link fired while the dialog is ALREADY open (first exercised by
 	// the wave-6 embedding picker's "Add a provider key first…" link — the
 	// picker itself died with wave 7, the mechanism is general) changes
@@ -554,6 +570,9 @@ export function SettingsDialogBody({
 							{dshWindows && (active === "keys" || active === "account" || active === "skills" || active === "presets") && <DshSettings key={active} area={active}
 								defaults={record.models} onDefault={next => write("models", next)} />}
 							{dshWindows && active === "voice" && <DshVoiceSettings />}
+							{dshWindows && active === "teaching" && <TeachingPreferencesPanel
+								agent={record.agent} save={next => write("agent", next)}
+								openMechanics={() => { scrollTarget.current = "quiz-mechanics-row"; setActive("agent"); }} />}
 							{dshWindows && active === "classroom" && <ClassroomPreferencesPanel
 								appearance={record.appearance} save={next => write("appearance", next)}
 								openAppearance={() => setActive("appearance")} />}

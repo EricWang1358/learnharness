@@ -52,6 +52,9 @@
 .ds-voice-options label { min-width: 0; }
 .dsh-frame [data-testid=voice-controls] > p { color: var(--quiet); font: 400 13px/20px var(--ds-font); }
 .ds-preferences { container: ds-preferences / inline-size; }
+.ds-preferences-description { color: var(--quiet); font: 400 13px/20px var(--ds-font); text-wrap: pretty; }
+.dsh-line + .ds-preferences-description { margin-top: -7px; }
+.ds-preference-row + .ds-preferences-description { padding-top: 10px; }
 .ds-preference-link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--quiet); }
 .ds-preference-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .ds-preference-row {

@@ -91,8 +91,11 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	}
 	const formats = (index: number) => requests[index]!.tools.map(t => t.function.name)
 		.filter(name => ["quiz", "explain", "probe", "recall"].includes(name)).sort();
+	settingsStore.writeSettings({ version: 1, agent: { teaching: { assessment: "challenge", path: "core", finale: "offer" } } });
 	const lesson = await open();
 	await lesson.send({ type: "text", text: "Teach me safe retries." });
+	assert.match(JSON.stringify(requests[0]!.messages), /Raise difficulty after success/);
+	assert.doesNotMatch(JSON.stringify(requests[0]!.messages), /Before closing, offer an optional/);
 	await lesson.answer("probe", "no");
 	const choice = lesson.record().messages.find(m => m.role === "toolResult" && m.toolName === "probe");
 	assert.ok(choice?.role === "toolResult");
@@ -122,6 +125,8 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	assert.equal(turnFailure(lesson.id), undefined);
 	assert.equal(requests.length, 7);
 	assert.deepEqual(formats(5), ["explain", "quiz"]);
+	assert.match(JSON.stringify(requests[5]!.messages), /shortest path through demonstrated blockers/);
+	assert.match(JSON.stringify(requests[5]!.messages), /Before closing, offer an optional/);
 	const handoff = JSON.stringify(requests[5]);
 	assert.match(handoff, /Verify cross-tenant keys/);
 	assert.match(handoff, /shortest path/);
@@ -145,6 +150,7 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 		await course.send({ type: "text", text: "Start." });
 		assert.deepEqual(formats(requests.length - 1), explain === undefined ? ["probe", "recall"] : [explain ? "recall" : "probe"]);
 		assert.equal(JSON.stringify(requests.at(-1)!.messages).includes("favor a single recall card"), explain === undefined);
+		assert.doesNotMatch(JSON.stringify(requests.at(-1)!.messages), /Study preferences,/);
 		await course.release();
 	}
 });
