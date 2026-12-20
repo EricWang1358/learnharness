@@ -168,9 +168,22 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 
 		await page.locator(mic).click();
 		await page.waitForFunction(s => document.querySelector(s)?.textContent?.includes("停止"), {}, bar);
-		await wait(500);
+		for (const width of [1440, 650, 520]) {
+			await page.setViewport({ width, height: 780 });
+			await wait(200);
+			const visible = await page.$eval(bar, el => {
+				const buttons = Array.from(el.querySelectorAll("button"));
+				return buttons.length === 2 && buttons.every(button => {
+					const rect = button.getBoundingClientRect();
+					return rect.width >= 24 && rect.height >= 28 && button.scrollWidth <= button.clientWidth + 1 &&
+						button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+				}) && buttons[0]!.getBoundingClientRect().right <= buttons[1]!.getBoundingClientRect().left;
+			});
+			assert.ok(visible, "Recording time and cancel must be independently clickable at " + width);
+		}
 		await page.$eval(bar, el => Array.from(el.querySelectorAll("button")).find(b => b.textContent === "取消")!.click());
 		await page.waitForSelector(bar, { hidden: true });
+		await page.setViewport({ width: 1440, height: 980 });
 		assert.equal(await page.$eval(editor, el => el.textContent), draft);
 		assert.deepEqual(uploads, ["/api/stt/transcribe/sensevoice"]);
 

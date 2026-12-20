@@ -128,6 +128,12 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		await page.waitForSelector(selector("settings-dialog"), { hidden: true });
 		assert.equal(await page.$eval(answer, el => el.textContent), "7");
 		await page.focus(answer);
+		// Programmatic focus after a modal puts the caret at the beginning in
+		// Chromium. Append an explanation after the original answer.
+		await page.keyboard.press("End");
+		await page.$eval(answer, el => el.dispatchEvent(new KeyboardEvent("keydown", {
+			key: "Enter", ctrlKey: true, isComposing: true, bubbles: true, cancelable: true,
+		})));
 		await page.keyboard.press("Enter");
 		await page.keyboard.sendCharacter("because 3 + 4 = 7");
 		assert.deepEqual(answers, []);

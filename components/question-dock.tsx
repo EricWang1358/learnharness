@@ -1154,7 +1154,7 @@ function QuestionDockForm({
 						/>
 					)}
 					<div className="flex flex-wrap items-center justify-between gap-1 p-1 @container">
-						{classroomActions && <div className="flex items-center gap-0.5" onKeyDown={e => {
+						{classroomActions && <div className="flex min-w-0 flex-wrap items-center gap-0.5" onKeyDown={e => {
 							if (e.key === "Enter" || e.key === " ") e.stopPropagation();
 						}}>
 							<Button type="button" variant="ghost" data-testid="dsh-ask-teacher" className="h-9 px-2 text-sm text-primary"

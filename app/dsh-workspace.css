@@ -140,11 +140,26 @@
 [data-dsh-desktop] [data-testid=stats-bar] :is([data-testid=stats-model], [data-testid=stats-thinking], [data-testid=stats-summary], [data-testid=dsh-voice-picker], [data-testid=dictation-toggle], .ds-voice-settings) {
 	height: 30px; align-items: center;
 }
-[data-dsh-desktop] .lh-stats-input :is([data-testid=dictation-toggle]:not([data-error]), .ds-voice-settings) {
+[data-dsh-desktop] .lh-stats-input [data-voice-toolbar] :is([data-testid=dictation-toggle]:not([data-error]), .ds-voice-settings) {
 	width: 30px; flex: none; padding: 0; border-radius: 50%;
 }
 [data-dsh-desktop] .lh-stats-input [data-testid=dsh-voice-picker] { flex: none; gap: 3px; padding-inline: 4px; }
-[data-dsh-desktop] .lh-stats-input > :has(> [data-testid=dictation-toggle]) { height: 30px; gap: 3px; }
+[data-dsh-desktop] .lh-stats-input [data-voice-toolbar] { height: 30px; gap: 3px; }
+/* The recording state has a timer. Keep it out of the circular idle button
+   rule so Stop and Cancel each have their own visible hit area. */
+[data-dsh-desktop] .lh-stats-input [data-testid=dictation-bar] {
+	min-height: 30px; gap: 6px; font-family: var(--ds-font);
+}
+[data-dsh-desktop] .lh-stats-input [data-testid=dictation-bar] button {
+	height: 30px; padding-inline: 7px; border-radius: 8px; flex: none;
+}
+[data-dsh-desktop] .lh-stats-input [data-testid=dictation-cancel]:hover { background: var(--ds-hover); }
+@container (max-width: 235px) {
+	[data-dsh-desktop] .lh-stats-input { flex-wrap: wrap; row-gap: 4px; }
+	[data-dsh-desktop] .lh-stats-input [data-voice-toolbar] { flex: none; max-width: 100%; }
+	[data-dsh-desktop] .lh-stats-input [data-testid=dictation-bar] { flex-basis: 100%; gap: 3px; }
+	[data-dsh-desktop] .lh-stats-input [data-testid=dictation-bar] button { padding-inline: 4px; gap: 3px; }
+}
 .ds-voice-label, [data-dsh-desktop] .lh-stats-input [data-voice-toolbar=minimal] .ds-voice-settings { display: none; }
 @container ds-stats (min-width: 640px) {
 	[data-dsh-desktop] .lh-stats-input [data-voice-toolbar=labeled] [data-testid=dictation-toggle]:has(.ds-voice-label) {
@@ -179,8 +194,11 @@
 /* The toolbar floats between the attachment and submit buttons. Share the
    actual Next width with the inset, including the longer English label.
    A side panel or zoom can leave much less room than the window suggests. */
+[data-dsh-desktop] :is([data-dock-stack]:has([data-testid=composer]), :has(> [data-attachment-composer] + [data-testid=stats-bar])) {
+	container: ds-composer / inline-size;
+}
 [data-dsh-desktop] [data-dock-stack]:has([data-testid=next-problem-button]) {
-	container: ds-next / inline-size; --ds-next-width: 9rem;
+	--ds-next-width: 9rem;
 }
 [data-dsh-desktop]:lang(zh) [data-dock-stack]:has([data-testid=next-problem-button]) { --ds-next-width: 5.75rem; }
 [data-dsh-desktop] [data-testid=next-problem-button] {
@@ -191,11 +209,14 @@
 [data-dsh-desktop] [data-dock-viewport]:has([data-testid=next-problem-button]) + [data-testid=stats-bar] {
 	margin-right: calc(var(--ds-next-width) + 17px);
 }
-@container ds-next (max-width: 500px) {
+@container ds-composer (max-width: 350px) {
+	[data-dsh-desktop] :is([data-dock-viewport], [data-attachment-composer]) + [data-testid=stats-bar] { margin: 4px 0 0; }
+}
+@container ds-composer (max-width: 500px) {
 	[data-dsh-desktop] [data-dock-viewport]:has([data-testid=next-problem-button]) + [data-testid=stats-bar] { margin: 4px 0 0; }
 	/* Keep the whole next-step hint in the capped editor. Only the empty
 	   placeholder scales down, never the learner's actual text. */
-	[data-dsh-desktop] [data-testid=composer] [data-file-path-input][data-empty=true]::before {
+	[data-dsh-desktop] [data-testid=composer]:has([data-testid=next-problem-button]) [data-file-path-input][data-empty=true]::before {
 		display: block; font-size: min(1em, max(1rem, 8cqi));
 	}
 }
@@ -245,9 +266,10 @@
 		grid-row: 3; margin: auto;
 	}
 }
-@container ds-controls (max-width: 204px) {
+@container ds-controls (max-width: 270px) {
+	[data-testid=stats-bar] > :has(> .ds-actions) { grid-column: 1 / -1; }
 	[data-testid=stats-bar] [data-testid=model-control] { grid-row: 2; grid-column: 1 / -1; margin: 4px auto; }
-	[data-testid=stats-bar] [data-testid=stats-model] span:first-child { max-width: 58cqi; }
+	[data-testid=stats-bar] [data-testid=stats-model] span:first-child { max-width: min(58cqi, calc(100cqi - 100px)); }
 	[data-dsh-desktop] [data-testid=stats-bar] > :is(:has(> [data-testid=stats-summary]),[data-testid=home-mode-switch]) { grid-row: 3; margin: auto; }
 }
 @container (max-width: 630px) {
