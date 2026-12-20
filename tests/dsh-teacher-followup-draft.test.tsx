@@ -32,15 +32,18 @@ function OpenFollowUp() {
 	</button>;
 }
 
-async function mount(t: TestContext) {
+async function mount(t: TestContext, assistantCourse?: string) {
+	const current = assistantCourse ?? course;
 	const dom = parseHTML('<!doctype html><html><body><main id="root"></main></body></html>');
 	const state: WorkspaceView = {
-		spaces: [], courses: { [course]: { mode: "learn", permission: "read-only", notes: false } },
+		...(assistantCourse ? { active: "fixture", spaces: [{ id: "fixture", name: "Fixture", root: "/fixture", output: "notes" }] } : { spaces: [] }),
+		courses: { [current]: { mode: "learn", permission: "read-only", notes: false, ...(assistantCourse && { spaceId: "fixture" }) } },
 		flavor: { mode: "learn", autoNotes: false }, defaultPermission: "read-only",
 		permissions: [], defaultPermissions: [], tasks: [], approvals: [], traces: {}, creator: {}, interludeRunning: [],
 	};
 	const asks: { payload: Ask; response: PromiseWithResolvers<Response> }[] = [];
 	const history: CreatorTurn[] = [];
+	const delegates: { request: string; response: PromiseWithResolvers<Response> }[] = [];
 	const snapshots: { started: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> }[] = [];
 	let nextSnapshot: (typeof snapshots)[number] | undefined;
 	const globals = {
@@ -55,7 +58,15 @@ async function mount(t: TestContext) {
 				if (snapshot) { snapshot.started.resolve(); await snapshot.release.promise; }
 				return Response.json(state);
 			}
-			const body = JSON.parse(String(init.body)) as Ask;
+			const request = JSON.parse(String(init.body));
+			if (assistantCourse && request.action === "delegate") {
+				assert.equal(request.course, current);
+				assert.equal(typeof request.request, "string");
+				const response = Promise.withResolvers<Response>();
+				delegates.push({ request: request.request, response });
+				return response.promise;
+			}
+			const body = request as Ask;
 			if ((body.action as string) === "creator-read") {
 				assert.deepEqual(body, { action: "creator-read", course });
 				return Response.json(history);
@@ -73,14 +84,24 @@ async function mount(t: TestContext) {
 	}
 	const restore = installModalDom(dom);
 	const root = createRoot(dom.document.querySelector("#root")!);
+	const textarea = dom.window.HTMLTextAreaElement.prototype;
+	const defaultValue = Object.getOwnPropertyDescriptor(textarea, "defaultValue");
+	if (assistantCourse) Object.defineProperty(textarea, "defaultValue", {
+		configurable: true, get() { return this.textContent; }, set(value: string) { this.textContent = value; },
+	});
 	t.after(async () => {
 		try {
 			await act(async () => {
 				root.unmount();
 				for (const ask of asks) ask.response.resolve(Response.json({ ok: false, error: "Fixture ended" }, { status: 409 }));
 				for (const snapshot of snapshots) snapshot.release.resolve();
+				for (const delegate of delegates) delegate.response.resolve(Response.json({ ok: true }));
 			});
 		} finally {
+			if (assistantCourse) {
+				if (defaultValue) Object.defineProperty(textarea, "defaultValue", defaultValue);
+				else Reflect.deleteProperty(textarea, "defaultValue");
+			}
 			restore();
 			for (const [key, descriptor] of original) {
 				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -88,17 +109,22 @@ async function mount(t: TestContext) {
 			}
 		}
 	});
+	function OpenTasks() {
+		const workspace = useWorkspace()!;
+		return <><button data-testid="fixture-tasks" onClick={() => workspace.show({ tab: "tasks", course: current })}>Open</button>
+			<button data-testid="fixture-close-tasks" onClick={() => workspace.show()}>Close</button></>;
+	}
 	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
 	await act(async () => root.render(
-		<PathnameContext.Provider value={"/chat/" + course}><ServerEventsProvider connect={connect}>
+		<PathnameContext.Provider value={"/chat/" + current}><ServerEventsProvider connect={connect}>
 			<InteractionLayersProvider><LanguageProvider initial="en"><WorkspaceProvider>
-				<OpenFollowUp /><WorkspacePanel />
+				{assistantCourse ? <OpenTasks /> : <OpenFollowUp />}<WorkspacePanel />
 			</WorkspaceProvider></LanguageProvider></InteractionLayersProvider>
 		</ServerEventsProvider></PathnameContext.Provider>,
 	));
 	const node = <T extends HTMLElement = HTMLElement>(id: string) => dom.document.querySelector<T>('[data-testid="' + id + '"]');
-	const editor = () => node<HTMLTextAreaElement>("dsh-teacher-input");
-	const button = () => node<HTMLButtonElement>("dsh-teacher-send");
+	const editor = () => node<HTMLTextAreaElement>(assistantCourse ? "dsh-task-input" : "dsh-teacher-input");
+	const button = () => node<HTMLButtonElement>(assistantCourse ? "dsh-task-send" : "dsh-teacher-send");
 	async function click(id: string) {
 		const el = node(id);
 		assert.ok(el, id);
@@ -144,7 +170,14 @@ async function mount(t: TestContext) {
 	}
 	return {
 		editor, button, type, enter, reopen, accept, dom,
-		open: () => click("fixture-ask"), send: () => click("dsh-teacher-send"),
+		open: () => click(assistantCourse ? "fixture-tasks" : "fixture-ask"),
+		send: () => click(assistantCourse ? "dsh-task-send" : "dsh-teacher-send"),
+		closeTasks: () => click("fixture-close-tasks"),
+		delegates: () => delegates.map(row => row.request),
+		settleDelegate: (i: number, response = Response.json({ ok: true })) => act(async () => {
+			assert.ok(delegates[i]);
+			delegates[i].response.resolve(response);
+		}),
 		asks: () => asks.map(row => row.payload),
 		holdNextSnapshot: () => {
 			const wait = { started: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
@@ -225,4 +258,39 @@ test("a successful reply does not clear a newer draft with the same text", { tim
 	assert.deepEqual(view.asks(), [payload(text), payload(text)]);
 	await view.accept(1);
 	assert.equal(view.editor()?.value, "");
+});
+
+for (const newer of ["Second unsent request", "First request"]) {
+	test("a late assistant acknowledgement respects a new draft: " + newer, async t => {
+		const f = await mount(t, "opaque-" + (newer === "First request" ? "equal" : "different"));
+		await f.open();
+		await f.type("First request");
+		await f.send();
+		assert.equal(f.editor()!.hasAttribute("disabled"), true);
+		await f.closeTasks();
+		await f.open();
+		await f.type("");
+		await f.type(newer);
+		await f.settleDelegate(0);
+		assert.equal(f.editor()!.value, newer, "late acknowledgement does not replace the mounted input");
+		await f.closeTasks();
+		await f.open();
+		assert.equal(f.editor()!.value, newer, "late acknowledgement does not erase the parked draft");
+		assert.deepEqual(f.delegates(), ["First request"], "unsent text is never submitted automatically");
+	});
+}
+
+test("a refused assistant submission keeps its draft for an explicit retry", async t => {
+	const f = await mount(t, "opaque-refusal");
+	await f.open();
+	await f.type("Retry this request");
+	await f.send();
+	await f.settleDelegate(0, Response.json({ error: "Fixture refusal" }, { status: 503 }));
+	assert.match(f.dom.document.querySelector('.ds-feedback[role="alert"]')?.textContent ?? "", /Fixture refusal/);
+	assert.equal(f.editor()!.value, "Retry this request");
+	assert.deepEqual(f.delegates(), ["Retry this request"]);
+	await f.send();
+	await f.settleDelegate(1);
+	assert.equal(f.editor()!.value, "");
+	assert.deepEqual(f.delegates(), ["Retry this request", "Retry this request"]);
 });
