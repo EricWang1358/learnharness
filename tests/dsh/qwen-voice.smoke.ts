@@ -41,10 +41,10 @@ test("packaged Qwen voice installs offline, preloads only by choice, releases an
 	const wav = resolve(fixture.home, "test.wav");
 	synthesizeWindowsSpeech(wav);
 	const pcm = (await readFile(wav)).subarray(44);
-	const transcribe = async () => {
+	const transcribe = async (audio = pcm) => {
 		const config = { ...selected, customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" };
 		const response = await fetch(base + "/api/stt/transcribe/qwen3-asr", {
-			method: "POST", body: pcm, headers: { ...headers, "Content-Type": "application/octet-stream",
+			method: "POST", body: audio, headers: { ...headers, "Content-Type": "application/octet-stream",
 				"x-dictation-config": encodeURIComponent(JSON.stringify(config)) },
 		});
 		const data = await response.json();
@@ -64,6 +64,8 @@ test("packaged Qwen voice installs offline, preloads only by choice, releases an
 	await api(status, undefined, "POST");
 	await transcribe(); // the first clip may arrive before preload completes
 	await until("runtime", "ready");
+	// A long pause after the first sentence must not lose that sentence.
+	await transcribe(Buffer.concat([pcm], 90 * 32000));
 	await api(settings, { ...selected, qwenPreload: true }, "PUT");
 	await restart();
 	await until("runtime", "ready"); // no mic request since restart

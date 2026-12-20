@@ -9,6 +9,7 @@ const net = require("node:net");
 const path = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
 const spec = require("./qwen-manifest.cjs");
+const { splitAtQuietPoints, pcm16ToFloat32 } = require("./split.cjs");
 
 const host = "127.0.0.1";
 let child = null;
@@ -115,10 +116,7 @@ function wave(pcm) {
 	return new Blob([h, data], { type: "audio/wav" });
 }
 
-async function transcribe(dir, pcm) {
-	if (!(pcm instanceof Uint8Array) || pcm.byteLength % 2 || pcm.byteLength > 90 * 32000) throw Error();
-	const samples = new Int16Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength));
-	if (samples.length < 4800 || !samples.some(n => Math.abs(n) >= 328)) return "";
+async function transcribePart(dir, pcm) {
 	const { base, headers, proc } = await ensureReady(dir);
 	if (proc !== child || closing) throw Error();
 	const body = new FormData();
@@ -131,6 +129,20 @@ async function transcribe(dir, pcm) {
 	const result = await response.json();
 	if (typeof result.text !== "string") throw Error();
 	return result.text.trim();
+}
+
+async function transcribe(dir, pcm) {
+	if (!(pcm instanceof Uint8Array) || pcm.byteLength % 2 || pcm.byteLength > 90 * 32000) throw Error();
+	// The Qwen endpoint can silently drop the beginning of a 90-second clip.
+	// Use the same bounded, contiguous windows as the other local engines.
+	const samples = pcm16ToFloat32(pcm);
+	const parts = [];
+	for (const [start, end] of splitAtQuietPoints(samples, 16000)) {
+		if (end - start < 4800 || !samples.subarray(start, end).some(n => Math.abs(n) >= 0.01)) continue;
+		const text = await transcribePart(dir, pcm.subarray(start * 2, end * 2));
+		if (text) parts.push(text);
+	}
+	return parts.join(" ").replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/gu, "$1");
 }
 
 process.on("message", async message => {
