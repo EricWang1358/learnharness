@@ -2,7 +2,7 @@
 
 import { useUiText } from "./ui-language";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
+import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, SessionModelSnapshot, UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -17,6 +17,12 @@ import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
 import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
 
+function validPair(pair: ChatSettings) {
+	return !!pair && typeof pair === "object" && !Array.isArray(pair) &&
+		(pair.model === undefined || (typeof pair.model?.provider === "string" && typeof pair.model.id === "string")) &&
+		(pair.thinkingLevel === undefined || typeof pair.thinkingLevel === "string");
+}
+
 /** provider:id → known contextWindow over the cached catalog, mirroring
  * the server's catalogContextLimits join. CLI aliases have no global
  * denominator: the stats bar uses that session's actual CLI report instead.
@@ -28,7 +34,8 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
 /**
  * THE CONVERSATION MODEL CONTROL — dual-bound (owner, per-session models,
  * 2026-09-28). WITH a chatId (the in-session stats bar): the pills bind
- * THE SESSION'S OWN record — reads GET /api/chats/:id (its settings field;
+ * THE SESSION'S OWN record — rendered with the lesson, then refreshed
+ * through GET /api/chats/:id?view=model (only the necessary fields;
  * a legacy unstamped record falls back to the strong slot's display,
  * exactly what the engine resolves), writes PUT /api/chats/:id/settings
  * (validated + level-clamped server-side). The session owns its model +
@@ -41,48 +48,46 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * changing the new-session default. Unpicked reads "—" (the
  * no-factory-fallback language: the UI never presents a default model).
  */
-export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
+export function ModelControl({ chatId, initialSessionModel, onModelChange }: {
+	chatId?: string; initialSessionModel?: SessionModelSnapshot; onModelChange?: (model: string | undefined) => void;
+}) {
 	const uiText = useUiText();
 	const { catalog, refresh } = useModelCatalog();
 	const dsh = process.env.LH_RELEASE_PREFIX === "dsh-";
 	const [models, setModels] = useState<ModelsSettings | undefined>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
-	const [session, setSession] = useState<{ settings?: ChatSettings }>();
+	const seeded = !!chatId && initialSessionModel?.id === chatId;
+	const [session, setSession] = useState(() => seeded ? initialSessionModel : undefined);
+	const reading = useRef<AbortController | null>(null);
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
 
-	// The record read — BOTH mount and the cross-surface signal land
-	// here (fix wave: another surface's models write re-reads into the
-	// pill live; own writes also notify, and the refetch is idempotent).
-	// Dual-bound: chat mode reads BOTH the session record (the source of
-	// truth) and the models section (the display fallback for a legacy
-	// unstamped session — exactly what the engine resolves); draft mode
-	// reads the models section alone.
+	// The lesson already read this pair. A later settings change refreshes
+	// both atomically. Drafts still need all sibling slots for a complete PUT.
 	const readRecord = useCallback(() => {
-		if (chatId) {
-			fetch(`/api/chats/${chatId}`)
-				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings }>; })
-				.then((body) => setSession({ settings: body.settings }))
-				.catch(() => {
-					/* same read-only posture as a models-section failure */
-				});
-		}
-		fetch("/api/settings")
-			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
-			.then((body) => setModels(body.settings?.models ?? undefined))
-			.catch(() => {
-				/* the record fetch failing leaves the control read-only
-				   ("—" triggers, closed menus) — same posture as a
-				   catalog failure */
-			});
+		reading.current?.abort();
+		const { signal } = reading.current = new AbortController();
+		const url = chatId ? `/api/chats/${encodeURIComponent(chatId)}?view=model` : "/api/settings";
+		void fetch(url, { signal, cache: "no-store" }).then(async r => {
+			if (!r.ok) return;
+			if (chatId) {
+				const body: SessionModelSnapshot = await r.json();
+				if (!signal.aborted && body?.id === chatId && validPair(body.settings) && validPair(body.strong)) setSession(body);
+			} else {
+				const body: { settings: { models?: ModelsSettings } | null } = await r.json();
+				if (!signal.aborted && (body?.settings === null || (body?.settings && typeof body.settings === "object")))
+					setModels(body.settings?.models);
+			}
+		}).catch(() => { /* Retain the last confirmed selection, if any. */ });
 	}, [chatId]);
 
 	useEffect(() => {
-		readRecord();
-	}, [readRecord]);
+		if (!seeded) readRecord();
+		return () => reading.current?.abort();
+	}, [readRecord, seeded]);
 
 	useSettingsSaved((section) => {
 		if (section === "models") readRecord();
@@ -94,9 +99,9 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// failed record read must not report a provisional global preference as
 	// this session's identity (including to the Send guard). Draft mode is
 	// the strong slot itself.
-	const strong = models?.strong;
+	const strong = chatId ? session?.strong : models?.strong;
 	const override: ChatSettings | undefined = chatId
-		? session ? {
+		? session?.id === chatId ? {
 				model: session.settings?.model ?? strong?.model,
 				thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
 			} : undefined
@@ -168,6 +173,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				const stored = (
 					(await res.json().catch(() => null)) as { settings?: UserSettings } | null
 				)?.settings?.models;
+				reading.current?.abort();
 				setModels(stored ?? next);
 				setOpen(null);
 				notifySettingsSaved("models");
@@ -198,7 +204,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					return;
 				}
 				const stored = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
-				setSession({ settings: stored?.settings ?? next });
+				reading.current?.abort();
+				if (chatId) setSession(previous => ({ id: chatId, settings: stored?.settings ?? next, strong: previous?.strong ?? {} }));
 				setOpen(null);
 			} catch {
 				setError(uiText("Could not reach the server — try again."));

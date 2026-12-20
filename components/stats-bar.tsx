@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject 
 import { createPortal } from "react-dom";
 import { ChartNoAxesColumn } from "lucide-react";
 import { useAppearance } from "./settings/appearance";
-import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionModelSnapshot, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -54,6 +54,7 @@ export function StatsBar({
 	chatId,
 	leadingSlot,
 	onModelChange,
+	initialSessionModel,
 	portalHostRef,
 }: {
 	turns: TurnUsage[];
@@ -67,6 +68,7 @@ export function StatsBar({
 	chatId?: string;
 	/** The same effective identity the visible model control owns. */
 	onModelChange?: (model: string | undefined) => void;
+	initialSessionModel?: SessionModelSnapshot;
 	/** In a session, the unclipped page body keeps the panel in the same
 	 * paint and interaction stratum as the dock and newer session views. */
 	portalHostRef?: RefObject<HTMLElement | null>;
@@ -238,7 +240,7 @@ export function StatsBar({
 			{/* The model + thinking control — one controller for the conversation
 			    agents (prober/teacher); the record's `turns` above still folds
 			    the ACTUAL models billed, regardless of what the picker says. */}
-			<ModelControl chatId={chatId} onModelChange={modelChanged} />
+			<ModelControl key={chatId} chatId={chatId} initialSessionModel={initialSessionModel} onModelChange={modelChanged} />
 			{dictationSlot?.notice}
 		</div>
 	);

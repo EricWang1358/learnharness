@@ -1,6 +1,6 @@
 import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver, projectNativePoseMessages, sideChats } from "@/src/server";
-import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
-import { privateDshBetaMarkdownOutput, privateDshBetaMarkdownSnapshot, recoverDshReply, turnDiagnostic } from "@/src/server";
+import { pendingPluginQuestionOf, activeProblemOf, sessionModelSnapshot } from "@/src/core";
+import { privateDshBetaMarkdownOutput, privateDshBetaMarkdownSnapshot, readSettingsRecord, recoverDshReply, turnDiagnostic } from "@/src/server";
 import { privateDshBetaRequested, privateDshBetaRequestAuthorized } from "@/src/server";
 import { privateDshBetaApiMatches, privateDshBetaDenied, privateDshBetaHasCourseId, privateDshBetaOwnsCourse, privateDshBetaUnknownCourse } from "@/src/server";
 
@@ -36,7 +36,21 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 		}, { headers });
 	}
 	const { id } = await params;
-	if (new URL(req.url).searchParams.get("view") === "stats") {
+	const view = new URL(req.url).searchParams.get("view");
+	if (view === "coverage") {
+		// The ring and context menu refresh as the background queue changes.
+		// No need to serialize course content or reconcile plugins on each poll.
+		const coverage = sessionCoverage(id);
+		return coverage ? Response.json({ coverage }, { headers: { "Cache-Control": "no-store" } })
+			: Response.json({ error: "Not found" }, { status: 404 });
+	}
+	if (view === "model") {
+		const chat = getChat(id);
+		if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
+		return Response.json(sessionModelSnapshot(id, chat.settings, readSettingsRecord()?.models?.strong),
+			{ headers: { "Cache-Control": "no-store" } });
+	}
+	if (view === "stats") {
 		// Stats refreshes don't adopt history or need plugin availability.
 		const chat = getChat(id);
 		return chat ? Response.json({ turns: chat.turns, pricing: sessionCost(chat) })

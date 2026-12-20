@@ -13,6 +13,7 @@ import { checkAntigravityStatus, refreshRemoteModelCatalog, useModelCatalog } fr
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, strongKeyless, openModelPicker } from "../components/setup-cta.tsx";
 import { StatsBar } from "../components/stats-bar.tsx";
+import { sessionModelSnapshot } from "../src/core/settings-resolution.ts";
 import type { ModelCatalogEntry, ModelCatalogHttpResponse, ModelsSettings } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
@@ -293,7 +294,7 @@ for (const chatId of [undefined, "fixture"] as const) test(`${chatId ? "session"
 	const requestsOnly = globalThis.fetch;
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models: { strong } } });
-		if (input === "/api/chats/fixture") return Response.json({ settings: strong });
+		if (input === "/api/chats/fixture?view=model") return Response.json({ id: "fixture", settings: strong, strong });
 		return requestsOnly(input, init);
 	};
 	await warm(body);
@@ -330,7 +331,7 @@ test("blocked session recovery opens its ordinary picker, never changes Strong o
 	const requestsOnly = globalThis.fetch; const sessionWrites: unknown[] = [];
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models: globals } });
-		if (input === "/api/chats/fixture") return Response.json({ settings: session });
+		if (input === "/api/chats/fixture?view=model") return Response.json({ id: "fixture", settings: session, strong: globals.strong });
 		if (input === "/api/chats/fixture/settings") { const next = JSON.parse(String(init?.body)); sessionWrites.push(next); return Response.json({ settings: next }); }
 		return requestsOnly(input, init);
 	};
@@ -351,7 +352,7 @@ for (const result of ["override", "legacy", "http-failure", "network-failure"] a
 	installFetch(); const available = { ...b, provider: "other" }; const body = catalog();
 	body.models = [available]; body.providers = [{ id: "other", envVar: "OTHER_KEY", keyPresent: true }];
 	// Global Strong is unavailable, but this existing session owns a valid
-	// model. Resolve global settings first while keeping its record pending.
+	// model. Until both pins arrive together, do not assume a default.
 	const globals: ModelsSettings = { strong: { model: { provider: a.provider, id: a.id }, thinkingLevel: "xhigh" } };
 	let resolveSession!: (response: Response) => void;
 	let rejectSession!: (reason: Error) => void;
@@ -359,7 +360,7 @@ for (const result of ["override", "legacy", "http-failure", "network-failure"] a
 	const requestsOnly = globalThis.fetch;
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models: globals } });
-		if (input === "/api/chats/fixture") return sessionRead;
+		if (input === "/api/chats/fixture?view=model") return sessionRead;
 		return requestsOnly(input, init);
 	};
 	await warm(body); const identities: Array<string | undefined> = [];
@@ -371,12 +372,52 @@ for (const result of ["override", "legacy", "http-failure", "network-failure"] a
 	await act(async () => {
 		if (result === "network-failure") rejectSession(new Error("fixture connection failure"));
 		else if (result === "http-failure") resolveSession(Response.json({ error: "fixture unavailable" }, { status: 503 }));
-		else resolveSession(Response.json(result === "legacy" ? {} : { settings: { model: { provider: available.provider, id: available.id }, thinkingLevel: "medium" } }));
+		else resolveSession(Response.json({ id: "fixture", strong: globals.strong, settings: result === "legacy" ? {} :
+			{ model: { provider: available.provider, id: available.id }, thinkingLevel: "medium" } }));
 	});
 	const expected = result === "legacy" ? `${a.provider}:${a.id}` : result === "override" ? `other:${b.id}` : undefined;
 	assert.equal(identities.at(-1), expected);
 	assert.equal(selectedModelUnavailable(snapshot.catalog, identities.at(-1)), result === "legacy", "only a confirmed legacy record may inherit the unavailable Strong pin");
 	assert.equal(document.querySelector('[data-testid="model-menu"]'), null);
+	assert.deepEqual(writes, []);
+});
+
+test("the lesson seeds an allowlisted model pair and refreshes only that pair, ignoring failures and late reads", async () => {
+	installFetch();
+	const body = catalog();
+	const strong = { model: { provider: a.provider, id: a.id, token: "hidden" }, thinkingLevel: "low" as const, cacheRetention: "long" as const };
+	const selected = { model: { provider: b.provider, id: b.id, apiKey: "also hidden" }, notes: "unrelated" };
+	const seed = sessionModelSnapshot("fixture", selected, strong);
+	assert.deepEqual(seed, { id: "fixture", settings: { model: { provider: b.provider, id: b.id } },
+		strong: { model: { provider: a.provider, id: a.id }, thinkingLevel: "low" } });
+	assert.deepEqual(sessionModelSnapshot("old", undefined, { thinkingLevel: "low" }), { id: "old", settings: {}, strong: {} });
+	const reads: ReturnType<typeof deferred<Response>>[] = [];
+	const calls: string[] = [];
+	const other = globalThis.fetch;
+	globalThis.fetch = async (url, init) => {
+		if (String(url).startsWith("/api/chats/") || url === "/api/settings") {
+			calls.push(String(url));
+			const r = deferred<Response>(); reads.push(r); return r.promise;
+		}
+		return other(url, init);
+	};
+	await warm(body);
+	let identity: string | undefined;
+	await render(<StatsBar chatId="fixture" turns={[]} initialSessionModel={seed} onModelChange={m => { identity = m; }} />);
+	assert.equal(identity, b.provider + ":" + b.id);
+	assert.deepEqual(calls, []);
+	const change = () => act(async () => notifySettingsSaved("models"));
+	await change();
+	await change();
+	await act(async () => reads[1]!.resolve(Response.json(sessionModelSnapshot("fixture", undefined, strong))));
+	assert.equal(identity, a.provider + ":" + a.id, "legacy falls back to confirmed Strong");
+	await act(async () => reads[0]!.resolve(Response.json(seed)));
+	for (const response of [new Response("failed", { status: 503 }), Response.json({}), Response.json({ ...seed, id: "not-fixture" })]) {
+		await change();
+		await act(async () => reads.at(-1)!.resolve(response));
+		assert.equal(identity, a.provider + ":" + a.id);
+	}
+	assert.deepEqual(calls, Array(5).fill("/api/chats/fixture?view=model"));
 	assert.deepEqual(writes, []);
 });
 

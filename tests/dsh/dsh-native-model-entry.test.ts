@@ -104,6 +104,7 @@ test("a formal classroom uses the exact DSH profile and account, with no second 
 	const { POST: create } = await import("../../app/api/chats/route.ts");
 	const { POST: send } = await import("../../app/api/chat/route.ts");
 	const { GET: stream } = await import("../../app/api/chats/[id]/stream/route.ts");
+	const { GET: getCourse } = await import("../../app/api/chats/[id]/route.ts");
 	const { PUT: updateCourse } = await import("../../app/api/chats/[id]/settings/route.ts");
 	const { PUT: updateSection } = await import("../../app/api/settings/[section]/route.ts");
 	const { parseModelsRefusal } = await import("../../components/chat.tsx");
@@ -184,10 +185,25 @@ test("a formal classroom uses the exact DSH profile and account, with no second 
 	assert.deepEqual((await saved.json() as { settings: { models: ModelsSettings } }).settings.models, models);
 	const id = await course();
 	assert.deepEqual(stores.chatStore.getChat(id)?.settings, models.strong);
+	await t.test("status projections omit content and missing chats cannot read a fallback pin", async () => {
+		const coverage = await getCourse(request(`/api/chats/${id}?view=coverage`), courseParams(id));
+		assert.equal(coverage.status, 200);
+		assert.equal(coverage.headers.get("cache-control"), "no-store");
+		assert.deepEqual(Object.keys(await coverage.json() as object), ["coverage"]);
+		for (const view of ["coverage", "model"]) {
+			const response = await getCourse(request("/api/chats/missing?view=" + view), courseParams("missing"));
+			assert.equal(response.status, 404);
+			assert.deepEqual(await response.json(), { error: "Not found" });
+		}
+	});
 	async function choose(slot: ModelSlot) {
 		const selected = await updateCourse(request(`/api/chats/${id}/settings`, "PUT", slot), courseParams(id));
 		assert.equal(selected.status, 200, await selected.clone().text());
 		assert.deepEqual((await selected.json() as { settings: unknown }).settings, slot);
+		const picker = await getCourse(request(`/api/chats/${id}?view=model`), courseParams(id));
+		assert.equal(picker.status, 200);
+		assert.equal(picker.headers.get("cache-control"), "no-store");
+		assert.deepEqual(await picker.json(), { id, settings: slot, strong: models.strong });
 	}
 
 	await t.test("the unchanged Settings and per-course picks control provider, account, model and effort on the ordinary worker wire", async () => {

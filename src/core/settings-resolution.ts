@@ -132,6 +132,20 @@ export function resolveConversationSpec(
 	};
 }
 
+/** Keep the session's own settings separate from the fallback. A level can
+ * survive a change of model, and a legacy session may have neither. Never
+ * send a whole chat, provider config or cache preferences for the picker. */
+export function sessionModelSnapshot(id: string, settings: ChatSettings | undefined, strong: ModelSlot | undefined) {
+	function fields(source?: ChatSettings): ChatSettings {
+		return {
+			...(source?.model && { model: { provider: source.model.provider, id: source.model.id } }),
+			...(source?.thinkingLevel && { thinkingLevel: source.thinkingLevel }),
+		};
+	}
+	return { id, settings: fields(settings), strong: fields(strong?.model ? strong : undefined) };
+}
+export type SessionModelSnapshot = ReturnType<typeof sessionModelSnapshot>;
+
 /** Side questions (#16): the chat's own conversation chain, under the
  *  optional agent.models.sideQuestion override (field by field). */
 export function resolveSideQuestionSpec(chat: ChatSettings | undefined, record: UserSettings | null): EffectiveModelSpec | null {

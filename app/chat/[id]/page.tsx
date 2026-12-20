@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
-import { slotsConfigured } from "@/src/core";
+import { sessionModelSnapshot, slotsConfigured } from "@/src/core";
 import {
 	compactionInFlight, getChat, isTurnRunning, privateDshBetaHasCourseId, privateDshBetaOwnsCourse,
 	privateDshBetaPageTransportAuthorized, privateDshBetaRequested, privateDshBetaSaveMode, readSettingsRecord, turnDiagnostic, turnFailure,
@@ -43,6 +43,7 @@ export default async function ChatPage({
 			initialError={turnFailure(chat.id)}
 			initialDiagnostic={beta ? undefined : turnDiagnostic(chat.id)}
 			initialConfigured={slotsConfigured(record?.models)}
+			initialSessionModel={beta ? undefined : sessionModelSnapshot(chat.id, chat.settings, record?.models?.strong)}
 			initialPrompt={prompt}
 			// A teacher turn that outlived its client: the remounted view must
 			// attach (busy shimmer + poll), never resurrect the stale record.

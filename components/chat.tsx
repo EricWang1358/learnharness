@@ -81,7 +81,7 @@ import {
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
 	type ChatInput,
-	type ChatSettings,
+	type SessionModelSnapshot,
 	type LhMessage,
 	type LhViewMessage,
 	type ModelSlotName,
@@ -503,6 +503,7 @@ export function Chat({
 	initiallyInFlight,
 	initiallyCompacting = false,
 	initialConfigured = false,
+	initialSessionModel,
 	managedDshBeta = false,
 	lessonSaveMode,
 	kind = "teach",
@@ -530,6 +531,7 @@ export function Chat({
 	 *  it (BYOK, owner 2026-09-22). The server gate stays the truth; this
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
+	initialSessionModel?: SessionModelSnapshot;
 	/** Set only by the owning private beta page; suppresses classroom bytes. */
 	managedDshBeta?: boolean;
 	lessonSaveMode?: "unavailable" | "confirm";
@@ -2514,6 +2516,7 @@ export function Chat({
 					onSubmitThinking={submitThinking}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
+					initialSessionModel={initialSessionModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
 					onOpenPlan={planControl.open}
 					requiresReveal={requiresReveal}
@@ -2858,6 +2861,7 @@ export function DockOverlay({
 	classroomActions,
 	chatId,
 	onModelChange,
+	initialSessionModel,
 	onReserve,
 	plan,
 	onOpenPlan,
@@ -2929,6 +2933,7 @@ export function DockOverlay({
 	/** The model control's pass-through (the stats bar hosts it). */
 	chatId: string;
 	onModelChange: (model: string | undefined) => void;
+	initialSessionModel?: SessionModelSnapshot;
 	/** Reports the dock's settled height (block + gradient), and on a
 	 *  shrinking exit from a docked question/problem, the current viewport's
 	 *  lower edge in transcript coordinates. */
@@ -3522,6 +3527,7 @@ export function DockOverlay({
 						dictationSlot={dictationSlot}
 						chatId={chatId}
 						onModelChange={onModelChange}
+						initialSessionModel={initialSessionModel}
 					/>}
 					{/* The scroll-down disc (moved here from the Conversation,
 					    owner refinement round 2026-09-24): anchored to the BLOCK's
