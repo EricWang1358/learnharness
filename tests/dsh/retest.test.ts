@@ -91,7 +91,7 @@ test("quiz retests use the original shuffled snapshot, exclude clean passes and 
 });
 
 test("practice statements defer an embedded answer without hiding source code or empty blanks", t => {
-	const source = "看这段代码\n~~~js\nanswer: 42\n~~~\n程序输出什么？\nA. 2\nB. 4";
+	const source = "**看这段代码**\n~~~js\nanswer: 42\n~~~\n程序输出什么？\nA. 2\nB. 4";
 	const blank = "另一个问题\n答案：____";
 	const record = { ...assistedPractice, messages: [
 		...practice(1, "surrendered", false, source + "\n\n**参考答案：** B，旧解析"),
@@ -101,6 +101,7 @@ test("practice statements defer an embedded answer without hiding source code or
 	const page = list();
 	assert.equal(page.items.length, 2);
 	assert.equal(list({ query: "旧解析" }).total, 0);
+	assert.match(page.items.find(v => v.messageId === "problem1")!.preview, /^看这段代码 /);
 	const question = detail(page.items.find(v => v.messageId === "problem1")!);
 	assert.equal(question.question, source);
 	assert.equal(question.solution, "B，旧解析\n\n图像参考解");

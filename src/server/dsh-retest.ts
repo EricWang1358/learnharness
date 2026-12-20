@@ -91,8 +91,11 @@ function* occurrences(record: ChatRecord): Generator<Occurrence> {
 }
 
 function item(record: ChatRecord, row: Occurrence, last?: RetestAttempt): RetestItem {
-	const stem = parsePracticeOptions(row.question)?.prompt ?? row.question;
-	const short = stem.trim().replace(/\s+/gu, " ");
+	const parsed = parsePracticeOptions(row.question);
+	const stem = parsed?.kind === "bank" ? parsed.prompt.replace(/\n[ \t]*(?:备选(?:词语?|项|答案)?|候选(?:词语?|项)?|词库|选项|word bank|options|choices)[：:]$/iu, "") : parsed?.prompt ?? row.question;
+	// The list and a new variation's title are plain text. Preserve source
+	// Markdown, including code, for the question itself.
+	const short = stem.replace(/^#{1,6}[ \t]+/gmu, "").replace(/\*\*([^*\r\n]+)\*\*/gu, "$1").trim().replace(/\s+/gu, " ");
 	return {
 		id: row.id, course: record.id, title: record.title, messageId: row.pose.messageId, time: row.result.atMs ?? row.pose.atMs,
 		kind: row.kind, reason: row.reason, preview: short.length > 120 ? short.slice(0, 120) + "…" : short,

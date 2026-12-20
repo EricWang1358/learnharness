@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ListChecks, LoaderCircle, Search, X } from "lucide-react";
 import type { RetestDetail, RetestItem, RetestPage, RetestReason, RetestStatus } from "@/src/core";
 import { HostDialog } from "../host-dialog";
@@ -21,13 +21,16 @@ export function RetestDialog({ initialSpace, close }: { initialSpace: string; cl
 	const w = useWorkspace()!;
 	const [space, setSpace] = useState(initialSpace);
 	const [locked, setLocked] = useState(false);
-	return <HostDialog open aria-label={t("错题复测")} onClose={() => {
+	// While the first problem is loading, focus the heading. Otherwise
+	// the host picks the only mounted text field and answers become searches.
+	const heading = useRef<HTMLHeadingElement>(null);
+	return <HostDialog open initialFocusRef={heading} aria-label={t("错题复测")} onClose={() => {
 		if (locked) return "blocked";
 		close();
 		return "closed";
 	}} frame={<div className="ds ds-retest" data-testid="dsh-retest-dialog" />} backdropProps={{ className: "ds-shade" }}>
 		<header>
-			<ListChecks size={20} /><h2>{t("错题复测")}</h2>
+			<ListChecks size={20} /><h2 ref={heading} tabIndex={-1}>{t("错题复测")}</h2>
 			<DshPicker variant="compact" label={t("复测工作区")} disabled={locked} value={space} onChange={setSpace} options={[
 				{ value: "", label: t("全部工作区") },
 				...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.name, hint: s.root })),
@@ -50,13 +53,13 @@ function Board({ space, close, locked, setLocked }: Controls) {
 	const [error, fail] = useState("");
 	const [refresh, reload] = useState(0);
 	const [current, open] = useState<RetestItem>();
-	const [focusAnswer, requestFocus] = useState(false);
+	const [focusAnswer, requestFocus] = useState(1);
 	const [drafts] = useState(() => new Map<string, RetestDraft>());
 	const refreshList = useCallback(() => { setPage(undefined); reload(n => n + 1); }, []);
-	const move = (position = 0, tab = status) => {
-		select(tab); paginate(position); open(undefined); requestFocus(false); setPage(undefined); fail("");
+	const move = (position = 0, tab = status, searching = false) => {
+		select(tab); paginate(position); open(undefined); requestFocus(n => searching ? 0 : n + 1); setPage(undefined); fail("");
 	};
-	const choose = (item: RetestItem) => { requestFocus(true); open(item); };
+	const choose = (item: RetestItem) => { requestFocus(n => n + 1); open(item); };
 	useEffect(() => {
 		let alive = true;
 		const timer = window.setTimeout(() => {
@@ -90,7 +93,7 @@ function Board({ space, close, locked, setLocked }: Controls) {
 			</div>
 			<label className="ds-retest-search"><Search size={15} />
 				<input type="search" aria-label={t("搜索题目或课程")} placeholder={t("搜索题目或课程")}
-					value={query} maxLength={500} disabled={locked} onChange={e => { filter(e.target.value); move(); }} />
+					value={query} maxLength={500} disabled={locked} onChange={e => { filter(e.target.value); move(0, status, true); }} />
 			</label>
 			<div className="ds-retest-list" key={status + offset}>
 				{error ? <div className="ds-retest-notice"><p className="ds-error" role="alert">{t(error)}</p>
@@ -125,7 +128,7 @@ function Board({ space, close, locked, setLocked }: Controls) {
 }
 
 type DetailProps = Controls & {
-	item: RetestItem; drafts: Map<string, RetestDraft>; saved: () => void; next?: () => void; focusAnswer: boolean;
+	item: RetestItem; drafts: Map<string, RetestDraft>; saved: () => void; next?: () => void; focusAnswer: number;
 };
 function Detail({ item, space, drafts, saved, ...controls }: DetailProps) {
 	const t = useUiText();

@@ -33,7 +33,7 @@ type CardProps = {
 	reload: () => void;
 	commit: (item: RetestItem) => void;
 	next?: () => void;
-	focusAnswer: boolean;
+	focusAnswer: number;
 };
 
 const cues: Record<string, string> = {
@@ -79,7 +79,10 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	});
 	useEffect(() => { drafts.set(detail.id, draft); }, [detail.id, drafts, draft]);
 	useEffect(() => {
-		if (focusAnswer && !document.activeElement?.closest(".ds-retest-search")) input.current?.focus({ preventScroll: true });
+		const active = document.activeElement;
+		if (focusAnswer && (!active || active === document.body || active.matches(".ds-retest, .ds-retest > header h2, [data-retest-id], [data-retest-status], .ds-retest-pages button"))) {
+			input.current?.focus({ preventScroll: true });
+		}
 	}, [focusAnswer]);
 	useEffect(() => {
 		if (!voice.active) return;
