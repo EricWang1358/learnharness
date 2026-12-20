@@ -39,6 +39,7 @@ import {
 	userFacingTextOf,
 } from "./native-messages.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
+import { isShowImageDetails } from "./lesson-image.ts";
 import { randomHex } from "./random-id.ts";
 import { citationsToReadableText, collectCitations } from "./citations.ts";
 import { messageMarkdown } from "./session-markdown.ts";
@@ -99,6 +100,47 @@ function scanSideSegments(messages: readonly LhMessage[]) {
 export function sideSegmentId(messages: readonly LhMessage[], sourceMessageId?: string): string | null {
 	const segments = scanSideSegments(messages);
 	return sourceMessageId ? segments.byMessage.get(sourceMessageId) ?? null : segments.current;
+}
+
+/** A segment may begin with a tool and continue through several assistant
+ * messages. Keep its original identity, but quote only the published text
+ * and captions of delivered images. Never pass a file path, image data, an
+ * arbitrary tool result or the hidden half of an assessment to the helper. */
+export function sideSegmentAnchor(messages: readonly LhMessage[], sourceId: string): SideChatAnchor | null {
+	const { byMessage } = scanSideSegments(messages);
+	const messageId = byMessage.get(sourceId);
+	if (!messageId) return null;
+	const marker = activeCompactionOf(messages);
+	const kept = marker ? keptIndexFor(messages, marker) : 0;
+	const start = marker && kept < 0 ? messages.indexOf(marker) + 1 : kept;
+	const failed = failedOutputCallIds(messages);
+	const pictures = new Set<string>();
+	let blockText = "";
+	for (let i = start; i < messages.length && blockText.length < SIDE_QUOTE_MAX_CHARS; i++) {
+		const message = messages[i]!;
+		if (byMessage.get(message.id) !== messageId) continue;
+		let prose = "";
+		if (message.role === "assistant") {
+			pictures.clear();
+			const assistant = message as AssistantMessage;
+			if (assistant.stopReason === "pending") continue;
+			prose = userFacingTextOf(assistant.content, failed).join("\n\n").trim();
+			if (assistant.stopReason !== "error" && assistant.stopReason !== "aborted") {
+				for (const part of assistant.content) {
+					if (part.type === "toolCall" && part.name === "show_image") pictures.add(part.id);
+				}
+			}
+		} else if (message.role === "toolResult" && pictures.delete(message.toolCallId) &&
+			message.toolName === "show_image" && !message.isError && isShowImageDetails(message.details)) {
+			const caption = message.details.caption?.trim();
+			if (caption) prose = "Image caption (image omitted): " + caption;
+		}
+		if (prose) blockText = (blockText ? blockText + "\n\n" : "") + prose;
+	}
+	return {
+		messageId, partId: `${messageId}-t0`, blockIndex: 0,
+		blockText: blockText.slice(0, SIDE_QUOTE_MAX_CHARS).trimEnd() || "This teaching segment and its associated question.",
+	};
 }
 
 /** Native answer results do not break the continuous assistant view group.

@@ -420,6 +420,44 @@ function setup(opts: { tokensPerSecond?: number } = {}) {
 }
 
 describe("side chat service", () => {
+	it("anchors a side question to its delivered caption and later prose, never raw image metadata or hidden inputs", async () => {
+		const { service, chatId, anchor, answer, contexts } = setup();
+		const show = assistant([text("Look here."), call("img", "show_image", { path: "RAW-PATH", caption: "UNDELIVERED" })], "toolUse");
+		const details = { path: "PRIVATE-FILE", mimeType: "image/png", snapshotId: "a".repeat(64), height: 105, width: 500, caption: "Dashed line: retry." };
+		const explain = assistant([text("A retry uses the same identifier."), call("q9", "quiz", QUIZ_ARGS)]);
+		const lesson = [newUserMessage("show the flow"), show, result("img", "show_image", details), explain];
+		chatStore.saveMessages(chatId, lesson);
+		answer("It marks a retry.");
+		const request = { ...anchor, messageId: explain.id, partId: explain.id + "-t0", blockText: "UNTRUSTED-CLIENT" };
+		const lines = await readAll(await service.ask(chatId, { anchor: request, text: "Why the dashes?", quotes: [] }));
+		const thread = lines.at(-1)!.thread!;
+		assert.equal(thread.anchor.messageId, show.id);
+		assert.equal(thread.anchor.blockText, "Look here.\n\nImage caption (image omitted): Dashed line: retry.\n\nA retry uses the same identifier.");
+		const first = JSON.stringify(contexts[0]!.messages);
+		assert.match(first, /Dashed line: retry/);
+		assert.doesNotMatch(first, /PRIVATE-FILE|RAW-PATH|UNDELIVERED|UNTRUSTED-CLIENT|SECRET-EXPLANATION|a{64}/);
+		answer("Yes, the same key.");
+		await readAll(await service.ask(chatId, { threadId: thread.id, text: "Same key?", quotes: [] }));
+		assert.match(JSON.stringify(contexts[1]!.messages), /It marks a retry/);
+		assert.deepEqual(chatStore.getChat(chatId)!.messages, lesson);
+	});
+
+	it("rejects phantom captions and keeps the quote within its segment, visible history and length budget", () => {
+		const show = assistant([call("reused", "show_image", { path: "PRIVATE-FILE" })], "toolUse");
+		const details = { path: "private", mimeType: "image/png", snapshotId: "a".repeat(64), height: 105, width: 500, caption: "REJECTED" };
+		const explain = assistant([text("Actual caption explanation.")]);
+		const next = assistant([text("New turn.")]);
+		const invalid = [result("other", "show_image", details), result("reused", "show_image", details, true),
+			result("reused", "show_image", details), result("reused", "other", details)];
+		const messages = [show, ...invalid, explain, newUserMessage("Next"), next];
+		assert.equal(core.sideSegmentAnchor(messages, explain.id)?.blockText, "Actual caption explanation.");
+		assert.equal(core.sideSegmentAnchor(messages, next.id)?.blockText, "New turn.");
+		assert.equal(core.sideSegmentAnchor(messages, "missing"), null);
+		const marker = newCompactionMarker("SECRET", { firstKeptMessageId: explain.id, tokensBefore: 1, at: new Date().toISOString() });
+		assert.equal(core.sideSegmentAnchor([show, result("reused", "show_image", details), explain, marker], show.id)?.blockText, "Actual caption explanation.");
+		assert.equal(core.sideSegmentAnchor([explain, assistant([text("x".repeat(8000))])], explain.id)?.blockText.length, 4000);
+	});
+
 	it("answers a first question: NDJSON wire, saved thread, usage, events, untouched messages", async () => {
 		const { service, chatId, anchor, answer, contexts } = setup();
 		const events: string[] = [];

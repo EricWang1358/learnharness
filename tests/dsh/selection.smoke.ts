@@ -43,6 +43,7 @@ test("packaged DSH · selection after side conversation drags, resizes and Escap
 	await page.waitForSelector(entry);
 	await page.evaluate(s => [...document.querySelectorAll<HTMLElement>(s)].at(-2)!.click(), entry);
 	await page.waitForSelector(popover + ' textarea:focus');
+	await page.type(popover + " textarea", "What if the first request timed out?");
 	await page.waitForFunction(() => [...document.querySelectorAll("[data-dock-viewport]")].every(el =>
 		el.getAnimations({ subtree: true }).every(a => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Infinity)));
 	const mark = await page.evaluate(() => {
@@ -87,6 +88,6 @@ test("packaged DSH · selection after side conversation drags, resizes and Escap
 	assert.deepEqual((await page.$$eval(toolbar + " button", nodes => nodes.map(n => n.textContent))).slice(0, 2), ["引用", "提问"]);
 	await page.keyboard.press("Escape");
 	await page.waitForSelector(toolbar, { hidden: true });
-	assert.ok(await page.$(popover));
+	assert.equal(await page.$eval(popover + " textarea", el => (el as HTMLTextAreaElement).value), "What if the first request timed out?");
 	assert.equal(fixture.requests.length, 0);
 });
