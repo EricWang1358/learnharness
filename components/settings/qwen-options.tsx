@@ -22,12 +22,11 @@ const checks = {
 	].join("\n"),
 };
 
-export function QwenOptions({ enabled, locked, runtime, unsupported }: {
-	enabled: boolean; locked: boolean; runtime?: LocalSttRuntimeState; unsupported?: boolean;
+export function QwenOptions({ enabled, preload, locked, runtime, unsupported }: {
+	enabled: boolean; preload: boolean; locked: boolean; runtime?: LocalSttRuntimeState; unsupported?: boolean;
 }) {
 	const zh = useUiLanguage() === "zh";
-	const { section, savePatch } = useDictationLanguage();
-	const preload = section?.qwenPreload === true;
+	const { savePatch } = useDictationLanguage();
 	const state = {
 		idle: zh ? "未占用显存" : "Unloaded",
 		loading: zh ? "正在加载模型…" : "Loading model…",

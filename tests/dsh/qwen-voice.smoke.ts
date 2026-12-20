@@ -2,6 +2,7 @@
  * Windows x64, NVIDIA CUDA 13, packaged DSH and an existing pinned bundle.
  * Set LH_DSH_SMOKE_SERVER, LH_DSH_SMOKE_ELECTRON and LH_DSH_QWEN_SOURCE.
  * Optional LH_DSH_QWEN_IDLE=1 runs a real ten-minute idle/reload cycle.
+ * Optional LH_DSH_QWEN_UI=1 also checks the settings card in Chrome.
  * node --import tsx --test tests/dsh/qwen-voice.smoke.ts
  */
 import assert from "node:assert/strict";
@@ -98,6 +99,36 @@ test("packaged Qwen voice installs offline, preloads only by choice, releases an
 	await until("runtime", "idle");
 	await api(settings, { ...selected, qwenPreload: true }, "PUT");
 	await until("runtime", "ready");
+	if (process.env.LH_DSH_QWEN_UI === "1") {
+		const { default: puppeteer } = await import("puppeteer-core");
+		const browser = await puppeteer.launch({
+			...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" }),
+			headless: true, defaultViewport: { width: 730, height: 800 },
+		});
+		try {
+			const page = await browser.newPage();
+			await page.setRequestInterception(true);
+			page.on("request", request => {
+				if (new URL(request.url()).origin !== base) return void request.abort();
+				void request.continue({ headers: { ...request.headers(), ...headers } });
+			});
+			await page.goto(base + "/chat/new");
+			await page.locator('[data-testid="settings-entry"]').click();
+			await page.locator('[data-testid="settings-nav-voice"]').click();
+			const toggle = '[data-testid="voice-qwen-preload"]:not(:disabled)';
+			const state = '[data-testid="voice-qwen-state"]';
+			await page.waitForSelector(state + '[data-state="ready"]');
+			// Rapid toggles can see the previous worker exiting before the new one is ready.
+			for (const expected of ["idle", "ready"]) {
+				await page.waitForSelector(toggle);
+				await page.click(toggle);
+				await until("runtime", expected);
+				await page.waitForSelector(state + '[data-state="' + expected + '"]', { timeout: 12_000 });
+			}
+		} finally {
+			await browser.close();
+		}
+	}
 	await api(settings, { engine: "sensevoice", qwenPreload: true }, "PUT");
 	await until("runtime", "idle");
 	assert.equal((await send(status, undefined, "POST")).status, 409);

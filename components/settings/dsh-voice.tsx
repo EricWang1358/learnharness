@@ -44,7 +44,9 @@ function LocalTrial({ model, disabled }: { model: LocalDictationEngine; disabled
 }
 
 type LocalStatus = LocalSttStatus & { location?: string };
-function LocalCard({ id, locked, selected, select }: { id: LocalDictationEngine; locked: boolean; selected: boolean; select: () => void }) {
+function LocalCard({ id, locked, selected, select, preload }: {
+	id: LocalDictationEngine; locked: boolean; selected: boolean; select: () => void; preload: boolean;
+}) {
 	const uiText = useUiText();
 	const qwen = id === "qwen3-asr";
 	const watchQwen = qwen && selected && !locked;
@@ -79,14 +81,16 @@ function LocalCard({ id, locked, selected, select }: { id: LocalDictationEngine;
 				setStatus(body);
 				setPollFailed(false);
 				if (body.model.state === "downloading" || body.runtime === "loading") retry = setTimeout(check, 650);
-				else if (watchQwen && body.runtime === "ready") retry = setTimeout(check, 5000);
+				// A quick off/on can report idle until the previous worker has exited.
+				// Reading status never loads the model or extends its idle timeout.
+				else if (watchQwen && body.model.state === "ready") retry = setTimeout(check, 5000);
 			} catch {
 				if (!controller.signal.aborted) { setPollFailed(true); retry = setTimeout(check, 3000); }
 			}
 		}
 		void check();
 		return () => { controller.abort(); clearTimeout(retry); };
-	}, [id, busy, status?.model.state, qwen, watchQwen]);
+	}, [id, busy, status?.model.state, qwen, watchQwen, preload]);
 	async function action(method: "POST" | "PATCH" | "DELETE", source?: string) {
 		if (busy || locked) return;
 		setBusy(true); setNotice(""); setDeleting(false);
@@ -113,7 +117,7 @@ function LocalCard({ id, locked, selected, select }: { id: LocalDictationEngine;
 			</div>
 		</div>
 		<p className="dsh-muted">{uiText(sources[id].hint)}</p>
-		{qwen && <QwenOptions enabled={ready && selected} locked={disabled} runtime={status?.runtime} unsupported={unsupported} />}
+		{qwen && <QwenOptions enabled={ready && selected} preload={preload} locked={disabled} runtime={status?.runtime} unsupported={unsupported} />}
 		{downloading && <><progress className="w-full" value={model.receivedBytes} max={model.totalBytes} aria-label={uiText("安装进度")}/><small>{mib(model.receivedBytes)} / {mib(model.totalBytes)}</small></>}
 		{model?.state === "missing" && model.error && <p role="alert" className="text-sm text-destructive">{uiText("安装未完成 ·")} {model.error}</p>}
 		{model && !downloading && <div className="dsh-line">
@@ -348,7 +352,8 @@ export function DshVoiceSettings() {
 			saving={pref.saving} save={controls => pref.savePatch({ controls })}/>
 		<strong>{uiText("本机识别")}</strong>
 		<p className="text-sm">{uiText("语言自动识别。录音留在本机，识别失败也不会自动上传。")}</p>
-		{LOCAL_DICTATION_ENGINES.map(id => <LocalCard key={id} {...props(id)} id={id}/>)}
+		{LOCAL_DICTATION_ENGINES.map(id => <LocalCard key={id} {...props(id)} id={id}
+			preload={id === "qwen3-asr" && pref.section?.qwenPreload === true}/>)}
 		<strong data-testid="voice-cloud">{uiText("云端服务")}</strong>
 		<p className="text-sm">{uiText("手动选用后，录音会发送到指定服务，可能产生费用。保存密钥不会自动切换服务。")}</p>
 		{pref.section && CLOUD.map(id => <CloudCard key={id} {...props(id)}/>)}
