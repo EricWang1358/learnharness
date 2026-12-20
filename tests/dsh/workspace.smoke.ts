@@ -189,8 +189,19 @@ test("packaged classroom · ask the current teacher twice, resume a draft, skip 
 	try {
 		page.setDefaultTimeout(18000);
 		await page.setRequestInterception(true);
+		// The first reply can complete between a workspace snapshot and
+		// creator-read. Hold just that stale busy flag until the next Enter.
+		let asks = 0, staleReads = 0;
 		page.on("request", req => {
 			if (new URL(req.url()).origin !== base) return void req.abort();
+			if (new URL(req.url()).pathname === workspacePath) {
+				if (req.method() === "POST" && JSON.parse(req.postData() ?? "{}").action === "ask-teacher") asks++;
+				if (req.method() === "GET" && asks === 1) {
+					staleReads++;
+					return void workspace().then(view => req.respond({ status: 200, contentType: "application/json",
+						body: JSON.stringify({ ...view, interludeRunning: [id] }) })).catch(() => req.abort());
+				}
+			}
 			void req.continue({ headers: { ...req.headers(), ...headers } });
 		});
 		await page.goto(base + "/chat/" + id);
@@ -204,6 +215,10 @@ test("packaged classroom · ask the current teacher twice, resume a draft, skip 
 		await click("dsh-ask-teacher");
 		for (const [i, text] of ["请给我一个提示。", "然后怎么用这个提示？"].entries()) {
 			await page.locator(input).fill(text);
+			if (i === 1) {
+				assert.ok(staleReads > 0);
+				assert.equal(await page.$eval("[data-testid=dsh-teacher-send]", el => (el as HTMLButtonElement).disabled), false);
+			}
 			await page.keyboard.press("Enter");
 			await page.waitForFunction(n => document.querySelectorAll('[data-testid=dsh-interlude][data-status=completed]').length === n, {}, i + 1);
 			assert.equal(await page.$eval(input, el => (el as HTMLTextAreaElement).value), "");

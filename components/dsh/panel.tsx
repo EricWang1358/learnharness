@@ -113,7 +113,8 @@ function Creator({ course, question, stops }: { course: string; question?: Quest
 	const w = useWorkspace()!;
 	const c = w.state?.courses[course];
 	const revision = w.state?.creator?.[course] ?? 0;
-	const [turns, setTurns] = useState<CreatorTurn[]>([]);
+	const [thread, setThread] = useState<{ revision: number; turns: CreatorTurn[]; busy: boolean }>();
+	const turns = thread?.turns ?? [];
 	const draftKey = question ? JSON.stringify([course, question.messageId, question.toolCallId]) : undefined;
 	const followUp = useSyncExternalStore(subscribeFollowUps, () => readFollowUp(draftKey), () => emptyFollowUp);
 	const [creatorText, update] = useState(inProgress.get(course) ?? "");
@@ -149,15 +150,18 @@ function Creator({ course, question, stops }: { course: string; question?: Quest
 			const visible = history.filter(t => t.questionCallId === call && (!owner || owner === t.owner));
 			const tail = visible.at(-1);
 			visibleRunning.current = tail?.status === "running" ? tail.id : undefined;
-			setTurns(visible);
+			// The full history was read after the workspace snapshot. A fast
+			// reply may already be complete when its first revision arrives.
+			// Check the whole course, including turns hidden by this filter.
+			setThread({ revision, turns: visible, busy: history.some(turn => turn.status === "running") });
 			reconcile(course, history);
 			return history;
 		} catch (error) { if (reportError && current()) fail(errorText(error)); }
-	}, [course, owner, call, reconcile]);
+	}, [course, owner, call, reconcile, revision]);
 	useEffect(() => {
 		const panel = scope.current;
 		if (panel) void readHistory(panel, true);
-	}, [revision, readHistory]);
+	}, [readHistory]);
 	useEffect(() => { if (w.panel?.focus) box.current?.focus(); }, [course, w.panel?.focus]);
 	const last = turns.at(-1);
 	const running = last?.status === "running";
@@ -175,7 +179,8 @@ function Creator({ course, question, stops }: { course: string; question?: Quest
 		if (!panel || !last || !running || stopBlocked) return;
 		void stops.request(course, last.id, () => scope.current === panel && visibleRunning.current === last.id, () => readHistory(panel));
 	};
-	const busy = running || stopping || pending || followUp.pending || w.state?.interludeRunning?.includes(course);
+	const courseBusy = thread?.revision === revision ? thread.busy : w.state?.interludeRunning?.includes(course);
+	const busy = running || stopping || pending || followUp.pending || courseBusy;
 	const voice = useDictation({ destination: "explicit", disabled: running, enabled: !!question || !!c?.spaceId,
 		append: s => change(joinDictation(readText(), s)) });
 	useEffect(() => {
