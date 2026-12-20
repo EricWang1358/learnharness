@@ -70,7 +70,7 @@ export const visualInputSchema = Type.Object({
 	pdf: Type.Optional(
 		Type.Object(
 			{
-				path: Type.String({ minLength: 1, description: "Path to the learner's PDF (relative or absolute), exactly as they gave it." }),
+				path: Type.String({ description: "Path to the learner's PDF (relative or absolute), exactly as they gave it." }),
 				page: Type.Integer({ minimum: 1, description: "The 1-based page that holds the figure." }),
 			},
 			{
@@ -193,8 +193,11 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			// An unusable image path, PDF or page fails the CALL (no job is
 			// created), so the teacher corrects it in the same turn. A blank
 			// image path means no image: models fill optional fields with "".
-			execute: serverExecute("visual", visualInputSchema, async ({ image, ...rest }, { toolCallId, signal }) => {
-				const input: VisualInput = image?.trim() ? { ...rest, image } : rest;
+			execute: serverExecute("visual", visualInputSchema, async ({ image, pdf, ...rest }, { toolCallId, signal }) => {
+				// Some models fill both source slots with placeholders when drawing
+				// from scratch. Keep real paths and non-default pages subject to validation.
+				const placeholder = pdf?.page === 1 && (!pdf.path.trim() || (image !== undefined && /^[\\/]+$/.test(pdf.path.trim())));
+				const input: VisualInput = { ...rest, ...(image?.trim() ? { image } : {}), ...(pdf && !placeholder ? { pdf } : {}) };
 				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
 					if (input.image !== undefined && input.pdf !== undefined) throw new Error("Pass either image or pdf, not both.");
 					if (input.image !== undefined) await checkLearnerImage(input.image);

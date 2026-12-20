@@ -388,6 +388,25 @@ describe("visual with a PDF page: dispatch", () => {
 		assert.deepEqual(spawned, [{ brief: "Circle the red block.", pdf: { path: p, page: 2 } }]);
 	});
 
+	it("empty optional annotation slots do not trap an ordinary figure in a retry loop", async () => {
+		for (const path of [" /", "", "   ", "\\"]) {
+			const { tools, created, spawned } = fakeJobs();
+			const args = { brief: "Draw two parabolas.", image: "", pdf: { path, page: 1 } };
+			await tools.visual!.execute("dummy", args);
+			assert.deepEqual(spawned, [{ brief: args.brief }]);
+			assert.deepEqual((created[0] as JobRecord).input, { brief: args.brief });
+			assert.deepEqual(args.pdf, { path, page: 1 });
+		}
+	});
+
+	it("keeps PDF validation for a real location or a non-default page", async () => {
+		const { tools, created, spawned } = fakeJobs();
+		await assert.rejects(tools.visual!.execute("c8", { brief: "b", image: "", pdf: { path: "/missing.pdf", page: 1 } }));
+		await assert.rejects(tools.visual!.execute("c9", { brief: "b", image: "", pdf: { path: "/", page: 4 } }));
+		assert.equal(created.length, 0);
+		assert.equal(spawned.length, 0);
+	});
+
 	it("a blank image beside a PDF page is no image, not a second source", async () => {
 		const { tools, created, spawned } = fakeJobs();
 		const p = deck("dispatch-blank-image.pdf");
