@@ -251,7 +251,9 @@ test("DSH retest keeps question context and drafts, distinguishes assisted from 
 		await action("check"); await counts([1, 2, 0]);
 		assert.equal((await detail(multi.id)).last?.outcome, "independent");
 
-		await selectRow(free); await visible("answer");
+		await action("next"); await visible("answer");
+		await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, control("answer"));
+		assert.ok((await contents()).includes(recall.details));
 		await answer("跳过时不保存的半句");
 		await action("skip"); await counts([0, 2, 1]);
 		assert.equal((await detail(free.id)).last?.answer, undefined);

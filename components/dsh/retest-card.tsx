@@ -80,8 +80,13 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	useEffect(() => { drafts.set(detail.id, draft); }, [detail.id, drafts, draft]);
 	useEffect(() => {
 		const active = document.activeElement;
-		if (focusAnswer && (!active || active === document.body || active.matches(".ds-retest, .ds-retest > header h2, [data-retest-id], [data-retest-status], .ds-retest-pages button"))) {
-			input.current?.focus({ preventScroll: true });
+		const field = input.current;
+		if (!focusAnswer || !field) return;
+		// Removing Next returns focus to the containing dialog until the new
+		// question loads. Never take focus back from search or another dialog.
+		if (!active || active === document.body || active === field.closest('[role="dialog"]') ||
+			active.matches(".ds-retest > header h2, [data-retest-id], [data-retest-status], .ds-retest-pages button")) {
+			field.focus({ preventScroll: true });
 		}
 	}, [focusAnswer]);
 	useEffect(() => {
