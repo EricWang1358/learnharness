@@ -292,11 +292,12 @@ const dshOpen = (id: string) => ({ version: 1, op: "dsh-open", id });
 const dshError = (id: string, code: string) => ({ version: 1, op: "dsh-error", id, code });
 const dshOffer = (id: string) => ({ version: 1, op: "dsh-entry", id, port: dshPort, launchToken });
 
-function entryFixture(behavior: string) {
+function entryFixture(behavior: string, beforeReady = "") {
 	return [
 		"const entryUrl = " + JSON.stringify(entryUrl) + ";",
 		"const reply = (id, url) => process.send({channel:'lh:dsh', op:'entry', id, url});",
 		"const closed = () => process.send({channel:'lh:dsh', op:'closed'});",
+		beforeReady,
 		"process.send(" + JSON.stringify(ready) + ");",
 		behavior,
 		idle,
@@ -317,9 +318,10 @@ async function stopEntry(control: ReturnType<typeof launch>, offers = 0) {
 test("the private native launch is opt-in and a matched reply alone supplies the capability", options, async t => {
 	const id = requestId(1);
 	const badId = requestId(45);
+	// Send the unsolicited pair before ready on the same IPC channel. Once
+	// ready reaches the parent, a real open with the same id can race it.
+	const unsolicited = "reply(" + JSON.stringify(id) + ", entryUrl); closed();";
 	const fixture = await bundle(t, entryFixture([
-		"reply(" + JSON.stringify(id) + ", entryUrl);",
-		"closed();",
 		"console.log('raw child output', entryUrl);",
 		"console.error('raw child output', entryUrl);",
 		"process.on('message', packet => {",
@@ -328,7 +330,7 @@ test("the private native launch is opt-in and a matched reply alone supplies the
 		"  reply(packet.id, entryUrl);",
 		"  reply(packet.id, entryUrl);",
 		"});",
-	].join("\n")));
+	].join("\n"), unsolicited));
 	const control = launch(t, fixture);
 	control.put(dshOpen(id));
 	assert.deepEqual(await control.next(), dshError(id, "not_ready"));
