@@ -5,6 +5,11 @@ import { Search, X } from "lucide-react";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { searchSettings, type SettingsMatch } from "./settings-search";
 
+const focusable = "button:not(:disabled), input:not(:disabled), [tabindex='0']";
+function isActionGroup(id: string | undefined) {
+	return id === "row-version" || id?.startsWith("restore-") || id?.startsWith("voice-model-");
+}
+
 /** The input lives in the header and its list replaces only the navigation.
  *  A query never unmounts an editor or opens another page until selected. */
 export function useSettingsFinder<K extends string>(
@@ -32,11 +37,26 @@ export function useSettingsFinder<K extends string>(
 		if (expanded) results.current?.querySelector<HTMLElement>("[aria-selected=true]")?.scrollIntoView?.({ block: "nearest" });
 	}, [expanded, current, query]);
 	function select(match: SettingsMatch<K>) {
+		// A pointer selection unmounts the focused result. Anchor focus on the
+		// persistent input so the dialog trap does not claim it while loading.
+		input.current?.focus({ preventScroll: true });
 		edit("");
 		navigate(match.section, match.target);
 	}
 	function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-		if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+		if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+		// The shell cancels native Tab on capture. Only handle a search landing,
+		// leaving existing controls, key recording and popup navigation alone.
+		const landing = event.target;
+		if (event.key === "Tab" && !event.metaKey && !event.altKey && !event.ctrlKey &&
+			landing instanceof HTMLElement && landing.tabIndex === -1 && isActionGroup(landing.dataset.testid)) {
+			event.preventDefault();
+			event.stopPropagation();
+			const control = !event.shiftKey && landing.querySelector<HTMLElement>(focusable);
+			(control || input.current)?.focus();
+			return;
+		}
+		if (event.defaultPrevented) return;
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
 			event.preventDefault();
 			event.stopPropagation();
@@ -106,6 +126,7 @@ export function useSettingDestination(content: RefObject<HTMLDivElement | null>,
 		let temporaryFocus: HTMLElement | undefined;
 		function reveal() {
 			if (initial !== document.activeElement && document.activeElement !== document.body) return true;
+			if (initial instanceof HTMLInputElement && initial.type === "search" && initial.value) return true;
 			const row = root!.querySelector<HTMLElement>(`[data-testid="${target}"]`);
 			if (!row) return false;
 			highlighted = row.closest<HTMLElement>(".ds-preference-row, .lh-settings-row, label") ?? row;
@@ -113,7 +134,7 @@ export function useSettingDestination(content: RefObject<HTMLDivElement | null>,
 			highlighted.scrollIntoView?.({ block: "center", inline: "nearest" });
 			// Holding Enter to jump to a result must never reset preferences,
 			// download an update or restart the app. Tab reaches the action.
-			if (target === "row-version" || target?.startsWith("restore-")) {
+			if (isActionGroup(target)) {
 				if (!row.hasAttribute("tabindex")) {
 					row.tabIndex = -1;
 					temporaryFocus = row;
@@ -121,7 +142,6 @@ export function useSettingDestination(content: RefObject<HTMLDivElement | null>,
 				row.focus({ preventScroll: true });
 				return true;
 			}
-			const focusable = "button:not(:disabled), input:not(:disabled), [tabindex='0']";
 			const control = row.matches(focusable) ? row : row.querySelector<HTMLElement>(focusable);
 			(control ?? nav)?.focus({ preventScroll: true });
 			return true;

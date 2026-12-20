@@ -1,0 +1,148 @@
+/** Isolated desktop fixture, local tutor and a browser with no audio permissions.
+ * LH_DSH_BROWSER_TEST=1 node --import tsx --test tests/dsh/settings-preferences.smoke.ts */
+import assert from "node:assert/strict";
+import { mkdir, realpath } from "node:fs/promises";
+import { resolve } from "node:path";
+import test from "node:test";
+import { desktopFixture } from "./desktop-fixture.ts";
+import { tutorFixture } from "./upstream.ts";
+
+const selector = (name: string) => '[data-testid="' + name + '"]';
+const answer = selector("practice-thinking-field") + ' [contenteditable="true"]';
+
+test("desktop settings search, delayed pages, reset and undo keep an open practice intact", {
+	timeout: 100_000, skip: process.env.LH_DSH_BROWSER_TEST !== "1" && "Requires Chrome with LH_DSH_BROWSER_TEST=1",
+}, async t => {
+	let turn = 0;
+	const fixture = await tutorFixture(t, n => {
+		if (!fixture.requests[n - 1]!.tools?.some(x => x.function.name === "problem")) return "课堂测试";
+		if (++turn === 1) return { name: "problem", input: { mode: "recall", statement: "填空题：3 + 4 = ___。", modelSolution: "7" } };
+		if (turn === 2) return { name: "conclude", input: { outcome: "solved", verdict: "正确。",
+			rung: null, missClass: null, retest: false } };
+		return "结束。";
+	});
+	const { base, headers, api, select, restart } = await desktopFixture(t, fixture);
+	const folder = resolve(fixture.home, "课堂测试");
+	await mkdir(folder);
+	await select(await realpath(folder));
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	const provider = "settings-fixture";
+	await api("/api/dsh-providers", { action: "add", provider, name: "Local", api: "openai-completions",
+		models: ["tutor"], baseURL: fixture.endpoint, key: "local-fixture", revision });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	await api("/api/settings/general", { uiLanguage: "zh" }, "PUT");
+	await api("/api/settings/appearance", { theme: "default", questionFontSize: 26, proseFontSize: 18 }, "PUT");
+	const settings = async () => (await (await api("/api/settings")).json()).settings;
+	const original = await settings();
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({ channel: "chrome", headless: true, defaultViewport: { width: 1060, height: 800 } });
+	try {
+		const page = await browser.newPage();
+		page.setDefaultTimeout(14_000);
+		const privateQuery = "synthetic-search-only-16384";
+		const answers: string[] = [];
+		let leaked = false;
+		let refuseAppearance = false;
+		await page.setRequestInterception(true);
+		page.on("request", request => {
+			if (request.url().includes(privateQuery) || request.postData()?.includes(privateQuery)) leaked = true;
+			if (new URL(request.url()).origin !== base) return void request.abort();
+			if (request.url() === base + "/api/chat" && request.method() === "POST") {
+				const { input } = JSON.parse(request.postData()!);
+				if (input.type === "thinking") answers.push(input.text);
+			}
+			if (refuseAppearance && request.url() === base + "/api/settings/appearance" && request.method() === "PUT") {
+				refuseAppearance = false;
+				return void request.respond({ status: 500, contentType: "application/json", body: '{"error":"Test failure"}' });
+			}
+			void request.continue({ headers: { ...request.headers(), ...headers } });
+		});
+		const click = (key: string) => page.locator(selector(key)).click();
+		const focused = (key: string) => page.waitForFunction(s => document.activeElement === document.querySelector(s), {}, selector(key));
+		const write = async (section: string, action: () => Promise<unknown>, status = 200) => {
+			const [res] = await Promise.all([page.waitForResponse(r => r.url() === base + "/api/settings/" + section &&
+				r.request().method() === "PUT"), action()]);
+			assert.equal(res.status(), status);
+		};
+		const choose = async (key: string, value: string, section: string) => {
+			await click(key);
+			await write(section, () => page.locator(selector(key + "-menu") + ' button[value="' + value + '"]').click());
+			await page.waitForFunction((s, v) => document.querySelector<HTMLButtonElement>(s)?.value === v, {}, selector(key), value);
+		};
+		const find = async (text: string, target: string, pointer = false) => {
+			await page.focus(selector("settings-search"));
+			await page.keyboard.sendCharacter(text);
+			const row = selector("settings-results") + ' [data-target="' + target + '"]';
+			await page.waitForSelector(row);
+			if (pointer) await page.locator(row).click();
+			else {
+				assert.equal(await page.$eval(row, el => el.getAttribute("aria-selected")), "true", text);
+				await page.keyboard.press("Enter");
+			}
+			await page.waitForFunction(s => !!document.querySelector(s)?.closest("[data-setting-found]"), {}, selector(target));
+		};
+		await page.goto(base + "/chat/new?mode=practice");
+		await page.waitForSelector(selector("practice-props-chip"), { visible: true });
+		await page.locator(selector("composer") + ' [contenteditable="true"]').click();
+		await page.keyboard.sendCharacter("练习填空题");
+		await page.keyboard.press("Enter");
+		await page.waitForSelector(answer, { visible: true });
+		await page.locator(answer).click();
+		await page.keyboard.type("7");
+		await click("settings-entry");
+		await click("settings-nav-classroom");
+		await page.focus(selector("settings-search"));
+		await page.keyboard.sendCharacter(privateQuery);
+		await page.keyboard.press("Escape");
+		await page.waitForSelector(selector("settings-results"), { hidden: true });
+		assert.equal(await page.evaluate(q => [localStorage, sessionStorage].some(store =>
+			Object.values(store).some(value => String(value).includes(q))), privateQuery), false);
+		// The pointer removes a result before the provider list has loaded.
+		await find("默认主模型", "dsh-default-model", true);
+		await focused("dsh-default-model");
+		await find("Ctrl + Enter", "classroom-submitShortcut");
+		await choose("classroom-submitShortcut", "mod-enter", "appearance");
+		await find("综合题", "teaching-finale");
+		await choose("teaching-finale", "offer", "agent");
+		await find("重置字号", "restore-size");
+		await focused("restore-size");
+		await page.keyboard.press("Enter");
+		assert.equal((await settings()).appearance.questionFontSize, 26);
+		await page.keyboard.press("Tab");
+		await focused("reset-size");
+		refuseAppearance = true;
+		await write("appearance", () => page.keyboard.press("Enter"), 500);
+		await page.waitForSelector(selector("restore-size") + " [role=alert]");
+		assert.equal((await settings()).appearance.questionFontSize, 26);
+		await write("appearance", () => click("reset-size"));
+		await page.waitForFunction(s => document.querySelector(s)?.textContent === "撤销恢复", {}, selector("reset-size"));
+		assert.equal((await settings()).appearance.questionFontSize, undefined);
+		await write("appearance", () => click("reset-size"));
+		await find("界面语言", "ui-language");
+		await write("general", () => click("ui-language-en"));
+		await page.setViewport({ width: 635, height: 720 });
+		await find("题干字号", "row-question-size");
+		await page.waitForSelector(selector("settings-search") + '[placeholder="Search settings"]');
+		assert.ok(await page.$eval(selector("settings-content"), el => el.scrollWidth - el.clientWidth <= 2));
+		await click("settings-close");
+		await page.waitForSelector(selector("settings-dialog"), { hidden: true });
+		assert.equal(await page.$eval(answer, el => el.textContent), "7");
+		await page.focus(answer);
+		await page.keyboard.press("Enter");
+		await page.keyboard.sendCharacter("because 3 + 4 = 7");
+		assert.deepEqual(answers, []);
+		await page.keyboard.down("Control");
+		await page.keyboard.press("Enter");
+		await page.keyboard.up("Control");
+		await page.waitForSelector(selector("next-problem-button"), { visible: true });
+		assert.deepEqual(answers, ["7\nbecause 3 + 4 = 7"]);
+		await page.goto("about:blank");
+		await restart();
+		const stored = await settings();
+		assert.deepEqual(stored.models, original.models);
+		assert.deepEqual(stored.agent.teaching, { finale: "offer" });
+		assert.deepEqual(stored.appearance, { ...original.appearance, classroom: { submitShortcut: "mod-enter" } });
+		assert.equal(stored.general.uiLanguage, "en");
+		assert.equal(leaked, false);
+	} finally { await browser.close(); }
+});
