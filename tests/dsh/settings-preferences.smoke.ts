@@ -43,10 +43,17 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		const answers: string[] = [];
 		let leaked = false;
 		let refuseAppearance = false;
+		let pauseAppearance: ((resume: () => Promise<void>) => void) | undefined;
 		await page.setRequestInterception(true);
 		page.on("request", request => {
 			if (request.url().includes(privateQuery) || request.postData()?.includes(privateQuery)) leaked = true;
 			if (new URL(request.url()).origin !== base) return void request.abort();
+			const resume = () => request.continue({ headers: { ...request.headers(), ...headers } });
+			if (pauseAppearance && request.url() === base + "/api/settings/appearance" && request.method() === "PUT") {
+				pauseAppearance(resume);
+				pauseAppearance = undefined;
+				return;
+			}
 			if (request.url() === base + "/api/chat" && request.method() === "POST") {
 				const { input } = JSON.parse(request.postData()!);
 				if (input.type === "thinking") answers.push(input.text);
@@ -55,7 +62,7 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 				refuseAppearance = false;
 				return void request.respond({ status: 500, contentType: "application/json", body: '{"error":"Test failure"}' });
 			}
-			void request.continue({ headers: { ...request.headers(), ...headers } });
+			void resume();
 		});
 		const click = (key: string) => page.locator(selector(key)).click();
 		const focused = (key: string) => page.waitForFunction(s => document.activeElement === document.querySelector(s), {}, selector(key));
@@ -99,8 +106,21 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 				rows[0]!.getBoundingClientRect().bottom <= rows[1]!.getBoundingClientRect().top];
 		});
 		assert.deepEqual(sizes, ["18px", "26px", "18px", true]);
+		// Two pages edit one appearance record. Hold the first PUT until
+		// the user has committed a second, unrelated change.
+		const held = new Promise<() => Promise<void>>(resolve => { pauseAppearance = resolve; });
+		await click("classroom-choiceSpacing");
+		await page.locator(selector("classroom-choiceSpacing-menu") + ' button[value="roomy"]').click();
+		const resume = await held;
 		await click("classroom-open-appearance");
 		await focused("input-prose-size");
+		const saved = page.waitForResponse(r => r.url() === base + "/api/settings/appearance"
+			&& r.request().method() === "PUT" && JSON.parse(r.request().postData()!).proseFontSize === 22);
+		await page.locator(selector("input-prose-size")).fill("22");
+		await page.keyboard.press("Enter");
+		await resume();
+		assert.ok((await saved).ok());
+		assert.deepEqual((await settings()).appearance, { ...original.appearance, proseFontSize: 22, classroom: { choiceSpacing: "roomy" } });
 		await click("settings-nav-classroom");
 		await page.focus(selector("settings-search"));
 		await page.keyboard.sendCharacter(privateQuery);
@@ -168,7 +188,7 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		const stored = await settings();
 		assert.deepEqual(stored.models, original.models);
 		assert.deepEqual(stored.agent.teaching, { finale: "offer" });
-		assert.deepEqual(stored.appearance, { ...original.appearance, classroom: { submitShortcut: "mod-enter" } });
+		assert.deepEqual(stored.appearance, { ...original.appearance, proseFontSize: 22, classroom: { choiceSpacing: "roomy", submitShortcut: "mod-enter" } });
 		assert.equal(stored.general.uiLanguage, "en");
 		assert.equal(leaked, false);
 	} finally { await browser.close(); }

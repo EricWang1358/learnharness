@@ -259,7 +259,7 @@ export function AppearanceSection({
 	/** The record's appearance delta (absent = factory). */
 	appearance: AppearanceSettings | undefined;
 	/** PUT the whole appearance section; the page re-applies on success. */
-	onSectionChange: (next: AppearanceSettings) => boolean | Promise<boolean>;
+	onSectionChange: (next: AppearanceSettings, field?: keyof AppearanceSettings) => boolean | Promise<boolean>;
 }) {
 	const uiText = useUiText();
 	const { appearance: resolved, activeTheme, colors, themes, refreshThemes } = useAppearance();
@@ -276,10 +276,10 @@ export function AppearanceSection({
 			onCommit={(value) => {
 				// An empty question size restores inheritance, not a fixed copy
 				// of today's reading size. Empty prose restores the factory size.
-				if (value === "") return onSectionChange({ ...appearance, [key]: undefined });
+				if (value === "") return onSectionChange({ ...appearance, [key]: undefined }, key);
 				const size = Number(value);
 				if (!Number.isFinite(size)) return false;
-				return onSectionChange({ ...appearance, [key]: clampProseFontSize(size) });
+				return onSectionChange({ ...appearance, [key]: clampProseFontSize(size) }, key);
 			}}
 		/>
 	);

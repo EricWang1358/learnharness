@@ -65,6 +65,7 @@ import { FlavorSettings, PermissionSetting } from "../dsh/flavor";
 import { SlidersHorizontal } from "lucide-react";
 import { UserRound, DatabaseZap, Workflow, FileCode, BookOpenText, GraduationCap, RotateCcw } from "lucide-react";
 import { ClassroomPreferencesPanel } from "./classroom-preferences";
+import { replaySettingsEdit } from "./pending-edits";
 import { TeachingPreferencesPanel } from "./teaching-preferences";
 import { useSettingDestination, useSettingsFinder } from "./settings-finder";
 import { PreferenceDefaultsPanel } from "./preference-defaults";
@@ -121,6 +122,7 @@ interface SettingsWriteOrder {
 	record?: UserSettings;
 	fileAccessError?: string | null;
 	pendingWrites: number;
+	dshSave?: Promise<void>;
 	promptDeletion?: Promise<void>;
 	listeners: Set<(record: UserSettings, fileAccessError: string | null) => void>;
 }
@@ -353,17 +355,29 @@ export function SettingsDialogBody({
 			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction",
 			body: object,
 			confirms?: (stored: UserSettings) => boolean,
+			explicitField?: keyof AppearanceSettings,
 		): Promise<boolean> => {
 			const authority = writeOrder.current;
+			const seen = authority.record?.[section];
 			while (authority.promptDeletion) await authority.promptDeletion;
+			// Classroom and Appearance (also Learning and Agent) share
+			// whole-section PUTs. Order the requests across page changes
+			// and dialog reopen, not just their visible acknowledgements.
+			const previous = authority.dshSave;
+			const done = dshWindows ? settingsCompletion() : undefined;
+			if (done) authority.dshSave = done.promise;
 			const ticket = ++authority.issued;
 			authority.pendingWrites++;
 			setError(null);
 			try {
+				if (previous) await previous;
+				const payload = dshWindows && (section === "agent" || section === "appearance")
+					? replaySettingsEdit(seen, body, authority.record?.[section], explicitField)
+					: body;
 				const res = await fetch(`/api/settings/${section}`, {
 					method: "PUT",
 					headers: { "content-type": "application/json" },
-					body: JSON.stringify(body),
+					body: JSON.stringify(payload),
 				});
 				if (!res.ok) {
 					const detail = (await res.json().catch(() => ({}))) as {
@@ -399,6 +413,10 @@ export function SettingsDialogBody({
 				return false;
 			} finally {
 				authority.pendingWrites--;
+				if (done) {
+					if (authority.dshSave === done.promise) authority.dshSave = undefined;
+					done.resolve();
+				}
 			}
 		},
 		[changeLanguage, onAppearanceChange, writeOrder],
@@ -610,8 +628,8 @@ export function SettingsDialogBody({
 								>
 									<AppearanceSection
 										appearance={record.appearance}
-										onSectionChange={(next: AppearanceSettings) =>
-											write("appearance", next)
+										onSectionChange={(next: AppearanceSettings, field) =>
+											write("appearance", next, undefined, field)
 										}
 									/>
 									<StartExpandedSwitches onToggle={toggleDisclosure} />
