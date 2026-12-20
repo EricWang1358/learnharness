@@ -9,12 +9,13 @@ import { spawn } from "node:child_process";
 import { synthesizeWindowsSpeech } from "./speech-fixture.ts";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { tutorFixture } from "./upstream.ts";
+import { desktopFixture } from "./desktop-fixture.ts";
 
 
 test("packaged Windows DSH · offline voice settings, editable main and side drafts, cancel and removal", {
@@ -229,5 +230,122 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		await api(modelPath, undefined, "DELETE");
 		assert.deepEqual((await (await api("/api/settings")).json()).availableEngines, []);
 		assert.equal((await (await api(statusPath)).json()).model.state, "missing");
+	} finally { await browser.close(); }
+});
+
+test("packaged Windows DSH · an open teaching check keeps reading and answer dictation separate", {
+	timeout: 120_000,
+	skip: process.platform !== "win32" || !process.env.LH_DSH_VOICE_MODEL ? "Requires Windows with LH_DSH_VOICE_MODEL set" : false,
+}, async t => {
+	const fixture = await tutorFixture(t, n => {
+		if (n === 1) return { name: "probe_done", input: { assessment: { strands: [{ strand: "状态更新", assessment: "能描述节点的行为。" }] } } };
+		if (n === 2) return { name: "plan_init", input: { mermaid: "graph TD\nstate[状态更新]" } };
+		if (n === 3) return "开始学习状态更新。";
+		if (n === 4) return { name: "explain", text: "写入一个字段时，看看另一个字段会怎样。", input: {
+			nodeId: "state", type: "check", question: "一个节点更新 `output`，下一个节点只追加 `messages`。哪个字段保留原值？",
+			correctAnswer: "output 保留上次写入的值。",
+		} };
+		return "已收到作答。";
+	});
+	const { api, base, headers, data, select, workspace } = await desktopFixture(t, fixture);
+	const folder = resolve(fixture.home, "课堂演示");
+	await mkdir(folder);
+	const space = await select(await realpath(folder));
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	const provider = "local-teacher";
+	await api("/api/dsh-providers", { action: "add", provider, name: "Local", baseURL: fixture.endpoint,
+		api: "openai-completions", revision, models: ["tutor"], vision: false, key: "local-fixture" });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const { id } = await (await api("/api/chats", { title: "状态更新", workspace: { space: space.id, mode: "learn", permission: "read-only" } })).json();
+	await workspace({ action: "course", course: id, mode: "learn", permission: "read-only", notes: false });
+	const models = resolve(data, "dictation", "models", "sensevoice");
+	await mkdir(models, { recursive: true });
+	for (const file of ["model.int8.onnx", "tokens.txt"]) {
+		await copyFile(resolve(process.env.LH_DSH_VOICE_MODEL!, file), resolve(models, file));
+	}
+	assert.equal((await (await api("/api/stt/local?engine=sensevoice")).json()).model.state, "ready");
+	for (const text of ["讲一讲状态更新", "好，继续。", "请出题。"]) {
+		if (fixture.requests.length >= 4) break;
+		await api("/api/chat", { chatId: id, input: { type: "text", text } });
+		assert.match(await (await api("/api/chats/" + id + "/stream")).text(), /\[DONE\]/);
+	}
+	assert.equal(fixture.requests.length, 4);
+	const audio = resolve(fixture.home, "spoken-draft.wav");
+	synthesizeWindowsSpeech(audio);
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({
+		headless: true, defaultViewport: { width: 1360, height: 900 },
+		...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" }),
+		args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture=" + audio],
+	});
+	try {
+		const page = await browser.newPage();
+		page.setDefaultTimeout(15_000);
+		const uploads: string[] = [];
+		const local = "/api/stt/transcribe/sensevoice";
+		await page.setRequestInterception(true);
+		page.on("request", request => {
+			const url = new URL(request.url());
+			if (url.origin !== base) return void request.abort();
+			if (url.pathname.startsWith("/api/stt/transcribe/") || url.pathname === "/api/stt/token") uploads.push(url.pathname);
+			void request.continue({ headers: { ...request.headers(), ...headers } });
+		});
+		const sel = (key: string) => '[data-testid="' + key + '"]';
+		const notes = sel("reading-thinking-field") + ' [contenteditable="true"]';
+		const answer = sel("answer-field") + ' [contenteditable="true"]';
+		const readingMic = sel("reading-dictation-toggle"), toolbarMic = sel("dictation-toggle");
+		const read = (selector: string) => page.$eval(selector, el => el.textContent);
+		const dictate = async (target: string, blocked: string, typeInto: string, text: string) => {
+			await page.locator(target).click();
+			await page.waitForSelector((target === readingMic ? sel("reading-thinking-field") : sel("dictation-bar")) + " " + sel("dictation-clock"));
+			await page.waitForSelector(blocked + ":disabled");
+			// The other field receives keyboard input during recording. Moving
+			// focus must not retarget the audio or submit either draft.
+			await page.locator(typeInto).click();
+			await page.keyboard.press("End");
+			await page.keyboard.sendCharacter(text);
+			const folder = process.env.LH_DSH_SCREENSHOTS;
+			if (folder && target === readingMic) {
+				await page.screenshot({ path: resolve(folder, "reading-notes-recording.png") as `${string}.png` });
+			}
+			await wait(5500);
+			const [res] = await Promise.all([page.waitForResponse(r => r.url() === base + local), page.locator(target).click()]);
+			assert.ok(res.ok());
+			const transcript = (await res.json()).text as string;
+			assert.ok(transcript.length > 1);
+			return transcript;
+		};
+		await page.goto(base + "/chat/" + id);
+		await page.waitForSelector(notes, { visible: true });
+		if (await page.$(sel("teach-check-reveal"))) await page.locator(sel("teach-check-reveal")).click();
+		await page.waitForSelector(answer, { visible: true });
+		const picker = sel("dsh-voice-picker");
+		await page.waitForSelector(picker, { visible: true });
+		assert.equal((await read(picker))?.trim(), "本机");
+		assert.match(await page.$eval(picker, el => el.getAttribute("title") ?? ""), /SenseVoice/);
+		await page.locator(notes).click();
+		await page.keyboard.sendCharacter("先看顺序。");
+		await page.locator(readingMic).click();
+		await page.locator(sel("reading-dictation-cancel")).click();
+		await page.waitForSelector(toolbarMic + ":enabled");
+		assert.equal(await read(notes), "先看顺序。");
+		assert.deepEqual(uploads, []);
+		const first = await dictate(readingMic, toolbarMic, answer, "保留。");
+		await page.waitForFunction((s, text) => document.querySelector(s)?.textContent === text, {}, notes, "先看顺序。 " + first);
+		assert.equal(await read(answer), "保留。");
+		const second = await dictate(toolbarMic, readingMic, notes, "检查。");
+		await page.waitForFunction((s, text) => document.querySelector(s)?.textContent === text, {}, answer, "保留。 " + second);
+		const expectedNotes = "先看顺序。 " + first + "检查。";
+		assert.equal(await read(notes), expectedNotes);
+		assert.deepEqual(uploads, [local, local]);
+		assert.equal(fixture.requests.length, 4);
+		const post = page.waitForRequest(r => r.url() === base + "/api/chat" && r.method() === "POST");
+		await page.locator(answer).click();
+		await page.keyboard.press("Enter");
+		const { input } = JSON.parse((await post).postData()!);
+		assert.equal(input.type, "answer");
+		assert.equal(input.answer.readingThinking, expectedNotes);
+		assert.equal(input.answer.text, "保留。 " + second);
+		await page.waitForFunction(() => document.body.innerText.includes("已收到作答。"));
 	} finally { await browser.close(); }
 });
