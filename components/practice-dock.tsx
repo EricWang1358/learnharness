@@ -8,6 +8,7 @@ import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
+import { useAppearance } from "@/components/settings/appearance";
 import { useOptionalInteractionLayers, type InteractionLayersController } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
@@ -165,7 +166,9 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 	 * means the field is often never focused — the window-level Enter
 	 * (typing surfaces and buttons excluded) submits the trace. Mounted
 	 * while the dock is — collapsed bar included (the trace survives). */
-	useEnterSubmits(submit, rootRef);
+	const shortcut = useAppearance().appearance.classroom?.submitShortcut;
+	const requireModifier = nativeDsh && shortcut === "mod-enter";
+	useEnterSubmits(submit, rootRef, requireModifier);
 
 	/* ── the collapsed bar ── */
 	const bar = (
@@ -237,7 +240,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 						}
 						// Enter SENDS — the single lane (owner round 2, 2026-10-05);
 						// Shift+Enter is the newline, ⌘/Ctrl+Enter the chord too.
-						if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+						if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (!requireModifier && !e.shiftKey))) {
 							e.preventDefault();
 							submit();
 						}
@@ -253,7 +256,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 				    field 10 − p-1 (4) = button 6. */}
 				<div className="flex flex-wrap items-center justify-between gap-2 p-1">
 					<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-						{dshPractice ? compactionRunning ? uiText("整理上下文…") : uiText("↵ 提交 · ⇧↵ 换行") : compactionRunning ? uiText("compacting session…") : uiText("↵ submits · ⇧↵ newline")}
+						{dshPractice ? compactionRunning ? uiText("整理上下文…") : uiText(requireModifier ? "Ctrl ↵ 提交 · ↵ 换行" : "↵ 提交 · ⇧↵ 换行") : compactionRunning ? uiText("compacting session…") : uiText("↵ submits · ⇧↵ newline")}
 					</span>
 					<Button
 						type="button"

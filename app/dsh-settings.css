@@ -50,6 +50,36 @@
 .dsh-editor label { font-size: 14px; }
 .ds-voice-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 12px; }
 .ds-voice-options label { min-width: 0; }
+.dsh-frame [data-testid=voice-controls] > p { color: var(--quiet); font: 400 13px/20px var(--ds-font); }
+.ds-preferences { container: ds-preferences / inline-size; }
+.ds-preference-link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--quiet); }
+.ds-preference-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.ds-preference-row {
+	display: grid; grid-template-columns: minmax(0,1fr) minmax(144px, 32%); align-items: center; gap: 18px;
+	padding-block: 13px; border-bottom: 1px solid var(--line);
+}
+.ds-preference-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.ds-preference-row p { color: var(--quiet); font: 400 13px/20px var(--ds-font); margin-top: 2px; }
+.ds-preference-row > div:last-child { display: flex; min-width: 0; justify-content: flex-end; }
+.ds-preference-row :is(.ds-picker-field,input[type=number]) {
+	width: 100%; min-height: 35px; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line);
+	color: var(--ink); background: var(--surface); font: 400 14px/20px var(--ds-font);
+}
+.ds-preference-row input[type=number] { max-width: 88px; }
+.ds-preference-row .ds-picker-field:hover:enabled { background: var(--selected); }
+.ds-classroom-sample {
+	max-height: 205px; overflow: auto; margin-top: 14px; padding: 12px 14px;
+	border-radius: 12px; border: 1px solid var(--border); color: var(--foreground); background: var(--background);
+	overflow-wrap: anywhere;
+}
+.ds-classroom-sample > span { color: var(--muted-foreground); font-size: 12px; }
+.ds-classroom-sample p { margin: 6px 0; }
+.ds-sample-options { display: grid; grid-template-columns: 1fr 1fr; gap: var(--lh-choice-spacing, 8px); }
+.ds-sample-options > div { border-radius: 8px; border: 1px solid var(--border); padding: var(--lh-choice-spacing, 8px) 12px; }
+@container ds-preferences (max-width: 405px) {
+	.ds-preference-row { grid-template-columns: minmax(0,1fr); gap: 8px; }
+	.ds-preference-row > div:last-child { justify-content: flex-start; }
+}
 .dsh-editor input:not([type=checkbox]), .dsh-editor textarea, .dsh-editor .ds-picker-field {
 	display: block; width: 100%; margin-top: 6px; padding: 8px 12px; border-radius: 9px;
 	background: var(--surface); color: var(--ink); border: 1px solid var(--line);

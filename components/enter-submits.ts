@@ -65,7 +65,7 @@ export function buttonKeepsNativeEnter(el: HTMLElement): boolean {
 
 /** Mount-scoped: while the dock is mounted (a problem/question is active),
  *  plain Enter anywhere outside a typing surface or button submits it. */
-export function useEnterSubmits(submit: () => void, scopeRef?: RefObject<HTMLElement | null>): void {
+export function useEnterSubmits(submit: () => void, scopeRef?: RefObject<HTMLElement | null>, requireModifier = false): void {
 	const controller = useOptionalInteractionLayers();
 	const submitRef = useRef(submit);
 	submitRef.current = submit;
@@ -73,7 +73,7 @@ export function useEnterSubmits(submit: () => void, scopeRef?: RefObject<HTMLEle
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== "Enter" || e.defaultPrevented || rightPanelOrigin(e.target) || pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
 			if (!isInteractionScopeEligible(scopeRef ? scopeRef.current : document.body, controller)) return;
-			if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+			if (e.altKey || e.shiftKey || !!(e.metaKey || e.ctrlKey) !== requireModifier) return;
 			if (isTypingSurface(e) || isFocusedThinSelectKey(e, controller)) return;
 			const target = e.target as HTMLElement | null;
 			if (target?.tagName === "BUTTON" && buttonKeepsNativeEnter(target)) return;
@@ -82,5 +82,5 @@ export function useEnterSubmits(submit: () => void, scopeRef?: RefObject<HTMLEle
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [controller, scopeRef]);
+	}, [controller, scopeRef, requireModifier]);
 }

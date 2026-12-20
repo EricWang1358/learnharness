@@ -33,7 +33,7 @@ import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, C
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, parseDictationControls } from "../core/dictation.ts";
-import { normalizeBaseUrl, PROSE_FONT_MAX, PROSE_FONT_MIN, sanitizeDictationSettings } from "../core/settings.ts";
+import { normalizeBaseUrl, PROSE_FONT_MAX, PROSE_FONT_MIN, parseClassroomPreferences, sanitizeDictationSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -256,6 +256,11 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const settings: AppearanceSettings = {};
+	if (raw.classroom !== undefined) {
+		const classroom = parseClassroomPreferences(raw.classroom);
+		if (!classroom) return { ok: false, error: "Invalid classroom preferences" };
+		if (Object.keys(classroom).length) settings.classroom = classroom;
+	}
 	if (raw.theme !== undefined) {
 		if (!isThemeId(raw.theme)) return { ok: false, error: "theme must be a theme id (lowercase slug)" };
 		settings.theme = raw.theme;

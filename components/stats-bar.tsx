@@ -2,6 +2,8 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { ChartNoAxesColumn } from "lucide-react";
+import { useAppearance } from "./settings/appearance";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
@@ -102,6 +104,7 @@ export function StatsBar({
 	const cacheHitRate = useMemo(() => sessionCacheHitRate({ turns }), [turns]);
 	const references = useMemo(() => new Set(pricing?.referenceTurns), [pricing?.referenceTurns]);
 	const dsh = process.env.LH_RELEASE_PREFIX === "dsh-" || references.size > 0;
+	const summary = useAppearance().appearance.classroom?.usageSummary ?? "full";
 	const cache = useMemo(() => {
 		const steps = turns.flatMap(t => t.steps);
 		const known = steps.filter(s => s.cacheReadTokens !== undefined);
@@ -145,13 +148,12 @@ export function StatsBar({
 				onClick={() => setOpen((o) => !o)}
 				aria-expanded={open}
 				data-testid="stats-summary"
+				aria-label={summary === "icon" ? uiText("Session stats") : undefined}
+				title={summary !== "full" ? uiText("Session stats") : undefined}
 				className="flex items-center gap-1.5 tabular-nums transition-colors hover:text-foreground"
 			>
-				<span data-testid="stats-context">
-					{contextLabel}
-				</span>
-				<span aria-hidden>·</span>
-				<span data-testid="stats-cost">{costLabel}</span>
+				{summary === "icon" ? <ChartNoAxesColumn size={16} aria-hidden /> : <span data-testid="stats-context">{contextLabel}</span>}
+				{summary === "full" && <><span aria-hidden>·</span><span data-testid="stats-cost">{costLabel}</span></>}
 			</button>
 				{portal && createPortal(
 					<div

@@ -441,8 +441,57 @@ export const DISCLOSURES = {
 export type DisclosureKind = keyof typeof DISCLOSURES;
 export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];
 
+export const CLASSROOM_LINE_HEIGHTS = [1.35, 1.5, 1.75, 2] as const;
+export const CLASSROOM_NOTES_LIMITS = [6, 10, 16] as const;
+export interface ClassroomPreferences {
+	readingLineHeight?: (typeof CLASSROOM_LINE_HEIGHTS)[number];
+	questionLineHeight?: (typeof CLASSROOM_LINE_HEIGHTS)[number];
+	answerFontSize?: number;
+	choiceSpacing?: "compact" | "regular" | "roomy";
+	notesLimitRem?: (typeof CLASSROOM_NOTES_LIMITS)[number];
+	submitShortcut?: "enter" | "mod-enter";
+	usageSummary?: "full" | "context" | "icon";
+}
+
+/** Keep classroom controls isolated from the theme and from model settings. */
+export function parseClassroomPreferences(value: unknown): ClassroomPreferences | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return;
+	const raw = value as Record<string, unknown>;
+	const result: ClassroomPreferences = {};
+	for (const key of ["readingLineHeight", "questionLineHeight"] as const) {
+		if (raw[key] === undefined) continue;
+		const lineHeight = CLASSROOM_LINE_HEIGHTS.find(n => raw[key] === n);
+		if (!lineHeight) return;
+		result[key] = lineHeight;
+	}
+	const { answerFontSize, choiceSpacing, notesLimitRem, submitShortcut, usageSummary } = raw;
+	if (answerFontSize !== undefined) {
+		if (typeof answerFontSize !== "number" || !Number.isInteger(answerFontSize) || answerFontSize < PROSE_FONT_MIN || answerFontSize > PROSE_FONT_MAX) return;
+		result.answerFontSize = answerFontSize;
+	}
+	if (choiceSpacing !== undefined) {
+		if (choiceSpacing !== "compact" && choiceSpacing !== "regular" && choiceSpacing !== "roomy") return;
+		result.choiceSpacing = choiceSpacing;
+	}
+	if (notesLimitRem !== undefined) {
+		const limit = CLASSROOM_NOTES_LIMITS.find(n => n === notesLimitRem);
+		if (!limit) return;
+		result.notesLimitRem = limit;
+	}
+	if (submitShortcut !== undefined) {
+		if (submitShortcut !== "enter" && submitShortcut !== "mod-enter") return;
+		result.submitShortcut = submitShortcut;
+	}
+	if (usageSummary !== undefined) {
+		if (usageSummary !== "full" && usageSummary !== "context" && usageSummary !== "icon") return;
+		result.usageSummary = usageSummary;
+	}
+	return result;
+}
+
 /** Appearance settings — theme, color overrides, type, markdown emphasis. */
 export interface AppearanceSettings {
+	classroom?: ClassroomPreferences;
 	/** The active theme id (core/themes.ts presets or a custom file under
 	 *  THEMES_DIR). Absent or gone = "default". The theme declares the
 	 *  mode (dark/light) — the old `mode`/`lightBackground` keys are no
@@ -597,6 +646,7 @@ export interface FactorySettings {
 	general: Required<GeneralSettings>;
 	dictation: Required<DictationServiceSettings>;
 	appearance: {
+		classroom?: ClassroomPreferences;
 		theme: string;
 		background: string | null;
 		colors: AppearanceColorOverrides;
@@ -893,6 +943,8 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 		const size = raw[key];
 		if (typeof size === "number" && Number.isFinite(size)) out[key] = clampProseFontSize(size);
 	}
+	const classroom = parseClassroomPreferences(raw.classroom);
+	if (classroom && Object.keys(classroom).length) out.classroom = classroom;
 	const codeLigatures = boolOrDrop(raw.codeLigatures);
 	if (codeLigatures !== undefined) out.codeLigatures = codeLigatures;
 	const sessionNameSerif = boolOrDrop(raw.sessionNameSerif);

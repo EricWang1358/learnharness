@@ -218,6 +218,7 @@ body {
 .lh-question-text {
 	--lh-prose-size: var(--lh-question-size);
 	font-size: var(--lh-prose-size);
+	line-height: var(--lh-question-leading, var(--lh-prose-leading));
 }
 .lh-question-text [data-streamdown="code-block-body"] { font-size: .875em; line-height: 1.5; }
 .lh-question-text :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; }

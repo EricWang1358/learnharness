@@ -56,6 +56,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 		fontFamily: delta?.fontFamily ?? f.fontFamily,
 		proseFontSize: delta?.proseFontSize ?? f.proseFontSize,
 		questionFontSize: delta?.questionFontSize ?? delta?.proseFontSize ?? f.proseFontSize,
+		...(delta?.classroom && { classroom: delta.classroom }),
 		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
 		sessionNameSerif: delta?.sessionNameSerif ?? f.sessionNameSerif,
 		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
@@ -95,6 +96,15 @@ export function appearanceVars(
 	// for prose, user drafts and feedback, even when they share a question card.
 	vars["--lh-prose-size"] = `${a.proseFontSize}px`;
 	vars["--lh-question-size"] = `${a.questionFontSize}px`;
+	const classroom = a.classroom;
+	if (classroom?.readingLineHeight) vars["--lh-prose-leading"] = String(classroom.readingLineHeight);
+	if (classroom?.questionLineHeight) vars["--lh-question-leading"] = String(classroom.questionLineHeight);
+	if (classroom?.answerFontSize) vars["--lh-answer-size"] = `${classroom.answerFontSize}px`;
+	if (classroom?.notesLimitRem) vars["--lh-notes-limit"] = `${classroom.notesLimitRem}rem`;
+	if (classroom?.choiceSpacing) {
+		const spacing = { compact: 4, regular: 8, roomy: 12 }[classroom.choiceSpacing];
+		vars["--lh-choice-spacing"] = `${spacing}px`;
+	}
 	// Code surfaces opt in to this token; never change prose or UI shaping.
 	// "normal" permits the font's behavior rather than forcing glyph joining.
 	vars["--lh-code-ligatures"] = a.codeLigatures ? "normal" : "none";

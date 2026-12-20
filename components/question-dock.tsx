@@ -7,6 +7,7 @@ import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
+import { useAppearance } from "@/components/settings/appearance";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, isPluginWidgetLocalKey } from "./plugin-input-focus";
 import { isFocusedThinSelectKey } from "./thin-select-keys";
@@ -621,7 +622,9 @@ function QuestionDockForm({
 	/* ENTER SUBMITS FROM ANYWHERE (owner round 6, 2026-10-05): the same
 	 * law as the practice dock — dictated answers rarely focus the field.
 	 * Rides submit() so the dictation-flush law is shared, not forked. */
-	useEnterSubmits(submit, rootRef);
+	const shortcut = useAppearance().appearance.classroom?.submitShortcut;
+	const requireModifier = dshCourse && shortcut === "mod-enter";
+	useEnterSubmits(submit, rootRef, requireModifier);
 
 	// Selecting Other never clears the thinking field — two channels, the
 	// answer and the reasoning behind it, side by side.
@@ -790,7 +793,7 @@ function QuestionDockForm({
 				// A held Space auto-repeats; only the first keydown acts.
 				if (e.repeat) return;
 				kbdAct(kbdIdx, e);
-			} else if (e.key === "Enter") {
+			} else if (e.key === "Enter" && !requireModifier) {
 				if (kbdIdx === null || !canSubmit) return;
 				e.preventDefault();
 				submit();
@@ -1009,7 +1012,7 @@ function QuestionDockForm({
 									// included.
 									if (e.key === "Enter") {
 										e.preventDefault();
-										submit();
+										if (!requireModifier || e.metaKey || e.ctrlKey) submit();
 									}
 							}}
 							placeholder={OTHER_PLACEHOLDER}
@@ -1104,7 +1107,7 @@ function QuestionDockForm({
 								}
 								// Chat convention: Enter submits, Shift+Enter is a newline;
 								// ⌘/Ctrl+Enter also submits (universal across the app).
-								if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+								if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (!requireModifier && !e.shiftKey))) {
 									e.preventDefault();
 									submit();
 								}
@@ -1136,7 +1139,7 @@ function QuestionDockForm({
 								// THE STANDARD CHORD (owner round 5, 2026-10-05): Enter
 								// submits, Shift+Enter is a newline, ⌘/Ctrl+Enter works
 								// too — identical to the practice dock and the composer.
-								if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+								if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (!requireModifier && !e.shiftKey))) {
 									e.preventDefault();
 									submit();
 								}
@@ -1164,7 +1167,7 @@ function QuestionDockForm({
 							</Button>
 						</div>}
 						<span aria-hidden className={cn("pl-1.5 text-xs text-muted-foreground", classroomActions && "hidden @min-[500px]:inline")}>
-								{dshCourse ? compactionRunning ? uiText("整理上下文…") : uiText("↵ 提交 · ⇧↵ 换行") : compactionRunning ? uiText("compacting session…") : uiText("↵ submits · ⇧↵ newline")}
+								{dshCourse ? compactionRunning ? uiText("整理上下文…") : uiText(requireModifier ? "Ctrl ↵ 提交 · ↵ 换行" : "↵ 提交 · ⇧↵ 换行") : compactionRunning ? uiText("compacting session…") : uiText("↵ submits · ⇧↵ newline")}
 						</span>
 						<Button
 							type="submit"
