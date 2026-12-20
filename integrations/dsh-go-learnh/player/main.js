@@ -4,6 +4,7 @@ import { advance, assess, counts, current, fresh, reference, startOver, submit }
 import { locate, QUERY_LENGTH } from '../lib/locate.js'
 import { reviewMarker } from '../lib/review.js'
 import { stripLabel } from '../editor/label.js'
+import { questionParts } from '../lib/heading.js'
 
 const kinds = { single: '单选', multiple: '多选', bank: '选词填空', write: '简答' }
 const labels = { passed: '独立完成', review: '待复测', helped: '借助提示', skipped: '已跳过', unrated: '待核对', remaining: '未作答' }
@@ -102,7 +103,9 @@ function practice() {
   }
   main.append(header, track)
   if (q.context) main.append(render(q.context, 'context'))
-  main.append(render(q.prompt, '', 'h2'))
+  const { heading, stem } = questionParts(q.prompt)
+  if (heading) main.append(small(heading))
+  main.append(render(stem, '', 'h2'))
   if (run.phase === 'feedback') {
     main.append(...feedback(q, progress.results[i]))
     const last = run.position === run.list.length - 1
@@ -274,10 +277,11 @@ function history(stats) {
   for (const [i, r] of progress.results.entries()) {
     const q = pack.questions[i]
     const label = labels[r?.outcome || 'remaining']
+    const { heading, stem } = questionParts(q.prompt)
     const item = button('', () => sheet('第 ' + (i + 1) + ' 题 · ' + kinds[q.kind],
-      q.context ? render(q.context, 'context') : null, render(q.prompt, '', 'h2'),
+      q.context ? render(q.context, 'context') : null, heading ? small(heading) : null, render(stem, '', 'h2'),
       ...feedback(q, r, false), button('返回记录', closeSheet)))
-    item.replaceChildren(el('span', 'small', i+1 + '.'), el('span', 'clip', q.prompt), el('span', 'meta', label))
+    item.replaceChildren(el('span', 'small', i+1 + '.'), el('span', 'clip', stem), el('span', 'meta', label))
     item.disabled = !r
     list.append(el('li', '', item))
   }
@@ -308,7 +312,7 @@ async function showReview(btn) {
       copy.textContent = '请手动复制上方文字'
     }
   }, 'primary')
-  const guide = id ? '回到电脑，在题单编辑器打开相同的 JSON，点「按手机复习清单筛题」，粘贴全部内容。' :
+  const guide = id ? '回到电脑，在「错题复测 → 从手机选题」或离线制题页打开原题单，粘贴完整清单（含末尾匹配码）。' :
     '当前浏览器无法生成题单匹配码。你仍可复制题号，手动找回要复测的题。'
   sheet('复习清单', el('section', 'stack', small(guide), field), foot(button('完成', closeSheet), copy))
 }

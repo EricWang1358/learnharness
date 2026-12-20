@@ -2,6 +2,7 @@ import { LIMITS, letter, optionText, readingPages } from './pack.js'
 import { counts, current, reference } from './practice.js'
 import { routeName } from './tutor.js'
 import { GROUP_SIZE, locate, QUERY_LENGTH } from './locate.js'
+import { questionParts } from './heading.js'
 
 const compact = (str, n = 74) => str.length > n ? str.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '') + '…' : str
 const text = (value, style) => ({ type: 'text', text: value, ...(style ? { style } : {}) })
@@ -209,13 +210,13 @@ export function render({ s, caps, deck, shelf, teacher, command }) {
       title(t('练习记录', 'Results')),
       small(t('每题展示最近一次作答。', 'Latest attempt per question.')),
       completed.length > 0 && list(completed.slice(start, start + 8).map(i => ({
-        title: compact((i + 1) + '. ' + pack.questions[i].prompt.replace(/\s+/g, ' ')),
+        title: compact((i + 1) + '. ' + questionParts(pack.questions[i].prompt).stem.replace(/\s+/g, ' ')),
         subtitle: outcome(p.results[i], t), action: command('inspect', i),
       }))),
       completed.length > 8 && actions(start > 0 && link(t('上一页', 'Previous'), 'listPrev'),
         start + 8 < completed.length && link(t('下一页', 'Next'), 'listNext')),
       actions(back(), button(t('复制复习清单', 'Copy review list'), 'copyResults')),
-      small(t('只复制题单标识、题号和状态。可在电脑制题页打开原题单，粘贴清单筛出待复测题。', 'Copy pack identity and results without answers. Paste into the offline editor with the original pack.')),
+      small(t('清单不含作答原文。在电脑的「错题复测 → 从手机选题」或离线制题页，打开原题单并粘贴整份清单。', 'No answers are copied. Open the original pack in desktop Retest or the offline editor, then paste the complete list.')),
     )
   }
 
@@ -225,7 +226,8 @@ export function render({ s, caps, deck, shelf, teacher, command }) {
   const r = p.results[i]
   const isFeedback = inspecting || run.phase === 'feedback'
   const first = q.recallFirst && !run.shown && !isFeedback
-  const questions = stack([paragraphs(q.context), paragraphs(q.prompt), !first && choices(q), !first && q.after && text(q.after)])
+  const { heading, stem } = questionParts(q.prompt)
+  const questions = stack([paragraphs(q.context), heading && small(heading), paragraphs(stem), !first && choices(q), !first && q.after && text(q.after)])
   const number = t('第 ', 'Question ') + (i + 1) + t(' 题', '') + ' · ' + kind(q, t)
   const header = stack([small(compact(pack.title)), inspecting ? section(number) :
     meter(run.position + (isFeedback ? 1 : 0), run.list.length,

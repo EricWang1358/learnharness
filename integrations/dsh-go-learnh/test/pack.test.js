@@ -2,6 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FORMAT, LIMITS, VERSION, normalizePack, PackError, readPack, readingPages, optionText } from '../lib/pack.js'
 import { sample } from '../lib/sample.js'
+import { questionParts } from '../lib/heading.js'
+
+test('show source headings separately, without changing the pack, code or later lines', () => {
+  const prompt = '### **第 15 题 · 单选题**\n\n怎样避免重复扣款？\n\n### 看日志'
+  const q = normalizePack({ format: FORMAT, version: VERSION, title: '试题', questions: [{ kind: 'write', prompt }] }).questions[0]
+  assert.deepEqual(questionParts(q.prompt), { heading: '第 15 题 · 单选题', stem: '怎样避免重复扣款？\n\n### 看日志' })
+  assert.equal(q.prompt, prompt)
+  for (const raw of ['# include <stdio.h>\n\nint main(){}', '### foo\nbar', '## 提问', '## 说明\n\n    code', '~~~py\n### x\n\nprint(x)\n~~~']) {
+    assert.deepEqual(questionParts(raw), { heading: '', stem: raw })
+  }
+})
 
 const file = (value, filename = 'practice.json') => readPack(Buffer.from(value), filename)
 const pack = (q, extra = {}) => ({ format: FORMAT, version: VERSION, title: 'TCP', questions: [q], ...extra })
