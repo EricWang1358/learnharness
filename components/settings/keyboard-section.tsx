@@ -142,35 +142,25 @@ export function KeyboardSection() {
 											<kbd className="rounded-sm border border-border bg-muted px-1.5 py-0.5 font-ui text-xs">
 												{rebinding === def.id ? uiText("Press keys…") : effective ? formatBinding(effective) : uiText("Unbound")}
 											</kbd>
-											{def.displayOnly ? null : rebinding === def.id ? (
+											{!def.displayOnly && <button
+												type="button"
+												onClick={() => rebinding === def.id ? setRebinding(null) : beginRebind(def.id)}
+												data-testid={rebinding === def.id ? undefined : `kbd-rebind-${def.id}`}
+												className={rebinding === def.id
+													? "text-xs text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+													: "text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"}
+											>
+												{uiText(rebinding === def.id ? "Cancel" : "Rebind")}
+											</button>}
+											{!def.displayOnly && rebinding !== def.id && overridden(def.id) && (
 												<button
 													type="button"
-													onClick={() => setRebinding(null)}
+													onClick={() => resetOne(def.id)}
+													data-testid={`kbd-reset-${def.id}`}
 													className="text-xs text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
 												>
-													{uiText("Cancel")}
+													{uiText("Reset")}
 												</button>
-											) : (
-												<>
-													<button
-														type="button"
-														onClick={() => beginRebind(def.id)}
-														data-testid={`kbd-rebind-${def.id}`}
-														className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-													>
-														{uiText("Rebind")}
-													</button>
-													{overridden(def.id) && (
-														<button
-															type="button"
-															onClick={() => resetOne(def.id)}
-															data-testid={`kbd-reset-${def.id}`}
-															className="text-xs text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
-														>
-															{uiText("Reset")}
-														</button>
-													)}
-												</>
 											)}
 										</span>
 									</SettingsRow>
@@ -186,11 +176,16 @@ export function KeyboardSection() {
 					hint={`${pluginShortcutScopeLabel(row)}${row.reason ? ` · Inactive: ${row.reason}` : ""}`} testid={`kbd-row-${row.id}`}>
 					<span className="flex items-center gap-2">
 						<kbd className="rounded-sm border border-border bg-muted px-1.5 py-0.5 font-ui text-xs">{rebinding === row.id ? uiText("Press keys…") : row.binding ? formatBinding(row.binding) : uiText("Unbound")}</kbd>
-						{rebinding === row.id ? <button type="button" onClick={() => { setRebinding(null); setRebindError(null); }} className="text-xs text-muted-foreground">{uiText("Cancel")}</button> : <>
-							<button type="button" data-testid={`kbd-rebind-${row.id}`} onClick={() => beginRebind(row.id)} className="text-xs text-muted-foreground hover:underline">{uiText("Rebind")}</button>
-							{row.binding && <button type="button" data-testid={`kbd-clear-${row.id}`} onClick={() => { saveOverrides(nextOverrides(loadOverrides(), row.id, "")); setNonce(n => n + 1); }} className="text-xs text-muted-foreground hover:underline">{uiText("Clear")}</button>}
-							{overrides[row.id] !== undefined && <button type="button" data-testid={`kbd-reset-${row.id}`} onClick={() => { saveOverrides(nextOverrides(loadOverrides(), row.id, null)); setNonce(n => n + 1); }} className="text-xs text-muted-foreground hover:underline">{uiText("Reset")}</button>}
-						</>}
+						<button type="button" data-testid={rebinding === row.id ? undefined : `kbd-rebind-${row.id}`}
+							onClick={() => {
+								if (rebinding !== row.id) beginRebind(row.id);
+								else { setRebinding(null); setRebindError(null); }
+							}}
+							className={rebinding === row.id ? "text-xs text-muted-foreground" : "text-xs text-muted-foreground hover:underline"}>
+							{uiText(rebinding === row.id ? "Cancel" : "Rebind")}
+						</button>
+						{rebinding !== row.id && row.binding && <button type="button" data-testid={`kbd-clear-${row.id}`} onClick={() => { saveOverrides(nextOverrides(loadOverrides(), row.id, "")); setNonce(n => n + 1); }} className="text-xs text-muted-foreground hover:underline">{uiText("Clear")}</button>}
+						{rebinding !== row.id && overrides[row.id] !== undefined && <button type="button" data-testid={`kbd-reset-${row.id}`} onClick={() => { saveOverrides(nextOverrides(loadOverrides(), row.id, null)); setNonce(n => n + 1); }} className="text-xs text-muted-foreground hover:underline">{uiText("Reset")}</button>}
 					</span>
 				</SettingsRow>)}</div>
 			</div>)}
