@@ -1403,6 +1403,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"正在归入所选课程…": "Assigning selected lessons…",
 		"无法完成所选课程的归入，请重试。": "Could not finish assigning the selected lessons. Try again.",
 		"所选课程已不在可归入列表。": "The selected lessons are no longer available to assign.",
+		"暂时无法确认归入结果。请先重试读取课程。": "Could not confirm the assignment. Reload the lesson list before trying again.",
 		"无法预览这节旧课，请重试。": "Could not preview this legacy lesson. Try again.",
 		"工具过程": "Tool activity",
 		"先为本课指定工作区": "Choose a workspace first",

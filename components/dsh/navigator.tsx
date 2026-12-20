@@ -179,12 +179,14 @@ function Library({ selected }: { selected: string }) {
 	};
 	// A refreshed archive can remove an already-imported row. The old
 	// selection keeps its kind and can never fall through to a bind.
-	const currentIds = new Set(list.map(c => c.id));
+	const currentIds = new Set(rows.filter(r => !r.origin && !r.space).map(r => r.id));
 	const legacyKeys = new Set(archive.map(c => c.key));
 	const ids = picked.filter(p => p.kind === "current" && currentIds.has(p.id)).map(p => p.id);
 	const keys = picked.filter(p => p.kind === "legacy" && legacyKeys.has(p.id)).map(p => p.id);
 	const assignCount = ids.length + keys.length;
-	const reconciling = loadState === "loading" && assignCount > 0;
+	// A write can succeed even if its response never arrives. A failed
+	// refresh leaves the old list on screen, but cannot authorize a replay.
+	const reconciling = loadState !== "ready" && assignCount > 0;
 	const assign = async () => {
 		if (!target || assigning.current || reconciling || !assignCount) return;
 		// An earlier preview must not replace the assignment status or retry control.
@@ -210,6 +212,7 @@ function Library({ selected }: { selected: string }) {
 	const openAvailability = { "aria-disabled": busy || undefined, "aria-describedby": busy ? actionStatusId : undefined };
 	const unavailable = err?.action === "assign" && loadState === "ready" && !assignCount;
 	const actionStatus = busy ? uiText("正在归入所选课程…")
+		: err?.action === "assign" && loadState === "error" ? uiText("暂时无法确认归入结果。请先重试读取课程。")
 		: unavailable ? uiText("所选课程已不在可归入列表。")
 		: err ? [uiText(err.action === "assign" ? "无法完成所选课程的归入，请重试。" : "无法预览这节旧课，请重试。"), uiText(err.detail)].filter(Boolean).join(" ")
 		: "";
@@ -240,7 +243,7 @@ function Library({ selected }: { selected: string }) {
 					const kind = r.origin ? "legacy" : "current";
 					const samePick = (pick: CoursePick) => pick.id === r.id && pick.kind === kind;
 					return <div className="ds-course" key={kind + ":" + r.id}>
-						{r.space ? <FolderOpen size={17} /> : <input type="checkbox" aria-label={uiText("选择") + " " + r.title} checked={picked.some(samePick)} onChange={e => {
+						{r.space ? <FolderOpen size={17} /> : <input type="checkbox" disabled={busy} aria-label={uiText("选择") + " " + r.title} checked={picked.some(samePick)} onChange={e => {
 							const checked = e.target.checked;
 							setPicked(picks => {
 								if (!checked) return picks.filter(pick => !samePick(pick));
@@ -259,11 +262,11 @@ function Library({ selected }: { selected: string }) {
 				{archive.length > 0 && <p>{uiText("导入所选旧课的可见对话，续课时使用最近 32,000 字的上下文。原始课程保留在原处。")}</p>}
 				<p id={actionStatusId} role="status" aria-atomic="true" className={!actionStatus ? "sr-only" : busy ? undefined : "ds-error"}>{actionStatus}</p>
 				<div className="ds-row">
-					<DshPicker label={uiText("目标工作区")} value={target} onChange={setTarget} options={[
+					<DshPicker label={uiText("目标工作区")} busy={busy} value={target} onChange={setTarget} options={[
 						{ value: "", label: uiText("选择目标工作区") },
 						...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.root })),
 					]} />
-					<button className="ds-icon" title={uiText("选择新工作区")} onClick={() => void w.pick().then(id => { if (id) setTarget(id); })}><CirclePlus size={18} /></button>
+					<button className="ds-icon" disabled={busy} title={uiText("选择新工作区")} onClick={() => void w.pick().then(id => { if (id) setTarget(id); })}><CirclePlus size={18} /></button>
 					<button type="button" className="ds-button primary" data-testid="dsh-bind" aria-disabled={busy || reconciling || (!!picked.length && !assignCount) || undefined}
 						disabled={!busy && (!target || !picked.length)} onClick={() => void assign()}>{uiText("归入所选课程")}{assignCount ? " (" + assignCount + ")" : ""}</button>
 				</div>

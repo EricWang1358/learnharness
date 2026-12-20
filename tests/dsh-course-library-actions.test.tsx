@@ -306,6 +306,34 @@ test("a lost legacy import acknowledgement cannot retry the old key as a current
 	assert.ok(get(dialog), "do not silently report success or close the dialog");
 });
 
+test("a failed refresh after a lost import response requires a successful read before another write", async t => {
+	const writes: unknown[] = [];
+	let reads = 0;
+	const { get, focused } = await mount(t, "en", true, async payload => {
+		writes.push(payload);
+		throw new TypeError("Disconnected after import");
+	}, false, (url, init) => {
+		if (url !== "/api/dsh-workspace" || init?.method !== "POST" || JSON.parse(String(init.body)).action !== "legacy") return;
+		if (++reads === 2) return Response.json({ error: "Offline" }, { status: 503 });
+		if (reads > 2) return Response.json([{ ...lesson, importedId: "imported-fixture" }]);
+	});
+	const assign = get<HTMLButtonElement>(dialog + ' [data-testid="dsh-bind"]')!;
+	await act(async () => { assign.focus(); assign.click(); });
+	assert.equal(reads, 2);
+	assert.equal(assign.getAttribute("aria-disabled"), "true");
+	assert.equal(focused(), assign);
+	assert.match(get(statusSelector)!.textContent!, /reload/i);
+	await act(async () => { assign.click(); });
+	assert.equal(writes.length, 1);
+	const retry = get<HTMLButtonElement>(dialog + " .ds-error button")!;
+	await act(async () => { retry.focus(); retry.click(); });
+	assert.equal(reads, 3);
+	assert.equal(get(dialog + " .ds-course input"), null);
+	assert.equal(assign.getAttribute("aria-disabled"), "true");
+	assert.match(get(statusSelector)!.textContent!, /no longer available/);
+	assert.deepEqual(writes, [{ action: "import", keys: [lesson.key], space: target.id }]);
+});
+
 test("a stale legacy selection cannot become a same-ID current selection or displace remaining choices", async t => {
 	const another = { ...lesson, key: "another-old-fixture", title: "Another legacy fixture" };
 	const elsewhereId = "elsewhere-imported-fixture";
