@@ -116,14 +116,20 @@ export function sideSegmentAnchor(messages: readonly LhMessage[], sourceId: stri
 	const failed = failedOutputCallIds(messages);
 	const pictures = new Set<string>();
 	let blockText = "";
+	let ended = false;
 	for (let i = start; i < messages.length && blockText.length < SIDE_QUOTE_MAX_CHARS; i++) {
 		const message = messages[i]!;
 		if (byMessage.get(message.id) !== messageId) continue;
 		let prose = "";
 		if (message.role === "assistant") {
+			// A segment may span completed replies. Don't resurrect a later
+			// reply via a saved anchor after the handoff evicts its turn.
+			// Results from the current reply (including its caption) still fit.
+			if (ended && blockText) break;
 			pictures.clear();
 			const assistant = message as AssistantMessage;
 			if (assistant.stopReason === "pending") continue;
+			ended = assistant.stopReason !== "toolUse";
 			prose = userFacingTextOf(assistant.content, failed).join("\n\n").trim();
 			if (assistant.stopReason !== "error" && assistant.stopReason !== "aborted") {
 				for (const part of assistant.content) {
@@ -137,9 +143,10 @@ export function sideSegmentAnchor(messages: readonly LhMessage[], sourceId: stri
 		}
 		if (prose) blockText = (blockText ? blockText + "\n\n" : "") + prose;
 	}
+	const excerpt = blockText.slice(0, SIDE_QUOTE_MAX_CHARS).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
 	return {
 		messageId, partId: `${messageId}-t0`, blockIndex: 0,
-		blockText: blockText.slice(0, SIDE_QUOTE_MAX_CHARS).trimEnd() || "This teaching segment and its associated question.",
+		blockText: excerpt || "This teaching segment and its associated question.",
 	};
 }
 

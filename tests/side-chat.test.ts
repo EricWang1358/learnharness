@@ -455,7 +455,17 @@ describe("side chat service", () => {
 		assert.equal(core.sideSegmentAnchor(messages, "missing"), null);
 		const marker = newCompactionMarker("SECRET", { firstKeptMessageId: explain.id, tokensBefore: 1, at: new Date().toISOString() });
 		assert.equal(core.sideSegmentAnchor([show, result("reused", "show_image", details), explain, marker], show.id)?.blockText, "Actual caption explanation.");
-		assert.equal(core.sideSegmentAnchor([explain, assistant([text("x".repeat(8000))])], explain.id)?.blockText.length, 4000);
+		const long = assistant([text("x".repeat(8000))]);
+		assert.equal(core.sideSegmentAnchor([explain, long], explain.id)?.blockText, "Actual caption explanation.");
+		assert.equal(core.sideSegmentAnchor([long], long.id)?.blockText.length, 4000);
+		const captioned = core.sideSegmentAnchor([show, result("reused", "show_image", { ...details, caption: "Figure A" }), long], show.id);
+		assert.equal(captioned?.blockText.length, 4000);
+		assert.match(captioned!.blockText, /Figure A\n\nxxx/);
+		const finished = assistant([call("image-2", "show_image", {}), text("Done.")]);
+		const delivery = result("image-2", "show_image", { ...details, caption: "End of lesson" });
+		assert.equal(core.sideSegmentAnchor([finished, delivery, long], finished.id)?.blockText, "Done.\n\nImage caption (image omitted): End of lesson");
+		const emoji = assistant([text("a".repeat(3999) + "👋")]);
+		assert.equal(core.sideSegmentAnchor([emoji], emoji.id)?.blockText, "a".repeat(3999));
 	});
 
 	it("answers a first question: NDJSON wire, saved thread, usage, events, untouched messages", async () => {
