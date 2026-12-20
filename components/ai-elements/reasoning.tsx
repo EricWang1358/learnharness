@@ -26,7 +26,7 @@ import {
 } from "react";
 import { Streamdown } from "streamdown";
 
-import { transformMathDelimiters } from "@/src/core";
+import { prepareMarkdownMath } from "@/src/core";
 import { streamdownPlugins, streamdownRehypePlugins, streamdownRemend } from "./message";
 import { mdComponents } from "@/components/md-blocks";
 import { Shimmer } from "./shimmer";
@@ -219,7 +219,7 @@ function ReasoningMarkdown({ children, revealing }: { children: string; revealin
   const partial = isStreaming || revealing;
   return (
     <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={partial ? "streaming" : "static"} parseIncompleteMarkdown={partial}>
-      {transformMathDelimiters(children)}
+      {prepareMarkdownMath(children)}
     </Streamdown>
   );
 }

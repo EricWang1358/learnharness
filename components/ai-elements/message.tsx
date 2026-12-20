@@ -36,7 +36,7 @@ import {
   type StreamdownProps,
 } from "streamdown";
 import { mdComponents } from "@/components/md-blocks";
-import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
+import { prepareMarkdownMath, repairMathForDisplay } from "@/src/core";
 import { rehypeGluePunctuation } from "@/components/md-nobreak";
 import { gapBlanksHandlers } from "@/components/md-gap-blanks";
 
@@ -403,12 +403,11 @@ export const MessageResponse = memo(
     // Streamdown's memo compares mode, but not parseIncompleteMarkdown.
     // Explicit repair overrides can change even with identical text/mode.
     const repairKey = parseIncompleteMarkdown === undefined ? "default" : String(parseIncompleteMarkdown);
-    // Legacy backslash delimiters are converted in a single linear scan;
-    // native dollar math passes through to Streamdown unchanged. Incomplete
-    // legacy spans are left for a later render when their closer arrives.
+    // Protect literal parameters and prices before Streamdown sees native
+    // math. Incomplete legacy spans wait for their closer.
     const content =
       typeof children === "string"
-        ? transformMathDelimiters(children)
+        ? prepareMarkdownMath(children)
         : children;
 
     return (

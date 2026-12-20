@@ -76,8 +76,9 @@ function escapedFenceRanges(text: string, native: LiteralRange[]): { fences: Lit
 /** Use the rendering stack's actual CommonMark+math grammar for literal
  * ranges, including nested quotes/lists and implicit container endings.
  * Keep source offsets: never serialize the AST back into Markdown. */
-function nativeLiteralRanges(text: string, offset = 0): LiteralRange[] {
-	const pending: MarkdownNode[] = [fromMarkdown(text, { extensions: [math({ singleDollarTextMath: true })], mdastExtensions: [mathFromMarkdown()] })];
+function nativeLiteralRanges(text: string, offset = 0, plainMarkdown = false): LiteralRange[] {
+	const pending: MarkdownNode[] = [plainMarkdown ? fromMarkdown(text)
+		: fromMarkdown(text, { extensions: [math({ singleDollarTextMath: true })], mdastExtensions: [mathFromMarkdown()] })];
 	const ranges: LiteralRange[] = [];
 	while (pending.length) {
 		const node = pending.pop()!;
@@ -89,12 +90,52 @@ function nativeLiteralRanges(text: string, offset = 0): LiteralRange[] {
 	return ranges;
 }
 
-function literalRanges(text: string): LiteralRange[] {
-	const { fences, native } = escapedFenceRanges(text, nativeLiteralRanges(text));
+function literalRanges(text: string, plainMarkdown = false): LiteralRange[] {
+	const { fences, native } = escapedFenceRanges(text, nativeLiteralRanges(text, 0, plainMarkdown));
 	// Native inline ranges/openers starting INSIDE a virtual code section
 	// cannot extend beyond its close and swallow following prose either.
 	return [...native.filter(range => !fences.some(fence => fence.start <= range.start && range.start < fence.end)), ...fences]
 		.sort((a, b) => a.start - b.start);
+}
+
+/** Before enabling inline math, protect pairs of shell references or prices
+ * which would otherwise swallow the intervening explanation. Read Markdown
+ * without math here: an accidental formula can itself hide inline code.
+ * Only the display projection calls this; stored question text stays intact. */
+export function protectProseDollars(text: string): string {
+	if (text.indexOf("$") === text.lastIndexOf("$")) return text;
+	const refs = /\$(?:[?!#@*-]|\d+(?:[.,]\d+)*|[A-Z_][A-Z_0-9]*|\{[a-zA-Z_]\w*\})(?=$|[\s,.;:?!'"，、。！？：；（）()/|]|[\u3400-\u9fff])/g;
+	const candidates = new Set<number>();
+	for (const { index } of text.matchAll(refs)) {
+		if (!/[\w}$]/.test(text[index - 1] ?? "") && !escaped(text, index)) candidates.add(index);
+	}
+	if (!candidates.size) return text;
+	const code = literalRanges(text, true);
+	let c = 0, previous = -1, wasRef = false;
+	const literal = new Set<number>();
+	for (let i = text.indexOf("$"); i >= 0; i = text.indexOf("$", i + 1)) {
+		if (escaped(text, i)) continue;
+		while (c < code.length && code[c]!.end <= i) c++;
+		if (c < code.length && code[c]!.start <= i) { i = code[c]!.end - 1; continue; }
+		if (text[i + 1] === "$") {
+			i += runLength(text, i, "$") - 1;
+			previous = -1;
+			continue;
+		}
+		const isRef = candidates.has(i);
+		if (wasRef && previous >= 0 && !/\n[ \t\r]*\n/.test(text.slice(previous, i))) {
+			if (isRef) {
+				literal.add(previous);
+				literal.add(i);
+			} else if (/[\w\\]/.test(text[i + 1] ?? "") && /\s/.test(text[i - 1]!)) {
+				// One parameter immediately followed by a real formula.
+				literal.add(previous);
+			}
+		}
+		previous = i;
+		wasRef = isRef;
+	}
+	return literal.size ? text.replace(/\$/g, (_, i: number) => literal.has(i) ? "\\$" : "$") : text;
 }
 
 /** Mirrors the app's native dollar-run and legacy-delimiter conventions,

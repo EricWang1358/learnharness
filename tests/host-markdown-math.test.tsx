@@ -20,6 +20,20 @@ const annotations = (doc: Document) => [...doc.querySelectorAll(".katex[data-tex
 function displayOnly(doc: Document) {
   assert.equal(doc.querySelector("button,details,summary,input,[role='button'],[data-plugin-renderer]"), null);
 }
+it("shell references, text amounts and adjacent math can share the same lesson", () => {
+  for (const host of [false, true]) {
+    const lines = [
+      "Use $? and $! without losing $1 or $2.",
+      "查看 $PATH、$HOME 和 ${USER}。$0 是命令名，$# 表示参数个数。",
+      "The original $120.50 now costs $80.",
+      "Status $? then " + "`echo $1 $2`" + " and $!.",
+    ];
+    const doc = render(lines.join("\n\n") + "\n\n$x + y$ and $1 + 2$ and $5$.", host);
+    assert.deepEqual(annotations(doc), ["x + y", "1 + 2", "5"]);
+    for (const line of lines) assert.ok(doc.body.textContent!.includes(line.replaceAll("`", "")), line);
+    assert.equal(doc.querySelector("[data-streamdown='inline-code']")!.textContent, "echo $1 $2");
+  }
+});
 it("plugin Markdown matches native question presentation for the exact overescaped determinant and all four normally escaped options", () => {
   const source = [determinant, ...options].join("\n\n");
   const host = render(source), native = render(source, false);

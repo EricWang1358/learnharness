@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPr
 import { Streamdown, type ExtraProps, type PluginConfig } from "streamdown";
 import { streamdownPlugins } from "@/components/ai-elements/message";
 import { MarkdownStrong } from "@/components/md-blocks";
-import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
+import { prepareMarkdownMath, repairMathForDisplay } from "@/src/core";
 
 // Transform the renderer's parsed Markdown, not a whitespace-flattened source:
 // flattening first destroys code fences and significant spaces in inline code.
@@ -179,7 +179,7 @@ function MeasuredQuestionPreview({ source }: { source: string }) {
 					skipHtml
 					className="lh-prose w-max min-w-0 max-w-full shrink overflow-hidden whitespace-nowrap text-[length:inherit]! leading-[inherit]! [&_.katex]:inline-block [&_.katex]:max-w-full [&_.katex]:overflow-hidden [&_.katex]:align-middle [&_.katex]:leading-[0]!"
 				>
-					{transformMathDelimiters(repairMathForDisplay(source))}
+					{prepareMarkdownMath(repairMathForDisplay(source))}
 				</Streamdown>
 				{fit.truncated && <span data-preview-ellipsis className="shrink-0">...</span>}
 			</span>

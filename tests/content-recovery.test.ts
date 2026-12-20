@@ -1,8 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { repairMathForDisplay, restoreMathEscapes, transformMathDelimiters } from "../src/core/math-delims.ts";
+import { prepareMarkdownMath, repairMathForDisplay, restoreMathEscapes, transformMathDelimiters } from "../src/core/math-delims.ts";
 
 const math = String.raw;
+test("literal dollar repair preserves code, real math, manual escapes and paragraph boundaries", () => {
+	for (const source of [
+		"$A + B$ and $1 + 2$ or $3$ and $5$.",
+		"$A$、$B$，再看 $n + 1$。",
+		"$? + 1$ is math. $$x + 2$$",
+		"`echo $? and $1` and `$HOME $USER`",
+		"> ~~~sh\n> echo $1 $2\n> ~~~",
+		"\\$? was escaped and \\$! too.",
+		"$1 left unpaired.\n\n$2 separate.",
+		"$$\nA=\\text{\\$1 and \\$2}\n$$",
+		"A formula: $1 + \\frac{1}{2}$, with a price of $20.",
+	]) assert.equal(prepareMarkdownMath(source), source, source);
+	const mixed = "Check $? then `echo $1 $2` and $!. The cost is $25 and $x^2$ is math.";
+	const display = "Check \\$? then `echo $1 $2` and \\$!. The cost is \\$25 and $x^2$ is math.";
+	assert.equal(prepareMarkdownMath(mixed), display);
+	assert.equal(prepareMarkdownMath(display), display);
+	assert.equal(repairMathForDisplay(mixed), mixed);
+});
 test("document paragraphs and display framing recover without interpreting n-commands as newlines", () => {
 	const source = math`First.\n\nSecond: $\nabla f\neq0$.\n\n$$\n\frac{1}{2}\n$$`;
 	assert.equal(repairMathForDisplay(source), "First.\n\nSecond: " + math`$\nabla f\neq0$.` + "\n\n$$\n" + math`\frac{1}{2}` + "\n$$");

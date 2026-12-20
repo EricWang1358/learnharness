@@ -2,7 +2,7 @@
  * display-only tool-content recovery. Source arguments are never rewritten. */
 import {
 	canParseTex, knownTexCommand, mapMathContent, numericPercentEscape, outsideTexComments,
-	readContentSpans, recoverDocumentLayout, texRanges,
+	protectProseDollars, readContentSpans, recoverDocumentLayout, texRanges,
 } from "./content-reader.ts";
 
 const escaped = (text: string, i: number) => {
@@ -52,6 +52,12 @@ export function transformMathDelimiters(markdown: string): string {
 		const after = end === markdown.length || markdown[end] === "\n" ? "" : "\n\n";
 		return `${before}$$\n${body}\n$$${after}`;
 	}).join("");
+}
+
+/** Render-facing Markdown projection. Keep the source-level delimiter
+ * conversion API transparent to prices, parameter names and other prose. */
+export function prepareMarkdownMath(markdown: string): string {
+	return transformMathDelimiters(protectProseDollars(markdown));
 }
 
 const DEBRIS: Record<string, string> = {

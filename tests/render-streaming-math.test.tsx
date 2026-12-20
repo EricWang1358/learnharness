@@ -22,6 +22,13 @@ const annotations = (root: ParentNode) => [...root.querySelectorAll('.katex[data
 // PR266 identified the less-than + letter trigger. Test the actual streaming
 // render seam, not a TeX-space workaround: valid TeX must remain byte-identical.
 for (const [name, surface] of Object.entries(surfaces)) describe(`streaming math — ${name}`, () => {
+	it("leaves shell parameters visible even when a real formula follows the explanation", () => {
+		const sentence = "Переменная $? хранит код возврата, а $! — PID фонового процесса.";
+		const doc = documentFor(surface(sentence + " 二次函数 $x^2$。"));
+		assert.deepEqual(annotations(doc), ["x^2"]);
+		assert.ok(doc.body.textContent!.includes(sentence));
+		assert.equal(doc.querySelector(".katex-error"), null);
+	});
 	for (const [source, tex] of [
 		["$a<b$", "a<b"],
 		["$$a<b$$", "a<b"],
