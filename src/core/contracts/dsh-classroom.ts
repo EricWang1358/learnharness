@@ -84,6 +84,8 @@ export interface LessonSpec {
 	practice?: true;
 	sessionId: string;
 	instructions: string;
+	/** A separate prompt section so preference edits don't repeat the lesson doctrine. */
+	studyPreferences?: string;
 	model: { provider: string; model: string; reasoningEffort?: string };
 }
 

@@ -71,6 +71,7 @@ interface Lesson {
 	tools?: readonly TeachingTool[];
 	sessionId: string;
 	instructions: string;
+	studyPreferences?: string;
 	model: ModelSelection;
 }
 
@@ -458,6 +459,15 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 				name: PERSONA_PREFIX_SECTION,
 				order: scope.systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX"),
 				text: workspace ? workspace.instructions + "\n\n" + lesson.instructions : lesson.instructions,
+				interpolate: false,
+			});
+			// DSH sends only changed sections. Keep edits out of the long teaching
+			// prefix. An empty section withdraws previously active preferences,
+			// even on a resumed session; it sends nothing on a default session.
+			if (lesson.workspace && !background) scope.systemPrompt.section({
+				name: "DSH Learn study preferences",
+				order: scope.systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX") + 1,
+				text: lesson.studyPreferences ?? "",
 				interpolate: false,
 			});
 			const explanation = lesson.workspace && !background && names.includes("plan_init") ? new LessonExplanation() : undefined;

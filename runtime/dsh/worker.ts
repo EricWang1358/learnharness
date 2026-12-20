@@ -340,6 +340,7 @@ async function receive(message: FromApplication) {
 		if (!!practice !== privatePractice) throw new Error("Wrong DSH classroom profile");
 		const spec = {
 			sessionId, instructions, practice, workspace: message.lesson.workspace,
+			studyPreferences: message.lesson.studyPreferences,
 			model: modelSelection(model),
 			tools: message.tools.map(tool => ({
 				...tool,

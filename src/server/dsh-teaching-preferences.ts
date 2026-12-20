@@ -49,9 +49,9 @@ const phaseKeys: Record<Phase, readonly TeachingPreference[]> = {
 	practice: ["difficulty", "emphasis", "feedback", "materials"],
 };
 
-/** Deterministic suffix only. No per-turn facts or raw setting strings enter
- *  the system prompt. Unconfigured sessions keep their exact cache prefix. */
-export function teachingPreferenceSuffix(prefs: TeachingPreferences | undefined, phase: Phase, workspace?: DshWorkspace) {
+/** Only fixed instructions in deterministic order. No per-turn facts or
+ *  raw setting strings are copied to the model. */
+export function teachingPreferenceSection(prefs: TeachingPreferences | undefined, phase: Phase, workspace?: DshWorkspace) {
 	if (!prefs || workspace?.mode !== "learn" || workspace.role === "assistant") return "";
 	const lines: string[] = [];
 	for (const key of phaseKeys[phase]) {
@@ -59,6 +59,6 @@ export function teachingPreferenceSuffix(prefs: TeachingPreferences | undefined,
 		if (value && Object.hasOwn(guidance[key], value)) lines.push((guidance[key] as Record<string, string>)[value]!);
 	}
 	return lines.length
-		? "\n\nStudy preferences, subject to the learner's current request, available tools and time:\n" + lines.join("\n")
+		? "Study preferences, subject to the learner's current request, available tools and time:\n" + lines.join("\n")
 		: "";
 }

@@ -62,8 +62,7 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	const classroom = startClassroom({ node: process.execPath, entry: resolve(import.meta.dirname, "../../runtime/dsh/worker.ts"),
 		cwd: home, env: { ...env, LH_DSH_DESKTOP_PROVIDERS: "1" } });
 	close = () => classroom.close();
-	async function open() {
-		const { id } = chatStore.createChat("Retry safety");
+	async function open(id = chatStore.createChat("Retry safety").id) {
 		const release = await bindDshChat(classroom, id, { provider: "classroom", model: "tutor" }, undefined, undefined, false,
 			{ workspace: { mode: "learn", cwd, permission: "read-only" }, tasks: assistantQueue() });
 		const record = () => chatStore.getChat(id)!;
@@ -153,4 +152,29 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 		assert.doesNotMatch(JSON.stringify(requests.at(-1)!.messages), /Study preferences,/);
 		await course.release();
 	}
+	// A preference change inside an existing course should send just that
+	// section. The original history (including earlier instructions) is immutable.
+	const normal = await open();
+	await normal.send({ type: "text", text: "Study keys." });
+	const before = requests.at(-1)!;
+	await normal.release();
+	settingsStore.writeSettings({ version: 1, agent: { teaching: { assessment: "challenge" } } });
+	const edited = await open(normal.id);
+	await edited.send({ type: "text", text: "Try another." });
+	const changed = requests.at(-1)!;
+	const delta = JSON.stringify(changed.messages.slice(before.messages.length));
+	assert.deepEqual(changed.messages.slice(0, before.messages.length), before.messages);
+	assert.deepEqual(changed.tools, before.tools);
+	assert.match(delta, /Raise difficulty after success/);
+	assert.doesNotMatch(delta, /Find the decision that matters|favor a single recall card/);
+	await edited.release();
+	settingsStore.writeSettings({ version: 1 });
+	const reset = await open(normal.id);
+	await reset.send({ type: "text", text: "Keep going." });
+	const reverted = requests.at(-1)!;
+	assert.deepEqual(reverted.messages.slice(0, changed.messages.length), changed.messages);
+	const resetDelta = JSON.stringify(reverted.messages.slice(changed.messages.length));
+	assert.match(resetDelta, /DSH Learn study preferences no longer apply/);
+	assert.doesNotMatch(resetDelta, /Raise difficulty after success|favor a single recall card/);
+	await reset.release();
 });

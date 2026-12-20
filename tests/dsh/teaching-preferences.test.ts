@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { resolveSettings, sanitizeUserSettings, TEACHING_CHOICES, type TeachingPreferences } from "../../src/core/index.ts";
 import { parseAgentSettingsBody } from "../../src/server/settings-body.ts";
-import { teachingPreferenceSuffix as suffix } from "../../src/server/dsh-teaching-preferences.ts";
+import { teachingPreferenceSection as suffix } from "../../src/server/dsh-teaching-preferences.ts";
 
 const lesson = { mode: "learn", role: "teacher", permission: "read-only" } as const;
 const prefs: TeachingPreferences = {
