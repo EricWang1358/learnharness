@@ -47,10 +47,10 @@ function quiz(i: number, answer: Record<string, unknown>, input: object = quizIn
 			details: { kind: "quiz", questionText: quizInput.question, ...answer } },
 	] as unknown as ChatRecord["messages"];
 }
-function practice(i: number, outcome: string, retest?: boolean) {
+function practice(i: number, outcome: string, retest?: boolean, statement = "原题 " + i + "？\nA. 折线\nB. 正弦曲线\n\n请给出理由。") {
 	return [
 		{ id: "problem" + i, role: "assistant", timestamp: i * 10, content: [{ type: "toolCall", id: "p", name: "problem",
-			arguments: { statement: "原题 " + i + "？\nA. 折线\nB. 正弦曲线\n\n请给出理由。", target: [], modelSolution: "图像参考解" } }] },
+			arguments: { statement, target: [], modelSolution: "图像参考解" } }] },
 		{ id: "opened" + i, role: "toolResult", timestamp: i * 10, toolName: "problem", toolCallId: "p", isError: false },
 		{ id: "end" + i, role: "assistant", timestamp: i * 10 + 1, content: [{ type: "toolCall", id: "c", name: "conclude",
 			arguments: { outcome, verdict: "原判词", retest } }] },
@@ -62,7 +62,7 @@ test("quiz retests use the original shuffled snapshot, exclude clean passes and 
 	const record = structuredClone(cuedCheck);
 	const answer = record.messages.find(m => m.id === "msg_teach_answer")!;
 	assert.ok(answer.role === "toolResult");
-	answer.details = { ...(answer.details as object), correct: false, weakEvidence: true,
+	answer.details = { ...(answer.details as object), correct: false, weakEvidence: true, readingThinking: "看单位是否抵消",
 		answers: [{ index: 1, label: "The rates are independent" }] };
 	record.messages.push(...quiz(1, { correct: true }), ...quiz(2, { correct: true, weakEvidence: true }),
 		...quiz(3, { correct: false, dontKnow: true }), ...quiz(4, { correct: false }), ...quiz(5, { dismissed: true }));
@@ -81,12 +81,30 @@ test("quiz retests use the original shuffled snapshot, exclude clean passes and 
 	assert.match(checked.solution!, /intermediate units cancel/);
 	assert.match(checked.context!, /nonzero/);
 	assert.match(checked.thinking!, /seconds cancel/);
+	assert.equal(checked.readingThinking, "看单位是否抵消");
 	assert.doesNotMatch(JSON.stringify(checked), /scratchpad|fixture-signature|synthetic summary/);
 	const skipped = detail(list({ status: "skipped" }).items[0]!);
 	assert.equal(skipped.multiple, true);
 	assert.deepEqual(skipped.options, ["甲", "乙", "丙"]);
 	assert.deepEqual(skipped.correct, [0, 2]);
 	assert.equal(JSON.stringify(record), before);
+});
+
+test("practice statements defer an embedded answer without hiding source code or empty blanks", t => {
+	const source = "看这段代码\n~~~js\nanswer: 42\n~~~\n程序输出什么？\nA. 2\nB. 4";
+	const blank = "另一个问题\n答案：____";
+	const record = { ...assistedPractice, messages: [
+		...practice(1, "surrendered", false, source + "\n\n**参考答案：** B，旧解析"),
+		...practice(2, "surrendered", false, blank),
+	] };
+	const { list, detail } = fixture(t, record);
+	const page = list();
+	assert.equal(page.items.length, 2);
+	assert.equal(list({ query: "旧解析" }).total, 0);
+	const question = detail(page.items.find(v => v.messageId === "problem1")!);
+	assert.equal(question.question, source);
+	assert.equal(question.solution, "B，旧解析\n\n图像参考解");
+	assert.equal(detail(page.items.find(v => v.messageId === "problem2")!).question, blank);
 });
 
 test("ambiguous, invalid and missing keys stay self-assessed; plain prose, open prompts and incomplete calls never supply a grade", t => {
@@ -98,10 +116,12 @@ test("ambiguous, invalid and missing keys stay self-assessed; plain prose, open 
 		...quiz(4, { dontKnow: true, options }),
 		...quiz(5, { dontKnow: true, options, explanation: "仅保留的说明" }, {}),
 		...quiz(6, { correct: false }).slice(0, 1),
+		...quiz(7, { dontKnow: true, options, correctIndices: [2, 3] }),
+		...quiz(8, { dontKnow: true, options: [options[0], { index: 2, label: "丙" }], correctIndices: [1] }, {}),
 	] };
 	const { list, detail } = fixture(t, record, incompleteChecks);
 	const page = list();
-	assert.deepEqual(page.counts, { pending: 5, skipped: 1, passed: 0 });
+	assert.deepEqual(page.counts, { pending: 7, skipped: 1, passed: 0 });
 	const check = (pose: string) => detail(page.items.find(row => row.messageId === pose)!);
 	assert.equal(check("pose1").correct, undefined);
 	assert.equal(check("pose2").correct, undefined);
@@ -109,7 +129,27 @@ test("ambiguous, invalid and missing keys stay self-assessed; plain prose, open 
 	assert.deepEqual(check("pose4").correct, [0, 1]);
 	assert.equal(check("pose5").correct, undefined);
 	assert.equal(check("pose5").solution, "仅保留的说明");
+	assert.equal(check("pose7").correct, undefined, "author's key conflicts with the saved display index");
+	assert.equal(check("pose8").correct, undefined, "indistinguishable choices cannot be graded reliably");
 	assert.equal(list({ status: "skipped" }).items[0]?.kind, "explain");
+});
+
+test("legacy free responses preserve reference, reasoning and question without inferring a grade from the conversation", t => {
+	const missed = structuredClone(legacyRecall);
+	const answer = missed.messages[2]!;
+	assert.ok(answer.role === "toolResult");
+	answer.details = { ...(answer.details as object), correct: false };
+	const { list, detail } = fixture(t, missed, { ...legacyRecall, id: "ungraded" });
+	const page = list();
+	assert.equal(page.total, 1);
+	const row = detail(page.items[0]!);
+	assert.equal(row.reason, "incorrect");
+	assert.equal(row.kind, "explain");
+	assert.equal(row.messageId, "msg_recall_pose");
+	assert.equal(row.correct, undefined);
+	assert.match(row.previous!, /I remember multiplying/);
+	assert.match(row.thinking!, /Adding seems/);
+	assert.match(row.solution!, /Each derivative/);
 });
 
 test("practice pairs work with the source question; explicit and temporary skips stay separate from incorrect answers", t => {

@@ -101,15 +101,20 @@ test("DSH screenshot opening preserves the draft through a model switch and send
 			}
 			const image = await paste(text);
 			if (!index) {
-				await page.waitForSelector(warning);
+				await page.waitForFunction(selector => document.querySelector(selector)?.textContent?.includes("不支持识图"), {}, warning);
 				assert.match(await page.$eval(warning, el => el.textContent), /screen-text.*不支持识图/);
 				await capture("unsupported");
 				await page.keyboard.press("Enter");
 				await page.waitForSelector('[data-testid="model-menu"]', { visible: true });
 				await page.locator('[data-testid="model-option-screen-vision"]').click();
-				await page.waitForSelector(warning, { hidden: true });
-				assert.equal(fixture.requests.length, 0);
 			}
+			// Opening the picker temporarily hides the warning. Wait for the
+			// saved Strong pin and the subsequent catalog refresh before Enter.
+			await page.waitForFunction(selector =>
+				document.querySelector('[data-testid="stats-model"]')?.textContent?.includes("screen-vision")
+				&& !document.querySelector('[data-testid="model-menu"]')
+				&& !document.querySelector(selector), {}, warning);
+			if (!index) assert.equal(fixture.requests.length, 0);
 			assert.equal(created.length, index, "pasting or changing model must not create courses");
 			assert.equal(sent.length, index, "only explicit send submits the screenshot");
 			assert.equal(await page.$eval(editor, element => element.textContent), text);
@@ -122,6 +127,8 @@ test("DSH screenshot opening preserves the draft through a model switch and send
 			else await page.waitForSelector('[data-testid="practice-thinking-field"]', { visible: true });
 			await capture(label + "-sent");
 			assert.equal(created.length, index + 1);
+			if (!text) assert.equal((created[index] as { title: string }).title, "截图练习");
+			assert.ok(!Object.hasOwn(created[index] as object, "openingText"));
 			assert.equal(sent.length, index + 1);
 			assert.ok(!JSON.stringify(created).includes(image), "no image in the course title or creation payload");
 			assert.ok(!page.url().includes(image) && !await page.evaluate(data => JSON.stringify(sessionStorage).includes(data), image));

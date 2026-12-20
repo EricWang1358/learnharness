@@ -57,7 +57,9 @@ export function retestSource({ course, messageId }: Pick<RetestDetail, "course" 
 }
 
 /** Only disclose what the learner can inspect in the editable draft. */
-export function variantDraft(detail: RetestDetail, instruction: string, errorLabel: string) {
-	return [instruction, detail.missClass && errorLabel + " " + detail.missClass, detail.context,
-		detail.question, detail.options?.length && retestProblem(detail).choices.join("\n")].filter(Boolean).join("\n\n");
+export function variantDraft(detail: RetestDetail, instruction: string, focus?: string, blind = false) {
+	const problem = retestProblem(detail);
+	const hide = blind && problem.thinkFirst;
+	return [instruction, focus, detail.context, hide ? problem.prompt : detail.question,
+		!hide && detail.options?.length && problem.choices.join("\n")].filter(Boolean).join("\n\n");
 }

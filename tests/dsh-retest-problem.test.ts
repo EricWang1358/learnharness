@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { RetestDetail } from "../src/core/dsh-workspace.ts";
+import { checkRetest, retestProblem, retestResponse, retestSource, variantDraft } from "../components/dsh/retest-problem.ts";
+
+const sample: RetestDetail = {
+	id: "source", course: "class-4", messageId: "msg #42", title: "C语言", kind: "quiz",
+	time: null, status: "pending", reason: "incorrect", preview: "原题",
+	question: "若 n=10，整数除法 n/3 的值是多少？",
+	options: ["A、5", "B、6", "C、3", "D、4"], correct: [2],
+};
+
+test("a self-contained retry starts blind, preserves original order and can check a unique exact answer", () => {
+	const q = retestProblem(sample);
+	assert.equal(q.thinkFirst, true);
+	assert.deepEqual(q.choices, sample.options);
+	assert.equal(checkRetest(q, [], "3"), "correct");
+	assert.equal(checkRetest(q, [], "C"), "compare", "cannot assume an answer letter before showing the choices");
+	assert.equal(checkRetest(q, [], "3，因为取整数部分"), "compare");
+	assert.equal(checkRetest(q, [], "4"), "compare", "never judge reasoning by keyword");
+	assert.equal(checkRetest(q, [3], ""), "retry");
+	assert.equal(checkRetest(q, [2], "因为是整数除法"), "correct");
+	assert.equal(retestResponse(q, [2], "因为是整数除法"), "C、3\n因为是整数除法");
+});
+
+test("option-dependent questions and word banks remain visible, including trailing directions", () => {
+	for (const question of [
+		"下列代码中哪段会触发异常？", "错误的是（ ）", "请选择以下符合条件的答案。", "哪一个值符合条件？",
+		"Which explanation is accurate?", "Choose a result.", "Read the following snippets.", "判断题：整数除法会四舍五入。",
+	]) assert.equal(retestProblem({ ...sample, question }).thinkFirst, false, question);
+	assert.equal(retestProblem({ ...sample, multiple: true }).thinkFirst, false);
+	const practice = { ...sample, kind: "practice" as const, options: undefined, correct: undefined };
+	const bank = retestProblem({ ...practice, question: "填空题：北京是中国的___。\n词库：城市、首都、乡镇" });
+	assert.deepEqual(bank.choices, ["城市", "首都", "乡镇"]);
+	assert.equal(bank.thinkFirst, false);
+	const embedded = retestProblem({ ...practice, question: sample.question + "\n\nA、5\nB、6\nC、3\nD、4\n\n请简要说明理由。" });
+	assert.deepEqual(embedded.choices, sample.options);
+	assert.equal(embedded.thinkFirst, true);
+	assert.equal(embedded.after, "请简要说明理由。");
+	assert.equal(checkRetest(embedded, [2], ""), "compare", "no answer key is inferred from prose");
+	assert.equal(retestProblem({ ...practice, question: "请说说你的理解。" }).thinkFirst, false);
+});
+
+test("multi-select uses exact sets and rejects malformed or missing answer keys", () => {
+	const q = retestProblem({ ...sample, multiple: true, correct: [2, 3] });
+	assert.equal(checkRetest(q, [3, 2], ""), "correct");
+	assert.equal(retestResponse(q, [3, 2], ""), "C、3\nD、4");
+	for (const wrong of [[2], [2, 3, 0], [3, 3]]) assert.equal(checkRetest(q, wrong, ""), "retry");
+	for (const correct of [undefined, [], [0, 0], [1, 3], [-1], [5], [0.5]]) {
+		assert.equal(checkRetest(retestProblem({ ...sample, correct }), [0], ""), "compare");
+	}
+	const duplicate = retestProblem({ ...sample, options: ["new", "same", "same"] });
+	assert.equal(checkRetest(duplicate, [], "same"), "compare");
+});
+
+test("source links preserve the question anchor and a variation excludes prior answers, reasoning, verdicts and solutions", () => {
+	assert.equal(retestSource(sample), "/chat/class-4#message-msg%20%2342");
+	assert.equal(retestSource({ ...sample, messageId: "" }), "/chat/class-4");
+	const text = variantDraft({ ...sample, context: "n 为整数", missClass: "execution", verdict: "评价",
+		previous: "原课作答", last: { time: 100, answer: "新作答", outcome: "incorrect" }, thinking: "思路", solution: "旧解析" }, "换个条件", "重点检查步骤");
+	assert.equal(text, "换个条件\n\n重点检查步骤\n\nn 为整数\n\n" + sample.question + "\n\n" + sample.options!.join("\n"));
+	assert.equal(variantDraft(sample, "换个条件", undefined, true), "换个条件\n\n" + sample.question);
+	assert.match(variantDraft({ ...sample, question: "哪一项成立？" }, "换个条件", undefined, true), /A、5/);
+});

@@ -38,6 +38,10 @@ class Worklet {
 			}
 		},
 	};
+	failFlush() {
+		this.port.onmessage({ data: { type: "audio", buffer: new Int16Array([1, 2]) } });
+		this.port.postMessage = () => { throw new Error("audio port unavailable"); };
+	}
 	connect() {} disconnect() {}
 }
 const lesson: LhMessage[] = [{
@@ -144,8 +148,7 @@ test("a failed flush request keeps the recovered draft and requires explicit con
 	try {
 		await f.dictate();
 		const send = () => document.querySelector<HTMLButtonElement>('[aria-label="Send"]')!;
-		Worklet.current.port.onmessage({ data: { type: "audio", buffer: new Int16Array([1, 2]) } });
-		Worklet.current.port.postMessage = () => { throw new Error("audio port unavailable"); };
+		Worklet.current.failFlush();
 		await submitForm(send());
 		await f.settle(Response.json({ text: "recovered words" }));
 		assert.equal(field().textContent, "typed topic recovered words");
@@ -169,11 +172,11 @@ test("Chat answer preparation aborts before interceptors and releases reservatio
 	} finally { await f.close(); }
 });
 
-function teachingCheck(): LhMessage[] {
+function teachingCheck(callId = "pending"): LhMessage[] {
 	return [
 		{ ...lesson[0]!, id: "probe", content: [{ type: "toolCall", id: "done", name: "probe_done", arguments: {} }] } as LhMessage,
 		{ id: "done-result", role: "toolResult", toolCallId: "done", toolName: "probe_done", content: [{ type: "text", text: "Done" }], details: { ok: true }, isError: false, timestamp: 2 },
-		{ ...lesson[0]!, content: [{ type: "text", text: "Synthetic lesson." }, { type: "toolCall", id: "pending", name: "explain", arguments: { type: "check", nodeId: "node", question: "Explain the result", correctAnswer: "Fixture" } }] } as LhMessage,
+		{ ...lesson[0]!, content: [{ type: "text", text: "Synthetic lesson." }, { type: "toolCall", id: callId, name: "explain", arguments: { type: "check", nodeId: "node", question: "Explain the result", correctAnswer: "Fixture" } }] } as LhMessage,
 	];
 }
 
@@ -267,6 +270,39 @@ test("DSH reading mic keeps its own destination across reveal, answer edits and 
 		assert.equal(field(notes).textContent, "edited notes");
 		assert.equal(field(answer).textContent, "separate answer");
 		assert.equal(f.uploads(), 6);
+	} finally { await f.close(); }
+});
+
+test("recovered reading notes respect Chinese IME and never automatically reveal the question", async t => {
+	const prefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => {
+		if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = prefix;
+	});
+	const messages = teachingCheck("ime-recovery");
+	const f = await fixture("/chat/one", <Chat chatId="one" title="Synthetic lesson" initialMessages={messages} />, messages, "none");
+	try {
+		const notes = '[data-testid="reading-thinking-field"] [data-file-path-input]';
+		const reveal = () => document.querySelector<HTMLElement>('[data-testid="teach-check-reveal"]')!;
+		await type("先", notes);
+		await f.click(document.querySelector<HTMLElement>('[data-testid="reading-dictation-toggle"]')!);
+		Worklet.current.failFlush();
+		await f.click(reveal());
+		await act(async () => {
+			field(notes).dispatchEvent(new window.Event("compositionstart", { bubbles: true }));
+			field(notes).textContent = "先计算";
+			field(notes).dispatchEvent(Object.assign(new window.Event("input", { bubbles: true }), { isComposing: true }));
+		});
+		await f.settle(Response.json({ text: "再比较" }));
+		assert.ok(reveal(), "keep the question closed while the recovered draft needs review");
+		assert.equal(field(notes).textContent, "先计算");
+		await act(async () => { field(notes).dispatchEvent(new window.Event("compositionend", { bubbles: true })); });
+		assert.equal(field(notes).textContent, "先计算再比较");
+		await f.click(reveal());
+		assert.equal(reveal(), null);
+		assert.equal(field(notes).textContent, "先计算再比较");
+		assert.equal(field('[data-testid="answer-field"] [data-file-path-input]').textContent, "");
 	} finally { await f.close(); }
 });
 

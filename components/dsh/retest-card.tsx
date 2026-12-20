@@ -33,6 +33,7 @@ type CardProps = {
 	reload: () => void;
 	commit: (item: RetestItem) => void;
 	next?: () => void;
+	focusAnswer: boolean;
 };
 
 const cues: Record<string, string> = {
@@ -48,7 +49,7 @@ function fresh(detail: RetestDetail): RetestDraft {
 		stage: passed ? "done" : "write", previous: passed ? undefined : detail.last?.answer };
 }
 
-export function RetestCard({ detail, space, drafts, close, locked, setLocked, commit, reload, next }: CardProps) {
+export function RetestCard({ detail, space, drafts, close, locked, setLocked, commit, reload, next, focusAnswer }: CardProps) {
 	const t = useUiText();
 	const w = useWorkspace()!;
 	const router = useRouter();
@@ -77,6 +78,9 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 		append: (text, separator) => set(d => ({ ...d, answer: joinDictation(d.answer, text, separator, input.current) })),
 	});
 	useEffect(() => { drafts.set(detail.id, draft); }, [detail.id, drafts, draft]);
+	useEffect(() => {
+		if (focusAnswer && !document.activeElement?.closest(".ds-retest-search")) input.current?.focus({ preventScroll: true });
+	}, [focusAnswer]);
 	useEffect(() => {
 		if (!voice.active) return;
 		setLocked(true);
@@ -121,7 +125,9 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	const hint = detail.hint ?? cues[detail.missClass ?? ""];
 	const changeProblem = () => {
 		fail("");
-		edit(variantDraft(detail, t("请围绕这道原题的考点换一个关键条件或情境，针对我之前的易错处出题考我。根据需要选择题型，先让我作答，再讲解。"), t("原题错因")));
+		const focus = cues[detail.missClass ?? ""];
+		edit(variantDraft(detail, t("请围绕这道原题的考点换一个关键条件或情境，针对我之前的易错处出题考我。根据需要选择题型，先让我作答，再讲解。"),
+			focus && reading ? t("复习重点") + " · " + t(focus) : undefined, !reading && !showChoices));
 	};
 	const done = stage === "done";
 	const skipped = done && detail.status === "skipped";
@@ -138,7 +144,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 				// An open dialog may outlive the source course or a workspace move.
 				await workspaceRequest({ ...coordinates, action: "retest-detail" });
 				const target = await starter.start({
-					title: variant.trim(), kind: "practice",
+					title: t("变式练习") + " · " + detail.preview, openingText: variant.trim(), kind: "practice",
 					workspace: { mode: "learn", space: w.state?.courses[detail.course]?.spaceId ?? null },
 				}, fetch, identity);
 				w.show(); close(); router.push(target);
@@ -146,17 +152,20 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 				<div className="ds-retest-mode">
 					<span>{t("原题重做")}</span>
 					{!reading && thinkFirst && <span>{t("先思考后看选项")}</span>}
+					{showDraft && <button className="ds-link" data-testid="retest-variant" disabled={locked} onClick={changeProblem}>
+						<Shuffle size={14} />{t("换个条件")}</button>}
 				</div>
 				{detail.context && <div className="ds-retest-context"><HostMarkdown text={detail.context} passiveLinks /></div>}
 				<div className="lh-question-text ds-retest-question"><HostMarkdown text={problem.prompt} passiveLinks /></div>
 				{choices.length > 0 && (showChoices || showAnswer) && !skipped && <div className="ds-retest-options lh-question-text"
 					role={problem.multiple ? "group" : "radiogroup"} aria-label={t(problem.multiple ? "多选" : "单选")}>
-					{choices.map((label, i) => <label key={i} data-picked={selected.includes(i)}>
+					{choices.map((label, i) => <label key={i} data-picked={selected.includes(i)} data-key={showAnswer && problem.key?.includes(i) || undefined}>
 						<input type={problem.multiple ? "checkbox" : "radio"} name={detail.id} data-retest-option={i}
 							checked={selected.includes(i)} disabled={reading || locked} onChange={e => {
 								patch({ picks: !problem.multiple ? [i] : e.target.checked ? [...picks, i] : picks.filter(pick => pick !== i) });
 							}} />
 						<HostMarkdown text={label} passiveLinks />
+						{showAnswer && problem.key?.includes(i) && <CheckCircle2 aria-label={t("参考答案")} size={18} />}
 					</label>)}
 				</div>}
 				{problem.after && <div className="lh-question-text ds-retest-question"><HostMarkdown text={problem.after} passiveLinks /></div>}
@@ -171,7 +180,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 							{hint && !draft.hint && <button className="ds-button" disabled={locked} onClick={() => patch({ hint: true })}>
 								<Lightbulb size={15} />{t("看提示")}</button>}
 						</div>
-						{draft.hint && hint && <p className="ds-retest-cue">{t(hint)}</p>}
+						{draft.hint && hint && stage !== "revise" && <p className="ds-retest-cue">{t(hint)}</p>}
 						<div className="ds-retest-entry">
 							<textarea ref={input} data-testid="retest-answer" id="retest-answer"
 								placeholder={t(selected.length ? "写下判断的依据…" : "写下你的答案或思路…")}
@@ -202,6 +211,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 			{!reading && <>
 				{detail.status !== "skipped" && <button className="ds-link" data-testid="retest-skip" disabled={locked} onClick={() => void record("skipped")}>{t("跳过本题")}</button>}
 				<span />
+				<small>{t(binding === "mod+enter" ? "Ctrl + 回车核对" : "回车核对")}</small>
 				<button className="ds-button" data-testid="retest-explanation" disabled={locked} onClick={() => void record("incorrect")}>{t("查看解析")}</button>
 				<button className="ds-button primary" data-testid="retest-check" disabled={!response || response.length > 32000 || locked}
 					onClick={check}>{t(stage === "revise" ? "再核对一次" : "核对答案")}</button>
@@ -228,8 +238,9 @@ function Comparison({ detail, problem, response, previous }: {
 	const t = useUiText();
 	const key = problem.key?.map(i => problem.choices[i]).join("\n\n");
 	const rows = [
-		["本次作答", response], ["参考答案", key], ["参考解答", detail.solution],
-		["原课反馈", detail.verdict], ["原课作答", detail.previous], ["上次的思路", detail.thinking], ["上次复测", previous],
+		["本次作答", response], ["参考答案", response === key ? undefined : key], ["参考解答", detail.solution],
+		["原课反馈", detail.verdict], ["原课作答", detail.previous], ["阅读思路", detail.readingThinking],
+		["上次的思路", detail.thinking], ["上次复测", previous],
 	] as const;
 	return <>
 		{!key && !detail.solution && !detail.verdict && <p>{t("原课没有保存参考解答。可回到原题核实，或保留到下次复测。")}</p>}
@@ -259,7 +270,7 @@ function Variant({ text, edit, locked, send, detail }: {
 		<textarea value={text} disabled={locked} aria-label={t("变式练习要求")} onChange={e => edit(e.target.value)} rows={9} />
 		{blocked && <p role="status">{t(catalog ? "请先在设置中选择可用的主讲模型。" : "正在读取模型设置…")}</p>}
 		<div className="ds-row">
-			<button className="ds-button" disabled={locked} onClick={() => edit()}>{t("取消")}</button>
+			<button className="ds-button" data-testid="retest-cancel-variant" disabled={locked} onClick={() => edit()}>{t("取消")}</button>
 			<button className="ds-button primary" data-testid="retest-send" disabled={locked || blocked || !text.trim()}
 				onClick={() => void send(starter, JSON.stringify(catalog?.slots.strong))}>{t("发送并新建练习")}</button>
 		</div>

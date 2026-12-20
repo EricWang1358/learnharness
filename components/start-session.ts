@@ -3,6 +3,9 @@ import { ClipboardImageDraft } from "./clipboard-images";
 
 interface SessionCreation {
 	title: string;
+	/** A local opening can differ from its display title, including an image
+	 * with no text. Never send this field as part of course metadata. */
+	openingText?: string;
 	workspace?: import("./dsh/workspace").Birth;
 	kind?: "practice";
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
@@ -15,9 +18,10 @@ interface SessionCreation {
 export class SessionStarter {
 	private created?: { identity: string; id: string };
 
-	async start(body: SessionCreation, fetchLike: typeof fetch, settingsIdentity?: string, files: readonly File[] = [], signal?: AbortSignal): Promise<string> {
+	async start(request: SessionCreation, fetchLike: typeof fetch, settingsIdentity?: string, files: readonly File[] = [], signal?: AbortSignal): Promise<string> {
 		signal?.throwIfAborted();
-		const identity = JSON.stringify([body, settingsIdentity]);
+		const { openingText, ...body } = request;
+		const identity = JSON.stringify([request, settingsIdentity]);
 		if (this.created?.identity !== identity) {
 			if (this.created) clearOpeningPrompt(this.created.id);
 			this.created = undefined;
@@ -39,7 +43,7 @@ export class SessionStarter {
 		// destination owns this opening snapshot across the client navigation.
 		const imageDraft = files.length ? new ClipboardImageDraft() : undefined;
 		imageDraft?.add(files);
-		if (!stashOpeningPrompt(this.created.id, body.title, false, imageDraft)) throw new Error(OPENING_PROMPT_FAILURE);
+		if (!stashOpeningPrompt(this.created.id, openingText ?? body.title, false, imageDraft)) throw new Error(OPENING_PROMPT_FAILURE);
 		return `/chat/${this.created.id}`;
 	}
 }

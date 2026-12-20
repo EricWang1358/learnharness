@@ -33,7 +33,8 @@
 }
 .ds-retest-list > button:hover:not(:disabled) { background: var(--ds-hover); }
 .ds-retest-list > button[aria-current="true"] { background: var(--ds-surface); border-color: var(--ds-line); box-shadow: 0 2px 5px #1111; }
-.ds-retest-list > button[aria-current="true"] small { color: var(--ds-active); }
+.ds-retest-list > button[data-state="passed"] small { color: var(--ds-active); }
+.ds-retest-list > button[data-state="pending"] small { color: var(--ds-warn); }
 .ds-retest-list small { display: flex; align-items: center; gap: 4px; }
 .ds-retest-list > button :is(small, span) { width: 100%; font-size: 12px; }
 .ds-retest-list time { margin-inline-start: auto; font-size: 11.5px; }
@@ -52,6 +53,7 @@
 .ds-retest-scroll { padding: 20px var(--gutter) 25px; overflow-wrap: anywhere; }
 .ds-retest-mode { gap: 7px; margin-bottom: 14px; color: var(--ds-muted); font-size: 12.5px; }
 .ds-retest-mode > span:first-child { background: var(--ds-side); border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+.ds-retest-mode .ds-link { margin-left: auto; }
 .ds-retest-context, .ds-retest-comparison section > div { font-size: var(--lh-prose-size); line-height: var(--lh-prose-leading); }
 .ds-retest-context { margin-bottom: 14px; }
 .ds-retest :is(.lh-question-text, .ds-retest-context, .ds-retest-comparison section) p { font-size: inherit; line-height: inherit; color: inherit; }
@@ -62,6 +64,8 @@
 .ds-retest-options label > div { min-width: 0; }
 .ds-retest-options label:hover:has(:enabled) { background: var(--ds-hover); }
 .ds-retest-options [data-picked="true"] { background: var(--ds-side); border-color: var(--ds-muted); }
+.ds-retest-options [data-key="true"] { border-color: var(--ds-active); }
+.ds-retest-options [data-key="true"] > svg { color: var(--ds-active); margin-left: auto; }
 .ds.ds-retest .ds-retest-options input { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--ds-ink); }
 .ds-retest-label { margin: 24px 0 9px; flex-wrap: wrap; gap: 8px; }
 .ds-retest-label label { font-weight: 600; margin-right: auto; }
@@ -94,6 +98,7 @@
 	.ds-retest-list > p { padding: 4px; }
 	.ds-retest-pages { grid-column: 1 / -1; padding-bottom: 0; }
 	.ds-retest-main > footer { gap: 6px; padding-block: 9px; }
+	.ds-retest-main > footer small { display: none; }
 	.ds-retest-main > footer .ds-button { padding-inline: 9px; font-size: 13px; }
 }
 @media (max-width: 490px) {

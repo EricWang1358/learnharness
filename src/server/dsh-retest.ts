@@ -1,9 +1,10 @@
 import type { ChatRecord } from "../core/contracts/chat.ts";
+import { readContentSpans, recoverDocumentLayout } from "../core/content-reader.ts";
 import type { RetestAttempt, RetestDetail, RetestItem, RetestPage, RetestReason } from "../core/dsh-workspace.ts";
 import { PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import { toolQuestionKind } from "../core/pending.ts";
 import { parsePracticeOptions } from "../core/practice-options.ts";
-import { normalizeOptions, resolveCorrect } from "../core/question-core.ts";
+import { isCorrect, normalizeOptions, resolveCorrect } from "../core/question-core.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
 import { parseExplainInput, parseQuizInput } from "../core/tool-parts.ts";
 import { readRetests, saveRetest, validRetestId } from "./dsh-retest-store.ts";
@@ -15,6 +16,7 @@ type Occurrence = {
 	kind: RetestItem["kind"];
 	reason: RetestReason;
 	question: string;
+	embeddedSolution?: string;
 	pose: SessionEvidenceEvent;
 	result: SessionEvidenceEvent;
 	previousWork?: string;
@@ -37,6 +39,22 @@ function reasonFor(event: SessionEvidenceEvent, kind: RetestItem["kind"], saved?
 	if (event.dontKnow) return "dontKnow";
 	if (event.correct === false || (kind === "explain" && saved?.correct === false)) return "incorrect";
 	if (kind === "quiz" && saved?.weakEvidence === true) return "weakEvidence";
+}
+
+// Older booklets sometimes put the solution after the choices in the
+// statement. Keep that section for comparison, never use it as a key.
+// Code samples, empty answer lines and the saved lesson stay untouched.
+function splitStatement(original: string) {
+	if (!/(?:答案|解答|解析|answer|solution)/i.test(original)) return { question: original };
+	const body = original.includes("\\n") ? recoverDocumentLayout(original) : original;
+	const visible = readContentSpans(body).map(s => s.kind === "prose" ? s.raw : "\uFFFC".repeat(s.raw.length)).join("");
+	const marker = /\r?\n[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*|__)?(?:参考答案|参考解答|正确答案|答案|解析|answer|solution)(?:\*\*|__)?[ \t]*[：:](?:\*\*|__)?/giu;
+	for (const match of visible.matchAll(marker)) {
+		const question = body.slice(0, match.index).trimEnd();
+		const embeddedSolution = body.slice(match.index + match[0].length).trim();
+		if (question && embeddedSolution && !/^[\s_＿()（）.。…-]+$/u.test(embeddedSolution)) return { question, embeddedSolution };
+	}
+	return { question: original };
 }
 
 /** Pair physical tool occurrences rather than node IDs or reusable call IDs.
@@ -63,17 +81,18 @@ function* occurrences(record: ChatRecord): Generator<Occurrence> {
 		const type = toolQuestionKind(pose.tool);
 		const kind = pose.kind === "problem" ? (pose.tool === PRACTICE_PROBLEM_TOOL ? "practice" : "plugin")
 			: type === "ask" ? "plugin" : type;
-		const reason = reasonFor(result, kind, savedResult(record, result));
+		const saved = savedResult(record, result);
+		const reason = reasonFor(result, kind, saved);
 		if (!reason) continue;
 		const id = hashText(JSON.stringify([record.id, record.createdAt, pose.messageId, pose.partIndex, pose.tool, pose.callId,
-			pose.text, pose.options, result.messageId, result.options]));
-		yield { id, kind, reason, question: pose.text, pose, result, previousWork };
+			pose.text, pose.context, pose.options, result.messageId, result.options, saved?.correctIndices]));
+		yield { id, kind, reason, ...splitStatement(pose.text), pose, result, previousWork };
 	}
 }
 
 function item(record: ChatRecord, row: Occurrence, last?: RetestAttempt): RetestItem {
 	const stem = parsePracticeOptions(row.question)?.prompt ?? row.question;
-	const short = stem.split(/\n\s*(?:\*\*|__)?(?:参考答案|参考解答|正确答案|答案|解析|answer|solution)(?:\*\*|__)?\s*[：:]/iu, 1)[0]!.trim().replace(/\s+/gu, " ");
+	const short = stem.trim().replace(/\s+/gu, " ");
 	return {
 		id: row.id, course: record.id, title: record.title, messageId: row.pose.messageId, time: row.result.atMs ?? row.pose.atMs,
 		kind: row.kind, reason: row.reason, preview: short.length > 120 ? short.slice(0, 120) + "…" : short,
@@ -93,17 +112,23 @@ function quizFields(input: unknown, saved: Record<string, unknown> | undefined, 
 	const options = shown ?? authored.map(option => option.label);
 	const indices = saved?.correctIndices;
 	let correct: number[] | undefined;
-	if (shown && indices !== undefined) {
-		if (Array.isArray(saved?.options) && saved.options.length === shown.length
-			&& saved.options.every((o, i) => o?.index === i + 1)
-			&& Array.isArray(indices) && indices.length && indices.every(i => Number.isInteger(i) && i > 0 && i <= shown.length)
-			&& new Set(indices).size === indices.length) correct = indices.map(i => i - 1).sort((a, b) => a - b);
-	} else if (quiz && options.length === authored.length && new Set(options).size === options.length) {
+	const distinct = new Set(options).size === options.length;
+	if (quiz && distinct && options.length === authored.length) {
 		const key = resolveCorrect(quiz.correctAnswer, authored);
 		const labels = authored.map(option => option.label);
 		if (!key.error && key.indices.length && new Set(labels).size === labels.length && options.every(label => labels.includes(label))) {
 			correct = key.indices.map(i => options.indexOf(labels[i - 1]!)).sort((a, b) => a - b);
 		}
+	}
+	// A malformed key or two mutually inconsistent keys are not reliable
+	// enough to auto-grade. Keep the question and the original explanation.
+	if (shown && indices !== undefined) {
+		const valid = distinct && Array.isArray(saved?.options) && saved.options.length === shown.length
+			&& saved.options.every((o, i) => o?.index === i + 1)
+			&& Array.isArray(indices) && indices.length && indices.every(i => Number.isInteger(i) && i > 0 && i <= shown.length)
+			&& new Set(indices).size === indices.length;
+		const snapshot = valid ? indices.map(i => i - 1).sort((a, b) => a - b) : undefined;
+		correct = correct && snapshot && !isCorrect(snapshot, correct) ? undefined : snapshot;
 	}
 	return {
 		...(options.length > 0 && { options, multiple: quiz?.multiSelect === true || (correct?.length ?? 0) > 1 }),
@@ -120,12 +145,14 @@ function detail(record: ChatRecord, row: Occurrence, last?: RetestAttempt): Rete
 	const input = block?.type === "toolCall" ? block.arguments : undefined;
 	const saved = savedResult(record, result);
 	const previous = result.choices?.map(option => option.label).join("、") ?? result.text ?? result.otherText;
-	const solution = result.revealText ?? (row.kind === "explain" ? text(saved?.committed) ?? text(parseExplainInput(input)?.correctAnswer)
+	const quiz = row.kind === "quiz" ? quizFields(input, saved, result) : undefined;
+	const solution = quiz?.solution ?? result.revealText ?? (row.kind === "explain" ? text(saved?.committed) ?? text(parseExplainInput(input)?.correctAnswer)
 		: row.kind === "practice" ? text(input?.modelSolution) : undefined);
 	return {
-		...item(record, row, last), question, context: pose.context, solution,
-		...(row.kind === "quiz" && quizFields(input, saved, result)),
+		...item(record, row, last), question, context: pose.context, ...quiz,
+		solution: [...new Set([row.embeddedSolution, solution].filter(Boolean))].join("\n\n") || undefined,
 		previous: result.kind === "outcome" ? previousWork : previous, thinking: result.thinking,
+		readingThinking: result.readingThinking,
 		verdict: result.kind === "outcome" ? result.text : undefined, missClass: result.missClass,
 	};
 }

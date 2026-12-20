@@ -3,6 +3,8 @@
 export type UiLanguage = "zh" | "en";
 const messages: Record<UiLanguage, Record<string, string>> = {
 	"zh": {
+		"Practice from a screenshot": "截图练习",
+		"Learn from a screenshot": "截图学习",
 		"Coding questions": "编程题",
 		"Teaching questions and coding practice with syntax highlighting and automatic tests using your installed tools. Runs local code with your user permissions; not sandboxed.": "支持编程教学和练习，提供语法高亮，并使用已安装的工具自动测试。代码以当前用户权限在本机执行，未启用沙箱。",
 		"Drawing Pad": "画板",
@@ -1125,6 +1127,11 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"后台助教": "Background assistant",
 		"掌握证据": "Learning evidence",
 		"练习记录": "Practice history",
+		"复习重点": "Review focus",
+		"借助提示或订正": "With help or revision",
+		"Ctrl + 回车核对": "Ctrl + Enter to check",
+		"回车核对": "Enter to check",
+		"变式练习": "Practice variation",
 		"错题复测": "Review mistakes",
 		"待复测": "To review",
 		"已通过": "Passed",

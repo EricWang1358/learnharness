@@ -76,6 +76,7 @@ export async function startDraftSession(
 	workspace?: Birth,
 	files: readonly File[] = [],
 	signal?: AbortSignal,
+	imageTitle = "",
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t && !files.length) return null;
@@ -84,9 +85,9 @@ export async function startDraftSession(
 	// same contract as the home screen's practice send (the marker with
 	// [id] name: statement lines, target validation's truth set).
 	return starter.start(
-		{ ...(mode === "practice"
-			? { title: t, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: { title: t }), ...(workspace && { workspace }) },
+		{ title: t || imageTitle, openingText: t, ...(mode === "practice" && {
+			kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}),
+		}), ...(workspace && { workspace }) },
 		fetchLike,
 		settingsIdentity,
 		files,
@@ -406,6 +407,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 			starterRef.current, managedDshBeta ? undefined : JSON.stringify(catalog?.slots.strong),
 			workspace?.state ? { ...workspace.draft, space: workspace.state.active ?? null } : undefined,
 			files, controller.signal,
+			uiText(practice ? "Practice from a screenshot" : "Learn from a screenshot"),
 		)
 			.then((target) => {
 				if (controller.signal.aborted) return;
@@ -418,7 +420,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 				setBusy(false);
 				setStartError(error instanceof NativeDshSettingsRequired ? "dsh-settings" : error instanceof ExistingDshLesson ? "existing" : "start");
 			});
-	}, [router, configured, zeroKeys, catalog, managedDshBeta, practice, workspace, clipboard, supported]);
+	}, [router, configured, zeroKeys, catalog, managedDshBeta, practice, workspace, clipboard, supported, uiText]);
 
 	return (
 		<>

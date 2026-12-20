@@ -173,7 +173,8 @@ export function Home({
 			// before the learner's first user message, propositions + the
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
-				title: t,
+				title: t || uiText(mode === "practice" ? "Practice from a screenshot" : "Learn from a screenshot"),
+				openingText: t,
 				...(workspace?.state && { workspace: { ...workspace.draft, space: workspace.state.active ?? null } }),
 				...(mode === "practice" ? { kind: "practice" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),

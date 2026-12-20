@@ -156,6 +156,7 @@ export type RetestDetail = RetestItem & {
 	verdict?: string;
 	previous?: string;
 	thinking?: string;
+	readingThinking?: string;
 	missClass?: string;
 	hint?: string;
 };

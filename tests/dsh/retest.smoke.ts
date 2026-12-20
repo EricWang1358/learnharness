@@ -146,6 +146,7 @@ test("DSH retest keeps question context and drafts, distinguishes assisted from 
 		const selectRow = async (item: RetestItem) => {
 			await page.locator(row(item)).click();
 			await page.waitForSelector(row(item) + '[aria-current=true]');
+			await visible("source");
 		};
 		const answer = (text: string) => page.locator(control("answer")).fill(text);
 		const option = (index: number) => dialog + ' [data-retest-option="' + index + '"]';
@@ -173,6 +174,12 @@ test("DSH retest keeps question context and drafts, distinguishes assisted from 
 		await capture("question");
 		const unsaved = "先检查是否已处理这笔订单";
 		await answer(unsaved);
+		await action("variant"); await visible("cancel-variant");
+		const preview = await page.$eval(dialog + " textarea", el => (el as HTMLTextAreaElement).value);
+		assert.ok(preview.includes(order.question));
+		assert.ok(!preview.includes(order.options[0]!.label) && !preview.includes(unsaved), "draft preview must not reveal choices or private work");
+		await action("cancel-variant"); await visible("answer");
+		assert.equal(await draft(), unsaved);
 		await selectRow(free);
 		await visible("answer");
 		assert.ok((await contents()).includes(recall.details));
@@ -211,7 +218,8 @@ test("DSH retest keeps question context and drafts, distinguishes assisted from 
 		await pending(single, "仍需复测");
 		await action("retry");
 		await answer(order.options[0]!.label);
-		await action("check");
+		await page.focus(control("answer"));
+		await page.keyboard.press("Enter");
 		await counts([2, 1, 0]);
 		await compare("本次作答");
 		await compare(order.explanation);
@@ -283,13 +291,22 @@ test("DSH retest keeps question context and drafts, distinguishes assisted from 
 		assert.deepEqual(JSON.parse(await readFile(source, "utf8")).messages, original);
 		assert.equal(fixture.requests.length, 0, "retesting original questions needs no model calls");
 		const variantRequest = "请把扣款场景换成库存扣减。";
-		await page.locator(variant).fill(prompt + "\n" + variantRequest);
+		// Puppeteer assigns long strings directly to .value, bypassing the
+		// controlled editor's change handler. Append as a learner would.
+		await page.focus(variant);
+		await page.keyboard.down("Control");
+		await page.keyboard.press("End");
+		await page.keyboard.up("Control");
+		await page.keyboard.sendCharacter("\n" + variantRequest);
+		assert.equal(await page.$eval(variant, el => (el as HTMLTextAreaElement).value), prompt + "\n" + variantRequest);
 		const [creation] = await Promise.all([
 			page.waitForRequest(request => request.url() === base + "/api/chats" && request.method() === "POST"),
 			action("send"),
 		]);
 		await closed();
 		const birth = JSON.parse(creation.postData()!);
+		assert.equal(birth.title, "变式练习 · " + order.question);
+		assert.equal(Object.hasOwn(birth, "openingText"), false);
 		assert.equal(birth.kind, "practice");
 		assert.equal(birth.workspace.space, space.id);
 		await page.waitForFunction(id => location.pathname.startsWith("/chat/") && location.pathname !== "/chat/" + id

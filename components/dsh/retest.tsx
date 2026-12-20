@@ -50,11 +50,13 @@ function Board({ space, close, locked, setLocked }: Controls) {
 	const [error, fail] = useState("");
 	const [refresh, reload] = useState(0);
 	const [current, open] = useState<RetestItem>();
+	const [focusAnswer, requestFocus] = useState(false);
 	const [drafts] = useState(() => new Map<string, RetestDraft>());
 	const refreshList = useCallback(() => { setPage(undefined); reload(n => n + 1); }, []);
 	const move = (position = 0, tab = status) => {
-		select(tab); paginate(position); open(undefined); setPage(undefined); fail("");
+		select(tab); paginate(position); open(undefined); requestFocus(false); setPage(undefined); fail("");
 	};
+	const choose = (item: RetestItem) => { requestFocus(true); open(item); };
 	useEffect(() => {
 		let alive = true;
 		const timer = window.setTimeout(() => {
@@ -95,9 +97,9 @@ function Board({ space, close, locked, setLocked }: Controls) {
 					<button className="ds-button" onClick={() => { fail(""); refreshList(); }}>{t("重试")}</button></div>
 					: !page ? <p role="status">{t("读取中…")}</p> : !items.length ? <p>{t(query ? "没有匹配的题目。" : "这一栏暂时没有题目。")}</p>
 						: items.map(item => <button key={item.id} data-retest-id={item.id} aria-current={current?.id === item.id}
-							disabled={locked} onClick={() => open(item)}>
+							data-state={item.status} disabled={locked} onClick={() => choose(item)}>
 							<small>{item.status === "passed" && <Check size={13} />}
-								{t(item.last?.outcome === "assisted" ? "借助提示" : item.last?.outcome === "incorrect" ? "仍需复测"
+								{t(item.last?.outcome === "assisted" ? "借助提示或订正" : item.last?.outcome === "incorrect" ? "仍需复测"
 									: item.status === "pending" ? reasons[item.reason] : statuses[item.status])}
 								{item.time != null && <time>{new Date(item.time).toLocaleDateString(language === "en" ? "en" : "zh-CN", { month: "short", day: "numeric" })}</time>}
 							</small>
@@ -111,8 +113,8 @@ function Board({ space, close, locked, setLocked }: Controls) {
 			</div>}
 		</aside>
 		{current ? <Detail key={current.id} item={current} space={space} close={close} drafts={drafts}
-			locked={locked} setLocked={setLocked} saved={refreshList}
-			next={after || more ? () => after ? open(after) : move(offset + limit) : undefined} />
+			locked={locked} setLocked={setLocked} saved={refreshList} focusAnswer={focusAnswer}
+			next={after || more ? () => after ? choose(after) : move(offset + limit) : undefined} />
 			: <div className="ds-retest-empty" role="status">
 				{!page && !error ? <LoaderCircle className="animate-spin" size={22} /> : <>
 					<ListChecks size={32} /><h3>{t(error ? "题单暂时无法读取" : query ? "试试其他关键词" : status === "pending" ? "暂时没有待复测的题" : "这一栏暂时没有题目。")}</h3>
@@ -123,7 +125,7 @@ function Board({ space, close, locked, setLocked }: Controls) {
 }
 
 type DetailProps = Controls & {
-	item: RetestItem; drafts: Map<string, RetestDraft>; saved: () => void; next?: () => void;
+	item: RetestItem; drafts: Map<string, RetestDraft>; saved: () => void; next?: () => void; focusAnswer: boolean;
 };
 function Detail({ item, space, drafts, saved, ...controls }: DetailProps) {
 	const t = useUiText();
