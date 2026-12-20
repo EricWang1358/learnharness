@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from "react";
 import { WaypointsIcon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 import { IMAGE_RECOGNITION_MAX_PAGES, IMPORT_ACCEPT } from "@/lib/notes-import-limits.ts";
@@ -9,6 +9,8 @@ import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath, type ImageRecognition, type ImportReport } from "./notes-import-queue";
 import { useUiText } from "./ui-language";
 import { useLargePdfAdvice } from "./large-pdf-advice";
+import { useSettingsSaved } from "./settings-signal";
+import { FACTORY_SETTINGS, isImportConcurrency, type ImportConcurrency } from "@/src/core";
 
 export { MAX_IMPORT_BYTES } from "@/lib/notes-import-limits.ts";
 export { notesPath } from "./notes-import-queue";
@@ -85,8 +87,38 @@ export async function postNotesImport(files: readonly File[], recognition?: Imag
 // Client module singleton: shared by both home views and successive selections.
 // SSR never appends Files, and uses the immutable empty server snapshot.
 const pageImportQueue = createNotesImportQueue(postNotesImport);
+const ImportLimit = createContext(FACTORY_SETTINGS.graph.importConcurrency);
+
+/** The home route already resolved the first value. Re-read only after a
+ * graph settings save, and leave any in-flight batch on its original limit. */
+export function NotesImportPolicy({ initial = FACTORY_SETTINGS.graph.importConcurrency, children }: {
+	initial?: ImportConcurrency; children: ReactNode;
+}) {
+	const [limit, setLimit] = useState(initial);
+	const pending = useRef<AbortController | null>(null);
+	useEffect(() => {
+		setLimit(initial);
+		return () => pending.current?.abort();
+	}, [initial]);
+	useSettingsSaved(section => {
+		if (section !== "graph") return;
+		pending.current?.abort();
+		pending.current = new AbortController();
+		const { signal } = pending.current;
+		void fetch("/api/settings", { signal, cache: "no-store" }).then(async response => {
+			if (!response.ok) return;
+			const body = await response.json();
+			if (signal.aborted || !body || typeof body !== "object" || !("settings" in body)) return;
+			const saved = body.settings?.graph?.importConcurrency;
+			setLimit(isImportConcurrency(saved) ? saved : FACTORY_SETTINGS.graph.importConcurrency);
+		}).catch(() => { /* Keep the last known limit. */ });
+	});
+	return <ImportLimit.Provider value={limit}>{children}</ImportLimit.Provider>;
+}
+
 export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () => void } = {}) {
 	const advise = useLargePdfAdvice();
+	const concurrency = useContext(ImportLimit);
 	const snapshot = useSyncExternalStore(pageImportQueue.subscribe, pageImportQueue.getSnapshot, () => EMPTY_IMPORT_QUEUE);
 	const latest = useRef(callbacks);
 	latest.current = callbacks;
@@ -101,9 +133,11 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 		errors: snapshot.errors, notices: snapshot.notices, importing: snapshot.importing,
 		...(process.env.LH_RELEASE_PREFIX === "dsh-" && { feedback: {
 			reports: snapshot.reports ?? [],
+			work: snapshot.work,
+			cancelWaiting: pageImportQueue.cancelWaiting,
 			dismiss: pageImportQueue.dismiss,
 			recognize(report: ImportReport) {
-				if (pageImportQueue.recognize(report)) latest.current.onStart?.();
+				if (pageImportQueue.recognize(report, concurrency)) latest.current.onStart?.();
 			},
 		} }),
 		onImportFiles: (files: FileList | null) => {
@@ -112,7 +146,7 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 			const picked = Array.from(files);
 			advise(picked, "graph", () => {
 				latest.current.onStart?.();
-				pageImportQueue.append(picked);
+				pageImportQueue.append(picked, concurrency);
 			});
 		},
 	};

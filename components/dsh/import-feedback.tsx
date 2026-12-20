@@ -6,7 +6,7 @@ import { IMAGE_RECOGNITION_MAX_PAGES } from "@/lib/notes-import-limits";
 import { diagnosticDisplayId } from "@/src/core";
 import { HostDialog } from "../host-dialog";
 import { NotesImportErrors, NotesImportNotices, type useNotesImport } from "../notes-import";
-import type { ImportReport } from "../notes-import-queue";
+import type { ImportReport, ImportWork } from "../notes-import-queue";
 import { useSettingsDialog } from "../settings/settings-dialog";
 import { useUiText } from "../ui-language";
 import { DiagnosticCopy, safeDiagnosticText } from "./diagnostic-copy";
@@ -68,15 +68,58 @@ function describe(report: ImportReport, t: (key: string) => string) {
 	return { message, count: count?.join(" "), capability, settings, reason };
 }
 
+function FileQueue({ work, cancelWaiting }: { work: ImportWork; cancelWaiting: Feedback["cancelWaiting"] }) {
+	const t = useUiText();
+	const settings = useSettingsDialog();
+	const [shown, setShown] = useState(20);
+	const { active, waiting, finished, cancelled, limit } = work;
+	const total = finished + active.length + waiting.length;
+	const summary = t("Processed {done} of {total}").replace("{done}", String(finished)).replace("{total}", String(total));
+	return (
+		<details data-testid="import-queue" className="text-[13px]">
+			<summary className="cursor-pointer px-3.5 py-2 hover:bg-accent">
+				<span className="font-medium tabular-nums">{summary}</span>
+				<span className="text-muted-foreground">
+					{" · "}{t("{n} waiting").replace("{n}", String(waiting.length))}
+					{cancelled > 0 && " · " + t("{n} removed").replace("{n}", String(cancelled))}
+				</span>
+				<progress aria-label={t("File queue")} className="mt-2 block h-1 w-full overflow-hidden rounded-full accent-(--ds-active)"
+					value={finished} max={total} />
+			</summary>
+			<div className="px-3.5 pb-2 text-xs text-muted-foreground">
+				<button type="button" onClick={() => settings.open("graph")}
+					className="mb-1 font-medium underline underline-offset-2 hover:text-foreground">
+					{t("Files processed at once")} · {limit}
+				</button>
+				<p>{t("Removing a waiting file leaves running jobs alone.")}</p>
+			</div>
+			<ul aria-label={t("File queue")} className="m-0 max-h-[min(19dvh,9rem)] list-none divide-y divide-(--ds-line) overflow-y-auto overscroll-contain p-0">
+				{active.map(row => <li key={row.id} className="flex items-center gap-2 px-3.5 py-2">
+					<span className="min-w-0 flex-1 truncate" title={row.filePath}>{row.filePath}</span>
+					<span className="shrink-0 text-xs text-(--ds-active)">{t(row.recognizing ? "Reading images" : "Extracting text")}</span>
+				</li>)}
+				{waiting.slice(0, shown).map(row => <li key={row.id} className="flex items-center gap-2 py-1 pr-2 pl-3.5">
+					<span className="min-w-0 flex-1 truncate text-muted-foreground" title={row.filePath}>{row.filePath}</span>
+					<button type="button" aria-label={t("Remove from queue") + " · " + row.filePath}
+						className="shrink-0 rounded-md px-1.5 py-1 text-xs hover:bg-accent"
+						data-testid="cancel-import-waiting" onClick={() => cancelWaiting(row.id)}>{t("Remove")}</button>
+				</li>)}
+				{waiting.length > shown && <li><button type="button" onClick={() => setShown(n => n + 20)}
+					className="w-full py-2 hover:bg-accent">{t("Show more files")}</button></li>}
+			</ul>
+		</details>
+	);
+}
+
 // Group by what the user needs to act on. Keep the exact File approval
 // separate even if two picks have the same path and the same failure.
-export function DshImportFeedback({ reports, dismiss, recognize }: Feedback) {
+export function DshImportFeedback({ reports, dismiss, recognize, work, cancelWaiting }: Feedback) {
 	const t = useUiText();
 	const settings = useSettingsDialog();
 	const [target, setTarget] = useState<ImportReport>();
 	const cancel = useRef<HTMLButtonElement>(null);
 	const title = useId(), detail = useId();
-	if (!reports.length) return null;
+	if (!reports.length && !work) return null;
 	const groups = new Map<string, { info: ReturnType<typeof describe>; items: ImportReport[] }>();
 	for (const report of reports) {
 		const info = describe(report, t);
@@ -105,16 +148,17 @@ export function DshImportFeedback({ reports, dismiss, recognize }: Feedback) {
 	);
 	return (
 		<section data-testid="notes-import-feedback" aria-label={t("File extraction")}
-			className="ds w-[24rem] max-w-full overflow-hidden rounded-xl border border-(--ds-line) bg-(--ds-surface) shadow-lg">
+			className="ds ds-import-feedback w-[24rem] max-w-full overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-(--ds-line) bg-(--ds-surface) shadow-lg">
 			<div className="ds-row flex-wrap justify-end border-b border-(--ds-line) py-1 pr-1.5 pl-3.5">
 				<strong className="text-[13px]">{t("File extraction")}</strong>
 				{diagnostics.length > 0 && <DiagnosticCopy text={copyText} />}
-				<button type="button" aria-label={t("Close")} data-testid="dismiss-import-feedback" onClick={dismiss}
+				{reports.length > 0 && <button type="button" aria-label={t("Close")} data-testid="dismiss-import-feedback" onClick={dismiss}
 					className="ds-icon">
 					<X className="size-4" aria-hidden />
-				</button>
+				</button>}
 			</div>
-			<div data-testid="import-report-list" tabIndex={0} role="region" aria-label={t("Error details")}
+			{work && <FileQueue work={work} cancelWaiting={cancelWaiting} />}
+			{reports.length > 0 && <div data-testid="import-report-list" tabIndex={0} role="region" aria-label={t("Error details")}
 				className="max-h-[min(24dvh,10rem)] divide-y divide-(--ds-line) overflow-y-auto overscroll-contain text-[13px] select-text [overflow-wrap:anywhere]">
 				{Array.from(groups, ([key, { info, items }]) => {
 					const first = items[0]!;
@@ -140,7 +184,7 @@ export function DshImportFeedback({ reports, dismiss, recognize }: Feedback) {
 						</div>
 					</div>;
 				})}
-			</div>
+			</div>}
 			{target && confirmation && <HostDialog open onClose={() => setTarget(undefined)} initialFocusRef={cancel}
 				aria-labelledby={title} aria-describedby={detail}
 				backdropProps={{ className: "ds-access-backdrop" }}

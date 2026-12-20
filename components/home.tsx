@@ -10,6 +10,8 @@ import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { ArrowUpIcon, CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
+import { NotesImportPolicy } from "@/components/notes-import";
+import type { ImportConcurrency } from "@/src/core";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
@@ -38,8 +40,10 @@ const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center 
 export function Home({
 	initialConfigured,
 	rendering = true,
+	importConcurrency,
 }: {
 	initialConfigured: boolean;
+	importConcurrency?: ImportConcurrency;
 	/** GRAPH RENDERING off (owner, 2026-10-06): the home's main view is
 	 * the chains view, not the canvas. Read server-side per navigation —
 	 * changing the setting applies on the next visit home. */
@@ -213,6 +217,7 @@ export function Home({
 			<div ref={bodyRef} data-page-main-body="" className="absolute inset-0 flex">
 			<div className="relative min-w-0 flex-1">
 			<main className="absolute inset-0">
+				<NotesImportPolicy initial={importConcurrency}>
 				{rendering ? (
 					<GraphView
 						folderFilterSlot={folderFilterSlot}
@@ -229,6 +234,7 @@ export function Home({
 						onChainSelectClose={() => setChainSelectOpen(false)}
 					/>
 				)}
+				</NotesImportPolicy>
 			</main>
 
 			{/* New session — same floating blob as the chat composer, docked

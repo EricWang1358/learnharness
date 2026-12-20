@@ -289,6 +289,12 @@
 	[data-dsh-desktop] [data-graph-right-chrome] :is([data-testid=open-chain-table],[data-testid=import-notes]) svg { width: 16px; height: 16px; }
 }
 .ds { color: var(--ds-ink); font: 14px/1.5 var(--ds-font); text-transform: none; letter-spacing: normal; min-width: 0; -webkit-app-region: no-drag; }
+/* At high zoom the graph toolbar itself can be narrower than a filename.
+   Keep the floating queue legible without entering the window control strip. */
+.ds.ds-import-feedback {
+	min-width: min(19rem, calc(100dvw - 1rem - var(--lh-wco-right, 0px) - var(--lh-panel-reveal-offset, 0px)));
+	max-height: calc(100dvh - 7.5rem);
+}
 .ds :is(input,textarea,button) { font: inherit; letter-spacing: normal; }
 .ds button:not(:disabled) { cursor: pointer; }
 .ds :disabled { opacity: .5; cursor: default; }

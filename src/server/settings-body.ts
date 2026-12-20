@@ -33,7 +33,7 @@ import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, C
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, parseDictationControls } from "../core/dictation.ts";
-import { normalizeBaseUrl, PROSE_FONT_MAX, PROSE_FONT_MIN, parseClassroomPreferences, sanitizeDictationSettings } from "../core/settings.ts";
+import { normalizeBaseUrl, PROSE_FONT_MAX, PROSE_FONT_MIN, isImportConcurrency, parseClassroomPreferences, sanitizeDictationSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 import { parseTeachingPreferences } from "../core/teaching-preferences.ts";
 
@@ -402,6 +402,10 @@ export function parseGraphSettingsBody(body: unknown): SettingsBodyResult<GraphS
 	if (raw.rendering !== undefined) {
 		if (typeof raw.rendering !== "boolean") return { ok: false, error: "rendering must be a boolean" };
 		settings.rendering = raw.rendering;
+	}
+	if (raw.importConcurrency !== undefined) {
+		if (!isImportConcurrency(raw.importConcurrency)) return { ok: false, error: "importConcurrency must be 1, 2 or 3" };
+		settings.importConcurrency = raw.importConcurrency;
 	}
 	if (raw.extractionChunkTokens !== undefined) {
 		if (typeof raw.extractionChunkTokens !== "number" || !Number.isFinite(raw.extractionChunkTokens)) {

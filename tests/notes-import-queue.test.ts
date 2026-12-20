@@ -7,6 +7,68 @@ const tick = () => new Promise<void>((done) => setImmediate(done));
 const file = (name: string, path?: string) => { const f = new File(["notes"], name); if (path) Object.defineProperty(f, "webkitRelativePath", { value: path }); return f; };
 const success = (name: string): NotesImportResult => ({ requestIndex: 0, filePath: name, ok: true, outcome: "completed", stats: { nodes: 0 } });
 
+it("the selected limit spans appended picks, with a fresh limit at the next idle batch", async () => {
+	const sent: string[] = [];
+	const finish: (() => void)[] = [];
+	const queue = createNotesImportQueue(async ([f]) => new Promise(resolve => {
+		sent.push(f!.name);
+		finish.push(() => resolve([success(f!.name)]));
+	}));
+	queue.append([file("a.txt"), file("b.md")], 1);
+	queue.append([file("c.md")], 3);
+	assert.deepEqual(sent, ["a.txt"]);
+	assert.equal(queue.getSnapshot().work?.waiting.length, 2);
+	finish[0]!(); await tick();
+	assert.deepEqual(sent, ["a.txt", "b.md"]);
+	assert.equal(queue.getSnapshot().work?.finished, 1);
+	finish[1]!(); await tick();
+	finish[2]!(); await tick();
+	assert.equal(queue.getSnapshot().work, undefined);
+	queue.append([file("d.md"), file("e.md"), file("f.md")], 2);
+	assert.deepEqual(sent.slice(3), ["d.md", "e.md"]);
+	assert.equal(queue.getSnapshot().work?.active.length, 2);
+	finish[3]!(); finish[4]!(); await tick();
+	finish[5]!(); await tick();
+	assert.equal(queue.getSnapshot().completion, 2);
+});
+
+it("only an exact waiting import can be removed, even across duplicate names and future batches", async () => {
+	const sent: File[] = [];
+	const finish: (() => void)[] = [];
+	const queue = createNotesImportQueue(async ([f]) => new Promise(resolve => {
+		sent.push(f!);
+		finish.push(() => resolve([success(f!.name)]));
+	}));
+	const a = file("same.md"), b = file("same.md"), c = file("same.md");
+	queue.append([a, b, c, file("wrong.png")], 1);
+	const first = queue.getSnapshot().work!;
+	assert.deepEqual(first.active.map(row => row.filePath), ["same.md"]);
+	assert.equal(first.waiting.length, 2);
+	assert.deepEqual(first.waiting[0], { id: 2, filePath: "same.md", recognizing: false }, "no selected File in the UI snapshot");
+	assert.equal(queue.cancelWaiting(first.active[0]!.id), false);
+	assert.equal(queue.cancelWaiting(first.waiting[0]!.id), true);
+	assert.equal(queue.cancelWaiting(first.waiting[0]!.id), false);
+	assert.equal(first.waiting.length, 2, "snapshots are stable");
+	assert.equal(queue.getSnapshot().work?.cancelled, 1);
+	queue.dismiss();
+	assert.equal(queue.getSnapshot().work?.waiting.length, 1);
+	finish[0]!(); await tick();
+	assert.equal(sent.length, 2);
+	assert.equal(sent[1], c);
+	assert.equal(queue.cancelWaiting(first.waiting[1]!.id), false, "a delayed click cannot cancel a running job");
+	finish[1]!(); await tick();
+	assert.equal(queue.getSnapshot().completion, 1);
+	queue.append([a, b, c], 1);
+	assert.equal(queue.cancelWaiting(first.waiting[0]!.id), false, "no reuse of old identities");
+	assert.equal(queue.getSnapshot().work!.waiting.length, 2);
+	for (const row of queue.getSnapshot().work!.waiting) assert.equal(queue.cancelWaiting(row.id), true);
+	assert.equal(queue.getSnapshot().completion, 1);
+	assert.equal(queue.getSnapshot().importing, true);
+	finish[2]!(); await tick();
+	assert.deepEqual(queue.getSnapshot(), { importing: false, errors: [], notices: [], completion: 2 });
+	assert.equal(sent.length, 3);
+});
+
 it("one appendable queue stays three-wide across same-tick selections, refilling behind a slow first file", async () => {
 	const calls: { file: File; resolve: (rows: NotesImportResult[]) => void; reject: (error: Error) => void }[] = [];
 	const queue = createNotesImportQueue(async (files) => new Promise((resolve, reject) => { assert.equal(files.length, 1); calls.push({ file: files[0]!, resolve, reject }); }));
@@ -205,7 +267,8 @@ it("an all-skipped append does not complete or disturb an active import", async 
 	queue.append([file("notes.md")]);
 	queue.append([file("config", "Vault/.git/config"), file(".draft.md", "Vault/.draft.md")]);
 	assert.equal(calls, 1);
-	assert.deepEqual(queue.getSnapshot(), { importing: true, errors: [], notices: [], completion: 0 });
+	assert.deepEqual(queue.getSnapshot(), { importing: true, errors: [], notices: [], completion: 0,
+		work: { active: [{ id: 1, filePath: "notes.md", recognizing: false }], waiting: [], cancelled: 0, finished: 0, limit: 3 } });
 	resolve([success("notes.md")]);
 	await tick();
 	assert.equal(calls, 1);

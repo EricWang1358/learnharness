@@ -241,6 +241,18 @@ describe("parseGraphSettingsBody", () => {
 		assert.equal(parseGraphSettingsBody({ rendering: "off" }).ok, false, "rendering must be a boolean");
 	});
 
+	it("accepts a bounded manual file limit independently of automatic extraction", () => {
+		for (const importConcurrency of [1, 2, 3]) {
+			const graph = { enabled: false, rendering: false, importConcurrency };
+			const result = parseGraphSettingsBody(graph);
+			assert.ok(result.ok);
+			assert.deepEqual(result.settings, graph);
+		}
+		for (const importConcurrency of [0, -1, 1.5, 4, true, "2", null, [], {}]) {
+			assert.equal(parseGraphSettingsBody({ importConcurrency }).ok, false);
+		}
+	});
+
 	it("extractionChunkTokens: whole tokens ≥ the 500 floor (extraction-UX redesign, 2026-09-24)", () => {
 		const ok = parseGraphSettingsBody({ enabled: true, extractionChunkTokens: 2048 });
 		assert.ok(ok.ok);

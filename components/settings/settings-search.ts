@@ -117,6 +117,7 @@ const destinations: Record<string, readonly Link[]> = {
 	graph: [
 		["Extraction", "graph-row-enabled", "抽取 知识图谱开关 提取文件 PDF"],
 		["Graph rendering", "graph-row-rendering", "显示 渲染 关系图"],
+		["Files processed at once", "graph-row-import-concurrency", "资料导入 并发 并行 文件数量 队列 限速 串行 PDF 同时 429 import concurrency queue rate limit"],
 		["Extraction chunk budget", "graph-row-chunk-tokens", "分块 token PDF 提取预算"],
 	],
 	defaults: [

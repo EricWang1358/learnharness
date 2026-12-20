@@ -37,6 +37,9 @@ import {
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
 	EXTRACTION_CHUNK_TOKENS_FLOOR,
+	FACTORY_SETTINGS,
+	IMPORT_CONCURRENCY,
+	isImportConcurrency,
 	PROSE_FONT_MIN,
 	PROSE_FONT_MAX,
 	clampProseFontSize,
@@ -56,7 +59,7 @@ import { Hint } from "@/components/ui/hint";
 import { BUNDLED_READING_FONTS, useAppearance } from "./appearance.tsx";
 import { FontMenuList } from "./model-menu";
 import { ThemeCards } from "./theme-cards.tsx";
-import { CommitInput, SettingsMenuTrigger, SettingsRow, Toggle } from "./controls.tsx";
+import { CommitInput, SettingsMenuTrigger, SettingsRow, ThinSelect, Toggle } from "./controls.tsx";
 
 /** The slider position past the last width step: Full (no cap). */
 const TRANSCRIPT_FULL_POSITION = TRANSCRIPT_WIDTH_MAX_REM + TRANSCRIPT_WIDTH_STEP_REM;
@@ -602,6 +605,21 @@ export function GraphSection({
 					checked={graph?.rendering ?? true}
 					label={uiText("graph rendering enabled")}
 					onChange={(on) => onSectionChange({ ...graph, rendering: on })}
+				/>
+			</SettingsRow>
+			<SettingsRow label={uiText("Files processed at once")} testid="graph-row-import-concurrency"
+				hint={uiText("Applies to the next batch. Choose 1 for local models or when a provider limits requests.")}>
+				<ThinSelect
+					ariaLabel={uiText("Files processed at once")}
+					testid="graph-import-concurrency"
+					value={String(resolved.importConcurrency)}
+					options={IMPORT_CONCURRENCY.map(n => ({ value: String(n),
+						label: n === FACTORY_SETTINGS.graph.importConcurrency ? n + " · " + uiText("Default") : String(n) }))}
+					onChange={value => {
+						const n = Number(value);
+						if (isImportConcurrency(n)) void onSectionChange({ ...graph,
+							importConcurrency: n === FACTORY_SETTINGS.graph.importConcurrency ? undefined : n });
+					}}
 				/>
 			</SettingsRow>
 			<SettingsRow

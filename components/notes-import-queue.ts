@@ -1,4 +1,5 @@
 import { IMAGE_RECOGNITION_MAX_PAGES, IMPORT_EXTENSIONS, MAX_IMPORT_BYTES, validNotesPath } from "@/lib/notes-import-limits";
+import { FACTORY_SETTINGS, isImportConcurrency, type ImportConcurrency } from "@/src/core";
 import type { NotesImportResult } from "./notes-import";
 
 type FileName = { name: string; webkitRelativePath?: string };
@@ -24,8 +25,18 @@ export interface ImportReport {
 	result?: NotesImportResult;
 	recognition?: ImageRecognition;
 }
+/** View data never retains a File, its bytes or authorization to retry it. */
+export type ImportItem = Readonly<{ id: number; filePath: string; recognizing: boolean }>;
+export interface ImportWork {
+	readonly active: readonly ImportItem[];
+	readonly waiting: readonly ImportItem[];
+	readonly finished: number;
+	readonly cancelled: number;
+	readonly limit: ImportConcurrency;
+}
 export interface ImportQueueSnapshot {
 	importing: boolean;
+	work?: ImportWork;
 	errors: string[];
 	notices: string[];
 	reports?: readonly ImportReport[];
@@ -39,27 +50,42 @@ export const EMPTY_IMPORT_QUEUE: ImportQueueSnapshot = { importing: false, error
  * resubmit a failure or persist the File in application storage. */
 export function createNotesImportQueue(post: (files: readonly File[], recognition?: ImageRecognition) => Promise<NotesImportResult[]>) {
 	const listeners = new Set<() => void>();
-	const pending: { file: File; index: number; recognition?: ImageRecognition }[] = [];
+	const pending: { file: File; index: number; row: ImportItem; recognition?: ImageRecognition }[] = [];
+	const active = new Set<ImportItem>();
 	const reports = new Map<number, ImportReport>();
 	const awaiting = new Map<ImportReport, { file: File; index: number }>();
-	let active = 0, sequence = 0;
+	let sequence = 0, jobId = 0, finished = 0, cancelled = 0;
+	let limit = FACTORY_SETTINGS.graph.importConcurrency;
 	let snapshot = EMPTY_IMPORT_QUEUE;
+	function begin(requested?: ImportConcurrency) {
+		// One limit per uninterrupted batch, even across navigation or a second pick.
+		if (snapshot.importing) return;
+		finished = cancelled = 0;
+		limit = isImportConcurrency(requested) ? requested : FACTORY_SETTINGS.graph.importConcurrency;
+	}
+	function enqueue(file: File, index: number, recognition?: ImageRecognition) {
+		// A confirmed OCR job has its own id, even when it reuses a report slot.
+		const row = { id: ++jobId, filePath: notesPath(file), recognizing: !!recognition };
+		pending.push({ file, index, row, recognition });
+	}
 	const publish = (completed = false) => {
 		const ordered = [...reports].sort(([a], [b]) => a - b).map(([, report]) => report);
 		const errors: string[] = [], notices: string[] = [];
 		for (const { filePath, text, notice } of ordered) {
 			(notice ? notices : errors).push(filePath ? `${filePath}: ${text}` : text);
 		}
-		snapshot = { importing: active > 0 || pending.length > 0, errors, notices, ...(ordered.length && { reports: ordered }),
+		const importing = active.size > 0 || pending.length > 0;
+		snapshot = { importing, errors, notices, ...(ordered.length && { reports: ordered }),
+			...(importing && { work: { active: [...active], waiting: pending.map(item => item.row), finished, cancelled, limit } }),
 			completion: snapshot.completion + Number(completed) };
 		for (const listener of [...listeners]) listener();
 	};
 	// Normalize a synchronously throwing transport to the same async settlement.
 	const send = async (file: File, recognition?: ImageRecognition) => post([file], recognition);
 	function pump(): void {
-		while (active < 3 && pending.length > 0) {
-			const { file, index, recognition } = pending.shift()!;
-			active++;
+		while (active.size < limit && pending.length > 0) {
+			const { file, index, recognition, row } = pending.shift()!;
+			active.add(row);
 			void (async () => {
 				try {
 					const [r] = await send(file, recognition);
@@ -82,9 +108,10 @@ export function createNotesImportQueue(post: (files: readonly File[], recognitio
 					// Never retry an ambiguous response: the merge may have committed.
 					reports.set(index, { filePath: notesPath(file), text: error instanceof Error ? error.message : String(error) });
 				} finally {
-					active--;
+					active.delete(row);
+					finished++;
 					pump();
-					publish(active === 0 && pending.length === 0);
+					publish(active.size === 0 && pending.length === 0);
 				}
 			})();
 		}
@@ -97,20 +124,31 @@ export function createNotesImportQueue(post: (files: readonly File[], recognitio
 			awaiting.clear();
 			publish();
 		},
-		recognize(report: ImportReport) {
+		cancelWaiting(id: number) {
+			// Never abort a dispatched request. It may already have committed.
+			const i = pending.findIndex(item => item.row.id === id);
+			if (i < 0) return false;
+			pending.splice(i, 1);
+			cancelled++;
+			publish();
+			return true;
+		},
+		recognize(report: ImportReport, concurrency?: ImportConcurrency) {
 			// The exact report is the approval target, even for duplicate paths.
 			// A stale dialog or double click can never approve a different file.
 			const item = awaiting.get(report);
 			if (!item || !report.recognition) return false;
 			awaiting.delete(report);
 			reports.delete(item.index);
-			pending.push({ ...item, recognition: report.recognition });
+			begin(concurrency);
+			enqueue(item.file, item.index, report.recognition);
 			pump();
 			publish();
 			return true;
 		},
-		append(files: readonly File[]) {
+		append(files: readonly File[], concurrency?: ImportConcurrency) {
 			if (files.length === 0) return;
+			begin(concurrency);
 			if (!snapshot.importing) { reports.clear(); awaiting.clear(); sequence = 0; }
 			// Unsafe names and unsupported types are summed up per pick; each summary sits where its first file was.
 			const unsafe: number[] = [], unsupported: { index: number; extension: string }[] = [];
@@ -121,11 +159,11 @@ export function createNotesImportQueue(post: (files: readonly File[], recognitio
 				if (!validNotesPath(path, file.name)) unsafe.push(index);
 				else if (!IMPORT_EXTENSIONS.test(file.name)) unsupported.push({ index, extension: extensionLabel(file.name) });
 				else if (file.size > MAX_IMPORT_BYTES) reports.set(index, { filePath: path, text: "Too big. Max 25 MB." });
-				else pending.push({ file, index });
+				else enqueue(file, index);
 			}
 			if (unsafe.length > 0) reports.set(unsafe[0]!, { text: unsafeSummary(unsafe.length) });
 			if (unsupported.length > 0) reports.set(unsupported[0]!.index, { text: unsupportedSummary(unsupported.map(({ extension }) => extension)) });
-			const hadWork = active > 0 || pending.length > 0;
+			const hadWork = active.size > 0 || pending.length > 0;
 			pump();
 			publish(!hadWork);
 		},

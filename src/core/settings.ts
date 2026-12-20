@@ -609,6 +609,14 @@ export interface GraphSettings {
 	 *  delays extraction — the user's stated cost/thoroughness tradeoff,
 	 *  not a misconfiguration to police. */
 	extractionChunkTokens?: number;
+	/** Maximum concurrent manual file uploads from one graph page. */
+	importConcurrency?: ImportConcurrency;
+}
+
+export const IMPORT_CONCURRENCY = [1, 2, 3] as const;
+export type ImportConcurrency = (typeof IMPORT_CONCURRENCY)[number];
+export function isImportConcurrency(value: unknown): value is ImportConcurrency {
+	return IMPORT_CONCURRENCY.some(n => n === value);
 }
 
 /**
@@ -709,7 +717,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
 	},
-	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
+	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, importConcurrency: 3 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 
@@ -1007,6 +1015,7 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 	if (enabled !== undefined) out.enabled = enabled;
 	const rendering = boolOrDrop(raw.rendering);
 	if (rendering !== undefined) out.rendering = rendering;
+	if (isImportConcurrency(raw.importConcurrency)) out.importConcurrency = raw.importConcurrency;
 	const rawTokens = raw.extractionChunkTokens;
 	if (typeof rawTokens === "number" && Number.isFinite(rawTokens) && rawTokens > 0) {
 		out.extractionChunkTokens = Math.max(EXTRACTION_CHUNK_TOKENS_FLOOR, Math.floor(rawTokens));

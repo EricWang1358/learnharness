@@ -3,7 +3,8 @@ import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import React, { act } from "react";
 import { NotesImportFeedback } from "../components/dsh/import-feedback.tsx";
-import { parseNotesImportResults, postNotesImport, useNotesImport, type NotesImportResult } from "../components/notes-import.tsx";
+import { NotesImportPolicy, parseNotesImportResults, postNotesImport, useNotesImport, type NotesImportResult } from "../components/notes-import.tsx";
+import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { createNotesImportQueue } from "../components/notes-import-queue.ts";
 import { LanguageProvider } from "../components/ui-language.tsx";
 import { IMAGE_RECOGNITION_MAX_PAGES } from "../lib/notes-import-limits.ts";
@@ -53,6 +54,36 @@ test("recognition is one-shot, file-specific, and revoked by dismissal or a new 
 	await setImmediate();
 	assert.equal(queue.recognize(stale), false);
 	assert.equal(sent.length, 1);
+});
+
+test("a cancelled scan approval cannot be reused, including when a different scan has the same name", async () => {
+	const a = pdf("first"), b = pdf("second");
+	const sent: File[] = [];
+	let release!: () => void;
+	const queue = createNotesImportQueue(async ([file], confirmation) => {
+		if (confirmation) {
+			sent.push(file!);
+			await new Promise<void>(done => { release = done; });
+		}
+		return [scanned];
+	});
+	queue.append([a, b], 1);
+	await setImmediate();
+	const [first, second] = queue.getSnapshot().reports!;
+	assert.ok(queue.recognize(first!, 1));
+	assert.ok(queue.recognize(second!, 3));
+	const waiting = queue.getSnapshot().work!.waiting[0]!;
+	assert.ok(waiting.recognizing);
+	assert.ok(queue.cancelWaiting(waiting.id));
+	assert.equal(queue.recognize(second!), false);
+	release();
+	await setImmediate();
+	assert.deepEqual(sent, [a]);
+	assert.equal(sent[0], a);
+	assert.equal(queue.getSnapshot().work, undefined);
+	assert.equal(queue.getSnapshot().reports!.length, 1);
+	assert.equal(queue.cancelWaiting(waiting.id), false);
+	assert.equal(queue.recognize(second!), false);
 });
 
 test("DSH graph groups failures and only sends the selected scan after explicit confirmation", async t => {
@@ -148,4 +179,51 @@ test("DSH graph groups failures and only sends the selected scan after explicit 
 	assert.match(feedback()!.textContent!, /已部分导入.*已变更.*已识别页数 1/);
 	await f.click(query("dismiss-import-feedback")!);
 	assert.equal(feedback(), null);
+});
+
+test("a waiting file stays local when cancelled and a saved graph limit applies only to the next batch", async t => {
+	const old = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => { if (old === undefined) delete process.env.LH_RELEASE_PREFIX; else process.env.LH_RELEASE_PREFIX = old; });
+	let current!: ReturnType<typeof useNotesImport>;
+	function Graph() {
+		current = useNotesImport();
+		return <LanguageProvider initial="zh"><NotesImportFeedback state={current} /></LanguageProvider>;
+	}
+	const calls: string[] = [];
+	const finish: (() => void)[] = [];
+	const f = await mountPluginChrome({ activate() {} }, <NotesImportPolicy initial={1}><Graph /></NotesImportPolicy>, {
+		fetch: async (url, options) => {
+			if (url === "/api/settings") return Response.json({ settings: { graph: { importConcurrency: 2 } } });
+			assert.equal(url, "/api/graph/import");
+			const filePath = String((options!.body as FormData).get("paths"));
+			calls.push(filePath);
+			await new Promise<void>(resolve => finish.push(resolve));
+			return Response.json({ results: [{ filePath, requestIndex: 0, outcome: "completed", ok: true, stats: { nodes: 1 } }] });
+		},
+	});
+	t.after(f.close);
+	const start = (...names: string[]) => act(async () => {
+		current.onImportFiles(names.map(name => pdf("data", name)) as unknown as FileList);
+	});
+	const panel = () => f.document.querySelector<HTMLElement>('[data-testid="import-queue"]');
+	await start("a.pdf", "b.pdf", "c.pdf");
+	assert.deepEqual(calls, ["a.pdf"]);
+	assert.match(panel()!.textContent!, /已处理 0 \/ 3.*等待 2 项/);
+	assert.equal(panel()!.hasAttribute("open"), false);
+	const buttons = panel()!.querySelectorAll<HTMLElement>('[data-testid="cancel-import-waiting"]');
+	assert.equal(buttons.length, 2);
+	assert.ok(buttons[0]!.getAttribute("aria-label")!.endsWith("b.pdf"));
+	await f.click(buttons[0]!);
+	assert.match(panel()!.textContent!, /已移除 1 项/);
+	await act(async () => { notifySettingsSaved("graph"); await setImmediate(); });
+	await start("d.pdf");
+	assert.deepEqual(calls, ["a.pdf"]);
+	for (const i of [0, 1, 2]) await act(async () => { finish[i]!(); await setImmediate(); });
+	assert.deepEqual(calls, ["a.pdf", "c.pdf", "d.pdf"]);
+	assert.equal(panel(), null);
+	await start("e.pdf", "f.pdf");
+	assert.deepEqual(calls.slice(3), ["e.pdf", "f.pdf"]);
+	await act(async () => { finish[3]!(); finish[4]!(); await setImmediate(); });
+	assert.equal(panel(), null);
 });
