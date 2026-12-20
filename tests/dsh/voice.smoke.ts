@@ -2,6 +2,7 @@
  * Windows x64, built Main desktop resources, Chrome, installed System.Speech
  * voice and a pinned SenseVoice model directory. No user audio or real account.
  * Set LH_DSH_SMOKE_SERVER, LH_DSH_SMOKE_ELECTRON and LH_DSH_VOICE_MODEL.
+ * LH_DSH_LONG_VOICE=1 also checks a 45 s stop on the real capture graph.
  * Run node --import tsx --test tests/dsh/voice.smoke.ts
  */
 import assert from "node:assert/strict";
@@ -159,12 +160,18 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		await page.locator('[data-testid="settings-close"]').click();
 		await page.waitForSelector(config, { hidden: true });
 
-		const finish = async (selector: string) => {
+		const finish = async (selector: string, minimumSeconds?: number) => {
 			const [reply] = await Promise.all([
 				page.waitForResponse(r => r.url() === base + "/api/stt/transcribe/sensevoice"),
 				page.locator(selector).click(),
 			]);
 			assert.equal(reply.status(), 200);
+			if (minimumSeconds) {
+				// The endpoint receives 16 kHz mono PCM16, without a file header.
+				// Check the recording length, not just a match in its first words.
+				const bytes = Number(reply.request().headers()["content-length"]);
+				assert.ok(bytes >= minimumSeconds * 16000 * 2, `Only ${bytes} bytes of long dictation reached the transcriber`);
+			}
 			const { text } = await reply.json();
 			assert.match(text, /学习|数学|语音|测试|mathematics|microphone|learning|test/i);
 			return text;
@@ -173,9 +180,10 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		await page.keyboard.type("Draft ");
 		await page.locator(mic).click();
 		await page.waitForFunction(s => document.querySelector(s)?.textContent?.includes("停止"), {}, bar);
-		await wait(5500);
+		const sustained = process.env.LH_DSH_LONG_VOICE === "1";
+		await wait(sustained ? 45500 : 5500);
 		assert.match(await page.$eval(bar + ' [data-testid="dictation-clock"]', el => el.textContent ?? ""), /^剩 \d+s$/);
-		const transcript = await finish(bar + " " + mic);
+		const transcript = await finish(bar + " " + mic, sustained ? 43 : undefined);
 		await page.waitForFunction((s, text) => document.querySelector(s)?.textContent?.includes(text), {}, editor, transcript);
 		const draft = await page.$eval(editor, el => el.textContent);
 		assert.match(draft ?? "", /^Draft/);
