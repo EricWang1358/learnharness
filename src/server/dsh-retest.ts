@@ -1,6 +1,6 @@
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import { readContentSpans, recoverDocumentLayout } from "../core/content-reader.ts";
-import type { RetestAttempt, RetestCandidate, RetestDetail, RetestItem, RetestPage, RetestReason, RetestRef } from "../core/dsh-workspace.ts";
+import type { RetestAttempt, RetestCandidate, RetestDetail, RetestItem, RetestPage, RetestQuestion, RetestReason, RetestRef } from "../core/dsh-workspace.ts";
 import { PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import { toolQuestionKind } from "../core/pending.ts";
 import { isPracticeFillBlank, parsePracticeOptions } from "../core/practice-options.ts";
@@ -302,6 +302,17 @@ export function getRetestBatch(directory: CourseDirectory, chats: Sources, refs:
 		requireCourse(!positions.size, missing, 404);
 	}
 	return resolved;
+}
+
+/** Resolve a checked selection in one pass, under the same workspace and
+ * duplicate guards as a practice. Never export the original chat or student. */
+export function exportRetestQuestions(directory: CourseDirectory, chats: Sources, input: Record<string, unknown>): RetestQuestion[] {
+	const { items, space } = input;
+	requireCourse(Array.isArray(items) && items.length <= 200, "每个手机题单最多 200 题，请分批导出。");
+	requireCourse(space === undefined || typeof space === "string", "工作区编号无效。");
+	return getRetestBatch(directory, chats, items, space)
+		.map(({ kind, question, context, options, multiple, correct, solution }) =>
+			({ kind, question, context, options, multiple, correct, solution }));
 }
 
 export function retestRequest(directory: CourseDirectory, chats: Sources, input: Record<string, unknown>): RetestPage | RetestDetail | RetestItem {

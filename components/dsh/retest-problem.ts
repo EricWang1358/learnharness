@@ -1,10 +1,11 @@
-import { messageAnchorId, optionBadgeLetter, optionLetterAt, parsePracticeOptions, type RetestDetail } from "@/src/core";
+import { messageAnchorId, optionBadgeLetter, optionLetterAt, parsePracticeOptions, type RetestDetail, type RetestQuestion } from "@/src/core";
 
 export type RetestProblem = {
 	prompt: string;
 	after?: string;
 	choices: string[];
 	multiple: boolean;
+	bank?: boolean;
 	thinkFirst: boolean;
 	key?: number[];
 };
@@ -15,7 +16,7 @@ function dependsOnOptions(stem: string) {
 	return /下列|如下|以下|下[面述]|上[面述]|各项|选出|选项|(?:哪|何)(?:个|一|几|些|种|项|组|条|句|对|段|类|款|位)|[是为]哪|说法|[对错]误?的是|不?(?:正确|合理|恰当|符合|成立|合适)的(?:是|有)|多选|不定项|判断题|正误|是非题|\b(?:which|following|below|above|choices?|options?|select|choose|true or false)\b/i.test(stem);
 }
 
-export function retestProblem(detail: RetestDetail): RetestProblem {
+export function retestProblem(detail: RetestQuestion): RetestProblem {
 	const parsed = detail.kind === "practice" && !detail.options?.length ? parsePracticeOptions(detail.question) : null;
 	const choices = detail.options?.map((label, index) => {
 		const letter = optionBadgeLetter(optionLetterAt(index + 1), label);
@@ -28,7 +29,8 @@ export function retestProblem(detail: RetestDetail): RetestProblem {
 		new Set(key).size === key.length && key.every(i => Number.isInteger(i) && i >= 0 && i < choices.length);
 	const thinkFirst = choices.length > 1 && !multiple && parsed?.kind !== "bank" && !!prompt.trim() &&
 		!dependsOnOptions([detail.context, prompt, parsed?.afterOptions].join("\n"));
-	return { prompt, after: parsed?.afterOptions, choices, multiple, thinkFirst, key: reliable ? key : undefined };
+	return { prompt, after: parsed?.afterOptions, choices, multiple, thinkFirst, key: reliable ? key : undefined,
+		...(parsed?.kind === "bank" ? { bank: true } : {}) };
 }
 
 /** An explicit selection has a known index. Free recall is never marked

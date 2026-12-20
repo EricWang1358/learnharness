@@ -7,7 +7,7 @@ import { classroomDesktop, courses, CourseError, relativeName, requireCourse, re
 import { browseWorkspace, workspaceFile, workspaceFolder, workspacePreview, writeNote } from "./dsh-files.ts";
 import { activity, changed } from "./dsh-activity.ts";
 import { mastery } from "./dsh-evidence.ts";
-import { retestCandidates, retestRequest } from "./dsh-retest.ts";
+import { exportRetestQuestions, retestCandidates, retestRequest } from "./dsh-retest.ts";
 import { suggestRetest } from "./dsh-retest-order.ts";
 import { creatorHistory, creatorRevisions, interludesRunning } from "./dsh-interlude.ts";
 import { importCourses, oldCourses } from "./dsh-legacy-courses.ts";
@@ -221,6 +221,7 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		const chosen = new Set(plan.items.map(item => item.id));
 		return respond({ scope: plan.scope, items: candidates.filter(item => chosen.has(item.id)) });
 	}
+	if (action === "retest-export") return respond(exportRetestQuestions(courses, stores.chatStore, b));
 	if (action === "retest-list" || action === "retest-detail" || action === "retest-record") {
 		const data = retestRequest(courses, stores.chatStore, b);
 		if (action === "retest-record") changed();

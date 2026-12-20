@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { RetestDetail } from "../src/core/dsh-workspace.ts";
 import { checkRetest, retestProblem, retestResponse, retestSource, variantDraft } from "../components/dsh/retest-problem.ts";
+import { mobilePack, packFilename } from "../components/dsh/mobile-pack.ts";
+import { readPack } from "../integrations/dsh-go-learnh/lib/pack.js";
 
 const sample: RetestDetail = {
 	id: "source", course: "class-4", messageId: "msg #42", title: "C语言", kind: "quiz",
@@ -9,6 +11,30 @@ const sample: RetestDetail = {
 	question: "若 n=10，整数除法 n/3 的值是多少？",
 	options: ["A、5", "B、6", "C、3", "D、4"], correct: [2],
 };
+
+test("a phone pack keeps original wording and explicit keys, never old attempts or source identifiers", () => {
+	const rich = { ...sample, solution: "整数除法舍去小数。", previous: "旧答案", thinking: "不导出",
+		readingThinking: "个人笔记", verdict: "批改", missClass: "猜测" };
+	const pack = mobilePack("复习", [rich, {
+		kind: "practice", question: "下列哪一项成立？\n\nA. 原文\nB. 另一个\n\n请说明理由。", solution: "A",
+	}, { kind: "practice", question: "填空题：返回 ___。\n候选词：甲、乙" }], [{ title: "资料", text: "a\nb" }], true, true);
+	const json = JSON.stringify(pack);
+	assert.deepEqual(readPack(Buffer.from(json), "study.json"), pack);
+	assert.doesNotMatch(json, /旧答案|不导出|个人笔记|批改|猜测|source|class-4|msg #42/);
+	assert.deepEqual(pack.questions[0]!.choices, rich.options);
+	assert.deepEqual(pack.questions[0]!.key, [2]);
+	assert.equal(pack.questions[0]!.recallFirst, true);
+	assert.equal(pack.questions[1]!.key, undefined);
+	assert.equal(pack.questions[1]!.after, "请说明理由。");
+	assert.equal(pack.questions[1]!.recallFirst, undefined);
+	assert.equal(pack.questions[2]!.kind, "bank");
+	assert.deepEqual(pack.questions[2]!.choices, ["甲", "乙"]);
+	const hidden = mobilePack("小测", [rich], [], false, false);
+	assert.equal(hidden.questions[0]!.recallFirst, undefined);
+	assert.equal(hidden.questions[0]!.key, undefined);
+	assert.equal(hidden.questions[0]!.solution, undefined);
+	assert.equal(packFilename("C:\\tmp/编程?*"), "LearnH-C-tmp-编程.json");
+});
 
 test("a self-contained retry starts blind, preserves original order and can check a unique exact answer", () => {
 	const q = retestProblem(sample);

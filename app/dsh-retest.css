@@ -88,6 +88,48 @@
 .ds-retest-launch .ds-retest-info small { color: var(--ds-muted); font-size: 12px; }
 .ds-retest-count { margin-right: auto; font-size: 13px; flex-wrap: wrap; }
 .ds-retest-count strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ds-retest-count .ds-link { min-height: 30px; }
+
+.ds-mobile-export {
+	width: min(470px, 94vw);
+	max-height: min(88dvh, 780px);
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--ds-line);
+	border-radius: 18px;
+	background: var(--ds-surface);
+	box-shadow: var(--ds-shadow);
+	font-size: 14px;
+}
+.ds-mobile-export :is(header, footer), .ds-mobile-content :is(label, li), .ds-mobile-files {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+.ds-mobile-export :is(header, footer) { flex: none; padding: 14px 20px; }
+.ds-mobile-export header { border-bottom: 1px solid var(--ds-line); }
+.ds-mobile-export header h2, .ds-mobile-content li span { flex: 1; }
+.ds-mobile-export footer { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--ds-line); }
+.ds-mobile-export footer .ds-button { min-height: 36px; padding-inline: 14px; font-size: 14px; }
+.ds-mobile-content {
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 18px 20px;
+	display: grid;
+	gap: 16px;
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+.ds-mobile-content label { align-items: flex-start; cursor: pointer; }
+.ds-mobile-content input[type="checkbox"] { margin-top: 3px; flex: none; }
+.ds-mobile-content .ds-mobile-title { display: grid; gap: 6px; font-weight: 500; }
+.ds-mobile-content small { display: block; font-size: 12.5px; color: var(--ds-muted); }
+.ds-mobile-content .ds-mobile-files { flex-wrap: wrap; }
+.ds-mobile-content .ds-mobile-files input[hidden] { display: none; }
+.ds-mobile-content li { padding-block: 2px; border-bottom: 1px solid var(--ds-line); }
+.ds-mobile-tip { background: var(--ds-side); padding: 12px 14px; border-radius: 10px; font-size: 13px; }
+.ds-mobile-tip strong { display: block; margin-bottom: 6px; }
 .ds-retest-launch .ds-retest-order { min-height: 36px; font-size: 13px; gap: 10px; }
 .ds-retest-choices { list-style: none; padding: 0; margin-block: 16px; display: grid; gap: var(--lh-choice-spacing, 7px); }
 .ds-retest-choices li { background: var(--ds-side); padding: 9px 14px; border-radius: 9px; }

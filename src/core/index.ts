@@ -55,6 +55,13 @@ export type { DshClarification, DshReply, DshPanel, DshProviderModel, DshRetryPo
 export type { DshActivity, DshLiveDraft, DshTurnDiagnostic } from "./contracts/dsh-classroom.ts";
 export { diagnosticDisplayId } from "./dsh-diagnostic.ts";
 export * from "./dsh-workspace.ts";
+// The phone, standalone editor and desktop all validate the same portable
+// file. This module is pure. Do not import the DSH-go storage or host adapter.
+export {
+	FORMAT as STUDY_PACK_FORMAT, VERSION as STUDY_PACK_VERSION, LIMITS as STUDY_PACK_LIMITS,
+	normalizePack as normalizeStudyPack, readPack as readStudyPack, PackError as StudyPackError,
+	type StudyQuestion, type StudyMaterial, type StudyPack,
+} from "../../integrations/dsh-go-learnh/lib/pack.js";
 export { mergeNote } from "./dsh-merge.ts";
 export {
 	parseProductDshAction, parseProductDshChoices, parseProductDshModelStatus, productDshModelSelection, productDshModelStatus,

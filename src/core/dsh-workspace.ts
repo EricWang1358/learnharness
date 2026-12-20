@@ -166,6 +166,10 @@ export type RetestDetail = RetestItem & {
 	hint?: string;
 };
 
+/** Question-only payload. Keep personal responses and source identifiers on the host. */
+export type RetestQuestion = Pick<RetestDetail,
+	"kind" | "question" | "context" | "options" | "multiple" | "correct" | "solution">;
+
 // A negated pause ("不要暂停讲课", "don't pause the lesson") is
 // permission to keep teaching. Strip only that clause, never "不要做…".
 const continueClass = /(?:不要|不用|不必|无需|别)(?:打断|影响|中断|停止|暂停|停下)(?:我|课堂|课程|上课|教学|讲课|讲解)*|(?:do not|don't) (?:pause|interrupt|stop) (?:me|teaching|(?:the )?(?:lesson|class))/giu;

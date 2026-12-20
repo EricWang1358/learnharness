@@ -7,7 +7,7 @@ import type { ChatRecord } from "../../src/core/contracts/chat.ts";
 import type { RetestDetail, RetestItem, RetestPage, RetestRef } from "../../src/core/dsh-workspace.ts";
 import { concludedByDismissalPair } from "../../src/core/native-messages.ts";
 import { clearRetests } from "../../src/server/dsh-retest-store.ts";
-import { getRetestBatch, retestCandidates, retestRequest } from "../../src/server/dsh-retest.ts";
+import { exportRetestQuestions, getRetestBatch, retestCandidates, retestRequest } from "../../src/server/dsh-retest.ts";
 import { CourseDirectory, CourseError } from "../../src/server/dsh-workspaces.ts";
 import { assistedPractice, cuedCheck, dismissedPractice, incompleteChecks, legacyRecall, pluginCheck } from "../helpers/session-query-fixtures.ts";
 
@@ -33,7 +33,7 @@ function fixture(t: TestContext, ...records: ChatRecord[]) {
 		request({ action: "retest-record", course, id, ...args }) as RetestItem;
 	const batch = (refs: readonly RetestRef[]) => getRetestBatch(directory, chats, refs, space);
 	const candidates = (args: Record<string, unknown> = {}) => retestCandidates(directory, chats, { space, ...args });
-	return { byId, root, directory, reads, space, list, detail, save, batch, candidates };
+	return { byId, root, directory, reads, space, list, detail, save, batch, candidates, chats };
 }
 
 const status = (code: number) => (e: unknown) => e instanceof CourseError && e.status === code;
@@ -59,6 +59,31 @@ function practice(i: number, outcome: string, retest?: boolean, statement = "原
 		{ id: "closed" + i, role: "toolResult", timestamp: i * 10 + 2, toolName: "conclude", toolCallId: "c", isError: false },
 	] as unknown as ChatRecord["messages"];
 }
+
+test("mobile exports resolve only scoped records and project question data in checked order", t => {
+	const record = structuredClone(cuedCheck);
+	record.messages.push(...quiz(1, { correct: false, thinking: "个人作答" }), ...quiz(2, { correct: false }));
+	const { space, directory, chats, list, reads, root } = fixture(t, record);
+	const page = list();
+	const items = page.selectable.toReversed();
+	const get = (data = {}) => exportRetestQuestions(directory, chats, { items, space, ...data });
+	reads.length = 0;
+	const questions = get();
+	assert.deepEqual(reads, [record.id]);
+	assert.equal(questions.length, items.length);
+	assert.equal(questions[0]!.question, quizInput.question);
+	assert.doesNotMatch(JSON.stringify(questions), /个人作答|readingThinking|previous|course|messageId|verdict|missClass/);
+	assert.ok(questions.every(q => Object.keys(q).every(k =>
+		["kind", "question", "context", "options", "multiple", "correct", "solution"].includes(k))));
+	assert.deepEqual(list(), page);
+	assert.throws(() => get({ items: [items[0], items[0]] }), status(400));
+	assert.throws(() => get({ items: Array(201).fill(items[0]) }), status(400));
+	assert.throws(() => get({ items: [] }), status(400));
+	assert.throws(() => get({ items: [{ course: "../private", id: items[0]!.id }] }), status(404));
+	const another = join(root, "empty");
+	fs.mkdirSync(another);
+	assert.throws(() => get({ space: directory.register(another).id }), status(404));
+});
 
 test("quiz retests use the original shuffled snapshot, exclude clean passes and put explicitly cued passes last", t => {
 	const record = structuredClone(cuedCheck);

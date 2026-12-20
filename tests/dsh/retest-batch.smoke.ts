@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
+import { readPack } from "../../integrations/dsh-go-learnh/lib/pack.js";
 import type { RetestPage } from "../../src/core/dsh-workspace.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { tutorFixture } from "./upstream.ts";
@@ -186,6 +188,48 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		await click(control("all"));
 		await selected(42);
 		await capture("all");
+		// Export the full, cross-page selection and an explicitly picked
+		// reading. The file must round-trip through the phone decoder without
+		// first launching a chat or mutating any study records.
+		const downloads = resolve(fixture.home, "mobile");
+		await mkdir(downloads);
+		const cdp = await page.createCDPSession();
+		await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+		const note = resolve(folder, "复习提纲.md");
+		await writeFile(note, "章节一\n\n工具调用的重试策略");
+		await click(control("mobile"));
+		const mobile = '[data-testid="retest-mobile-dialog"]';
+		const mobileInput = (id: string) => mobile + ' [data-testid="mobile-' + id + '"]';
+		await page.waitForSelector(mobile, { visible: true });
+		await page.locator(mobileInput("title")).fill("Agent 复习");
+		await (await page.$(mobile + ' input[type="file"]'))!.toElement("input").then(input => input.uploadFile(note));
+		await contains(mobile, "复习提纲");
+		await capture("mobile");
+		await click(mobileInput("save"));
+		await contains(mobileInput("saved"), "LearnH-Agent-复习.json");
+		const target = resolve(downloads, "LearnH-Agent-复习.json");
+		for (let n = 0; n < 50; n++) {
+			if (await readFile(target).catch(() => null)) break;
+			await delay(100);
+		}
+		const bytes = await readFile(target);
+		const pack = readPack(bytes, target);
+		assert.equal(pack.questions.length, 42);
+		assert.equal(pack.questions[0]!.prompt, question(0).statement);
+		assert.equal(pack.questions[30]!.prompt, question(30).statement.split("\n\nA.")[0]);
+		assert.deepEqual(pack.questions[30]!.choices, ["A. 使用幂等键", "B. 缩短请求超时"]);
+		assert.equal(pack.questions[0]!.solution, solution);
+		assert.deepEqual(pack.materials, [{ title: "复习提纲", text: "章节一\n\n工具调用的重试策略" }]);
+		for (const secret of [course, space.id, previous, "还不确定", "请再独立完成一次。", folder]) {
+			assert.ok(!bytes.includes(secret), "No prior work or host identifiers in exports");
+		}
+		assert.equal(created.length, 0);
+		assert.equal(sent.length, 0);
+		assert.deepEqual(await list("pending").then(r => r.items), items);
+		await page.keyboard.press("Escape");
+		await page.waitForSelector(mobile, { hidden: true });
+		await selected(42);
+		await cdp.detach();
 		await click(control("order"));
 		await click('[data-testid="retest-order-ai"]');
 		await click(dialog + " .ds-retest-pages button:last-child");
