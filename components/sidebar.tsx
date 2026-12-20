@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { buildSessionTree, flattenSessionTree, folderDeletionScope, placementOf, type FolderDeletionScope, type SessionTreeNode } from "@/src/core";
 import { useSourceDirectory } from "@/components/source-directory";
+import { SessionDestinationDialog } from "@/components/session-destination-dialog";
 import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRail, sidebarRowBox, useOpenFolders, useSidebarDrop } from "@/components/sidebar-folders";
 import { useAppearance } from "@/components/settings/appearance";
 import { SourceDragRow } from "@/components/source-folder-tree";
@@ -505,12 +506,15 @@ function SessionsSidebar() {
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
 	const [kbdId, setKbdId] = useState<string | null>(null);
+	const [movingId, setMovingId] = useState<string | null>(null);
+	const moving = movingId ? chats?.find(c => c.id === movingId) : null;
 	const workspaceScope = w?.state ? w.state.active ?? null : undefined;
 	const [walkScope, setWalkScope] = useState(workspaceScope);
 	if (walkScope !== workspaceScope) {
 		// A new workspace starts a new search walk, even if the query stays.
 		setWalkScope(workspaceScope);
 		setKbdId(null);
+		setMovingId(null);
 	}
 	useEffect(() => {
 		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
@@ -697,14 +701,7 @@ function SessionsSidebar() {
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 
-	/* ── Wave 6 chunk A: context menu + inline rename + deletion ──
-	   Right-click a session row → MenuShell: the two management actions
-	   first (owner ruling), then — below a hairline — the extraction
-	   coverage block (owner-locked redesign 2026-09-24, order refined
-	   2026-09-24: Rename/Delete on top, the numbers + manual Extract
-	   affordance at the bottom). The anchor is the row that was
-	   right-clicked — assigned into a ref before the state flip so the
-	   shell measures it on its first (hidden) pass. */
+	// The context menu measures the right-clicked row on its first hidden pass.
 	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
 	const [renameEdit, setRenameEdit] = useState<SidebarRename | null>(null);
@@ -1215,10 +1212,7 @@ function SessionsSidebar() {
 					</div>
 				</div>
 
-				{/* The context menu (wave 6 + the extraction-UX redesign): the
-				    coverage block above, then exactly two management actions
-				    (owner ruling — no more). MenuShell owns placement/focus/arrow
-				    cycling; the dismissal effect above owns the contract. */}
+				{/* MenuShell owns placement, focus and arrow navigation. */}
 				{ctxChatId !== null && (
 					<MenuShell onClose={() => { setCtxChatId(null); return "closed"; }}
 						anchorRef={ctxAnchorRef}
@@ -1226,12 +1220,7 @@ function SessionsSidebar() {
 						preferredSide="down"
 						menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 					>
-						{/* The two management actions first, then the extraction block
-						    (owner refinement round, 2026-09-24): Rename/Delete stay at the
-						    top, the coverage numbers + Extract affordance sit below the
-						    hairline — the block is info + a stateful affordance, the
-						    actions above it. Fetched on menu open (the block mounts WITH
-						    the menu); 409 = benign. Renders nothing on a failed read. */}
+						{/* Management actions first, then extraction coverage. */}
 						<button
 							type="button"
 							data-testid="ctx-rename"
@@ -1243,6 +1232,14 @@ function SessionsSidebar() {
 						>
 							{uiText("Rename")}
 						</button>
+						{organization && organization.folders.length > 0 && (
+							<button type="button" data-testid="ctx-move" onClick={() => {
+								setMovingId(ctxChatId);
+								setCtxChatId(null);
+							}} className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent">
+								{uiText("Move to folder…")}
+							</button>
+						)}
 						{/* Export as Markdown (owner, release polish 2026-10-06): the
 					    session-markdown engine's user-facing debut — same-origin
 						    anchor download; the route's Content-Disposition names the
@@ -1328,6 +1325,16 @@ function SessionsSidebar() {
 						</button>
 					</MenuShell>
 				)}
+
+				{moving && organization && <SessionDestinationDialog key={moving.id} chat={moving} organization={organization}
+					onClose={() => setMovingId(null)}
+					onMove={async (parentId, trail) => {
+						await changeFolders({ action: "move", kind: "source", id: moving.id, parentId });
+						for (const id of trail) setFolderOpen(id, true);
+						if (searching) setSearchFolds(previous => ({
+							query: previous.query, ids: new Set([...previous.ids].filter(id => !trail.includes(id))),
+						}));
+					}} />}
 
 				{/* The two-option delete dialog (wave 6) — portaled to body
 				    by the component itself, lives here for state locality. */}

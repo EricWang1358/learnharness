@@ -1,9 +1,32 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { filterDestinations, sessionDestinations } from "../components/session-destination-dialog.tsx";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, sidebarFolderBox, sidebarRail, sidebarRowBox, sidebarRuleInset } from "../components/sidebar-folders.tsx";
 
 const folder = { id: "f1", name: "Physics", parentId: null, createdAt: "2026-10-01T00:00:00.000Z" };
+
+it("indexes the root and disambiguates same-name folders using their full ancestry", () => {
+	const folders = [
+		{ ...folder, id: "a", parentId: "f2", name: "练习 10" },
+		{ ...folder, id: "b", parentId: "f1", name: "练习 10" },
+		{ ...folder, id: "c", parentId: "f2", name: "练习 2" },
+		{ ...folder, id: "f2", parentId: "f1", name: "期末 / 模拟" },
+		folder,
+	];
+	const before = structuredClone(folders);
+	const rows = sessionDestinations(folders, "顶层目录");
+	assert.equal(rows[0]?.id, null);
+	assert.deepEqual(filterDestinations(rows, "  顶层  ").map(row => row.id), [null]);
+	const hits = filterDestinations(rows, "PHYSICS/ 模拟　练习");
+	assert.deepEqual(hits.map(row => row.id), ["c", "a"]);
+	assert.deepEqual(hits[1]?.trail, ["f1", "f2", "a"]);
+	assert.equal(hits[1]?.parents, "Physics / 期末 / 模拟");
+	assert.equal(filterDestinations(rows, "练习 10").length, 2);
+	assert.deepEqual(filterDestinations(rows, "练习 99"), []);
+	assert.deepEqual(folders, before);
+});
+
 const row = (depth: number, open: boolean, compact = false) => renderToStaticMarkup(
 	<SidebarFolderRow folder={folder} depth={depth} open={open} compact={compact} dropActive={false} renaming={false} draggable
 		onToggle={() => {}} onContextMenu={() => {}} onRename={async () => {}} onRenameDone={() => {}} />,
