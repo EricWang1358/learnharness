@@ -122,6 +122,29 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 			await page.locator('[data-practice-option="C"]').click();
 			assert.equal(await page.$eval(answer, el => el.textContent), "C");
 			assert.equal(await page.$eval(answer, el => document.activeElement === el), true);
+			// A long justification in the smallest desktop window can switch
+			// from scrolling the stem to scrolling the entire answer card.
+			await page.setViewport({ width: 640, height: 600 });
+			await checkDock();
+			await page.keyboard.sendCharacter(" · " + "整数除法先取整，循环结束时检查变量。".repeat(10));
+			await page.waitForFunction(() => {
+				const viewport = document.querySelector("[data-dock-viewport]")!.getBoundingClientRect();
+				const send = document.querySelector('[data-testid="practice-send"]')!;
+				const button = send.getBoundingClientRect();
+				const selection = getSelection();
+				const caret = selection?.rangeCount && selection.getRangeAt(0).getBoundingClientRect();
+				return caret && caret.height > 0 && caret.top >= viewport.top - 1 && caret.bottom <= viewport.bottom + 1
+					&& button.bottom <= viewport.bottom + 1
+					&& send.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2));
+			}, { timeout: 4000 });
+			await capture(uiLanguage + "-long-answer");
+			await page.keyboard.down("Control");
+			await page.keyboard.press("a");
+			await page.keyboard.up("Control");
+			await page.keyboard.sendCharacter("C");
+			assert.equal(await page.$eval(answer, el => el.textContent), "C");
+			await page.setViewport({ width: 1530, height: 1024 });
+			await checkDock();
 			await page.keyboard.press("Enter");
 			await page.waitForSelector(next, { visible: true });
 			assert.equal(await page.$eval(next, el => el.textContent), uiLanguage === "zh" ? "下一题" : "Next problem");

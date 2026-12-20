@@ -232,6 +232,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, in
 			    Shift+Enter makes a newline — less to decide about. */}
 			<div
 				data-testid="practice-thinking-field"
+				data-dock-answer={nativeDsh ? "" : undefined}
 				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 			>
 				<div className="flex flex-wrap items-baseline justify-between gap-x-2 px-2.5 pt-2 text-xs font-medium text-muted-foreground">

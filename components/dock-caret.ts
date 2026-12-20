@@ -19,7 +19,13 @@ function revealCaret(field: HTMLElement, viewport: HTMLElement) {
 		if (!caret.height) return;
 		const top = scroller.getBoundingClientRect().top + scroller.clientTop;
 		const bottom = top + scroller.clientHeight;
-		if (caret.bottom > bottom + 1) scroller.scrollTop += Math.ceil(caret.bottom - bottom);
+		// On a short screen the whole card can scroll. If the current line
+		// and the submit row fit together, don't leave the button just below
+		// the toolbar. A tall answer or a wrapped footer never beats the caret.
+		const response = scroller === viewport ? field.closest<HTMLElement>("[data-dock-answer]") : null;
+		const footer = response ? response.getBoundingClientRect().bottom + 6 : 0;
+		const target = footer > caret.bottom && footer - caret.top <= scroller.clientHeight - 6 ? footer : caret.bottom;
+		if (target > bottom + 1) scroller.scrollTop += Math.ceil(target - bottom);
 		else if (caret.top < top - 1) scroller.scrollTop -= Math.ceil(top - caret.top);
 	}
 }
