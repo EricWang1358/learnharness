@@ -272,3 +272,37 @@ test("assistant conflict keeps its existing editing options and resolution reque
 	assert.equal(v.saves.length, 0, "assistant resolution never uses the manual-file save endpoint");
 	await settle();
 });
+
+test("an unsaved manual reconciliation survives switching away and reopening the file", async t => {
+	const v = await mount(t, "fixture-unsaved-reconciliation-reopen");
+	await v.begin();
+	assert.equal(v.resolution()?.value, reviewed);
+	await v.click(v.id("fixture-other"));
+	await v.click(v.id("fixture-main"));
+	assert.ok(v.conflict());
+	assert.equal(v.resolution()?.value, reviewed);
+	assert.equal(v.disk.get(main)?.text, diskA);
+	assert.equal(v.saves.length, 1, "switching back does not submit the reconciliation");
+	await v.click(v.conflictButton("保存合并结果"));
+	assert.deepEqual(v.saves[1], { action: "save", course: "fixture-unsaved-reconciliation-reopen", base: file(main, diskA), text: reviewed });
+	assert.equal(v.disk.get(main)?.text, reviewed);
+	assert.equal(drafts.has("fixture-unsaved-reconciliation-reopen/" + main), false);
+});
+
+test("a different disk revision does not reuse remembered reconciliation text", async t => {
+	const course = "fixture-unsaved-reconciliation-changed";
+	const v = await mount(t, course);
+	await v.begin();
+	await v.click(v.id("fixture-other"));
+	v.disk.set(main, file(main, diskB));
+	await v.click(v.id("fixture-main"));
+	assert.equal(v.resolution()?.value, diskB, "a different conflict still starts from the new original");
+	await v.type(v.resolution(), newer);
+	await v.click(v.conflictButton("保留原件"));
+	assert.equal(drafts.has(course + "/" + main), false);
+	await v.click(v.id("fixture-other"));
+	await v.click(v.id("fixture-main"));
+	assert.equal(v.conflict(), null);
+	assert.equal(v.disk.get(main)?.text, diskB);
+	assert.equal(v.saves.length, 1, "discarding the reconciliation does not write");
+});

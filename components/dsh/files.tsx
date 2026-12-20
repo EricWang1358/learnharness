@@ -6,7 +6,7 @@ import { Streamdown } from "streamdown";
 import { mergeNote, movedPath, type FileEntry, type WorkspaceFile } from "@/src/core";
 import { useServerEvent } from "@/components/server-events";
 import { useLargePdfAdvice } from "../large-pdf-advice";
-import { drafts, type Edit } from "./file-drafts";
+import { drafts, reconciliationDrafts, type Edit } from "./file-drafts";
 import { HtmlPreview } from "./html-preview";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
@@ -15,13 +15,18 @@ const md = (path: string) => /\.(?:md|markdown)$/iu.test(path);
 const preview = (path: string) => /\.(?:png|jpe?g|gif|webp|pdf)$/iu.test(path);
 type Write = { ok: true; file: WorkspaceFile; merged: boolean } | { ok: false; current: WorkspaceFile; incoming: string };
 
-export function Conflict({ current, incoming, busy, saving, onSave, onKeep }: {
-	current: WorkspaceFile; incoming: string; busy: boolean; saving?: boolean; onSave: (text: string) => void; onKeep: () => void;
+export function Conflict({ current, incoming, busy, saving, initialText, onEdit, onSave, onKeep }: {
+	current: WorkspaceFile; incoming: string; busy: boolean; saving?: boolean;
+	initialText?: string; onEdit?: (text: string) => void; onSave: (text: string) => void; onKeep: () => void;
 }) {
 	const uiText = useUiText();
 	const lang = useUiLanguage();
-	const [text, setText] = useState(current.text);
-	const editText = (value: string) => { if (!saving) setText(value); };
+	const [text, setText] = useState(initialText ?? current.text);
+	const editText = (value: string) => {
+		if (saving) return;
+		setText(value);
+		onEdit?.(value);
+	};
 	const old = current.text.split(/\r?\n/u), next = incoming.split(/\r?\n/u);
 	let i = 0, a = old.length, b = next.length;
 	while (i < a && i < b && old[i] === next[i]) i++;
@@ -53,6 +58,7 @@ function Editor({ course, path }: { course: string; path: string }) {
 	const action = useRef(false);
 	const readOnly = w.state?.courses[course]?.permission === "read-only";
 	const dirty = !!doc && doc.text !== doc.base.text;
+	const reconciliation = doc && reconciliationDrafts.get(doc);
 	const latest = w.state?.tasks.find(t => t.course === course && t.file === path && !t.unchanged && t.status === "completed")?.updated;
 	const replace = useCallback((value: Edit) => {
 		if (value.text === value.base.text) drafts.delete(id); else drafts.set(id, value);
@@ -116,6 +122,8 @@ function Editor({ course, path }: { course: string; path: string }) {
 		</div>
 		{error && <p className="ds-error">{error}</p>}
 		{doc && (conflict ? <Conflict key={conflict.revision} current={conflict} incoming={doc.text} busy={busy || readOnly} saving={busy}
+			initialText={reconciliation?.revision === conflict.revision ? reconciliation.text : undefined}
+			onEdit={text => reconciliationDrafts.set(doc, { revision: conflict.revision, text })}
 			onSave={text => void save(conflict, text)} onKeep={() => { replace({ base: conflict, text: conflict.text }); review(undefined); }} />
 			: edit ? <><textarea className="ds-editor" data-testid="dsh-note-editor" aria-label={uiText("编辑 Markdown 原件")} value={doc.text} readOnly={readOnly || busy}
 				onChange={e => replace({ base: doc.base, text: e.target.value })}
