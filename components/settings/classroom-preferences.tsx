@@ -95,7 +95,7 @@ export function ClassroomPreferencesPanel({ appearance, save, openAppearance }: 
 			</PreferenceRow>
 			{row("notesLimitRem", t("阅读思路高度"), t("内容较多时在框内滚动，保留更多题目空间。"), 10,
 				CLASSROOM_NOTES_LIMITS.map((n, i) => ({ label: [t("较矮"), t("标准"), t("较高")][i]!, setting: n })))}
-			{row("submitShortcut", t("提交按键"), t("只影响内置授课题和练习题。选择组合键后，回车可在作答框内换行。"), "enter", [
+			{row("submitShortcut", t("提交按键"), t("使用组合键提交内置题目时，回车用于换行。看到“下一题”后，仍可按回车继续。"), "enter", [
 				{ label: "Enter", setting: "enter" },
 				{ label: "Ctrl + Enter", setting: "mod-enter" },
 			])}

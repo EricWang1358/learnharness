@@ -17,6 +17,7 @@ import { STACKED_AREA_PAD } from "./question-layout";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
+import type { LhMessage, PluginSubmissionOccurrence } from "@/src/core";
 
 /**
  * The practice dock (practice sessions, owner design 2026-10-04): an
@@ -42,6 +43,8 @@ export interface PracticeDockProps {
 	/** The active problem's tool-call id (submissions target it). */
 	problemCallId: string;
 	draftKey?: string;
+	/** A previous submission was recorded, but the problem is still open. */
+	recorded?: boolean;
 	/** The pose's arguments — only the statement is the learner's (the
 	 *  mode badge would edge toward announcing the target; dropped). */
 	input: { statement: string };
@@ -72,6 +75,19 @@ export interface PracticeDockProps {
 
 const dshPractice = process.env.LH_RELEASE_PREFIX === "dsh-";
 
+/** Tool call ids may be reused. Only consider confirmed input after the
+ * current pose, never an optimistic draft or a submission on an older one. */
+export function hasRecordedPracticeInput(messages: readonly LhMessage[], pose: PluginSubmissionOccurrence) {
+	const start = messages.findLastIndex(message => message.id === pose.messageId);
+	if (start < 0) return false;
+	for (let i = start + 1; i < messages.length; i++) {
+		const m = messages[i]!;
+		if (m.role === "custom" && m.customType === "practice-thinking" &&
+			(m.details as { problemCallId?: unknown } | null)?.problemCallId === pose.toolCallId) return true;
+	}
+	return false;
+}
+
 // A new exercise replaces the composer and grading replaces the answer
 // field. Restore only abandoned focus, never a newer editor or selection.
 export function resumePracticeInput(field: HTMLElement | null, controller: InteractionLayersController | null) {
@@ -83,7 +99,7 @@ export function resumePracticeInput(field: HTMLElement | null, controller: Inter
 	field.focus({ preventScroll: true });
 }
 
-export function PracticeDock({ viewReader, problemCallId, draftKey, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
@@ -218,8 +234,10 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 				data-testid="practice-thinking-field"
 				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 			>
-				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-					{fillBlank ? uiText("你的答案") : uiText("YOUR THINKING")}
+				<div className="flex flex-wrap items-baseline justify-between gap-x-2 px-2.5 pt-2 text-xs font-medium text-muted-foreground">
+					<span className="uppercase tracking-wide">{fillBlank ? uiText("你的答案") : uiText("YOUR THINKING")}</span>
+					{nativeDsh && recorded && <span role="status" data-testid="practice-recorded"
+						title={uiText("主讲记录本题结果后，会显示“下一题”。")}>{uiText("已提交，仍可补充")}</span>}
 				</div>
 				<LearnerImageStrip clipboard={clipboard} />
 				<PathInput

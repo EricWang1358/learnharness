@@ -92,7 +92,7 @@ const destinations: Record<string, readonly Link[]> = {
 		["选项间距", "classroom-choiceSpacing", "选择题 选项间隙 选项距离 题目间距 紧凑 宽松 compact spacing"],
 		["作答字号", "classroom-answerFontSize", "输入框字号 回答框字号 作答框字号 答案字号 答题字号 思路字号 回答字体 输入字体 answer font"],
 		["阅读思路高度", "classroom-notesLimitRem", "思路框 输入框 笔记高度 reading thinking notes limit"],
-		["提交按键", "classroom-submitShortcut", "回车 回车提交 回车换行 快捷键 提交快捷键 Ctrl+Enter Ctrl+回车 enter-to-submit newline keyboard shortcut"],
+		["提交按键", "classroom-submitShortcut", "回车 回车提交 回车换行 下一题 快捷键 提交快捷键 Ctrl+Enter Ctrl+回车 enter-to-submit next problem newline keyboard shortcut"],
 		["底栏用量", "classroom-usageSummary", "统计 费用 价格 成本 余额 上下文 消耗 隐藏 图标 显示用量 token cost usage stats"],
 	],
 	appearance: [

@@ -25,6 +25,7 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 	timeout: 150_000, skip: process.env.LH_DSH_BROWSER_TEST !== "1" && "Requires Chrome with LH_DSH_BROWSER_TEST=1",
 }, async t => {
 	let turn = 0;
+	let requestedExplanation = false;
 	let variant: typeof variants[number] | undefined;
 	const fixture = await tutorFixture(t, n => {
 		if (!fixture.requests[n - 1]!.tools?.some(x => x.function.name === "problem")) return "C 语言练习";
@@ -35,6 +36,10 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 		}
 		// The fixture deliberately reuses the problem tool id. Both occurrences
 		// must survive in history while only the current one belongs in the dock.
+		if (turn === 4 && !requestedExplanation) {
+			requestedExplanation = true;
+			return "请补充计算过程。";
+		}
 		switch (++turn) {
 			case 1: return { name: "problem", input: { mode: "recall", statement: choice, modelSolution: "i = 4" } };
 			case 4: return { name: "problem", input: { mode: "recall", statement: blank, modelSolution: "8 / 3 = 2" } };
@@ -84,6 +89,7 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 		};
 		for (const [uiLanguage, proseFontSize, questionFontSize] of [["zh", 20, 32], ["en", 48, undefined]] as const) {
 			turn = 0;
+			requestedExplanation = false;
 			inputs.length = 0;
 			await api("/api/settings/general", { uiLanguage }, "PUT");
 			await api("/api/settings/appearance", { proseFontSize, questionFontSize }, "PUT");
@@ -162,9 +168,19 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 			assert.match(await page.$eval('[data-testid="problem-card"]', el => el.textContent ?? ""), /01卷/);
 			await checkDock();
 			await capture(uiLanguage + "-blank");
+			const recorded = '[data-testid="practice-recorded"]';
+			assert.equal(await page.$(recorded), null, "A new problem must not inherit the old receipt");
+			await page.keyboard.press("Enter");
+			await page.waitForSelector(recorded, { visible: true });
+			assert.equal(await page.$eval(recorded, el => el.textContent), uiLanguage === "zh" ? "已提交，仍可补充" : "Submitted. You can add more.");
+			assert.deepEqual(inputs, ["C", "next", "2"]);
+			assert.equal(await page.$(next), null);
+			await checkDock();
+			await page.keyboard.type("8 / 3 = 2");
 			await page.keyboard.press("Enter");
 			await page.waitForSelector(next, { visible: true });
-			assert.deepEqual(inputs, ["C", "next", "2"]);
+			assert.deepEqual(inputs, ["C", "next", "2", "8 / 3 = 2"]);
+			assert.equal(await page.$(recorded), null);
 			assert.equal((await page.$$('[data-testid="problem-card"]')).length, 2);
 		}
 		await api("/api/settings/general", { uiLanguage: "zh" }, "PUT");
