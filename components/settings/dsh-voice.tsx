@@ -45,6 +45,7 @@ function LocalCard({ id, locked, selected, select }: { id: LocalDictationEngine;
 	const [status, setStatus] = useState<LocalStatus>();
 	const [busy, setBusy] = useState(false);
 	const [notice, setNotice] = useState("");
+	const [pollFailed, setPollFailed] = useState(false);
 	const [folder, setFolder] = useState("");
 	const [importing, setImporting] = useState(false);
 	const [deleting, setDeleting] = useState(false);
@@ -65,9 +66,10 @@ function LocalCard({ id, locked, selected, select }: { id: LocalDictationEngine;
 				if (controller.signal.aborted) return;
 				if (body.model.state !== (status?.model.state ?? "missing")) notifySettingsSaved("dictation");
 				setStatus(body);
+				setPollFailed(false);
 				if (body.model.state === "downloading") retry = setTimeout(check, 650);
 			} catch {
-				if (!controller.signal.aborted) { setNotice(uiText("读取模型状态失败，正在重试")); retry = setTimeout(check, 3000); }
+				if (!controller.signal.aborted) { setPollFailed(true); retry = setTimeout(check, 3000); }
 			}
 		}
 		void check();
@@ -115,6 +117,7 @@ function LocalCard({ id, locked, selected, select }: { id: LocalDictationEngine;
 		{selected && ready && <LocalTrial model={id} disabled={disabled} />}
 		{status?.location && <p className="dsh-muted">{ready ? uiText("已安装") : uiText("安装位置")} · {status.location}</p>}
 		{notice && <p role="status" className="text-sm">{notice}</p>}
+		{pollFailed && !busy && <p role="status" className="text-sm">{uiText("读取模型状态失败，正在重试")}</p>}
 	</section>;
 }
 

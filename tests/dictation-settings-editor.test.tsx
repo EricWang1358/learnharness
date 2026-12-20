@@ -1,8 +1,10 @@
 import React, { act, useState } from "react";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { parseHTML } from "linkedom";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
+import { DshVoiceSettings } from "../components/settings/dsh-voice.tsx";
+import { LanguageProvider } from "../components/ui-language.tsx";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { KeysSection } from "../components/settings/keys-section.tsx";
 import { installModalDom } from "./modal-dom.ts";
@@ -139,4 +141,100 @@ test("dictation editors claim leaf Escape, retain drafts through folding and eng
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
 		}
 	}
+});
+
+const retrying = "读取模型状态失败，正在重试";
+const verified = "模型文件校验通过";
+
+async function withVoiceModel(t: TestContext, responses: boolean[], check: (fixture: {
+	card: Element; reads: () => number; operations: string[]; advance: (ms: number) => Promise<void>;
+}) => Promise<void>) {
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const values = { React, window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+		Element: dom.window.Element, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true };
+	const saved = new Map(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, values);
+	const restore = installModalDom(dom);
+	let reads = 0;
+	const operations: string[] = [];
+	const unexpected: string[] = [];
+	t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+		const path = String(input);
+		const method = init?.method ?? "GET";
+		if (method === "GET" && path === "/api/settings") {
+			return Response.json({ settings: null, dictationEngine: null, availableEngines: [] });
+		}
+		if (method === "GET" && path === "/api/keys") return Response.json({ keys: [], providers: [] });
+		if (method === "GET" && path.startsWith("/api/stt/local?engine=")) {
+			const id = path.split("=").at(-1);
+			if (id === "sensevoice" && responses[reads++] === false) return new Response(null, { status: 503 });
+			return Response.json({ model: { id, state: id === "sensevoice" ? "ready" : "missing", receivedBytes: 0, totalBytes: 1024 } });
+		}
+		if (method === "PATCH" && path === "/api/stt/local/model?engine=sensevoice") {
+			operations.push(method);
+			return Response.json({ ok: true });
+		}
+		unexpected.push(method + " " + path);
+		return new Response(null, { status: 500 });
+	});
+	const { createRoot } = await import("react-dom/client");
+	const root = createRoot(dom.document.querySelector("#root")!);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const advance = async (ms: number) => { await act(async () => { t.mock.timers.tick(ms); }); };
+	try {
+		await act(async () => root.render(
+			<InteractionLayersProvider><LanguageProvider initial="zh"><DshVoiceSettings /></LanguageProvider></InteractionLayersProvider>,
+		));
+		const card = dom.document.querySelector('[data-testid="voice-model-sensevoice"]');
+		assert.ok(card);
+		await check({ card, reads: () => reads, operations, advance });
+		assert.deepEqual(unexpected, []);
+	} finally {
+		await act(async () => root.unmount());
+		t.mock.timers.reset();
+		restore();
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+}
+
+test("local voice model status clears its retry notice after a successful poll", async t => {
+	await withVoiceModel(t, [false, true, true], async ({ card, reads, operations, advance }) => {
+		assert.equal(card.querySelector('[role="status"]')?.textContent, retrying);
+		await advance(2999);
+		assert.equal(reads(), 1);
+		await advance(1);
+		assert.ok(card.querySelector('[title="已安装"]'));
+		assert.equal(card.querySelector('[role="status"]')?.textContent, undefined);
+		await advance(3000);
+		assert.equal(reads(), 3, "the existing state-change refresh runs, but recovery schedules no further retry");
+		assert.deepEqual(operations, []);
+	});
+});
+
+test("local voice model status keeps its notice and retry cadence through consecutive failures", async t => {
+	await withVoiceModel(t, [false, false, false], async ({ card, reads, operations, advance }) => {
+		for (const expected of [1, 2, 3]) {
+			assert.equal(card.querySelector('[role="status"]')?.textContent, retrying);
+			assert.equal(reads(), expected);
+			if (expected < 3) await advance(3000);
+		}
+		assert.deepEqual(operations, []);
+	});
+});
+
+test("local voice model polling does not overwrite a manual verification notice", async t => {
+	await withVoiceModel(t, [true, true, false, true], async ({ card, reads, operations, advance }) => {
+		const verify = [...card.querySelectorAll("button")].find(button => button.textContent === "校验文件");
+		assert.ok(verify);
+		await act(async () => verify.click());
+		const notices = () => [...card.querySelectorAll('[role="status"]')].map(el => el.textContent);
+		assert.deepEqual(notices().sort(), [verified, retrying].sort());
+		await advance(3000);
+		assert.deepEqual(notices(), [verified]);
+		await advance(3000);
+		assert.equal(reads(), 4, "verification restarts the existing poll, and a successful retry stops it");
+		assert.deepEqual(operations, ["PATCH"]);
+	});
 });
