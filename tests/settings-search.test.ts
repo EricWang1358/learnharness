@@ -6,6 +6,7 @@ const sections = [
 	{ id: "general", label: "通用设置" }, { id: "voice", label: "语音输入" },
 	{ id: "classroom", label: "阅读与作答" }, { id: "appearance", label: "外观" },
 	{ id: "teaching", label: "学习偏好" }, { id: "agent", label: "教学与模型分工" },
+	{ id: "defaults", label: "恢复默认设置" },
 	{ id: "plugin:abc", label: "Flashcards" },
 ];
 
@@ -27,6 +28,18 @@ it("finds controls by exact name, bilingual synonyms and normalized keyboard cho
 	assert.equal(searchSettings("question font size", sections, "zh")[0]?.label, "题目字号");
 	assert.equal(searchSettings("语音输入", sections, "zh")[0]?.target, undefined);
 	assert.equal(searchSettings("flashcards", sections, "zh")[0]?.section, "plugin:abc");
+});
+
+it("keeps reset actions out of regular results and supports explicit reset queries", () => {
+	for (const term of ["学习偏好", "字号", "录音", "reading", "layout", "语音输入", "voice"]) {
+		assert.ok(searchSettings(term, sections, "zh").every(m => m.section !== "defaults"), term);
+	}
+	for (const [query, target] of [
+		["重置语音", "restore-voice"], ["还原阅读", "restore-classroom"], ["恢复教学", "restore-teaching"],
+		["恢复字号", "restore-size"], ["reset font size", "restore-size"], ["restore layout", "restore-layout"],
+		["reset expanded", "restore-expanded"], ["还原 自动展开", "restore-expanded"],
+	] as const) assert.equal(searchSettings(query, sections, "en")[0]?.target, target, query);
+	assert.equal(searchSettings("重置", sections, "zh")[0]?.section, "defaults");
 });
 
 it("does not search live setting values or plugin content, nor return unavailable sections", () => {

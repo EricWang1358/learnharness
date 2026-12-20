@@ -15,6 +15,7 @@ import {
 } from "@/src/core";
 import { useDictationActive } from "@/components/dictation-state";
 import { useDictationLanguage } from "@/components/dictation-preference";
+import { PreferenceReset } from "./preference-reset";
 
 const mib = (bytes: number) => Math.round(bytes / 1_048_576) + " MiB";
 
@@ -205,15 +206,15 @@ function CloudCard({ id, locked, selected, select }: { id: DictationEngineId; lo
 function VoiceControls({ controls, locked, save }: {
 	controls?: DictationControls;
 	locked: boolean;
-	save: (controls?: DictationControls) => void;
+	save: (controls?: DictationControls) => Promise<boolean>;
 }) {
 	const uiText = useUiText();
-	const patch = (delta: DictationControls) => save({ ...controls, ...delta });
+	const patch = (delta: DictationControls) => void save({ ...controls, ...delta });
 	return <div className="dsh-card dsh-editor" data-testid="voice-controls">
 		<div className="dsh-line">
 			<strong>{uiText("录音与底栏")}</strong>
-			<button type="button" className="dsh-button ml-auto" disabled={locked || !controls} onClick={() => save()}
-				title={uiText("仅重置本组，不更改麦克风或识别服务。")}>{uiText("恢复默认")}</button>
+			<PreferenceReset name={uiText("录音与底栏")} testId="voice-reset" value={controls} disabled={locked} change={save}
+				title={uiText("仅重置本组，不更改麦克风或识别服务。")} />
 		</div>
 		<div className="ds-voice-options">
 			<label>{uiText("自动停止录音")}
@@ -283,7 +284,7 @@ export function DshVoiceSettings() {
 				}} options={languageChoices.map(({ code, label }) => ({ value: code, label: code === "multi" ? uiText("自动识别") : code === "zh" ? uiText("中文") : label }))} />
 			</label>}
 		</div>
-		<VoiceControls controls={pref.section?.controls} locked={locked} save={controls => void pref.savePatch({ controls })}/>
+		<VoiceControls controls={pref.section?.controls} locked={locked} save={controls => pref.savePatch({ controls })}/>
 		{pref.error && <p role="alert" className="text-sm text-destructive">{uiText("未能同步语音设置，请重试。")}</p>}
 		<strong>{uiText("本机识别")}</strong>
 		<p className="text-sm">{uiText("语言自动识别。录音留在本机，识别失败也不会自动上传。")}</p>

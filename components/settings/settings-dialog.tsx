@@ -63,10 +63,11 @@ import { DshVoiceSettings } from "./dsh-voice.tsx";
 import { DshSettings, DshOpenFile, dshWindows, dshFrame } from "./dsh-panel.tsx";
 import { FlavorSettings, PermissionSetting } from "../dsh/flavor";
 import { SlidersHorizontal } from "lucide-react";
-import { UserRound, DatabaseZap, Workflow, FileCode, BookOpenText, GraduationCap } from "lucide-react";
+import { UserRound, DatabaseZap, Workflow, FileCode, BookOpenText, GraduationCap, RotateCcw } from "lucide-react";
 import { ClassroomPreferencesPanel } from "./classroom-preferences";
 import { TeachingPreferencesPanel } from "./teaching-preferences";
 import { useSettingDestination, useSettingsFinder } from "./settings-finder";
+import { PreferenceDefaultsPanel } from "./preference-defaults";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
@@ -87,7 +88,7 @@ const SECTIONS = [
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
 	{ id: "general", label: "General", icon: SettingsIcon },
 ] as const;
-type SectionId = (typeof SECTIONS)[number]["id"] | "flavor" | "voice" | "classroom" | "teaching" | "account" | "presets" | "skills" | "plugins" | "core-plugins" | `plugin:${string}`;
+type SectionId = (typeof SECTIONS)[number]["id"] | "flavor" | "voice" | "classroom" | "teaching" | "defaults" | "account" | "presets" | "skills" | "plugins" | "core-plugins" | `plugin:${string}`;
 const dshSections = [
 	{ id: "account", label: "账号与余额", icon: UserRound },
 	{ id: "general", label: "通用设置", icon: SettingsIcon },
@@ -102,6 +103,7 @@ const dshSections = [
 	{ id: "appearance", label: "外观", icon: PaletteIcon },
 	{ id: "graph", label: "知识图谱", icon: WaypointsIcon },
 	{ id: "keyboard", label: "快捷键", icon: KeyboardIcon },
+	{ id: "defaults", label: "恢复默认设置", icon: RotateCcw },
 ] as const;
 
 /** `open(section?, row?)` — the optional ROW deep-links into the Keys
@@ -563,6 +565,7 @@ export function SettingsDialogBody({
 							{dshWindows && (active === "keys" || active === "account" || active === "skills" || active === "presets") && <DshSettings key={active} area={active}
 								defaults={record.models} onDefault={next => write("models", next)} />}
 							{dshWindows && active === "voice" && <DshVoiceSettings />}
+							{dshWindows && active === "defaults" && <PreferenceDefaultsPanel record={record} save={write} />}
 							{dshWindows && active === "teaching" && <TeachingPreferencesPanel
 								agent={record.agent} save={next => write("agent", next)}
 								openMechanics={() => setActive("agent", "quiz-mechanics-row")} />}

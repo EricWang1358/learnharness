@@ -7,6 +7,7 @@ import { DshPicker } from "../dsh/picker";
 import { useUiText } from "../ui-language";
 import { PreferenceRow } from "./classroom-preferences";
 import { TEACHING_COPY, type ChoiceCopy } from "./teaching-options";
+import { PreferenceReset } from "./preference-reset";
 
 export function TeachingPreferencesPanel({ agent, save, openMechanics }: {
 	agent?: AgentSettings;
@@ -16,11 +17,11 @@ export function TeachingPreferencesPanel({ agent, save, openMechanics }: {
 	const t = useUiText();
 	const [saving, setSaving] = useState(false);
 	const prefs = agent?.teaching ?? {};
-	async function update(teaching: TeachingPreferences) {
-		if (saving) return;
+	async function update(teaching: TeachingPreferences = {}) {
+		if (saving) return false;
 		setSaving(true);
 		try {
-			await save({ ...agent, teaching: Object.keys(teaching).length ? teaching : undefined });
+			return await save({ ...agent, teaching: Object.keys(teaching).length ? teaching : undefined });
 		} finally { setSaving(false); }
 	}
 	function row(key: TeachingPreference) {
@@ -46,8 +47,8 @@ export function TeachingPreferencesPanel({ agent, save, openMechanics }: {
 	return <section className="dsh-panel ds-preferences" data-testid="section-teaching" aria-busy={saving}>
 		<div className="dsh-line">
 			<strong>{t("教学与练习")}</strong>
-			<button type="button" className="dsh-button ml-auto" data-testid="teaching-reset"
-				disabled={saving || !agent?.teaching} onClick={() => void update({})}>{t("恢复本页默认")}</button>
+			<PreferenceReset name={t("教学与练习")} page testId="teaching-reset" disabled={saving}
+				value={agent?.teaching} change={update} />
 		</div>
 		<p className="ds-preferences-description">{t("用于带学和练习，下一轮起生效。主讲优先遵循你当次的要求。")}</p>
 		<div className="dsh-card">

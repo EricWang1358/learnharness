@@ -83,6 +83,12 @@
 .dsh-frame [data-testid=voice-controls] > p { color: var(--quiet); font: 400 13px/20px var(--ds-font); }
 .ds-preferences { container: ds-preferences / inline-size; }
 .ds-preferences-description { color: var(--quiet); font: 400 13px/20px var(--ds-font); text-wrap: pretty; }
+.ds-restore-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.ds-restore-row > div { flex: 1 1 220px; }
+.ds-restore-row p { margin-top: 4px; }
+.ds-reset-action { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ds-reset-action button { white-space: nowrap; }
+.ds-reset-action small { color: var(--warn); }
 .dsh-line + .ds-preferences-description { margin-top: -7px; }
 .ds-preference-row + .ds-preferences-description { padding-top: 10px; }
 .ds-preference-link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--quiet); }

@@ -15,6 +15,7 @@ const pageKeywords: Record<string, string> = {
 	appearance: "主题 theme dark light 夜间 深色 浅色",
 	graph: "知识点 learning graph",
 	keyboard: "快捷键 组合键 hotkeys shortcuts",
+	defaults: "还原 重置 设置重置 恢复出厂 撤销 undo restore reset defaults",
 	plugins: "插件市场 社区 扩展 extension",
 	"core-plugins": "内置插件 core plugins",
 };
@@ -88,6 +89,14 @@ const destinations: Record<string, readonly Link[]> = {
 		["Graph rendering", "graph-row-rendering", "显示 渲染 关系图"],
 		["Extraction chunk budget", "graph-row-chunk-tokens", "分块 token PDF 提取预算"],
 	],
+	defaults: [
+		["录音与底栏", "restore-voice", "语音 麦克风 voice toolbar"],
+		["阅读与作答", "restore-classroom", "课堂 阅读 作答 reading answer"],
+		["学习偏好", "restore-teaching", "练习 教学 teaching practice"],
+		["对话与题目字号", "restore-size", "字体 字号 font size"],
+		["对话布局", "restore-layout", "布局 layout"],
+		["自动展开", "restore-expanded", "展开 expanded"],
+	],
 };
 
 export interface SettingsMatch<K extends string> {
@@ -121,7 +130,15 @@ export function searchSettings<K extends string>(
 			hits.push({ rank, match: { section: id, label: target ? localize(title, language) : group, group, target } });
 		}
 		consider(label, undefined, pageKeywords[id]);
-		for (const [title, target, synonyms] of destinations[id] ?? []) consider(title, target, synonyms);
+		// Keep reset actions out of everyday searches for a preference. Chinese
+		// queries often join the action and the group into a single word.
+		if (id === "defaults" && !/(恢复|还原|重置|撤销|reset|restore|undo|defaults)/.test(compact)) continue;
+		for (const [title, target, synonyms] of destinations[id] ?? []) {
+			if (id !== "defaults") { consider(title, target, synonyms); continue; }
+			const words = [title, ...(synonyms ?? "").split(" ")];
+			consider(title, target, [synonyms, "reset restore undo defaults",
+				...["恢复", "还原", "重置"].flatMap(verb => words.map(word => verb + word))].join(" "));
+		}
 	}
 	return hits.sort((a, b) => a.rank - b.rank).map(h => h.match);
 }

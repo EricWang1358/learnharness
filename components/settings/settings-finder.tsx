@@ -103,6 +103,7 @@ export function useSettingDestination(content: RefObject<HTMLDivElement | null>,
 		if (!target) return;
 		const initial = document.activeElement;
 		let highlighted: HTMLElement | null = null;
+		let temporaryFocus: HTMLElement | undefined;
 		function reveal() {
 			if (initial !== document.activeElement && document.activeElement !== document.body) return true;
 			const row = root!.querySelector<HTMLElement>(`[data-testid="${target}"]`);
@@ -110,6 +111,16 @@ export function useSettingDestination(content: RefObject<HTMLDivElement | null>,
 			highlighted = row.closest<HTMLElement>(".ds-preference-row, .lh-settings-row, label") ?? row;
 			highlighted.dataset.settingFound = "";
 			highlighted.scrollIntoView?.({ block: "center", inline: "nearest" });
+			// Holding Enter to jump to a result must never reset preferences,
+			// download an update or restart the app. Tab reaches the action.
+			if (target === "row-version" || target?.startsWith("restore-")) {
+				if (!row.hasAttribute("tabindex")) {
+					row.tabIndex = -1;
+					temporaryFocus = row;
+				}
+				row.focus({ preventScroll: true });
+				return true;
+			}
 			const focusable = "button:not(:disabled), input:not(:disabled), [tabindex='0']";
 			const control = row.matches(focusable) ? row : row.querySelector<HTMLElement>(focusable);
 			(control ?? nav)?.focus({ preventScroll: true });
@@ -122,6 +133,6 @@ export function useSettingDestination(content: RefObject<HTMLDivElement | null>,
 			highlighted?.removeAttribute("data-setting-found");
 		};
 		const timeout = setTimeout(clear, 3000);
-		return () => { clearTimeout(timeout); clear(); };
+		return () => { clearTimeout(timeout); clear(); temporaryFocus?.removeAttribute("tabindex"); };
 	}, [content, location, enabled]);
 }

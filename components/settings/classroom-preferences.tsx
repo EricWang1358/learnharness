@@ -8,6 +8,7 @@ import { useUiText } from "../ui-language";
 import { DshPicker } from "../dsh/picker";
 import { CommitInput } from "./controls";
 import { useAppearance } from "./appearance";
+import { PreferenceReset } from "./preference-reset";
 
 export function PreferenceRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
 	return <div className="ds-preference-row">
@@ -45,8 +46,8 @@ export function ClassroomPreferencesPanel({ appearance, save, openAppearance }: 
 	return <section className="dsh-panel ds-preferences" data-testid="section-classroom" aria-busy={saving}>
 		<div className="dsh-line">
 			<strong>{t("阅读与作答")}</strong>
-			<button type="button" className="dsh-button ml-auto" data-testid="classroom-reset"
-				disabled={saving || !appearance?.classroom} onClick={() => void update(null)}>{t("恢复本页默认")}</button>
+			<PreferenceReset name={t("阅读与作答")} page testId="classroom-reset" disabled={saving}
+				value={appearance?.classroom} change={next => update(next ?? null)} />
 		</div>
 		<div className="dsh-card">
 			<div className="dsh-line">
