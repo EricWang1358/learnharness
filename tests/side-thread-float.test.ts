@@ -32,6 +32,44 @@ describe("placeSideThread", () => {
 		const p = placeSideThread({ kind: "rect", rect: { left: 10, right: 50, top: 100, bottom: 120 }, viewport: { width: 300, height: 900 }, contentHeight: 100 });
 		assert.equal(p.style.width, 300 - 16);
 	});
+
+	it("leaves space for the lesson input at a low selection or paragraph button", () => {
+		const rect = { left: 1092, right: 1118, top: 579, bottom: 605 };
+		const viewport = { width: 1152, height: 775 };
+		const dock = { left: 363, right: 1067, top: 620, bottom: 720 };
+		for (const contentHeight of [112, 198, 990]) {
+			const p = placeSideThread({ kind: "rect", rect, viewport, contentHeight, dock });
+			assert.equal(p.style.bottom, viewport.height - rect.top + 4);
+			assert.ok(p.maxHeight >= 112);
+		}
+	});
+
+	it("keeps the preferred side when the input is elsewhere or there is enough room", () => {
+		const rect = { left: 64, right: 320, top: 620, bottom: 645 };
+		const args = { kind: "rect" as const, rect, viewport, contentHeight: 180 };
+		for (const dock of [
+			{ left: 465, right: 1090, top: 680, bottom: 860 },
+			{ left: 0, right: 1390, top: 865, bottom: 895 },
+			{ left: 0, right: 0, top: 0, bottom: 0 },
+		]) assert.equal(placeSideThread({ ...args, dock }).style.top, rect.bottom + 4);
+	});
+
+	it("tracks dock growth, scroll and zoom without hiding the side editor offscreen", () => {
+		for (const width of [366, 720, 1200]) for (const height of [600, 835]) for (const top of [-450, 0, 160, 400, 660, 1140]) {
+			const rect = { left: 90, right: 312, top, bottom: top + 20 };
+			const viewport = { width, height, trafficLights: { width: 96, height: 53 } };
+			for (const dockTop of [12, 260, 460]) for (const contentHeight of [118, 160, 920]) {
+				const dock = { left: 10, right: width - 10, top: dockTop, bottom: height };
+				const p = placeSideThread({ kind: "rect", rect, viewport, contentHeight, dock });
+				const h = Math.min(p.maxHeight, contentHeight);
+				const y = p.style.top ?? height - p.style.bottom! - h;
+				assert.ok(y >= 8 && y + h <= height - 8);
+				assert.ok(p.style.left >= 96 || y >= 53);
+				if (dockTop >= 260) assert.ok(y + h <= dockTop - 8);
+				assert.ok(h >= Math.min(118, contentHeight));
+			}
+		}
+	});
 });
 
 describe("clampDragged", () => {

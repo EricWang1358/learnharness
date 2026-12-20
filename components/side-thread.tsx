@@ -261,8 +261,10 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, ...hand
 		}
 		const content = box.firstElementChild as HTMLElement | null;
 		const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
-		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
-		const next = placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: natural + 26 });
+		const natural = (content?.scrollHeight ?? 0) + Math.max(0, (scroller?.scrollHeight ?? 0) - (scroller?.clientHeight ?? 0));
+		const source = anchorPlacement(anchor, composer, dockAnchor);
+		const dock = source.kind === "rect" ? dockAnchor?.()?.getBoundingClientRect() : undefined;
+		const next = placeSideThread({ ...source, dock, viewport, contentHeight: natural + 26 });
 		const { left, width, top, bottom } = next.style;
 		setPlacement(previous => previous?.maxHeight === next.maxHeight && previous.style.left === left && previous.style.width === width
 			&& previous.style.top === top && previous.style.bottom === bottom ? previous : next);
@@ -284,7 +286,7 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, ...hand
 			// changes size on its own (fold/reveal, draft growth and dock morphs).
 			const main = box?.parentElement?.firstElementChild;
 			if (main && main !== box) sizeObserver?.observe(main);
-			const dock = anchor.kind === "composer" ? dockAnchor?.() : null;
+			const dock = dockAnchor?.();
 			if (dock) {
 				sizeObserver?.observe(dock, { box: "border-box" });
 				// Catch composer/variant replacement even if the shell size is unchanged.

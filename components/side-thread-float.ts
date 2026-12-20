@@ -25,10 +25,13 @@ export interface SideThreadPlacement {
 
 /** A full-width panel cannot sit beside the native controls, so leave
  * enough vertical room to fit below them, even after a window shrink. */
-function fitHeight(height: number, width: number, viewport: SideThreadViewport): number {
+function safeTop(width: number, viewport: SideThreadViewport): number {
 	const corner = viewport.trafficLights;
-	const top = corner && width > viewport.width - corner.width - EDGE ? Math.max(EDGE, corner.height) : EDGE;
-	return Math.max(0, Math.min(height, viewport.height - top - EDGE));
+	return corner && width > viewport.width - corner.width - EDGE ? Math.max(EDGE, corner.height) : EDGE;
+}
+
+function fitHeight(height: number, width: number, viewport: SideThreadViewport): number {
+	return Math.max(0, Math.min(height, viewport.height - safeTop(width, viewport) - EDGE));
 }
 
 export function clampDragged(at: { x: number; y: number }, size: { width: number; height: number }, viewport: SideThreadViewport): { x: number; y: number } {
@@ -63,11 +66,13 @@ function clearTrafficLights(placement: SideThreadPlacement, contentHeight: numbe
 	return { style: { left: at.x, top: at.y, width: style.width }, maxHeight: Math.min(maxHeight, viewport.height - at.y - EDGE) };
 }
 
-export function placeSideThread({ kind, rect, viewport, contentHeight }: {
+export function placeSideThread({ kind, rect, viewport, contentHeight, dock }: {
 	kind: "composer" | "dock" | "rect";
 	rect: Rect;
 	viewport: SideThreadViewport;
 	contentHeight: number;
+	/** The live lesson input, only relevant to transcript anchors. */
+	dock?: Rect;
 }): SideThreadPlacement {
 	if (kind === "composer" || kind === "dock") {
 		const cap = CAP_VH * viewport.height;
@@ -82,18 +87,28 @@ export function placeSideThread({ kind, rect, viewport, contentHeight }: {
 			maxHeight,
 		}, contentHeight, viewport);
 	}
-	const width = Math.min(SIDE_THREAD_WIDTH, viewport.width - 2 * EDGE);
-	const placed = computeMenuPlacement(rect, viewport, contentHeight, "down", "right");
-	const right = (placed.style.right as number | undefined) ?? 0;
-	const left = Math.max(EDGE, Math.min(viewport.width - right - width, viewport.width - width - EDGE));
-	return clearTrafficLights({
-		style: {
-			left,
-			width,
-			...(placed.side === "down" ? { top: placed.style.top as number } : { bottom: placed.style.bottom as number }),
-		},
-		maxHeight: placed.maxHeight,
-	}, contentHeight, viewport);
+	const width = Math.max(0, Math.min(SIDE_THREAD_WIDTH, viewport.width - 2 * EDGE));
+	const left = Math.max(EDGE, Math.min(rect.right - width, viewport.width - width - EDGE));
+	// Let the shared popup logic choose the better side of the passage, but
+	// give it only the space above the visible dock in this column. A tall
+	// question must still leave a usable side editor. A scrolled-away anchor
+	// must not push the panel offscreen.
+	const coversDock = dock && dock.bottom > 0 && dock.bottom > dock.top && dock.right > dock.left
+		&& left < dock.right && left + width > dock.left;
+	const minimum = Math.min(SIDE_THREAD_MIN_HEIGHT, CAP_VH * viewport.height, Math.max(0, viewport.height - 2 * EDGE));
+	const height = coversDock ? Math.min(viewport.height, Math.max(dock.top, minimum + safeTop(width, viewport) + GAP)) : viewport.height;
+	const available = { ...viewport, height };
+	const placed = computeMenuPlacement(rect, available, contentHeight, "down", "right");
+	const down = placed.side === "down";
+	const needed = Math.min(minimum, contentHeight > 0 ? contentHeight : minimum);
+	const offset = Math.max(EDGE, Math.min(placed.style[down ? "top" : "bottom"] as number, height - EDGE - needed));
+	const result = clearTrafficLights({
+		style: { left, width, ...(down ? { top: offset } : { bottom: offset }) },
+		maxHeight: Math.max(0, Math.min(CAP_VH * viewport.height, height - offset - EDGE)),
+	}, contentHeight, available);
+	// CSS bottom still refers to the full window.
+	if (result.style.bottom !== undefined) result.style.bottom += viewport.height - height;
+	return result;
 }
 
 export type SideThreadFrame = { x: number; y: number; width: number; height: number };
