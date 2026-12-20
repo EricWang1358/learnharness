@@ -58,6 +58,23 @@ test("directions stay outside the button list, including repeated letters, Markd
 	assert.deepEqual(bank?.options.map(o => o.answer), ["甲", "乙", "丙"]);
 });
 
+test("code and display math can fill an explicitly labeled choice without losing examples or instructions", () => {
+	const code = "```c\nprintf(\"C. inside the code\");\n\nreturn 1;\n```";
+	const formula = "$$\n\\frac{1}{1+x}\n$$";
+	const first = "A. 甲\n" + code;
+	const second = "B.\n\n" + formula;
+	const third = "C.\n~~~ts\nconst url = 'https://example.org';\n~~~";
+	const q = ["哪项成立？", first, second, third, "", "请给出依据。"].join("\n");
+	assert.deepEqual(parsePracticeOptions(q), {
+		kind: "single", prompt: "哪项成立？", afterOptions: "请给出依据。",
+		options: [first, second, third].map(label => ({ label, answer: label[0] })),
+	});
+	assert.equal(parsePracticeOptions("示例\n" + code + "\n" + formula), null);
+	assert.equal(parsePracticeOptions("选择\nA. x\nB. y\n\n" + code)?.afterOptions, code);
+	assert.equal(parsePracticeOptions("选择\nA. x\nB.\n```c\nreturn 1;"), null);
+	assert.equal(parsePracticeOptions("选择\nA. x\nB.\n" + code + "\n还有一段文字。"), null);
+});
+
 test("no invented choices for plain blanks, code, formulas, partial lists or ambiguous prose", () => {
 	assert.ok(isPracticeFillBlank("程序的输出结果为________。"));
 	for (const text of [

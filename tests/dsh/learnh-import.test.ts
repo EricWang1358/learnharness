@@ -35,3 +35,12 @@ test("pasted code and ambiguous answers do not become local grading rules", () =
 	assert.throws(() => parseBatch("题干\n---\n答案：x"), /缺少题干/);
 	assert.throws(() => parseBatch("Q\n---\n".repeat(201)), /200/);
 });
+
+test("pasted programming answers keep code fences and accept only a separate, explicit key", () => {
+	const one = "~~~js\nreturn 1;\n~~~";
+	const two = "~~~txt\n答案：A\n---\nC. within an example\n~~~";
+	const [item] = parseBatch(["选出带有文字输出的选项", "A.", one, "B.", two, "答案：B"].join("\n"));
+	assert.equal(item!.kind, "single");
+	assert.deepEqual(item!.choices?.map(choice => choice.trim()), [one, two]);
+	assert.deepEqual(item!.key, [1]);
+});

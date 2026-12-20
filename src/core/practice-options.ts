@@ -45,8 +45,24 @@ export function parsePracticeOptions(source: string): PracticeOptions | null {
 	const statement = (source.includes("\\n") ? recoverDocumentLayout(source) : source).trimEnd();
 	// Keep offsets into the original string. An A. inside a program or
 	// formula cannot start an option, but both can be part of option text.
-	const visible = readContentSpans(statement).map(span =>
-		span.kind === "prose" ? span.raw : "\uFFFC".repeat(span.raw.length)).join("");
+	const blocks = new Map<number, number>();
+	let offset = 0;
+	const visible = readContentSpans(statement).map(span => {
+		const start = offset;
+		offset += span.raw.length;
+		if (span.kind === "prose") return span.raw;
+		// A label on its own line may be followed by a complete code fence
+		// or a display equation. An unfinished fence is opaque, never a choice.
+		const body = span.raw.trim();
+		const fence = span.kind === "code" && /^(`{3,}|~{3,})/.exec(body)?.[1];
+		const lastLine = body.slice(body.lastIndexOf("\n") + 1).trim();
+		if ((span.kind === "math" && span.display) ||
+			(fence && body.includes("\n") && lastLine.startsWith(fence) && /^(?:`+|~+)$/.test(lastLine))) {
+			const at = start + span.raw.length - span.raw.trimStart().length;
+			blocks.set(at, at + body.length);
+		}
+		return "\uFFFC".repeat(span.raw.length);
+	}).join("");
 	// Lists, full-width punctuation, bold labels and the compact form found
 	// in imported Word exams (e.g. 3分A、5B、6C、4D、3).
 	const marker = /(?:^|(?<=[\s：:？?])|(?=[A-ZＡ-Ｚ][、．]))([-+*][ \t]+)?(?:\*\*|__)?(?:[（(]([A-ZＡ-Ｚ])[）)]|([A-ZＡ-Ｚ])(?:\*\*|__)?[、.．:：)）])/gu;
@@ -69,12 +85,19 @@ export function parsePracticeOptions(source: string): PracticeOptions | null {
 		const { answer, index, markerLength, bulletLength } = match;
 		if (answer !== optionLetterAt(i + 1)) return null;
 		let end = labels[i + 1]?.index;
+		const bodyStart = index + markerLength;
+		const line = visible.slice(bodyStart, end);
+		const prefix = /^[^\r\n]*\r?\n[ \t]*/.exec(line)?.[0];
+		// A new paragraph after a non-empty option starts the instructions.
+		const blockStart = prefix && bodyStart + (prefix.trim() ? prefix.length : line.length - line.trimStart().length);
+		const blockEnd = blockStart ? blocks.get(blockStart) : undefined;
 		if (i > 0 && (end === undefined || labels[i + 1]?.answer !== optionLetterAt(i + 2))) {
 			// Instructions can themselves mention letters ("请从 A、B、C 中选").
-			const block = visible.slice(index, end);
+			const from = blockEnd ?? index;
+			const block = visible.slice(from, end);
 			const boundary = block.search(instructionBreak);
 			if (boundary >= 0 && block.slice(boundary).trim()) {
-				end = index + boundary;
+				end = from + boundary;
 				afterOptions = statement.slice(end).replace(leadingBreaks, "");
 			}
 		}
@@ -82,7 +105,8 @@ export function parsePracticeOptions(source: string): PracticeOptions | null {
 		const body = raw.slice(markerLength).trim();
 		// Don't put interactive links inside buttons, swallow a trailing
 		// paragraph, or split ambiguous multiline Markdown.
-		if (!body || /[\r\n]|\]\(|https?:\/\//i.test(raw)) return null;
+		if (!body || (/[\r\n]/.test(raw) && blockEnd !== index + raw.length) ||
+			/\]\(|https?:\/\//i.test(visible.slice(index, end))) return null;
 		options.push({ answer, label: raw.slice(bulletLength) });
 		if (afterOptions) break;
 	}
