@@ -785,7 +785,7 @@ export function AgentSection({
 					return (
 						<SettingsRow
 							label={uiText("Graph tools")}
-							hint={graphOn ? uiText("Lets the tutor consult your knowledge map between sessions") : uiText("Graph is disabled")}
+							hint={graphOn ? uiText("Lets the tutor consult your knowledge map between sessions") : uiText("Graph tools require automatic extraction to be on.")}
 							testid="graph-tools-row"
 							dimmed={!graphOn}
 						>

@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
+import { QuestionOptionRow } from "../components/question-option-presentation.tsx";
 import { buildAnswer, normalizeOptions, resolveCorrect, type QuizToolInput, type QuestionData } from "../src/core/question-core.ts";
 
 const longCode = "resources | where type =~ 'microsoft.storage/storageaccounts' | where properties.allowSharedKeyAccess != false";
@@ -43,4 +44,21 @@ test("answered quiz: the same long code label can shrink after submission", () =
 	assert.ok(label);
 	assert.ok(label.classList.contains("min-w-0"));
 	assert.equal(label.querySelector('[data-streamdown="inline-code"]')?.textContent, longCode);
+});
+
+test("the decorative fallback tick does not join the checkbox's option name", () => {
+	for (const selected of [false, true]) {
+		const html = renderToStaticMarkup(<QuestionOptionRow multiple selected={selected}>A. Alpha</QuestionOptionRow>);
+		const { document } = parseHTML(html);
+		const checkbox = document.querySelector('[role="checkbox"]')!;
+		assert.equal(checkbox.getAttribute("aria-checked"), String(selected));
+		assert.equal(checkbox.lastElementChild?.textContent, "A. Alpha");
+		const mark = checkbox.firstElementChild!;
+		assert.equal(mark.textContent, selected ? "✓" : "", "the tick remains visible when selected");
+		if (selected) assert.equal(mark.querySelector('[aria-hidden="true"]')?.textContent, "✓");
+	}
+	const lettered = parseHTML(renderToStaticMarkup(<QuestionOptionRow multiple selected letter="A">Alpha</QuestionOptionRow>));
+	const letter = lettered.document.querySelector("[data-option-letter]")!;
+	assert.equal(letter.textContent, "A");
+	assert.equal(letter.closest('[aria-hidden="true"]'), null, "actual option letters are not hidden");
 });

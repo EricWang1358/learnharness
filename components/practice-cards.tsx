@@ -36,12 +36,16 @@ const dshPractice = process.env.LH_RELEASE_PREFIX === "dsh-";
  * opaque node ids at the record seam (owner round 9 — the mastery trace
  * groups on them), so the drawer resolves names at render time. One
  * lazy module-cached fetch of the graph view (the id → name map is a
- * few KB); failures degrade to raw ids — observability never breaks the
- * card. */
-let nodeNameMapPromise: Promise<Record<string, string>> | null = null;
-function nodeNameMap(): Promise<Record<string, string>> {
+ * few KB). On failure the card shows raw ids for that opening; a later
+ * opening can retry because only successful maps are kept. */
+type NodeNames = Record<string, string>;
+let nodeNameMapPromise: Promise<NodeNames | null> | null = null;
+function nodeNameMap(): Promise<NodeNames | null> {
 	nodeNameMapPromise ??= fetch("/api/graph")
-		.then((r) => (r.ok ? r.json() : { nodes: [] }))
+		.then((r) => {
+			if (!r.ok) throw new Error("Could not load topic names");
+			return r.json();
+		})
 		.then((g: { nodes?: Array<{ id?: unknown; name?: unknown }> }) =>
 			Object.fromEntries(
 				(g.nodes ?? [])
@@ -49,7 +53,10 @@ function nodeNameMap(): Promise<Record<string, string>> {
 					.map((n) => [n.id as string, typeof n.name === "string" ? (n.name as string) : (n.id as string)]),
 			),
 		)
-		.catch(() => ({}));
+		.catch(() => {
+			nodeNameMapPromise = null;
+			return null;
+		});
 	return nodeNameMapPromise;
 }
 
@@ -201,7 +208,7 @@ function MetadataPopover({
 		if (!open || targets.length === 0 || names) return;
 		let alive = true;
 		void nodeNameMap().then((m) => {
-			if (alive) setNames(m);
+			if (alive && m) setNames(m);
 		});
 		return () => {
 			alive = false;

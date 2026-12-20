@@ -579,13 +579,9 @@ export function GraphSection({
 	const resolved = resolveSettings(graph === undefined ? null : { version: 1, graph }).graph;
 	return (
 		<>
-			{/* EXTRACTION (renamed, owner 2026-10-06): this switch is the DATA
-			    channel — the pipeline, the auditor, the prober's graph tools. It
-			    was born labeled "Graph" and that label lied once the rendering
-			    switch below arrived: off ≠ no graph, off = the graph stops
-			    growing. The testid keeps the old name's shape (row-enabled) so
-			    this stays one rename, not a test re-pin. */}
-			<SettingsRow label={uiText("Extraction")} hint={uiText("Off = the graph stops growing")} testid="graph-row-enabled">
+			{/* The automatic extraction switch leaves graph rendering and
+			    explicit extraction actions available. */}
+			<SettingsRow label={uiText("Extraction")} hint={uiText("Off: automatic extraction stops. You can still extract manually.")} testid="graph-row-enabled">
 				<Toggle
 					checked={graph?.enabled ?? true}
 					label={uiText("extraction enabled")}

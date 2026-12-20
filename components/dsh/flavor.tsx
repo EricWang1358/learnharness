@@ -47,11 +47,16 @@ function SyncFolders({ space }: { space: string }) {
 function OutputDirectory({ space }: { space: LearningSpace }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
-	const [output, edit] = useState(space.output);
+	const [draft, edit] = useState<string>();
+	const output = draft ?? space.output;
 	const current = w.current && w.state?.courses[w.current];
 	const course = current && current.spaceId === space.id ? current : undefined;
 	const preview = workspaceNotePath({ ...space, output }, course ?? { mode: "learn", permission: "read-only", notes: false });
-	useEffect(() => { edit(space.output); }, [space.output]);
+	// A save refresh may acknowledge an older edit. Clear only the draft
+	// already represented by the saved directory (the API normalizes slashes).
+	useEffect(() => {
+		edit(value => value?.trim().replaceAll("\\", "/") === space.output ? undefined : value);
+	}, [space.output]);
 	return <div className="ds-group" data-testid="dsh-note-location">
 		<div className="ds-row"><strong>{uiText("笔记与讲义位置")}</strong><button className="ds-icon" title={uiText("打开工作区")} onClick={() => w.openFolder(space.id)}><FolderOpen size={17} /></button></div>
 		<p>{space.root}</p>
