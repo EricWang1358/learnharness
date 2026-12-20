@@ -50,3 +50,43 @@ test('a mixed case lab can round-trip a private review list and retry the right 
   startOver(p, 'review')
   assert.deepEqual(p.run.list, [0, 1, 2, 14])
 })
+
+const queueFile = 'Queue-Lab.zh-CN.json'
+const queue = readPack(readFileSync(new URL('../examples/' + queueFile, import.meta.url)), queueFile)
+
+test('the frame lab distinguishes ring capacity, equal peaks and left-open time windows', () => {
+  const questions = queue.questions
+  assert.equal(questions.length, 12)
+  assert.equal(queue.materials.length, 2)
+  assert.ok(questions.every(q => q.hint && q.solution && (q.kind === 'write') !== !!q.key))
+  const keyed = i => questions[i].key.map(index => questions[i].choices[index])
+  const frames = [104, 105, 106]
+  const write = frame => frames.length < 4 && Boolean(frames.push(frame))
+  const accepted = [write(107), write(108)]
+  const read = frames.shift()
+  assert.equal(write(109), true)
+  const log = accepted.map((ok, i) => String(107 + i) + (ok ? ' 成功' : ' 失败'))
+  assert.deepEqual(keyed(0), [log.join('，') + '，读出 ' + read + '，剩 ' + frames.join('、') + '。'])
+  const delays = [6, 2, 6, 5, 1, 5, 4]
+  const winners = delays.slice(2).map((_, i) => {
+    const window = delays.slice(i, i + 3)
+    return i + window.lastIndexOf(Math.max(...window))
+  })
+  assert.deepEqual(keyed(4), [winners.join(', ')])
+  const end = Math.min(50, 34)
+  const samples = [[10, 8], [14, 11], [24, 5], [33, 7], [36, 16]]
+  const inside = samples.filter(([t]) => end - 20 < t && t <= end)
+  const peak = Math.max(...inside.map(([, delay]) => delay))
+  assert.deepEqual(keyed(9), ['T=' + end + '，最大延迟 ' + peak])
+})
+
+test('a review list is bound to its original case even after another lab is imported', () => {
+  const id = deck => createHash('sha256').update(JSON.stringify(deck)).digest('hex')
+  const marker = 'LearnH-1 ' + id(queue) + ' PRRPPSHPPPPP'
+  const states = readReview(marker, id(queue), queue.questions.length)
+  const selected = subset(queue, states, new Set(['review', 'skipped', 'helped']))
+  assert.deepEqual(selected.questions, [1, 2, 5, 6].map(i => queue.questions[i]))
+  assert.deepEqual(selected.materials, queue.materials)
+  const other = { ...pack, questions: pack.questions.slice(0, queue.questions.length) }
+  assert.throws(() => readReview(marker, id(other), other.questions.length), /题单内容或顺序不一致/)
+})

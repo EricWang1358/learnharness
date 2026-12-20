@@ -47,13 +47,20 @@ const [info] = JSON.parse(execFileSync(process.execPath, [
 if (info.files.some(({ path }) => !/^lib\/[a-z-]+(?:\.d\.ts|\.js)$|^(?:cordis\.patch\.yml|package\.json|README\.md|LICENSE)$/.test(path))) {
   throw new Error('Unexpected file in mobile plugin package')
 }
-const lab = 'Agent-Lab.zh-CN.json'
-const cases = readPack(await readFile(join(plugin, 'examples', lab)), lab)
-const files = ['LearnH-editor.html', 'LearnH-practice.html', 'LearnH-sample.json', lab, info.filename]
+const files = ['LearnH-editor.html', 'LearnH-sample.json', info.filename]
 await writeFile(join(destination, 'LearnH-editor.html'), html)
-await writeFile(join(destination, 'LearnH-practice.html'), offlineDocument(shell, cases))
 await writeFile(join(destination, 'LearnH-sample.json'), JSON.stringify(sample))
-await writeFile(join(destination, lab), JSON.stringify(cases))
+// Keep each teaching example separate. The desktop shell below contains no
+// questions. A unit of work exported by a learner should only have their pack.
+for (const [lab, player] of [
+  ['Agent-Lab.zh-CN.json', 'LearnH-practice.html'],
+  ['Queue-Lab.zh-CN.json', 'Queue-Lab.zh-CN.html'],
+]) {
+  const cases = readPack(await readFile(join(plugin, 'examples', lab)), lab)
+  await writeFile(join(destination, lab), JSON.stringify(cases))
+  await writeFile(join(destination, player), offlineDocument(shell, cases))
+  files.push(lab, player)
+}
 const sums = []
 for (const name of files) {
   const bytes = await readFile(join(destination, name))
