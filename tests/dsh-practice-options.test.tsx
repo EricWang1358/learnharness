@@ -142,6 +142,60 @@ test("DSH option clicks edit the native field, restore focus and wait for explic
 });
 
 
+test("practice radios cycle with the arrows without submitting, stealing focus or erasing an explanation", async t => {
+	const fixture = await mountPluginChrome({ activate() {} }, null);
+	t.after(fixture.close);
+	const sent: string[] = [];
+	const { document } = fixture;
+	const show = async (statement: string) => {
+		await fixture.render(<LanguageProvider initial="zh">
+			<PracticeDock key={statement} problemCallId="fixture" input={{ statement }} expanded
+				onExpand={() => {}} onSubmit={text => sent.push(text)} />
+		</LanguageProvider>);
+	};
+	const option = (key: string) => document.querySelector<HTMLButtonElement>('[data-practice-option="' + key + '"]')!;
+	const field = () => document.querySelector<HTMLElement>('[role="textbox"]')!;
+	const move = async (key: string, modifiers: Record<string, unknown> = {}) => {
+		const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key, ...modifiers });
+		await act(async () => { document.activeElement!.dispatchEvent(event); });
+		return event.defaultPrevented;
+	};
+	await show("单选题\nA. 输出 1\nB. 输出 2\nC. 输出 3");
+	assert.deepEqual(["A", "B", "C"].map(k => option(k).getAttribute("tabindex")), ["0", "-1", "-1"]);
+	await act(async () => {
+		field().focus();
+		field().textContent = "先判断循环条件";
+		field().dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+	option("A").focus();
+	for (const mod of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }]) {
+		assert.equal(await move("ArrowDown", mod), false);
+		assert.ok(document.activeElement === option("A"));
+		assert.equal(document.querySelector('[aria-checked="true"]'), null);
+	}
+	for (const [key, letter] of [["ArrowDown", "B"], ["ArrowRight", "C"], ["ArrowDown", "A"], ["ArrowLeft", "C"],
+		["ArrowUp", "B"], ["Home", "A"], ["End", "C"]] as const) {
+		assert.equal(await move(key), true);
+		assert.ok(document.activeElement === option(letter));
+		assert.equal(option(letter).getAttribute("aria-checked"), "true");
+		assert.equal(document.querySelectorAll('[role="radio"][tabindex="0"]').length, 1);
+		assert.equal(option(letter).getAttribute("tabindex"), "0");
+		assert.equal(field().textContent, letter + "\n先判断循环条件");
+	}
+	await fixture.click(option("B"));
+	assert.ok(document.activeElement === field());
+	assert.equal(field().textContent, "B\n先判断循环条件");
+	await show("多选题\nA. 甲\nB. 乙");
+	option("A").focus();
+	assert.equal(await move("ArrowRight"), false);
+	assert.equal(document.querySelector('[aria-checked="true"]'), null);
+	await show("填空 ___\n备选词：甲、乙、丙");
+	option("甲").focus();
+	assert.equal(await move("ArrowRight"), true);
+	assert.equal(field().textContent, "乙");
+	assert.deepEqual(sent, []);
+});
+
 test("reopening Practice Details retries a failed topic read and reuses the successful names", async t => {
 	let reads = 0;
 	const f = await mountPluginChrome({ activate() {} }, null, { fetch: async (url, init) => {

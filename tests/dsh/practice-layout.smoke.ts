@@ -115,6 +115,19 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 			assert.ok(rows.every((row, i) => row.bottom > row.top && (!i || row.top >= rows[i - 1]!.bottom)),
 				"Each choice gets a separate row, even for short answers");
 			await capture(uiLanguage + "-question");
+			// Moving among choices must not activate the editor or submit. In
+			// the large-font case the newly focused row also has to scroll in.
+			await page.focus('[data-practice-option="A"]');
+			for (const [key, expected] of [["ArrowDown", "B"], ["ArrowRight", "C"],
+				["ArrowDown", "D"], ["ArrowDown", "A"], ["ArrowLeft", "D"], ["ArrowUp", "C"]] as const) {
+				await page.keyboard.press(key);
+				assert.equal(await page.$eval('[data-practice-option][aria-checked="true"]', row =>
+					row === document.activeElement && row.getAttribute("data-practice-option")), expected);
+				assert.equal(await page.$eval(answer, el => el.textContent), expected);
+			}
+			await page.keyboard.press("Space");
+			await checkDock();
+			assert.deepEqual(inputs, []);
 			// At 48px the last option needs to scroll into the dock. It must
 			// remain reachable and selecting it must still allow a correction.
 			await page.locator('[data-practice-option="D"]').click();

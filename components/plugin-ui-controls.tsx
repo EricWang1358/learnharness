@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useLayoutEffect, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, type ReactNode } from "react";
+import { useChoiceWalk } from "./choice-walk";
 import { ChevronRightIcon } from "lucide-react";
 import { CONFIDENCE_STOPS, type PluginAnsweredOptionsProps, type PluginCheckboxProps, type PluginChoiceContent,
 	type PluginConfidencePickerProps, type PluginConfidenceReadoutProps, type PluginConfidenceValue, type PluginDisclosureProps,
@@ -161,24 +162,8 @@ export function PluginDisclosure({ label, expanded, disabled, onChange, content,
 	</Collapsible>;
 }
 
-/** Root-local walk only. Native dock/Tab/submit owners are unchanged. Arrow
- * walking itself does not publish a new selection for question-option rows. */
-function useChoiceWalk(selector: string, onMove?: (button: HTMLButtonElement) => void) {
-	const controller = useOptionalInteractionLayers();
-	return (event: KeyboardEvent<HTMLElement>) => {
-		if (event.defaultPrevented || composingQuestionKey(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-		if (!(onMove ? ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"] : ["ArrowUp", "ArrowDown"]).includes(event.key)) return;
-		const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(selector)].filter(button => isInteractionScopeEligible(button, controller));
-		const index = buttons.indexOf(event.target as HTMLButtonElement);
-		if (index < 0) return;
-		const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
-			Math.max(0, Math.min(buttons.length - 1, index + (event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1)));
-		event.preventDefault(); event.stopPropagation(); buttons[next]!.focus();
-		if (next !== index) onMove?.(buttons[next]!);
-	};
-}
 export function PluginSegmentedControl(props: PluginSelectProps & { report: Report }) {
-	const walk = useChoiceWalk('button[role="radio"]', button => button.click());
+	const walk = useChoiceWalk('button[role="radio"]', { onMove: button => button.click() });
 	return <div onKeyDown={walk}><SettingsSegmentedControl {...props} onChange={value => request(props.onChange, value, props.report)} /></div>;
 }
 function ChoiceLabel({ option, renderContent, descriptionId }: { option: PluginChoiceContent; renderContent: RenderContent; descriptionId: string }) {
