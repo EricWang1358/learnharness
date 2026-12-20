@@ -8,7 +8,7 @@ import type { QuestionRendererRegistration } from "./plugin-manager";
 import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { QuestionDockBar } from "./question-dock";
 import { PathInput } from "./path-input";
-import { finishDictation, joinDictation, usePluginQuestionDictationTarget } from "./dictation";
+import { finishDictation, joinDictation, usePluginQuestionDictationTarget, type DraftAppender } from "./dictation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useEnterSubmits } from "./enter-submits";
@@ -128,12 +128,12 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 	}), [controller, readingRef]);
 
 	const speechLease = snapshot.showThinking ? null : lease.current;
-	const append = useCallback(async (text: string) => {
+	const append = useCallback<DraftAppender<Promise<void>>>(async (text, separator) => {
 		const now = current.current;
 		if (now.reveal || keyOf(now.snapshot) !== key) return; // Reading owns the unrevealed phase.
 		// Host thinking is a draft channel, not plugin execution authority:
 		// an already-captured final must survive reconciliation or compaction.
-		if (snapshot.showThinking) { draft.thinking = joinDictation(draft.thinking, text); render(); }
+		if (snapshot.showThinking) { draft.thinking = joinDictation(draft.thinking, text, separator); render(); }
 		else if (!failed && speechLease === lease.current && now.registration && leaseRegistration.current === now.registration && now.available) await speechLease?.append(text);
 	}, [key, snapshot.showThinking, speechLease, reveal, failed, draft]);
 	usePluginQuestionDictationTarget(append, !reveal);

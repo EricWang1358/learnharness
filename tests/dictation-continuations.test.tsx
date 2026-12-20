@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { Home } from "../components/home.tsx";
 import { DraftShell } from "../components/new-session.tsx";
 import { Chat } from "../components/chat.tsx";
-import { joinDictation } from "../components/dictation.tsx";
+import { appendToPrimaryInput, joinDictation } from "../components/dictation.tsx";
+import { readPathInput } from "../components/path-input-dom.ts";
 import { PluginStandardComposer } from "../components/plugin-composer.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { rightPanelLayouts } from "../components/right-panel-layout.ts";
@@ -43,7 +44,7 @@ const lesson: LhMessage[] = [{
 	content: [{ type: "text", text: "Synthetic lesson." }, { type: "toolCall", id: "pending", name: "recall", arguments: { question: "Explain the result", correctAnswer: "Fixture" } }],
 }];
 
-async function fixture(pathname: string, component: React.ReactNode, messages = lesson) {
+async function fixture(pathname: string, component: React.ReactNode, messages = lesson, separator?: "none" | "newline") {
 	let rejectClip: ((response: Response) => void) | undefined;
 	let uploads = 0, posts = 0, preparations = 0;
 	const f = await mountPluginChrome({ activate(ctx) {
@@ -73,7 +74,8 @@ async function fixture(pathname: string, component: React.ReactNode, messages = 
 		},
 		fetch: async (input, init) => {
 			const url = String(input);
-			if (url === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "parakeet" } }, dictationEngine: "parakeet" });
+			if (url === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "parakeet",
+				...(separator && { controls: { separator } }) } }, dictationEngine: "parakeet" });
 			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
 			if (url === "/api/stt/transcribe/parakeet") { uploads++; return new Promise<Response>(resolve => { rejectClip = resolve; }); }
 			if (init?.method === "POST") { posts++; return Response.json({ message: "Unexpected POST" }, { status: 500 }); }
@@ -153,6 +155,29 @@ function teachingCheck(): LhMessage[] {
 		{ ...lesson[0]!, content: [{ type: "text", text: "Synthetic lesson." }, { type: "toolCall", id: "pending", name: "explain", arguments: { type: "check", nodeId: "node", question: "Explain the result", correctAnswer: "Fixture" } }] } as LhMessage,
 	];
 }
+
+test("a speech-only separator never joins a dropped file path onto an existing answer", async t => {
+	const prefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => {
+		if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = prefix;
+	});
+	const messages = teachingCheck();
+	const f = await fixture("/chat/one", <Chat chatId="one" title="Synthetic lesson" initialMessages={messages} />, messages, "none");
+	try {
+		const answer = '[data-testid="answer-field"] [data-file-path-input]';
+		await f.click(document.querySelector<HTMLElement>('[data-testid="teach-check-reveal"]')!);
+		await type("第一句", answer);
+		await f.dictate();
+		await f.click(document.querySelector<HTMLElement>('[data-testid="dictation-toggle"]')!);
+		await f.settle(Response.json({ text: "。" }));
+		assert.equal(field(answer).textContent, "第一句。");
+		await act(async () => { assert.ok(appendToPrimaryInput("`/synthetic/notes.pdf`")); });
+		assert.equal(readPathInput(field(answer)), "第一句。 `/synthetic/notes.pdf`");
+		assert.equal(f.uploads(), 1);
+	} finally { await f.close(); }
+});
 
 test("DSH reading mic keeps its own destination across reveal, answer edits and submit", async t => {
 	const prefix = process.env.LH_RELEASE_PREFIX;

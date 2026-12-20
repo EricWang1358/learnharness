@@ -3,7 +3,7 @@
 import { useUiText } from "./ui-language";
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
-import { joinDictation, useDictationTarget, type Dictation } from "@/components/dictation";
+import { joinDictation, useDictationTarget, type Dictation, type DraftAppender } from "@/components/dictation";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput } from "@/components/path-input";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -66,7 +66,7 @@ export function ReadingThinkingField({
 		setDraft(next);
 		changeRef.current(next);
 	}, []);
-	const append = useCallback((text: string) => applyDraft(joinDictation(draftRef.current, text)), [applyDraft]);
+	const append = useCallback<DraftAppender>((text, separator) => applyDraft(joinDictation(draftRef.current, text, separator)), [applyDraft]);
 	useDictationTarget(append, claim);
 	const owns = dictation?.destinationId === "reading";
 	const active = owns && dictation.active;

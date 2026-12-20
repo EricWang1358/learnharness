@@ -72,8 +72,8 @@ export function Home({
 	const dictation = useDictation({
 		// Ref-first: the join reads the mirror so the send resuming after
 		// `await finish()` sees the dictated tail.
-		append: (t) => {
-			const v = joinDictation(topicRef.current, t);
+		append: (t, separator) => {
+			const v = joinDictation(topicRef.current, t, separator);
 			topicRef.current = v;
 			setTopic(v);
 		},

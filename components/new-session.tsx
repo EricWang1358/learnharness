@@ -130,7 +130,7 @@ export function DraftShell(props: DraftShellProps) {
 
 /* Stable dictation still finishes before the existing composer sends. */
 function DictatingDraftSurface(props: DraftShellProps) {
-	const dictation = useDictation({ append: (t) => props.onChange(joinDictation(props.text, t)),
+	const dictation = useDictation({ append: (t, separator) => props.onChange(joinDictation(props.text, t, separator)),
 		disabled: props.busy && process.env.LH_RELEASE_PREFIX === "dsh-" });
 	return <DraftSurface {...props} dictation={dictation} />;
 }

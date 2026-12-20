@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
+import { finishDictation, isDictationActive, joinDictation, useDictationTarget, type DraftAppender } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useAppearance } from "@/components/settings/appearance";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -524,17 +524,17 @@ function QuestionDockForm({
 	// is effect-scoped, so the question unmounting releases it and
 	// dictation falls back to the composer automatically.
 	useDictationTarget(
-		useCallback(
-			(t: string) => {
+		useCallback<DraftAppender>(
+			(t, separator) => {
 				// Ref-first (see the refs block above): the join is computed from
 				// the mirror, then both mirrors agree with state — a submit
 				// resuming post-finish reads the tail, never a stale closure.
 				if (qd.mode === "text") {
-					const v = joinDictation(answerTextRef.current, t);
+					const v = joinDictation(answerTextRef.current, t, separator);
 					answerTextRef.current = v;
 					setText(v);
 				} else {
-					const v = joinDictation(thinkingTextRef.current, t);
+					const v = joinDictation(thinkingTextRef.current, t, separator);
 					thinkingTextRef.current = v;
 					setThinking(v);
 				}

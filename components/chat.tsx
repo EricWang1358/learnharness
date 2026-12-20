@@ -1267,7 +1267,7 @@ export function Chat({
 	const recording = useDictation({
 		// Ref-first (see textRef): the join is computed from the mirror so a
 		// send resuming after `await finish()` reads the dictated tail.
-		append: (t) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t)); },
+		append: (t, separator) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t, separator)); },
 		enabled: !managedDshBeta,
 		disabled: pluginOwnsDock && !pluginMicAvailable,
 	});

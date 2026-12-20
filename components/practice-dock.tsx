@@ -6,7 +6,7 @@ import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
-import { joinDictation, useDictationTarget } from "@/components/dictation";
+import { joinDictation, useDictationTarget, type DraftAppender } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useAppearance } from "@/components/settings/appearance";
 import { useOptionalInteractionLayers, type InteractionLayersController } from "./interaction-layers";
@@ -132,9 +132,9 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 	}, [viewReader]);
 
 	useDictationTarget(
-		useCallback(
-			(t: string) => {
-				const v = joinDictation(thinkingRef.current, t);
+		useCallback<DraftAppender>(
+			(t, separator) => {
+				const v = joinDictation(thinkingRef.current, t, separator);
 				thinkingRef.current = v; editRevision.current++;
 				setThinking(v);
 			},

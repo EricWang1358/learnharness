@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
-import { DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, isLocalDictationEngine, type LocalDictationEngine } from "@/src/core";
+import { DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, isLocalDictationEngine, type DictationControls, type LocalDictationEngine } from "@/src/core";
 import { selectedMic, VoiceSourcePicker } from "@/components/settings/dsh-voice-source";
 import { currentDictationControls, useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
@@ -72,14 +72,16 @@ export function rmsToMeter(rms: number): number {
 	return Math.max(0, Math.min(1, (db - METER_FLOOR_DB) / (METER_CEILING_DB - METER_FLOOR_DB)));
 }
 
-let questionTarget: ((text: string) => void | Promise<void>) | null = null;
-let composerTarget: ((text: string) => void) | null = null;
+export type DraftAppender<Result = void> = (text: string, separator?: DictationControls["separator"]) => Result;
+let questionTarget: DraftAppender<void | Promise<void>> | null = null;
+let composerTarget: DraftAppender | null = null;
 
-/** File references use the same default destination as dictation. */
+/** File drops share the default destination with speech. Keep the leading
+ *  space that separates a quoted path, even when dictation joins words. */
 export function appendToPrimaryInput(text: string): boolean {
 	const target = questionTarget ?? composerTarget;
 	if (!target) return false;
-	target(text);
+	target(text, "space");
 	return true;
 }
 let dictationFinisher: (() => Promise<void>) | null = null;
@@ -90,7 +92,7 @@ export function joinDictation(current: string, final: string, separator = curren
 	if (!current || separator === "none") return current + final;
 	return current.replace(/\s+$/, "") + (separator === "newline" ? "\n" : " ") + final;
 }
-export function usePluginQuestionDictationTarget(append: (text: string) => void | Promise<void>, claimed: boolean) {
+export function usePluginQuestionDictationTarget(append: DraftAppender<void | Promise<void>>, claimed: boolean) {
 	useEffect(() => {
 		if (!claimed) return;
 		questionTarget = append;
@@ -102,7 +104,7 @@ export function usePluginQuestionDictationTarget(append: (text: string) => void 
 		};
 	}, [append, claimed]);
 }
-export function useDictationTarget(append: (text: string) => void, claimed: boolean) {
+export function useDictationTarget(append: DraftAppender, claimed: boolean) {
 	useEffect(() => {
 		if (claimed) questionTarget = append;
 		return () => {
@@ -114,7 +116,7 @@ export function useDictationTarget(append: (text: string) => void, claimed: bool
 }
 
 export type DictationPhase = "idle" | "connecting" | "recording" | "stopping";
-export interface DictationDestination { id: string; append: (text: string) => void | Promise<void> }
+export interface DictationDestination { id: string; append: DraftAppender<void | Promise<void>> }
 export type Dictation = {
 	controls?: ReturnType<typeof currentDictationControls>;
 	phase: DictationPhase;
@@ -138,7 +140,7 @@ export type Dictation = {
 export function useDictation({ append, destination = "primary", disabled = false, enabled = true, localTrial }: {
 	/** Pin the Settings preview to its installed model, including across preference changes. */
 	localTrial?: LocalDictationEngine;
-	append: (text: string) => void;
+	append: DraftAppender;
 	destination?: "primary" | "explicit";
 	disabled?: boolean;
 	/** No preference reads, credential warm-up, or global hotkeys. */
@@ -163,7 +165,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	appendRef.current = append;
 	useEffect(() => {
 		if (!enabled || !primary) return;
-		const target = (text: string) => appendRef.current(text);
+		const target: DraftAppender = (text, separator) => appendRef.current(text, separator);
 		composerTarget = target;
 		return () => { if (composerTarget === target) composerTarget = null; };
 	}, [enabled, primary]);
