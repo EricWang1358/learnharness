@@ -1,6 +1,7 @@
 /** Native inference lives in a disposable child, never in the server process. */
 import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import path from "node:path";
+import type { QwenDictationEngine } from "../../core/dictation.ts";
 import { LOCAL_STT_MAX_BYTES, type LocalSttRuntimeState } from "../../core/local-stt.ts";
 
 export const LOCAL_STT_IDLE_MS = 5 * 60_000;
@@ -27,7 +28,7 @@ interface Worker {
 }
 
 export interface LocalTranscriberOptions {
-	qwen?: boolean;
+	qwen?: boolean | QwenDictationEngine;
 	workerPath?: string;
 	idleMs?: number;
 	timeoutMs?: number;
@@ -91,7 +92,8 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 			env: transcriberEnv(process.env), execArgv: [], serialization: "advanced",
 			stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true,
 		};
-		const proc = spawn(/* turbopackIgnore: true */ workerPath, [], forkOptions);
+		const args = typeof options.qwen === "string" ? [options.qwen] : [];
+		const proc = spawn(/* turbopackIgnore: true */ workerPath, args, forkOptions);
 		let close!: () => void;
 		const current: Worker = { proc, stopping: false, closed: new Promise<void>((resolve) => { close = resolve; }) };
 		proc.on("message", (message: Reply) => {
@@ -213,3 +215,54 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 
 type Transcriber = ReturnType<typeof createLocalTranscriber>;
 export type LocalTranscriber = Pick<Transcriber, "transcribe" | "stop"> & Partial<Pick<Transcriber, "status" | "warmup">>;
+
+/** Both Qwen tiers use one GPU slot. A tier switch waits for the old CUDA
+ * process to close. Deselecting a tier also invalidates queued warmups. */
+export function createQwenTranscribers(options: Omit<LocalTranscriberOptions, "qwen"> = {}) {
+	let active: { engine: QwenDictationEngine; driver: Transcriber } | undefined;
+	let requested: QwenDictationEngine | undefined;
+	let revision = 0;
+	let closing: Transcriber | undefined;
+	let drained: Promise<void> | undefined;
+
+	function drain(): Promise<void> {
+		if (!closing) return Promise.resolve();
+		// A slow driver can miss the stop deadline. Keep its slot until it
+		// actually exits, but let a later mic press retry the close check.
+		return drained ??= closing.stop().then(() => { closing = undefined; }).finally(() => { drained = undefined; });
+	}
+
+	function release() {
+		requested = undefined;
+		revision++;
+		if (active) {
+			closing = active.driver;
+			active = undefined;
+		}
+	}
+
+	return (engine: QwenDictationEngine): LocalTranscriber => {
+		async function use<T>(run: (driver: Transcriber) => Promise<T>) {
+			if (requested && requested !== engine) release();
+			requested = engine;
+			const ticket = revision;
+			await drain();
+			if (ticket !== revision) throw new Error("Voice selection changed");
+			active ??= { engine, driver: createLocalTranscriber({ ...options, qwen: engine }) };
+			return run(active.driver);
+		}
+		return {
+			status: () => {
+				if (active?.engine === engine) return active.driver.status();
+				if (requested !== engine) return "idle";
+				return closing && !drained ? "failed" : "loading";
+			},
+			stop: () => {
+				if (requested === engine) release();
+				return drain();
+			},
+			warmup: dir => use(driver => driver.warmup(dir)),
+			transcribe: (dir, pcm, signal) => use(driver => driver.transcribe(dir, pcm, signal)),
+		};
+	};
+}

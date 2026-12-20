@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
+import { EventEmitter, once } from "node:events";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -70,6 +71,10 @@ export async function unpackRuntime(root: string, bundle: RuntimeBundle, signal:
 		throw new Error("Unable to extract the CUDA runtime with Windows tar.exe");
 	}
 	await fs.promises.unlink(zip);
+	await verifyRuntime(root, bundle, signal);
+}
+
+async function verifyRuntime(root: string, bundle: RuntimeBundle, signal: AbortSignal) {
 	if (!matchesBundle(root, bundle)) throw new Error("Incomplete CUDA runtime");
 	for (const file of bundle.files) {
 		const hash = createHash("sha256");
@@ -77,3 +82,74 @@ export async function unpackRuntime(root: string, bundle: RuntimeBundle, signal:
 		if (hash.digest("hex") !== file.sha256) throw new Error("CUDA runtime integrity check failed");
 	}
 }
+
+/** Keep the original Q8 directory in place. Each weight has an independent
+ * staging area, but only one install can fetch and publish the runtime. */
+export function createSharedRuntime(root: string, bundle: RuntimeBundle, weights: readonly LocalSttModelFile[]) {
+	const runtime = path.join(root, bundle.folder);
+	const gate = new EventEmitter();
+	const installing = new Set<string>();
+	let busy = false;
+
+	function available() {
+		try {
+			return fs.lstatSync(root).isDirectory() && matchesBundle(root, bundle);
+		} catch { return false; }
+	}
+
+	function removeUnusedRuntime() {
+		if (installing.size || weights.some(file => fs.existsSync(path.join(root, file.name)))) return;
+		fs.rmSync(runtime, { recursive: true, force: true });
+		if (!fs.readdirSync(root).length) fs.rmdirSync(root);
+	}
+
+	return {
+		available,
+		begin: (name: string) => installing.add(name),
+		end(name: string) {
+			installing.delete(name);
+			if (fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) removeUnusedRuntime();
+		},
+		async publish(name: string, stage: string, install: () => Promise<void>, signal: AbortSignal) {
+			while (busy) await once(gate, "free", { signal });
+			signal.throwIfAborted();
+			busy = true;
+			try {
+				const existing = fs.lstatSync(root, { throwIfNoEntry: false });
+				if (existing && !existing.isDirectory()) throw Error("Invalid model folder");
+				let reuse = available();
+				if (reuse) {
+					try { await verifyRuntime(root, bundle, signal); }
+					catch { signal.throwIfAborted(); reuse = false; }
+				}
+				if (!reuse) await install();
+				signal.throwIfAborted();
+				fs.mkdirSync(root, { recursive: true });
+				if (!fs.lstatSync(root).isDirectory()) throw Error("Invalid model folder");
+				if (!reuse) {
+					const old = path.join(stage, "previous-runtime");
+					const replaced = fs.existsSync(runtime);
+					if (replaced) fs.renameSync(runtime, old);
+					try { fs.renameSync(path.join(stage, bundle.folder), runtime); }
+					catch (error) {
+						if (replaced) fs.renameSync(old, runtime);
+						throw error;
+					}
+				}
+				fs.renameSync(path.join(stage, name), path.join(root, name));
+			} finally {
+				busy = false;
+				gate.emit("free");
+			}
+		},
+		remove(name: string) {
+			const folder = fs.lstatSync(root, { throwIfNoEntry: false });
+			if (!folder) return;
+			if (!folder.isDirectory()) throw Error("Invalid model folder");
+			fs.rmSync(path.join(root, name), { force: true });
+			removeUnusedRuntime();
+		},
+	};
+}
+
+export type SharedRuntime = ReturnType<typeof createSharedRuntime>;

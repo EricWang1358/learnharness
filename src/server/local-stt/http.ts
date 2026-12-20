@@ -5,10 +5,11 @@ import type { DictationSettings } from "../../core/settings.ts";
 import { readSettings } from "../../store/settings.ts";
 import QWEN from "./qwen-manifest.cjs";
 import { createLocalSttModel, PARAKEET_V3, SENSEVOICE, WHISPER_TURBO, type LocalSttModel } from "./model.ts";
-import { isLocalDictationEngine, type LocalDictationEngine } from "../../core/dictation.ts";
+import { isLocalDictationEngine, isQwenDictationEngine, type LocalDictationEngine, type QwenDictationEngine } from "../../core/dictation.ts";
 import { apiRequestRefusal } from "../desktop-access.ts";
 import { readOptionalJson } from "../custom-provider-body.ts";
-import { createLocalTranscriber, type LocalTranscriber } from "./runtime.ts";
+import { createLocalTranscriber, createQwenTranscribers, type LocalTranscriber } from "./runtime.ts";
+import { createSharedRuntime } from "./runtime-bundle.ts";
 
 export interface LocalSttDeps {
 	model: Omit<LocalSttModel, "location" | "verify">;
@@ -16,14 +17,31 @@ export interface LocalSttDeps {
 	removal?: Promise<void>;
 }
 
-// The gate and child must be shared across route bundles and dev reloads.
-export function localSttDeps(engine: LocalDictationEngine = "parakeet"): LocalSttDeps & { model: LocalSttModel } {
-	const spec = engine === "qwen3-asr" ? QWEN : engine === "sensevoice" ? SENSEVOICE : engine === "whisper-turbo" ? WHISPER_TURBO : PARAKEET_V3;
+type ManagedDeps = LocalSttDeps & { model: LocalSttModel; runtimeInstalled?: () => boolean };
+
+function createQwenGroup() {
+	const dir = path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, QWEN.id);
+	const shared = createSharedRuntime(dir, QWEN.runtime, [...QWEN.files, ...QWEN.q4.files]);
+	const voice = createQwenTranscribers();
+	function tier(engine: QwenDictationEngine): ManagedDeps {
+		const spec = engine === "qwen3-asr-q4" ? QWEN.q4 : QWEN;
+		return { model: createLocalSttModel({ dir, spec, shared }), transcriber: voice(engine), runtimeInstalled: shared.available };
+	}
+	return { "qwen3-asr": tier("qwen3-asr"), "qwen3-asr-q4": tier("qwen3-asr-q4") };
+}
+
+// The download gate and GPU slot must be shared across route bundles and dev reloads.
+export function localSttDeps(engine: LocalDictationEngine = "parakeet"): ManagedDeps {
+	if (isQwenDictationEngine(engine)) {
+		const groups = globalThis as unknown as Record<symbol, ReturnType<typeof createQwenGroup> | undefined>;
+		return (groups[Symbol.for("learnharness.localStt.qwenGroup")] ??= createQwenGroup())[engine];
+	}
+	const spec = engine === "sensevoice" ? SENSEVOICE : engine === "whisper-turbo" ? WHISPER_TURBO : PARAKEET_V3;
 	const GLOBAL_KEY = Symbol.for("learnharness.localStt." + spec.id);
-	const store = globalThis as unknown as Record<symbol, (LocalSttDeps & { model: LocalSttModel }) | undefined>;
+	const store = globalThis as unknown as Record<symbol, ManagedDeps | undefined>;
 	return (store[GLOBAL_KEY] ??= {
 		model: createLocalSttModel({ spec, dir: path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, spec.id) }),
-		transcriber: createLocalTranscriber({ qwen: engine === "qwen3-asr" }),
+		transcriber: createLocalTranscriber(),
 	});
 }
 
@@ -43,12 +61,12 @@ function prepareQwen(deps: LocalSttDeps) {
  * writes must never restart a model that was released after ten minutes. */
 export function syncQwenVoice(next: DictationSettings | undefined, previous?: DictationSettings) {
 	if (!qwenSupported()) return;
-	const selected = next?.engine === "qwen3-asr";
-	const wasSelected = previous?.engine === "qwen3-asr";
-	if (wasSelected && (!selected || (previous.qwenPreload && !next?.qwenPreload))) {
-		void localSttDeps("qwen3-asr").transcriber.stop().catch(() => {});
-	} else if (selected && next.qwenPreload && !(wasSelected && previous.qwenPreload)) {
-		prepareQwen(localSttDeps("qwen3-asr"));
+	const changed = next?.engine !== previous?.engine;
+	if (isQwenDictationEngine(previous?.engine) && (changed || (previous.qwenPreload && !next?.qwenPreload))) {
+		void localSttDeps(previous.engine).transcriber.stop().catch(() => {});
+	}
+	if (isQwenDictationEngine(next?.engine) && next.qwenPreload && (changed || !previous?.qwenPreload)) {
+		prepareQwen(localSttDeps(next.engine));
 	}
 }
 
@@ -61,11 +79,12 @@ export function preloadSelectedVoice() {
 export async function prepareLocalStt(request: Request) {
 	const refusal = apiRequestRefusal(request);
 	if (refusal) return Response.json({ error: refusal }, { status: 403, headers });
-	if (request.method !== "POST" || !qwenSupported() || (await readOptionalJson(request, 0).catch(() => null)) !== undefined ||
-		new URL(request.url).searchParams.get("engine") !== "qwen3-asr" || readSettings()?.dictation?.engine !== "qwen3-asr") {
+	const engine = new URL(request.url).searchParams.get("engine");
+	if (request.method !== "POST" || !qwenSupported() || !isQwenDictationEngine(engine) ||
+		(await readOptionalJson(request, 0).catch(() => null)) !== undefined || readSettings()?.dictation?.engine !== engine) {
 		return Response.json({ error: "请确认当前语音模型" }, { status: 409, headers });
 	}
-	const deps = localSttDeps("qwen3-asr");
+	const deps = localSttDeps(engine);
 	prepareQwen(deps);
 	return localSttStatusResponse(deps);
 }
@@ -76,7 +95,7 @@ export async function manageLocalStt(request: Request) {
 	if (refusal) return Response.json({ error: refusal }, { status: 403, headers });
 	const engine = new URL(request.url).searchParams.get("engine") ?? "parakeet";
 	if (!isLocalDictationEngine(engine)) return Response.json({ error: "未找到语音模型" }, { status: 404, headers });
-	const qwen = engine === "qwen3-asr";
+	const qwen = isQwenDictationEngine(engine);
 	if (qwen && !qwenSupported()) return Response.json({ unsupported: true }, { status: 409, headers });
 	const deps = localSttDeps(engine);
 	const { model } = deps;
@@ -98,10 +117,15 @@ export async function manageLocalStt(request: Request) {
 			}
 			folder = body.folder;
 		}
-		void model.download(folder).then(() => { if (qwen) preloadSelectedVoice(); }).catch(() => {});
+		void model.download(folder).then(() => {
+			if (!qwen) return;
+			const selected = readSettings()?.dictation;
+			if (selected?.engine === engine && selected.qwenPreload) prepareQwen(deps);
+		}).catch(() => {});
 	}
 	return Response.json({ model: { ...model.status(), id: model.spec.id, label: model.spec.label }, location: model.location,
-		...(qwen && { runtime: deps.transcriber.status?.() }) }, { headers });
+		...(qwen && { runtime: deps.transcriber.status?.(), runtimeInstalled: deps.runtimeInstalled?.(),
+			weightFile: model.spec.files[0]?.name, weightBytes: model.spec.files[0]?.size }) }, { headers });
 }
 
 export function localSttStatusResponse(deps: LocalSttDeps = localSttDeps()): Response {

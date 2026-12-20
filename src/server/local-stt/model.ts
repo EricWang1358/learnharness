@@ -5,7 +5,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { LocalSttModelState } from "../../core/local-stt.ts";
-import { matchesBundle, readAsset, unpackRuntime, type RuntimeBundle } from "./runtime-bundle.ts";
+import { matchesBundle, readAsset, unpackRuntime, type RuntimeBundle, type SharedRuntime } from "./runtime-bundle.ts";
 
 export interface LocalSttModelFile {
 	name: string;
@@ -83,17 +83,23 @@ interface ActiveDownload {
 export interface LocalSttModelOptions {
 	spec: LocalSttModelSpec;
 	dir: string;
+	shared?: SharedRuntime;
 	fetchImpl?: typeof fetch;
 	stallMs?: number;
 	timeoutMs?: number;
 }
 
 export function createLocalSttModel(options: LocalSttModelOptions) {
-	const { spec, dir } = options;
-	const partial = `${dir}.partial`;
+	const { spec, dir, shared } = options;
+	if (shared && (!spec.runtime || spec.files.length !== 1)) throw Error("Expected one model per shared runtime tier");
+	if (!spec.files[0]) throw Error("Expected at least one model file");
+	const weight = spec.files[0].name;
+	const partial = shared ? path.join(path.dirname(dir), spec.id + ".partial") : `${dir}.partial`;
 	const request = options.fetchImpl ?? fetch;
 	const totalBytes = modelBytes(spec);
 	const bundle = spec.runtime;
+	const weightBytes = totalBytes - (bundle?.archive.size ?? 0);
+	const downloadSize = () => shared?.available() ? weightBytes : totalBytes;
 	const installedFiles = bundle ? [...spec.files, ...bundle.files.map(file => ({ ...file, name: path.join(bundle.folder, file.name) }))] : spec.files;
 	const installedBytes = installedFiles.reduce((n, file) => n + file.size, 0);
 	let active: ActiveDownload | null = null;
@@ -173,7 +179,7 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 			fs.rmSync(partial, { recursive: true, force: true });
 			fs.mkdirSync(partial, { recursive: true });
 			const expanded = bundle && source && fs.lstatSync(path.join(source, bundle.folder), { throwIfNoEntry: false })?.isDirectory();
-			if (expanded) download.totalBytes = installedBytes;
+			if (expanded && !shared?.available()) download.totalBytes = installedBytes;
 			for (const file of spec.files) {
 				const target = path.join(partial, file.name);
 				const before = download.receivedBytes;
@@ -186,7 +192,9 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 					await fetchFile(file, target, download, spec.mirror + "/" + file.name);
 				}
 			}
-			if (bundle) {
+			async function installRuntime() {
+				if (!bundle) return;
+				download.totalBytes = expanded ? installedBytes : totalBytes;
 				if (expanded && source) {
 					const target = path.join(partial, bundle.folder);
 					await fs.promises.mkdir(target);
@@ -198,6 +206,11 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 					await unpackRuntime(partial, bundle, signal);
 				}
 			}
+			if (shared) {
+				await shared.publish(weight, partial, installRuntime, signal);
+				return;
+			}
+			await installRuntime();
 			// Never publish a partial, corrupt or cancelled model.
 			signal.throwIfAborted();
 			fs.rmSync(dir, { recursive: true, force: true });
@@ -212,13 +225,14 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 		if (active) return active.promise;
 		if (installed()) return Promise.resolve();
 		lastError = undefined;
-		const current: ActiveDownload = { receivedBytes: 0, totalBytes, controller: new AbortController(), promise: Promise.resolve() };
+		const current: ActiveDownload = { receivedBytes: 0, totalBytes: downloadSize(), controller: new AbortController(), promise: Promise.resolve() };
+		shared?.begin(weight);
 		current.promise = run(current, source).catch((error: unknown) => {
 			const reason = current.controller.signal.aborted ? current.controller.signal.reason : error;
 			const message = reason instanceof Error ? reason.message : "Download failed";
 			if (message !== DOWNLOAD_CANCELLED) lastError = message.slice(0, 300);
 			throw new Error(message);
-		}).finally(() => { active = null; });
+		}).finally(() => { active = null; shared?.end(weight); });
 		active = current;
 		return current.promise;
 	}
@@ -237,8 +251,8 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 		},
 		status(): LocalSttModelState {
 			if (active) return { state: "downloading", receivedBytes: active.receivedBytes, totalBytes: active.totalBytes };
-			if (installed()) return { state: "ready", totalBytes: installedBytes };
-			return lastError ? { state: "missing", totalBytes, error: lastError } : { state: "missing", totalBytes };
+			if (installed()) return { state: "ready", totalBytes: shared ? weightBytes : installedBytes };
+			return { state: "missing", totalBytes: downloadSize(), ...(lastError && { error: lastError }) };
 		},
 		directory(): string | null {
 			return !active && installed() ? dir : null;
@@ -250,7 +264,8 @@ export function createLocalSttModel(options: LocalSttModelOptions) {
 				await active.promise.catch(() => {});
 			}
 			lastError = undefined;
-			fs.rmSync(dir, { recursive: true, force: true });
+			if (shared) shared.remove(weight);
+			else fs.rmSync(dir, { recursive: true, force: true });
 			fs.rmSync(partial, { recursive: true, force: true });
 		},
 	};

@@ -1,6 +1,7 @@
 /**
  * Windows x64, NVIDIA CUDA 13, packaged DSH and an existing pinned bundle.
  * Set LH_DSH_SMOKE_SERVER, LH_DSH_SMOKE_ELECTRON and LH_DSH_QWEN_SOURCE.
+ * LH_DSH_QWEN_LIGHT_SOURCE optionally supplies the Q4_K weight alone.
  * Optional LH_DSH_QWEN_IDLE=1 runs a real ten-minute idle/reload cycle.
  * Optional LH_DSH_QWEN_UI=1 also checks the settings card in Chrome.
  * node --import tsx --test tests/dsh/qwen-voice.smoke.ts
@@ -24,11 +25,11 @@ test("packaged Qwen voice installs offline, preloads only by choice, releases an
 	const status = "/api/stt/local?engine=qwen3-asr";
 	const selected = { engine: "qwen3-asr", language: "multi" };
 	const settings = "/api/settings/dictation";
-	const current = async () => (await api(status)).json();
-	const until = async (field: "model" | "runtime", expected: string) => {
+	const current = async (route = status) => (await api(route)).json();
+	const until = async (field: "model" | "runtime", expected: string, route = status) => {
 		const start = performance.now();
 		for (;;) {
-			const data = await current();
+			const data = await current(route);
 			if ((field === "model" ? data.model.state : data.runtime) === expected) {
 				t.diagnostic(field + " → " + expected + " in " + Math.round(performance.now() - start) + " ms");
 				return;
@@ -42,9 +43,9 @@ test("packaged Qwen voice installs offline, preloads only by choice, releases an
 	const wav = resolve(fixture.home, "test.wav");
 	synthesizeWindowsSpeech(wav);
 	const pcm = (await readFile(wav)).subarray(44);
-	const transcribe = async (audio = pcm) => {
-		const config = { ...selected, customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" };
-		const response = await fetch(base + "/api/stt/transcribe/qwen3-asr", {
+	const transcribe = async (audio = pcm, engine = selected.engine) => {
+		const config = { ...selected, engine, customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" };
+		const response = await fetch(base + "/api/stt/transcribe/" + engine, {
 			method: "POST", body: audio, headers: { ...headers, "Content-Type": "application/octet-stream",
 				"x-dictation-config": encodeURIComponent(JSON.stringify(config)) },
 		});
@@ -128,6 +129,32 @@ test("packaged Qwen voice installs offline, preloads only by choice, releases an
 		} finally {
 			await browser.close();
 		}
+	}
+	if (process.env.LH_DSH_QWEN_LIGHT_SOURCE) {
+		const light = selected.engine + "-q4";
+		const lightModel = model + "-q4";
+		const lightStatus = status + "-q4";
+		assert.equal((await current(lightStatus)).runtimeInstalled, true);
+		await api(lightModel, { folder: resolve(process.env.LH_DSH_QWEN_LIGHT_SOURCE) });
+		await until("model", "ready", lightStatus);
+		assert.equal((await current()).runtime, "ready");
+		assert.equal((await current(lightStatus)).runtime, "idle");
+		assert.equal((await send(lightStatus, undefined, "POST")).status, 409);
+		assert.equal((await (await api(lightModel, undefined, "PATCH")).json()).ok, true);
+		await api(settings, { ...selected, engine: light, qwenPreload: true }, "PUT");
+		await until("runtime", "ready", lightStatus);
+		assert.equal((await current()).runtime, "idle");
+		assert.equal((await send(status, undefined, "POST")).status, 409);
+		await transcribe(pcm, light);
+		await restart();
+		await until("runtime", "ready", lightStatus);
+		await api(model, undefined, "DELETE");
+		assert.equal((await current()).model.state, "missing");
+		assert.equal((await current(lightStatus)).runtime, "ready");
+		await transcribe(pcm, light);
+		await api(lightModel, undefined, "DELETE");
+		assert.equal((await current(lightStatus)).runtimeInstalled, false);
+		assert.equal((await current(lightStatus)).model.state, "missing");
 	}
 	await api(settings, { engine: "sensevoice", qwenPreload: true }, "PUT");
 	await until("runtime", "idle");

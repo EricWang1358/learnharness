@@ -1,12 +1,8 @@
 "use strict";
 // One pinned package shared by the installer and the isolated inference worker.
 // The CUDA DLLs and model are never bundled into the application installer.
-module.exports = {
-	id: "qwen3-asr", label: "Qwen3-ASR 1.7B Q8",
+const shared = {
 	repo: "cstr/qwen3-asr-1.7b-GGUF", revision: "4ce923c5130a538937b4e692d97f80e92414aea7",
-	files: [
-		{ name: "qwen3-asr-1.7b-q8_0.gguf", size: 2506723200, sha256: "9851ab996591a2d0cb0efb216002764b509c86bd40c95e613d7b65b8e69c8a6e" },
-	],
 	runtime: {
 		folder: "crispasr-windows-x86_64-cuda13",
 		url: "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.61/crispasr-windows-x86_64-cuda13.zip",
@@ -25,6 +21,21 @@ module.exports = {
 			{ name: "LICENSE", size: 1206, sha256: "51b246c135c42131ec3bee3ed9a70284b2559f0516d76c9f617dcddb9e682869" },
 			{ name: "THIRD_PARTY_NOTICES.txt", size: 54234, sha256: "7ad088611f61730ea5bcd495db8ed74f3fb77d68653238f3197b480f04b20010" },
 			{ name: "whisper.dll", size: 19377664, sha256: "f576f1631c4c226430c18600ae04f5e62e7ed569b2127a8e19bd903cf360f603" },
+		],
+	},
+};
+
+module.exports = {
+	...shared,
+	id: "qwen3-asr", label: "Qwen3-ASR 1.7B Q8",
+	files: [
+		{ name: "qwen3-asr-1.7b-q8_0.gguf", size: 2506723200, sha256: "9851ab996591a2d0cb0efb216002764b509c86bd40c95e613d7b65b8e69c8a6e" },
+	],
+	q4: {
+		...shared,
+		id: "qwen3-asr-q4", label: "Qwen3-ASR 1.7B Q4_K",
+		files: [
+			{ name: "qwen3-asr-1.7b-q4_k.gguf", size: 1607208832, sha256: "c63ddb13133829495c8317f5135b2b3a81dd5e4c5f9e3691f5e18c1b87ed8626" },
 		],
 	},
 };

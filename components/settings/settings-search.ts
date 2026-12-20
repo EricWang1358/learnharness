@@ -59,7 +59,7 @@ const destinations: Record<string, readonly Link[]> = {
 		["底栏语音按钮", "voice-toolbar", "底部 工具栏 图标 录音按钮 显示文字 compact toolbar icon"],
 		["在阅读思路旁显示麦克风", "voice-reading-mic", "阅读思路语音 阅读思路录音 阅读思路麦克风 阅读笔记 按钮 话筒 mic reading thinking"],
 		["本机识别", "voice-model-sensevoice", "SenseVoice 本机模型 本机语音 本地 离线 不上传 中文 on-device offline local"],
-		["Qwen3-ASR", "voice-model-qwen3-asr", "Qwen 千问 通义 本机 离线 中英混说 显存 配置检测 预加载 NVIDIA GPU CUDA preload VRAM"],
+		["Qwen3-ASR", "voice-model-qwen3-asr", "Qwen Q4 Q4_K Q4K Q8 轻量 高精度 千问 通义 本机 离线 中英混说 显存 配置检测 预加载 NVIDIA GPU CUDA preload VRAM"],
 		["Whisper", "voice-model-whisper-turbo", "本机 本地 离线 turbo"],
 		["Parakeet", "voice-model-parakeet", "本机 本地 离线"],
 		["云端服务", "voice-cloud", "上传 在线 OpenAI Deepgram Groq 硅基流动 Gemini ASR upload online"],

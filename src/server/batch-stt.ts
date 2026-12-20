@@ -1,5 +1,5 @@
 import {
-	DICTATION_ENGINES, DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, batchDictationLanguageHint, dictationKey, isDictationEngineId, isDictationLanguage, isGroqDictationModel, isLocalDictationEngine,
+	DICTATION_ENGINES, DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, batchDictationLanguageHint, dictationKey, isDictationEngineId, isDictationLanguage, isGroqDictationModel, isLocalDictationEngine, isQwenDictationEngine,
 } from "../core/dictation.ts";
 import { normalizeBaseUrl, type DictationServiceSettings } from "../core/settings.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
@@ -14,7 +14,7 @@ export function availableDictationEngines(settings?: DictationServiceSettings) {
 	return DICTATION_ENGINES.map(e => e.id).filter(id => {
 		try {
 			if (isLocalDictationEngine(id)) {
-				if (id === "qwen3-asr" && !qwenSupported()) return false;
+				if (isQwenDictationEngine(id) && !qwenSupported()) return false;
 				const deps = localSttDeps(id);
 				return !deps.removal && deps.model.status().state === "ready";
 			}
@@ -157,7 +157,7 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 	const refusal = apiRequestRefusal(request);
 	if (refusal) return failure(refusal, 403);
 	if (!isDictationEngineId(engine) || engine === "deepgram") return failure("Unknown batch dictation engine.", 404);
-	if (engine === "qwen3-asr" && !qwenSupported()) return failure("Qwen3-ASR requires DSH for Windows x64.", 409);
+	if (isQwenDictationEngine(engine) && !qwenSupported()) return failure("Qwen3-ASR requires DSH for Windows x64.", 409);
 	if (request.headers.get("content-type") !== "application/octet-stream") return failure("Expected PCM audio.", 415);
 	const config = recordingConfig(request);
 	if (!config || config.engine !== engine) return failure("Invalid recording settings.");
@@ -233,7 +233,7 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 	} catch {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);
 		if (signal.aborted) return failure("Transcription timed out.", 504);
-		if (engine === "qwen3-asr") return failure("Qwen3-ASR 本机识别失败，请检查 NVIDIA 驱动、可用显存和模型文件，或切换至 SenseVoice Small。", 503);
+		if (isQwenDictationEngine(engine)) return failure("Qwen3-ASR 本机识别失败，请检查 NVIDIA 驱动、可用显存和模型文件，或切换至 SenseVoice Small。", 503);
 		return failure("Transcription could not be completed. Check your dictation provider settings and try again.", 502);
 	}
 }

@@ -9,6 +9,9 @@ export type LocalSttModelState =
 export interface LocalSttStatus {
 	model: LocalSttModelState & { id: string; label: string };
 	runtime?: LocalSttRuntimeState;
+	runtimeInstalled?: boolean;
+	weightFile?: string;
+	weightBytes?: number;
 }
 
 export type LocalSttRuntimeState = "idle" | "loading" | "ready" | "failed";

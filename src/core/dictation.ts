@@ -6,11 +6,18 @@ export const DICTATION_ENGINES = [
 	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
 	{ id: "sensevoice", label: "SenseVoice Small" },
 	{ id: "qwen3-asr", label: "Qwen3-ASR 1.7B Q8" },
+	{ id: "qwen3-asr-q4", label: "Qwen3-ASR 1.7B Q4_K" },
 	{ id: "whisper-turbo", label: "Whisper large-v3-turbo" },
 	{ id: "siliconflow", label: "硅基流动", keyId: "SILICONFLOW_API_KEY" },
 	{ id: "gemini-asr", label: "Gemini Transcribe", keyId: "GEMINI_API_KEY" },
 ] as const;
-export const LOCAL_DICTATION_ENGINES = ["sensevoice", "qwen3-asr", "whisper-turbo", "parakeet"] as const;
+// Keep the original Q8 id so an upgrade never changes a saved selection.
+export const QWEN_DICTATION_ENGINES = ["qwen3-asr-q4", "qwen3-asr"] as const;
+export type QwenDictationEngine = (typeof QWEN_DICTATION_ENGINES)[number];
+export function isQwenDictationEngine(engine: unknown): engine is QwenDictationEngine {
+	return QWEN_DICTATION_ENGINES.some(id => id === engine);
+}
+export const LOCAL_DICTATION_ENGINES = ["sensevoice", ...QWEN_DICTATION_ENGINES, "whisper-turbo", "parakeet"] as const;
 export type LocalDictationEngine = (typeof LOCAL_DICTATION_ENGINES)[number];
 export function isLocalDictationEngine(engine: unknown): engine is LocalDictationEngine {
 	return LOCAL_DICTATION_ENGINES.some(id => id === engine);

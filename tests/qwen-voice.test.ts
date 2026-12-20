@@ -5,11 +5,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { isLocalDictationEngine } from "../src/core/dictation.ts";
+import { isLocalDictationEngine, isQwenDictationEngine } from "../src/core/dictation.ts";
 import { parseDictationSettingsBody } from "../src/server/settings-body.ts";
 import { createLocalSttModel, modelBytes, modelFileUrl } from "../src/server/local-stt/model.ts";
 import QWEN from "../src/server/local-stt/qwen-manifest.cjs";
-import { readAsset } from "../src/server/local-stt/runtime-bundle.ts";
+import { createSharedRuntime, readAsset } from "../src/server/local-stt/runtime-bundle.ts";
 
 function file(name: string, data: Buffer | string) {
 	return { name, size: Buffer.byteLength(data), sha256: createHash("sha256").update(data).digest("hex") };
@@ -35,19 +35,116 @@ function fixture(t: TestContext) {
 
 test("Qwen is a local, pinned optional download, with a strict boolean preference", () => {
 	assert.ok(isLocalDictationEngine(QWEN.id));
+	assert.ok(isLocalDictationEngine(QWEN.q4.id));
+	assert.ok(isQwenDictationEngine(QWEN.q4.id));
+	assert.equal(QWEN.runtime, QWEN.q4.runtime);
+	assert.equal(modelBytes(QWEN.q4), 2_222_518_030);
 	assert.equal(modelBytes(QWEN), 3_122_032_398);
 	assert.ok(QWEN.files[0]);
 	assert.match(modelFileUrl(QWEN, QWEN.files[0].name), /\/resolve\/[a-f0-9]{40}\//);
 	assert.match(QWEN.runtime.url, /^https:\/\/github\.com\/CrispStrobe\/CrispASR\/releases\/download\/v[\d.]+\//);
-	for (const item of [...QWEN.files, QWEN.runtime.archive, ...QWEN.runtime.files]) {
+	for (const item of [...QWEN.files, ...QWEN.q4.files, QWEN.runtime.archive, ...QWEN.runtime.files]) {
 		assert.match(item.sha256, /^[a-f0-9]{64}$/);
 		assert.equal(path.basename(item.name), item.name);
 	}
-	for (const qwenPreload of [true, false]) {
-		const settings = { engine: "qwen3-asr", qwenPreload };
+	for (const engine of [QWEN.id, QWEN.q4.id]) for (const qwenPreload of [true, false]) {
+		const settings = { engine, qwenPreload };
 		assert.deepEqual(parseDictationSettingsBody(settings), { ok: true, settings });
 	}
 	assert.equal(parseDictationSettingsBody({ qwenPreload: "true" }).ok, false);
+});
+
+function tiers(f: ReturnType<typeof fixture>, fetchImpl: typeof fetch = async () => { throw Error("No downloads expected"); }) {
+	const { spec, dir } = f;
+	const light = { ...spec, id: QWEN.q4.id, files: [file("light.gguf", "lite")] };
+	const shared = createSharedRuntime(dir, spec.runtime, [...light.files, ...spec.files]);
+	return {
+		q4: createLocalSttModel({ dir, shared, fetchImpl, spec: light }),
+		q8: createLocalSttModel({ dir, shared, fetchImpl, spec }),
+	};
+}
+
+test("a legacy Q8 install accepts only the Q4_K weight, then either tier can be removed independently", async t => {
+	const f = fixture(t);
+	await f.model.download(f.source);
+	const cuda = path.join(f.dir, "cuda", "runtime.dll");
+	const original = fs.statSync(cuda);
+	const { q4, q8 } = tiers(f);
+	assert.equal(q8.directory(), f.dir);
+	assert.deepEqual(q4.status(), { state: "missing", totalBytes: 4 });
+	fs.renameSync(path.join(f.source, "cuda"), path.join(f.source, "not-needed"));
+	fs.writeFileSync(path.join(f.source, "light.gguf"), "lite");
+	await q4.download(f.source);
+	assert.equal(await q4.verify(), true);
+	assert.equal(await q8.verify(), true);
+	assert.equal(fs.statSync(cuda).ino, original.ino);
+	assert.equal(fs.statSync(cuda).mtimeMs, original.mtimeMs);
+	await q8.remove();
+	assert.equal(await q4.verify(), true);
+	assert.equal(q8.directory(), null);
+	await q8.download(f.source);
+	await q4.remove();
+	assert.equal(await q8.verify(), true);
+	await q8.remove();
+	assert.equal(fs.existsSync(f.dir), false);
+	assert.equal(q4.status().totalBytes, 4 + f.spec.runtime.archive.size);
+});
+
+test("Q4_K first, failed Q8 import and cancelled Q8 download all preserve the installed CUDA and Q4_K", async t => {
+	const f = fixture(t);
+	const { q4, q8 } = tiers(f, async (url, init) => {
+		assert.equal(url, modelFileUrl(f.spec, "model.gguf"));
+		return new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(Error("cancelled"))));
+	});
+	fs.writeFileSync(path.join(f.source, "light.gguf"), "lite");
+	await q4.download(f.source);
+	assert.equal(await q4.verify(), true);
+	fs.writeFileSync(path.join(f.source, "model.gguf"), "corrupt");
+	await assert.rejects(q8.download(f.source), /checksum/);
+	assert.equal(await q4.verify(), true);
+	const pending = assert.rejects(q8.download(), /cancelled/);
+	assert.equal(q8.status().state, "downloading");
+	await q8.remove();
+	await pending;
+	assert.equal(await q4.verify(), true);
+	assert.equal(q8.directory(), null);
+	await q4.remove();
+	assert.equal(fs.existsSync(f.dir), false);
+});
+
+test("concurrent first-time installs fetch CUDA only once and never redownload it for an additional tier", { skip: process.platform !== "win32" }, async t => {
+	const f = fixture(t);
+	const archive = path.join(f.source, "bundle.zip");
+	execFileSync(path.join(process.env.SystemRoot!, "System32", "tar.exe"), ["-acf", archive, "cuda"], { cwd: f.source, windowsHide: true });
+	const zip = fs.readFileSync(archive);
+	f.spec.runtime.archive = file("bundle.zip", zip);
+	const requests: string[] = [];
+	const { q4, q8 } = tiers(f, async url => {
+		requests.push(String(url));
+		return new Response(url === f.spec.runtime.url ? new Uint8Array(zip) : String(url).endsWith("light.gguf") ? "lite" : "weights");
+	});
+	await Promise.all([q4.download(), q8.download(), q4.download()]);
+	assert.equal(requests.length, 3);
+	assert.equal(await q8.verify(), true);
+	assert.equal(await q4.verify(), true);
+	await q4.remove();
+	await q4.download();
+	assert.equal(requests.length, 4);
+	assert.equal(requests.filter(url => url === f.spec.runtime.url).length, 1);
+	await Promise.all([q8.remove(), q4.remove()]);
+	assert.equal(fs.existsSync(f.dir), false);
+});
+
+test("a damaged shared runtime cannot be reused on a size match alone", async t => {
+	const f = fixture(t);
+	const { q4, q8 } = tiers(f);
+	await q8.download(f.source);
+	fs.writeFileSync(path.join(f.dir, "cuda", "runtime.dll"), "fake");
+	assert.equal(await q8.verify(), false);
+	fs.writeFileSync(path.join(f.source, "light.gguf"), "lite");
+	await q4.download(f.source);
+	assert.equal(await q8.verify(), true);
+	assert.equal(await q4.verify(), true);
 });
 
 test("expanded offline import checks every binary, rejects extra files on disk, and removes only its copy", async t => {

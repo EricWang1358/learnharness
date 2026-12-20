@@ -9,6 +9,7 @@ import { useDictationLanguage } from "@/components/dictation-preference";
 export const sources: Record<DictationEngineId, { label: string; hint: string; docs?: string }> = {
 	sensevoice: { label: "SenseVoice Small", hint: "默认 · 快速识别普通话、粤语、英语、日语、韩语" },
 	"qwen3-asr": { label: "Qwen3-ASR 1.7B Q8", hint: "适合中英混说和专业术语，使用 NVIDIA 显卡识别。" },
+	"qwen3-asr-q4": { label: "Qwen3-ASR 1.7B Q4_K", hint: "本机中英混说，显存占用更低。" },
 	"whisper-turbo": { label: "Whisper large-v3-turbo", hint: "多语言 · 对内存和处理器要求较高" },
 	parakeet: { label: "Parakeet v3", hint: "支持 25 种欧洲语言" },
 	siliconflow: { label: "硅基流动", hint: "SenseVoiceSmall · 提供免费档，额度以服务商为准", docs: "https://cloud.siliconflow.cn/account/ak" },

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import type { ChildProcess, ForkOptions } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { createLocalTranscriber, QWEN_IDLE_MS, transcriberEnv } from "../src/server/local-stt/runtime.ts";
+import { createLocalTranscriber, createQwenTranscribers, QWEN_IDLE_MS, transcriberEnv } from "../src/server/local-stt/runtime.ts";
 import { LOCAL_STT_MAX_BYTES } from "../src/core/local-stt.ts";
 
 class FakeWorker extends EventEmitter {
@@ -66,6 +66,65 @@ test("long audio is split into bounded adjacent windows with a cut in the quiet 
 
 test("worker gets no provider keys", () => {
 	assert.deepEqual(transcriberEnv({ PATH: "path", DEEPGRAM_API_KEY: "secret", LH_AUTH_FILE: "secretpath", ELECTRON_RUN_AS_NODE: "1" }), { PATH: "path", ELECTRON_RUN_AS_NODE: "1" });
+});
+
+test("Qwen switches GPU workers only after close, ignores inactive removal and cancels superseded warmups", async () => {
+	const children: FakeWorker[] = [];
+	const models: string[] = [];
+	const tier = createQwenTranscribers({ forkImpl(_path, args) {
+		assert.ok(args[0]);
+		models.push(args[0]);
+		const child = new FakeWorker();
+		children.push(child);
+		return child as unknown as ChildProcess;
+	} });
+	const full = tier("qwen3-asr");
+	const light = tier("qwen3-asr-q4");
+	await full.warmup!("models");
+	await light.stop();
+	assert.ok(children[0]);
+	assert.deepEqual(children[0].messages, ["warmup"]);
+	const toLight = light.warmup!("models");
+	assert.deepEqual(children[0].messages, ["warmup", "stop"]);
+	assert.equal(children.length, 1);
+	assert.equal(full.status!(), "idle");
+	assert.equal(light.status!(), "loading");
+	children[0].close();
+	await toLight;
+	assert.deepEqual(models, ["qwen3-asr", "qwen3-asr-q4"]);
+	assert.ok(children[1]);
+	children[1].emit("message", { state: "ready" });
+	assert.equal(light.status!(), "ready");
+	const obsolete = assert.rejects(full.warmup!("models"), /selection changed/);
+	const back = light.warmup!("models");
+	children[1].close();
+	await Promise.all([obsolete, back]);
+	assert.deepEqual(models, ["qwen3-asr", "qwen3-asr-q4", "qwen3-asr-q4"]);
+	const stop = light.stop();
+	assert.ok(children[2]);
+	children[2].close();
+	await stop;
+});
+
+test("a slow CUDA shutdown cannot start two workers or permanently block switching tiers", async () => {
+	const children: FakeWorker[] = [];
+	const tier = createQwenTranscribers({ stopTimeoutMs: 15, forkImpl() {
+		const child = new FakeWorker();
+		children.push(child);
+		return child as unknown as ChildProcess;
+	} });
+	const full = tier("qwen3-asr");
+	const light = tier("qwen3-asr-q4");
+	await full.warmup!("models");
+	await Promise.all([assert.rejects(light.warmup!("models"), { name: "TimeoutError" }), delay(30)]);
+	assert.equal(light.status!(), "failed");
+	assert.equal(children.length, 1);
+	children[0]!.close();
+	await light.warmup!("models");
+	assert.equal(children.length, 2);
+	const stop = light.stop();
+	children[1]!.close();
+	await stop;
 });
 
 test("only Qwen preloads, shares a pending load with a clip and releases after ten idle minutes", async t => {

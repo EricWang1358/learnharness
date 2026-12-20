@@ -8,7 +8,11 @@ const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
-const spec = require("./qwen-manifest.cjs");
+const manifest = require("./qwen-manifest.cjs");
+// Accept only a known tier from the supervisor, never a caller-supplied path.
+const tier = process.argv[2] ?? manifest.id;
+const spec = tier === manifest.q4.id ? manifest.q4 : tier === manifest.id ? manifest : null;
+if (!spec) throw Error("Unknown Qwen3-ASR model");
 const { splitAtQuietPoints, pcm16ToFloat32 } = require("./split.cjs");
 
 const host = "127.0.0.1";

@@ -11,7 +11,7 @@ import {
 	BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, DSH_CLIP_SECONDS, DSH_CLIP_LIMITS, GROQ_DICTATION_MODELS, LOCAL_DICTATION_ENGINES,
 	type DictationControls,
 	batchDictationLanguageHint, dictationKey, isDictationLanguage, isGroqDictationModel,
-	isLocalDictationEngine, normalizeBaseUrl, type DictationEngineId, type LocalDictationEngine, type LocalSttStatus,
+	isLocalDictationEngine, isQwenDictationEngine, normalizeBaseUrl, type DictationEngineId, type LocalDictationEngine, type LocalSttStatus,
 } from "@/src/core";
 import { useDictationActive } from "@/components/dictation-state";
 import { useDictationLanguage } from "@/components/dictation-preference";
@@ -44,11 +44,13 @@ function LocalTrial({ model, disabled }: { model: LocalDictationEngine; disabled
 }
 
 type LocalStatus = LocalSttStatus & { location?: string };
-function LocalCard({ id, locked, selected, select, preload }: {
+type LocalProps = {
 	id: LocalDictationEngine; locked: boolean; selected: boolean; select: () => void; preload: boolean;
-}) {
+};
+function useLocalModel(props: LocalProps) {
+	const { id, selected, locked, preload } = props;
 	const uiText = useUiText();
-	const qwen = id === "qwen3-asr";
+	const qwen = isQwenDictationEngine(id);
 	const watchQwen = qwen && selected && !locked;
 	const [unsupported, setUnsupported] = useState(false);
 	const [status, setStatus] = useState<LocalStatus>();
@@ -105,20 +107,31 @@ function LocalCard({ id, locked, selected, select, preload }: {
 		} catch { setNotice(uiText("操作未完成，请检查模型目录和网络")); }
 		finally { setBusy(false); }
 	}
-	const disabled = busy || locked;
-	return <section className="dsh-card" data-testid={"voice-model-" + id}>
+	return {
+		...props, disabled: busy || locked, qwen, unsupported, model, status, downloading, ready, action, busy,
+		folder, setFolder, importing, setImporting, deleting, setDeleting, pollFailed, notice,
+	};
+}
+
+type LocalControl = ReturnType<typeof useLocalModel>;
+
+function ModelControls({ control, shared, last }: { control: LocalControl; shared?: boolean; last?: boolean }) {
+	const uiText = useUiText();
+	const { id, qwen, selected, select, status, ready, disabled, model, downloading, action, busy, deleting,
+		setDeleting, importing, setImporting, folder, setFolder, notice, pollFailed } = control;
+	const label = qwen ? uiText(id === "qwen3-asr-q4" ? "Q4_K 轻量" : "Q8 高精度") : uiText(sources[id].label);
+	return <>
 		<div className="dsh-line">
-			<strong>{uiText(sources[id].label)}</strong>{ready && <span className="dsh-dot" title={uiText("已安装")}/>}
-			{model && <small>{mib(model.totalBytes)}</small>}
+			<strong>{label}</strong>{ready && <span className="dsh-dot" title={uiText("已安装")}/>}
+			{qwen ? status?.weightBytes && <small>{(status.weightBytes / 1e9).toFixed(2)} GB</small> : model && <small>{mib(model.totalBytes)}</small>}
 			<div className="dsh-actions">
 				{selected && ready ? <span className="inline-flex items-center gap-1 text-sm"><Check size={16}/>{uiText("已选用")}</span>
 					: ready && <button type="button" className="dsh-primary" disabled={disabled} onClick={select}>{uiText("选用")}</button>}
 				{model && !ready && <button type="button" disabled={disabled} className="dsh-button" onClick={() => void action(downloading ? "DELETE" : "POST")}>{downloading ? uiText("取消") : uiText("下载安装")}</button>}
 			</div>
 		</div>
-		<p className="dsh-muted">{uiText(sources[id].hint)}</p>
-		{qwen && <QwenOptions enabled={ready && selected} preload={preload} locked={disabled} runtime={status?.runtime} unsupported={unsupported} />}
-		{downloading && <><progress className="w-full" value={model.receivedBytes} max={model.totalBytes} aria-label={uiText("安装进度")}/><small>{mib(model.receivedBytes)} / {mib(model.totalBytes)}</small></>}
+		{!qwen && <p className="dsh-muted">{uiText(sources[id].hint)}</p>}
+		{model?.state === "downloading" && <><progress className="w-full" value={model.receivedBytes} max={model.totalBytes} aria-label={uiText("安装进度")}/><small>{mib(model.receivedBytes)} / {mib(model.totalBytes)}</small></>}
 		{model?.state === "missing" && model.error && <p role="alert" className="text-sm text-destructive">{uiText("安装未完成 ·")} {model.error}</p>}
 		{model && !downloading && <div className="dsh-line">
 			{ready ? <>
@@ -127,16 +140,50 @@ function LocalCard({ id, locked, selected, select, preload }: {
 				{deleting && <button type="button" className="dsh-button" onClick={() => setDeleting(false)}>{uiText("取消")}</button>}
 			</> : <button type="button" className="dsh-button" onClick={() => setImporting(!importing)}>{importing ? uiText("取消导入") : uiText("从已有目录导入")}</button>}
 		</div>}
-		{!ready && importing && <div className="dsh-editor mt-3">
-			<label>{qwen ? uiText("包含 GGUF 模型和 CrispASR 运行包的文件夹") : uiText("包含 ONNX 模型和词表的本机文件夹")}
+		{deleting && last && <p className="dsh-muted">{uiText("共用的 CUDA 运行库也会一并移除。")}</p>}
+		{!ready && !downloading && importing && <div className="dsh-editor mt-3">
+			<label>{qwen ? uiText(shared ? "包含 GGUF 模型的文件夹" : "包含 GGUF 模型和 CrispASR 运行包的文件夹") : uiText("包含 ONNX 模型和词表的本机文件夹")}
 				<input value={folder} onChange={e => setFolder(e.target.value)} placeholder={qwen ? "D:\\Models\\Qwen3-ASR" : "例如 D:\\StudyHub\\LiveLocal\\models\\sense-voice"}/></label>
-			{qwen && <div className="dsh-muted font-mono">qwen3-asr-1.7b-q8_0.gguf<br/>crispasr-windows-x86_64-cuda13.zip</div>}
+			{qwen && <div className="dsh-muted font-mono">{status?.weightFile}{!shared && <><br/>crispasr-windows-x86_64-cuda13.zip</>}</div>}
 			<button type="button" disabled={disabled || !folder.trim()} className="dsh-button" onClick={() => void action("POST", folder.trim())}>{uiText("校验并复制到学习版")}</button>
 		</div>}
-		{selected && ready && <LocalTrial model={id} disabled={disabled} />}
-		{status?.location && <p className="dsh-muted">{ready ? uiText("已安装") : uiText("安装位置")} · {status.location}</p>}
+		{!qwen && selected && ready && <LocalTrial model={id} disabled={disabled} />}
+		{!qwen && status?.location && <p className="dsh-muted">{ready ? uiText("已安装") : uiText("安装位置")} · {status.location}</p>}
 		{notice && <p role="status" className="text-sm">{notice}</p>}
 		{pollFailed && !busy && <p role="status" className="text-sm">{uiText("读取模型状态失败，正在重试")}</p>}
+	</>;
+}
+
+function LocalCard(props: LocalProps) {
+	const control = useLocalModel(props);
+	return <section className="dsh-card" data-testid={"voice-model-" + props.id}>
+		<ModelControls control={control}/>
+	</section>;
+}
+
+function QwenCard({ light, full }: { light: LocalProps; full: LocalProps }) {
+	const uiText = useUiText();
+	const q4 = useLocalModel(light);
+	const q8 = useLocalModel(full);
+	const active = [q4, q8].find(tier => tier.selected && tier.ready);
+	const shared = q4.ready || q8.ready || !!(q4.status?.runtimeInstalled && q8.status?.runtimeInstalled);
+	const unsupported = q4.unsupported || q8.unsupported;
+	const location = q4.status?.location || q8.status?.location;
+	return <section className="dsh-card ds-qwen-card" data-testid="voice-model-qwen3-asr">
+		<div className="dsh-line"><strong>Qwen3-ASR 1.7B</strong><small>NVIDIA CUDA 13</small></div>
+		<p className="dsh-muted">{uiText(sources["qwen3-asr"].hint)}</p>
+		{!unsupported && <>
+			{[q4, q8].map(tier => <div key={tier.id} className="ds-qwen-tier" data-testid={"voice-tier-" + tier.id}
+				data-selected={tier === active} role="group" aria-label={sources[tier.id].label}>
+				<ModelControls control={tier} shared={shared} last={tier.ready && ![q4, q8].some(other => other !== tier && (other.ready || other.downloading))}/>
+			</div>)}
+			<p className="dsh-muted">{uiText(q4.ready && q8.ready ? "两档共用一份 CUDA 运行库，只加载选中的一档。"
+				: shared ? "已安装 CUDA 运行库，添加另一档只需下载权重。" : "首次安装会额外下载约 615 MB 的 CUDA 运行库，两档共用。")}</p>
+		</>}
+		<QwenOptions enabled={!!active} preload={!!active?.preload} locked={!!active?.disabled}
+			runtime={active?.status?.runtime} unsupported={unsupported}/>
+		{active && <LocalTrial key={active.id} model={active.id} disabled={active.disabled}/>}
+		{location && <p className="dsh-muted">{uiText("安装位置")} · {location}</p>}
 	</section>;
 }
 
@@ -334,7 +381,8 @@ export function DshVoiceSettings() {
 	const locked = active || pref.saving || !pref.section;
 	const language = pref.language ?? "multi";
 	const languageChoices = engine === "deepgram" ? DICTATION_LANGUAGES : BATCH_DICTATION_LANGUAGES;
-	const props = (id: DictationEngineId) => ({ id, selected: id === engine, locked, select: () => void pref.savePatch({ engine: id }) });
+	const props = <T extends DictationEngineId>(id: T) => ({ id, selected: id === engine, locked, select: () => void pref.savePatch({ engine: id }) });
+	const local = (id: LocalDictationEngine) => ({ ...props(id), preload: isQwenDictationEngine(id) && pref.section?.qwenPreload === true });
 	return <div className="dsh-panel" data-testid="voice-settings">
 		<div className="dsh-line"><strong>{uiText("语音输入")}</strong><div className="dsh-actions"><VoiceSourcePicker/></div></div>
 		{!pref.error && pref.availableEngines?.length === 0
@@ -352,8 +400,9 @@ export function DshVoiceSettings() {
 			saving={pref.saving} save={controls => pref.savePatch({ controls })}/>
 		<strong>{uiText("本机识别")}</strong>
 		<p className="text-sm">{uiText("语言自动识别。录音留在本机，识别失败也不会自动上传。")}</p>
-		{LOCAL_DICTATION_ENGINES.map(id => <LocalCard key={id} {...props(id)} id={id}
-			preload={id === "qwen3-asr" && pref.section?.qwenPreload === true}/>)}
+		{LOCAL_DICTATION_ENGINES.map(id => id === "qwen3-asr"
+			? <QwenCard key={id} light={local("qwen3-asr-q4")} full={local(id)}/>
+			: !isQwenDictationEngine(id) && <LocalCard key={id} {...local(id)}/> )}
 		<strong data-testid="voice-cloud">{uiText("云端服务")}</strong>
 		<p className="text-sm">{uiText("手动选用后，录音会发送到指定服务，可能产生费用。保存密钥不会自动切换服务。")}</p>
 		{pref.section && CLOUD.map(id => <CloudCard key={id} {...props(id)}/>)}

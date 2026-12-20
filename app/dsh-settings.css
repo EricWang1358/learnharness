@@ -81,6 +81,15 @@
 .dsh-primary { background: var(--ink); color: var(--surface); padding-inline: 19px; }
 .dsh-panel :is(:disabled,[aria-disabled=true]) { opacity: .55; cursor: default; }
 .dsh-trial { margin-top: 12px; }
+.ds-qwen-tier { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+.ds-qwen-tier + .ds-qwen-tier { margin-top: 8px; }
+.ds-qwen-tier[data-selected="true"] { background: color-mix(in srgb, var(--ink) 5%, transparent); border-color: color-mix(in srgb, var(--ink) 32%, var(--line)); }
+.ds-qwen-tier > .dsh-line + .dsh-line { margin-top: 6px; gap: 8px; }
+.ds-qwen-tier > .dsh-line + .dsh-line :is(.dsh-button, .dsh-danger) { min-height: 26px; padding: 3px 7px; font-size: 13px; }
+.ds-qwen-tier > .dsh-line + .dsh-line .dsh-button:not(:hover) { background: transparent; border-color: transparent; color: var(--quiet); }
+.ds-qwen-tier > .dsh-line + .dsh-line .dsh-button:first-child { margin-inline-start: -7px; }
+.ds-qwen-tier progress { margin-top: 7px; }
+.ds-qwen-tier .dsh-editor input { width: 100%; min-width: 0; }
 .ds-qwen-options { display: grid; gap: 7px; margin-block: 10px 14px; font-size: 14px; line-height: 1.55; }
 .ds-qwen-options p, .ds-qwen-state { color: var(--quiet); font-size: 13px; overflow-wrap: anywhere; }
 .ds-qwen-options .dsh-line:has(input) { padding-top: 10px; border-top: 1px solid var(--line); }

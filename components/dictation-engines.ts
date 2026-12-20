@@ -1,6 +1,6 @@
 "use client";
 
-import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, DSH_CLIP_SECONDS, DICTATION_SAMPLE_RATE, dictationKey, isLocalDictationEngine } from "@/src/core";
+import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, DSH_CLIP_SECONDS, DICTATION_SAMPLE_RATE, dictationKey, isLocalDictationEngine, isQwenDictationEngine } from "@/src/core";
 import type { DictationRunConfig } from "./dictation-preference";
 
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
@@ -206,7 +206,7 @@ export async function startDictationSession(config: DictationRunConfig, events: 
 	}
 	if (isLocalDictationEngine(config.engine)) {
 		const response = await fetch(config.engine === "parakeet" ? "/api/stt/local" : "/api/stt/local?engine=" + config.engine,
-			config.engine === "qwen3-asr" ? { method: "POST", signal } : { signal });
+			isQwenDictationEngine(config.engine) ? { method: "POST", signal } : { signal });
 		const status = await response.json() as { model?: { state?: string } };
 		if (!response.ok || status.model?.state !== "ready") throw new DictationSetupError(process.env.LH_RELEASE_PREFIX === "dsh-" ? "请先安装本机语音模型" : "Download the Parakeet speech model", "dictation");
 	} else if (config.engine === "custom") {
