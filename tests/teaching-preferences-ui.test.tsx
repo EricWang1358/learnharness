@@ -23,6 +23,8 @@ it("shows automatic choices, explains each option in both languages and preserve
 	const en = panel("en", { prompts: { custom: true }, tools: { explain: true } });
 	assert.equal(zh.find("reset").disabled, true);
 	assert.equal(en.find("reset").disabled, true);
+	assert.match(zh.markup, /学习偏好/);
+	assert.match(en.markup, /Create mode and assistant tasks stay unchanged/);
 	assert.doesNotMatch(en.markup, /[\u4e00-\u9fff]/u);
 	assert.doesNotMatch(en.markup, /custom/);
 	for (const [key, options] of Object.entries(TEACHING_CHOICES)) {

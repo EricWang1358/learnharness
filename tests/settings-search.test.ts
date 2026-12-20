@@ -36,6 +36,27 @@ it("finds controls by exact name, bilingual synonyms and normalized keyboard cho
 	assert.equal(searchSettings("flashcards", sections, "zh")[0]?.section, "plugin:abc");
 });
 
+it("finds common joined phrases but never combines unrelated controls", () => {
+	for (const [term, target] of [
+		["题目字体大小", "row-question-size"], ["题干文字大小", "row-question-size"],
+		["聊天字体大小", "row-prose-size"], ["输入框字体大小", "classroom-answerFontSize"],
+		["语音输入时长", "voice-duration"], ["麦克风设备", "voice-device"],
+		["阅读思路按钮", "voice-reading-mic"], ["语音转文字", "voice-settings"],
+		["回车", "classroom-submitShortcut"], ["作答快捷键", "classroom-submitShortcut"],
+		["token消耗", "classroom-usageSummary"], ["更新Ｍａｉｎ", "row-version"],
+		["alpha.2", "row-version"], ["版本更新", "row-version"],
+		["讲解错题", "teaching-feedback"], ["原题练习", "teaching-materials"],
+		["期末考试", "teaching-difficulty"], ["测验题型", "quiz-mechanics-row"],
+		["recording length", "voice-duration"], ["Enter to submit", "classroom-submitShortcut"],
+	] as const) {
+		for (const lang of ["zh", "en"] as const) {
+			assert.equal(searchSettings(term, sections, lang)[0]?.target, target, term);
+		}
+	}
+	assert.deepEqual(searchSettings("麦克风题干", sections, "zh"), []);
+	assert.deepEqual(searchSettings("录音考前冲刺", sections, "zh"), []);
+});
+
 it("keeps reset actions out of regular results and supports explicit reset queries", () => {
 	for (const term of ["学习偏好", "字号", "录音", "reading", "layout", "语音输入", "voice"]) {
 		assert.ok(searchSettings(term, sections, "zh").every(m => m.section !== "defaults"), term);

@@ -65,11 +65,11 @@ export function TeachingPreferencesPanel({ agent, save, openMechanics }: {
 	}
 	return <section className="dsh-panel ds-preferences" data-testid="section-teaching" aria-busy={saving}>
 		<div className="dsh-line">
-			<strong>{t("教学与练习")}</strong>
-			<PreferenceReset name={t("教学与练习")} page testId="teaching-reset" disabled={saving}
+			<strong>{t("学习偏好")}</strong>
+			<PreferenceReset name={t("学习偏好")} page testId="teaching-reset" disabled={saving}
 				value={agent?.teaching} change={update} />
 		</div>
-		<p className="ds-preferences-description">{t("用于带学和练习，下一轮起生效。主讲优先遵循你当次的要求。")}</p>
+		<p className="ds-preferences-description">{t("下一轮起，主讲带学和出题时会参考这些偏好，优先按你当次的要求来。创造模式和助教任务不受影响。")}</p>
 		<div className="ds-study-presets" data-testid="teaching-presets" role="group" aria-label={t("常用组合")}>
 			<div className="dsh-line">
 				<span className="ds-preferences-description">{t("常用组合")}</span>

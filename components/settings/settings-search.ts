@@ -1,17 +1,17 @@
 import { localize, type UiLanguage } from "../ui-messages";
-import { KEYBOARD_ACTIONS, type KeyAction } from "@/src/core";
+import { KEYBOARD_ACTIONS, type KeyAction, type TeachingPreference } from "@/src/core";
 import { STUDY_PRESETS, TEACHING_COPY } from "./teaching-options";
 
 type Link = readonly [label: string, target: string, keywords?: string];
 const pageKeywords: Record<string, string> = {
 	account: "订阅 额度 登录 充值 balance credits login",
-	keys: "API Key 密钥 供应商 服务商 端点 连接 DeepSeek Gemini OpenAI Provider",
+	keys: "API Key apikey 密钥 供应商 服务商 端点 连接 DeepSeek Gemini OpenAI Provider",
 	presets: "智能体 agent preset",
 	skills: "skill 技能包",
 	voice: "语音识别 听写 麦克风 录音 转写 dictation speech audio recording",
 	flavor: "课堂模式 智能分工 主讲 助教 默认值",
 	agent: "后台模型 工具 助手",
-	teaching: "教学与练习 教学偏好 课堂 复习 course pedagogy practice",
+	teaching: "教学与练习 教学偏好 课堂 复习 course pedagogy practice settings",
 	classroom: "阅读设置 答题 习惯 题卡 answer exercises",
 	appearance: "主题 theme dark light 夜间 深色 浅色",
 	graph: "知识点 learning graph",
@@ -32,6 +32,15 @@ const shortcutAliases: Partial<Record<KeyAction, string>> = {
 	"open-model-picker": "切换模型快捷键 模型快捷键",
 };
 
+const teachingAliases: Partial<Record<TeachingPreference, string>> = {
+	assessment: "动态摸底 跳过摸底 诊断 难度自适应 placement",
+	pace: "讲课速度 节奏快慢 speed",
+	difficulty: "题目难度 期末考试 quiz difficulty",
+	feedback: "错题讲解 批改 解析 correction",
+	finale: "综合题 期末大题 多小问 场景题 收尾 结课题 capstone final exam",
+	materials: "题库 材料 原卷 原题 试题 练习 改编 变体 variant",
+};
+
 // Only product-owned labels and search terms. Never index setting values,
 // classroom text, paths, model configurations or editable prompt content.
 const destinations: Record<string, readonly Link[]> = {
@@ -42,14 +51,14 @@ const destinations: Record<string, readonly Link[]> = {
 	],
 	keys: [["默认主模型", "dsh-default-model", "主讲 model primary"]],
 	voice: [
-		["选择语音识别服务", "voice-settings", "语音来源 引擎 切换 本地模型 engine provider"],
+		["选择语音识别服务", "voice-settings", "语音转文字 语音模型 语音来源 引擎 切换 本地模型 engine provider"],
 		["麦克风", "voice-device", "设备 默认 输入源 话筒 microphone audio device mic"],
-		["自动停止录音", "voice-duration", "秒 录音时长 录音时间 录音上限 时限 duration seconds limit timer"],
+		["自动停止录音", "voice-duration", "秒 录音时长 录音时间 录音上限 时限 duration length seconds limits time timer"],
 		["录音计时", "voice-clock", "倒计时 录音倒计时 语音倒计时 剩余时长 已录时长 计时器 countdown remaining elapsed time left clock"],
-		["追加语音时", "voice-separator", "分隔符 换行 追加方式 空格 回车 separator newline space"],
-		["底栏语音按钮", "voice-toolbar", "底部 工具栏 图标 按钮 显示文字 compact toolbar icon"],
-		["在阅读思路旁显示麦克风", "voice-reading-mic", "阅读思路语音 阅读思路录音 阅读思路麦克风 阅读笔记 话筒 mic reading thinking"],
-		["本机识别", "voice-model-sensevoice", "SenseVoice 本地 离线 不上传 中文 on-device offline local"],
+		["追加语音时", "voice-separator", "分隔符 换行 追加方式 空格 回车分隔 separator newline space"],
+		["底栏语音按钮", "voice-toolbar", "底部 工具栏 图标 录音按钮 显示文字 compact toolbar icon"],
+		["在阅读思路旁显示麦克风", "voice-reading-mic", "阅读思路语音 阅读思路录音 阅读思路麦克风 阅读笔记 按钮 话筒 mic reading thinking"],
+		["本机识别", "voice-model-sensevoice", "SenseVoice 本机模型 本机语音 本地 离线 不上传 中文 on-device offline local"],
 		["Whisper", "voice-model-whisper-turbo", "本机 本地 离线 turbo"],
 		["Parakeet", "voice-model-parakeet", "本机 本地 离线"],
 		["云端服务", "voice-cloud", "上传 在线 OpenAI Deepgram Groq 硅基流动 Gemini ASR upload online"],
@@ -69,29 +78,27 @@ const destinations: Record<string, readonly Link[]> = {
 		["System prompts", "group-prompts", "系统提示词 自定义 prompt override"],
 	],
 	teaching: [
-		["常用组合", "teaching-presets", ["学习预设 期末复习", ...STUDY_PRESETS.flatMap(p => [p.name, localize(p.name, "en")])].join(" ")],
+		["常用组合", "teaching-presets", ["学习预设 期末复习 复习模式 exam prep", ...STUDY_PRESETS.flatMap(p => [p.name, localize(p.name, "en")])].join(" ")],
 		...Object.entries(TEACHING_COPY).map(([key, copy]) => [
 			copy.label, "teaching-" + key,
 			[key, ...Object.values(copy.choices).flatMap(([label, hint]) => [label, hint, localize(label, "en"), localize(hint, "en")]),
-				key === "assessment" ? "动态摸底 跳过摸底 诊断 难度自适应 placement" : "",
-				key === "finale" ? "综合题 期末大题 多小问 场景题 收尾 结课题 capstone final exam" : "",
-				key === "materials" ? "题库 材料 原卷 原题 试题 改编 变体 variant" : "",
+				teachingAliases[key as TeachingPreference],
 			].join(" "),
 		] as const),
 	],
 	classroom: [
 		["正文行距", "classroom-readingLineHeight", "对话行距 正文行高 聊天行距 line spacing"],
 		["题目行距", "classroom-questionLineHeight", "题干行距 选项行高 题目行高 question line spacing"],
-		["选项间距", "classroom-choiceSpacing", "选择题 选项间隙 紧凑 宽松 compact spacing"],
+		["选项间距", "classroom-choiceSpacing", "选择题 选项间隙 选项距离 题目间距 紧凑 宽松 compact spacing"],
 		["作答字号", "classroom-answerFontSize", "输入框字号 回答框字号 作答框字号 答案字号 答题字号 思路字号 回答字体 输入字体 answer font"],
 		["阅读思路高度", "classroom-notesLimitRem", "思路框 输入框 笔记高度 reading thinking notes limit"],
-		["提交按键", "classroom-submitShortcut", "回车提交 回车换行 快捷键 提交快捷键 Ctrl+Enter Ctrl+回车 newline keyboard shortcut"],
-		["底栏用量", "classroom-usageSummary", "统计 费用 价格 成本 余额 上下文 隐藏 图标 显示用量 token cost usage stats"],
+		["提交按键", "classroom-submitShortcut", "回车 回车提交 回车换行 快捷键 提交快捷键 Ctrl+Enter Ctrl+回车 enter-to-submit newline keyboard shortcut"],
+		["底栏用量", "classroom-usageSummary", "统计 费用 价格 成本 余额 上下文 消耗 隐藏 图标 显示用量 token cost usage stats"],
 	],
 	appearance: [
 		["Colors", "group-colors", "配色 主题色 自定义 colour palette"],
 		["Reading font", "row-font", "字体 字型 对话字体 字体家族 font family"],
-		["Reading font size", "row-prose-size", "对话字号 正文字号 对话字体大小 聊天字号 放大文字 chat font size"],
+		["Reading font size", "row-prose-size", "对话字号 正文字号 调整字号 聊天字号 放大文字 chat text font size"],
 		["Question font size", "row-question-size", "题干字号 选项字号 题目字体 题卡字号 选择题字体 字体大小 stem choices font size"],
 		["Code ligatures", "row-code-ligatures", "代码字体 连字"],
 		["Session names in serif", "row-session-serif", "课程标题 侧栏 字体 sidebar"],
@@ -128,10 +135,21 @@ export interface SettingsMatch<K extends string> {
 
 const normalize = (v: string) => v.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
+// A Chinese query may join a section or topic and a setting without
+// spaces (e.g. 语音输入时长). Split at most once, only within one result.
+function compoundMatch(term: string, contains: (part: string) => boolean) {
+	if (term.length < 4 || term.length > 24 || !/\p{Script=Han}/u.test(term)) return false;
+	for (let i = 2; i <= term.length - 2; i++) {
+		if (contains(term.slice(0, i)) && contains(term.slice(i))) return true;
+	}
+	return false;
+}
+
 export function searchSettings<K extends string>(
 	query: string, sections: readonly { id: K; label: string }[], language: UiLanguage,
 ): SettingsMatch<K>[] {
-	const terms = query.trim().split(/\s+/u).map(normalize).filter(Boolean);
+	const terms = query.trim().normalize("NFKC").replace(/(?:文字|字体)大小/gu, "字号")
+		.replace(/^alpha\.\d+$/iu, "alpha").split(/\s+/u).map(normalize).filter(Boolean);
 	if (!terms.length) return [];
 	const compact = terms.join("");
 	const hits: { rank: number; match: SettingsMatch<K> }[] = [];
@@ -143,8 +161,10 @@ export function searchSettings<K extends string>(
 			const names = [title, localize(title, "zh"), localize(title, "en")].map(normalize);
 			const keywords = aliases.split(/\s+/u).map(normalize);
 			const tokens = [...names, ...keywords, ...groupNames];
-			if (!terms.every(term => tokens.some(token => token.includes(term)))) return;
-			const rank = names.includes(compact) ? 0 : names.some(n => n.startsWith(compact)) ? 1 :
+			const contains = (term: string) => tokens.some(token => token.includes(term));
+			const direct = terms.every(contains);
+			if (!direct && !terms.every(term => contains(term) || compoundMatch(term, contains))) return;
+			const rank = !direct ? 5 : names.includes(compact) ? 0 : names.some(n => n.startsWith(compact)) ? 1 :
 				names.some(n => n.includes(compact)) || keywords.includes(compact) ? 2 :
 				terms.every(term => groupNames.some(name => name.includes(term))) ? 4 : 3;
 			hits.push({ rank, match: { section: id, label: target ? localize(title, language) : group, group, target } });
