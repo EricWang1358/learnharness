@@ -323,6 +323,19 @@ test("packaged Windows DSH · an open teaching check keeps reading and answer di
 		await page.waitForSelector(picker, { visible: true });
 		assert.equal((await read(picker))?.trim(), "本机");
 		assert.match(await page.$eval(picker, el => el.getAttribute("title") ?? ""), /SenseVoice/);
+		// A disconnected device remains selected until an explicit change.
+		// Opening the page to inspect that state must not capture any audio.
+		const deviceKey = "dsh.voice.inputDevice";
+		await page.evaluate(k => localStorage.setItem(k, "missing-test-device"), deviceKey);
+		await page.locator(sel("settings-entry")).click();
+		await page.locator(sel("settings-nav-voice")).click();
+		await page.waitForSelector(sel("voice-device-missing"), { visible: true });
+		assert.equal(await page.evaluate(k => localStorage.getItem(k), deviceKey), "missing-test-device");
+		await page.locator(sel("voice-device")).click();
+		await page.locator(sel("voice-device-menu") + ' button[value=""]').click();
+		await page.waitForSelector(sel("voice-device-missing"), { hidden: true });
+		assert.equal(await page.evaluate(k => localStorage.getItem(k), deviceKey), null);
+		await page.locator(sel("settings-close")).click();
 		await page.locator(notes).click();
 		await page.keyboard.sendCharacter("先看顺序。");
 		await page.locator(readingMic).click();

@@ -264,20 +264,53 @@ function VoiceControls({ controls, locked, saving, save }: {
 	</div>;
 }
 
+function MicrophonePicker({ active }: { active: boolean }) {
+	const uiText = useUiText();
+	const [mic, setMic] = useState(selectedMic);
+	const [devices, setDevices] = useState<MediaDeviceInfo[]>();
+	const [saveFailed, setSaveFailed] = useState(false);
+	useEffect(() => {
+		const media = navigator.mediaDevices;
+		let generation = 0;
+		const update = async () => {
+			const current = ++generation;
+			const list = await media?.enumerateDevices?.().catch(() => []);
+			if (generation === current) setDevices((list ?? []).filter(d => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default"));
+		};
+		update();
+		media?.addEventListener?.("devicechange", update);
+		return () => { generation++; media?.removeEventListener?.("devicechange", update); };
+	}, []);
+	// The list can be incomplete until the OS grants access. Keep the exact
+	// selection across disconnects instead of switching the recording device.
+	const missing = !!mic && devices !== undefined && !devices.some(d => d.deviceId === mic);
+	const select = (next: string) => {
+		try {
+			if (next) localStorage.setItem(micKey, next);
+			else localStorage.removeItem(micKey);
+			setMic(next);
+			setSaveFailed(false);
+		} catch {
+			// Recording reads the persisted choice. Don't show an unsaved device.
+			setSaveFailed(true);
+		}
+	};
+	return <>
+		<label>{uiText("麦克风")}<DshPicker testId="voice-device" label={uiText("麦克风")} value={mic} disabled={active} onChange={select}
+			options={[{ value: "", label: uiText("跟随系统") },
+				...(missing ? [{ value: mic, label: uiText("未检测到已选设备"), disabled: true }] : []),
+				...(devices ?? []).map((d, i) => ({ value: d.deviceId, label: d.label || uiText("麦克风") + " " + (i+1) }))]} /></label>
+		{saveFailed && <p role="alert" className="text-sm text-destructive">{uiText("未能保存麦克风选择，仍使用原设置。")}</p>}
+		{missing && <p role="status" data-testid="voice-device-missing" className="text-sm">
+			{uiText("请检查麦克风连接和系统权限，或选择其他设备。不会自动切换麦克风。")}
+		</p>}
+	</>;
+}
+
 export function DshVoiceSettings() {
 	const uiText = useUiText();
 	const pref = useDictationLanguage();
 	const active = useDictationActive();
-	const [mic, setMic] = useState(selectedMic);
-	const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-	useEffect(() => {
-		const media = navigator.mediaDevices;
-		if (!media?.enumerateDevices) return;
-		const update = () => void media.enumerateDevices().then(list => setDevices(list.filter(d => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default"))).catch(() => {});
-		update();
-		media.addEventListener?.("devicechange", update);
-		return () => media.removeEventListener?.("devicechange", update);
-	}, []);
 	const engine = pref.selectedEngine;
 	const locked = active || pref.saving || !pref.section;
 	const language = pref.language ?? "multi";
@@ -289,9 +322,7 @@ export function DshVoiceSettings() {
 			? <p className="text-sm">{uiText("先在下方下载或导入本机模型，即可离线转写。也可以手动配置云端服务。")}</p>
 			: <p className="text-sm">{uiText("说完点击停止，文字会填入草稿。每次最长")} {pref.section?.controls?.clipSeconds ?? DSH_CLIP_SECONDS} {uiText("秒，修改后自行发送。")}</p>}
 		<div className="dsh-card dsh-editor">
-			<label>{uiText("麦克风")}<DshPicker testId="voice-device" label={uiText("麦克风")} value={mic} disabled={active} onChange={v => { setMic(v); localStorage.setItem(micKey, v); }}
-				options={[{ value: "", label: uiText("跟随系统") },
-					...devices.filter(d => d.deviceId).map((d, i) => ({ value: d.deviceId, label: d.label || uiText("麦克风") + " " + (i+1) }))]} /></label>
+			<MicrophonePicker active={active} />
 			{engine && !isLocalDictationEngine(engine) && !["gemini-asr", "siliconflow"].includes(engine) && <label>{uiText("识别语言")}
 				<DshPicker label={uiText("识别语言")} value={engine === "deepgram" ? language : batchDictationLanguageHint(language) ?? "multi"} disabled={locked} onChange={v => {
 					if (isDictationLanguage(v)) void pref.save(v);

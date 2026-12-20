@@ -304,7 +304,17 @@ export function useDictation({ append, destination = "primary", disabled = false
 				if (gen === genRef.current) cleanup(error instanceof DictationTransportError ? error.transcript : "", { error });
 			});
 			const deviceId = dshVoice ? selectedMic() : "";
-			const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(deviceId && { deviceId: { exact: deviceId } }), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+			if (dshVoice && !navigator.mediaDevices?.getUserMedia) throw new Error(uiText("未找到麦克风，请检查设备连接和系统权限。"));
+			const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(deviceId && { deviceId: { exact: deviceId } }), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+				.catch((error: unknown) => {
+					if (!dshVoice || !(error instanceof DOMException)) throw error;
+					if (error.name === "NotFoundError" || error.name === "OverconstrainedError") {
+						throw new Error(deviceId ? uiText("请重新连接麦克风，或在语音设置中切换设备。")
+							: uiText("未找到麦克风，请检查设备连接和系统权限。"));
+					}
+					if (error.name === "NotReadableError") throw new Error(uiText("麦克风暂不可用，请检查是否被其他应用占用。"));
+					throw error;
+				});
 			if (gen !== genRef.current) { for (const track of stream.getTracks()) track.stop(); return; }
 			streamRef.current = stream;
 			if (dshVoice) for (const track of stream.getTracks()) track.addEventListener?.("ended", () => {
@@ -339,7 +349,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 				? (dshVoice ? uiText("请在系统设置中允许麦克风访问") : "Microphone permission denied") : error instanceof Error ? error.message : "Dictation unavailable";
 			cleanup("", { error: new Error(message) });
 		}
-	}, [confirmRecordingConfig, cleanup, localTrial, owner, primary, setPhase, stop]);
+	}, [confirmRecordingConfig, cleanup, localTrial, owner, primary, setPhase, stop, uiText]);
 
 	const cancel = useCallback(() => {
 		if (phaseRef.current === "idle") return;
