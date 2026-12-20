@@ -9,8 +9,8 @@ export const stale = () => new StudyError('本题已更新，请查看最新进�
 const outcomes = ['passed', 'review', 'helped', 'unrated', 'skipped']
 const isIndex = (i, length) => Number.isInteger(i) && i >= 0 && i < length
 const validText = value => typeof value === 'string' && value.length <= LIMITS.response * 2 &&
-  value.isWellFormed() && [...value].length <= LIMITS.response &&
-  !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)
+  [...value].length <= LIMITS.response &&
+  !/[\uD800-\uDFFF\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)
 const validChoices = (q, selected) => Array.isArray(selected) && new Set(selected).size === selected.length &&
   (q.kind === 'multiple' || selected.length <= 1) && selected.every(k => isIndex(k, q.choices?.length ?? 0))
 const makeRun = (list, review) => ({ list, position: 0, phase: 'answer', hinted: false, shown: false, review })

@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { sample } from '../integrations/dsh-go-learnh/lib/sample.js'
 import { readPack } from '../integrations/dsh-go-learnh/lib/pack.js'
+import { offlineDocument } from '../integrations/dsh-go-learnh/player/document.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 // Like scripts/dsh-markdown-preview, reuse the exact compiler already
@@ -18,24 +19,28 @@ if (process.env.ESBUILD_BINARY_PATH || compiler.version !== '0.28.2' ||
   throw new Error('Run npm ci in the repository root and use its locked esbuild binary')
 }
 const plugin = join(root, 'integrations', 'dsh-go-learnh')
-const editor = join(plugin, 'editor')
 const destination = resolve(root, process.argv[2] || 'dist/learnh-phone')
 const sha = (data, format = 'base64') => createHash('sha256').update(data).digest(format)
-const source = async name => (await readFile(join(editor, name), 'utf8')).replaceAll('\r\n', '\n')
 const npm = process.env.npm_execpath
 if (!npm) throw new Error('Run with npm run desktop:dsh:phone')
 await mkdir(destination, { recursive: true })
-const { outputFiles } = await compiler.build({
-  entryPoints: [join(editor, 'main.js')], bundle: true, write: false, format: 'iife',
-  legalComments: 'inline', minify: true, charset: 'utf8', target: 'es2023', platform: 'browser',
-})
-const script = outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
-const css = await source('style.css')
-const html = (await source('index.html'))
-  .replace('__STYLE_HASH__', sha(css))
-  .replace('__SCRIPT_HASH__', sha(script))
-  .replace('__STYLE__', () => css)
-  .replace('__SCRIPT__', () => script)
+async function page(folder, define = {}) {
+  const dir = join(plugin, folder)
+  const source = async name => (await readFile(join(dir, name), 'utf8')).replaceAll('\r\n', '\n')
+  const { outputFiles } = await compiler.build({
+    entryPoints: [join(dir, 'main.js')], bundle: true, write: false, format: 'iife', define,
+    legalComments: 'inline', minify: true, charset: 'utf8', target: 'es2022', platform: 'browser',
+  })
+  const script = outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
+  const css = await source('style.css')
+  return (await source('index.html'))
+    .replace('__STYLE_HASH__', sha(css))
+    .replace('__SCRIPT_HASH__', sha(script))
+    .replace('__STYLE__', () => css)
+    .replace('__SCRIPT__', () => script)
+}
+const shell = await page('player')
+const html = await page('editor', { __PRACTICE_DOCUMENT__: JSON.stringify(shell) })
 const [info] = JSON.parse(execFileSync(process.execPath, [
   npm, 'pack', '--offline', '--ignore-scripts', '--pack-destination', destination, '--json',
 ], { cwd: plugin, windowsHide: true, encoding: 'utf8' }))
@@ -44,8 +49,9 @@ if (info.files.some(({ path }) => !/^lib\/[a-z-]+(?:\.d\.ts|\.js)$|^(?:cordis\.p
 }
 const lab = 'Agent-Lab.zh-CN.json'
 const cases = readPack(await readFile(join(plugin, 'examples', lab)), lab)
-const files = ['LearnH-editor.html', 'LearnH-sample.json', lab, info.filename]
+const files = ['LearnH-editor.html', 'LearnH-practice.html', 'LearnH-sample.json', lab, info.filename]
 await writeFile(join(destination, 'LearnH-editor.html'), html)
+await writeFile(join(destination, 'LearnH-practice.html'), offlineDocument(shell, cases))
 await writeFile(join(destination, 'LearnH-sample.json'), JSON.stringify(sample))
 await writeFile(join(destination, lab), JSON.stringify(cases))
 const sums = []

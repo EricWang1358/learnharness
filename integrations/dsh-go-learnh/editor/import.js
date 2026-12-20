@@ -1,5 +1,8 @@
 import { parsePracticeOptions } from '../../../src/core/practice-options.ts'
 import { LIMITS } from '../lib/pack.js'
+import { stripLabel } from './label.js'
+
+export { stripLabel }
 
 // The import format is deliberately explicit. Preserve unknown prose and
 // fenced examples, including lines that look like separators or answer keys.
@@ -29,14 +32,6 @@ function divide(source) {
 
 const field = value => /^(?:\*\*)?(答案|参考答案|标准答案|解析|提示|Answer|Solution|Hint)(?:\*\*)?\s*[：:]\s*(.*)$/i.exec(value)
 const clean = line => line.replace(/^[ \t]*\n+/, '').trimEnd()
-export function stripLabel(choice, index) {
-  const ch = String.fromCharCode(65 + index)
-  const wide = String.fromCharCode(65313 + index)
-  const tag = '[' + ch + wide + ']'
-  const marker = new RegExp('^\\s*(?:[-+*]\\s+)?(?:\\*\\*|__)?(?:[（(]' + tag + '[）)]|' +
-    tag + '(?:\\*\\*|__)?[、.．:：)）])(?:\\*\\*|__)?[ \\t]*')
-  return choice.replace(marker, '')
-}
 
 function question(rows, index) {
   const text = { prompt: [], answer: [], hint: [], solution: [] }

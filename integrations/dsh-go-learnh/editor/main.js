@@ -2,6 +2,7 @@ import { FORMAT, VERSION, LIMITS, PackError, byteLength, letter, normalizePack, 
 import { sample } from '../lib/sample.js'
 import { readReview, subset } from '../lib/review.js'
 import { parseBatch, stripLabel } from './import.js'
+import { offlineDocument } from '../player/document.js'
 
 const $ = id => document.getElementById(id)
 const edit = $('edit')
@@ -372,7 +373,7 @@ function showPreview() {
   }
 }
 
-function save() {
+function save(offline = false) {
   let file
   try {
     file = normalizePack(pack)
@@ -384,16 +385,24 @@ function save() {
     dialog('请先检查题单', [para(msg(error))], [primary('回去修改', close)])
     return
   }
+  if (offline) {
+    dialog('导出离线练习页', [
+      para('这个 HTML 文件包含原题、资料和题单中的参考答案。对方用浏览器打开就能练习。'),
+      para('如需继续编辑或在 DSH Go 里使用，请再保存一份 JSON 题单。'),
+    ], [quiet('取消', close), primary('导出 HTML', () => { close(); download(file, true) })])
+    return
+  }
   download(file)
   modified = false
   refreshStatus()
 }
 
-function download(file) {
+function download(file, offline = false) {
   const stem = file.title.replace(/[^\p{L}\p{N}\p{M} _.-]+/gu, ' ').trim().replace(/\s+/g, '-')
   const link = el('a')
-  link.download = 'LearnH-' + ([...stem].slice(0, 46).join('').replace(/[.-]+$/u, '') || 'study') + '.json'
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }))
+  link.download = 'LearnH-' + ([...stem].slice(0, 46).join('').replace(/[.-]+$/u, '') || 'study') + (offline ? '.html' : '.json')
+  const content = offline ? offlineDocument(__PRACTICE_DOCUMENT__, file) : JSON.stringify(file)
+  link.href = URL.createObjectURL(new Blob([content], { type: offline ? 'text/html;charset=utf-8' : 'application/json' }))
   document.body.append(link)
   link.click()
   link.remove()
@@ -567,7 +576,8 @@ $('addQ').onclick = newQuestion
 $('addM').onclick = newReading
 $('deck').oninput = e => { pack.title = e.target.value; modifiedField(false) }
 $('close').onclick = close
-$('save').onclick = save
+$('save').onclick = () => save()
+$('practice').onclick = () => save(true)
 $('open').onclick = () => $('packFile').click()
 $('chooseReading').onclick = () => $('readings').click()
 $('batch').onclick = batch

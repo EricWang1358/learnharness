@@ -47,7 +47,7 @@ function content(value, limit, reason, index) {
   // Keep indentation and code fences intact. Reject malformed Unicode rather
   // than hashing a string different from what the student sees.
   if (typeof value !== 'string' || value.length > limit || !value.trim() ||
-    !value.isWellFormed() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) invalid(reason, index)
+    /[\uD800-\uDFFF\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) invalid(reason, index)
   return value.replace(/\r\n?/g, '\n')
 }
 
