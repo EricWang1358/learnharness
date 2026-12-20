@@ -10,6 +10,72 @@ import { tutorFixture } from "./upstream.ts";
 const selector = (name: string) => '[data-testid="' + name + '"]';
 const answer = selector("practice-thinking-field") + ' [contenteditable="true"]';
 
+test("history navigation respects settings focus and a saving plugin switch keeps the keyboard", {
+	timeout: 80_000, skip: process.env.LH_DSH_BROWSER_TEST !== "1" && "Requires Chrome with LH_DSH_BROWSER_TEST=1",
+}, async t => {
+	const fixture = await tutorFixture(t, () => assert.fail("settings should not call the tutor"));
+	const { base, headers, api, select } = await desktopFixture(t, fixture);
+	const folder = resolve(fixture.home, "焦点测试");
+	await mkdir(folder);
+	await select(await realpath(folder));
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	const provider = "focus-fixture";
+	await api("/api/dsh-providers", { action: "add", provider, name: "Local", api: "openai-completions",
+		models: ["tutor"], baseURL: fixture.endpoint, key: "local-fixture", revision });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({ channel: "chrome", headless: true, defaultViewport: { width: 1060, height: 800 } });
+	t.after(() => browser.close());
+	const page = await browser.newPage();
+	page.setDefaultTimeout(12_000);
+	let writes = 0;
+	const gate = Promise.withResolvers<void>();
+	await page.setRequestInterception(true);
+	page.on("request", async request => {
+		if (new URL(request.url()).origin !== base) return void request.abort();
+		if (request.url() === base + "/api/plugins/flashcards" && request.method() !== "GET" && ++writes === 1) await gate.promise;
+		await request.continue({ headers: { ...request.headers(), ...headers } });
+	});
+	const click = (key: string) => page.locator(selector(key)).click();
+	const composer = selector("composer") + ' [contenteditable="true"]';
+	await page.goto(base + "/");
+	await page.waitForSelector(selector("dsh-access"));
+	await click("new-session-practice");
+	await page.waitForSelector(selector("practice-props-chip"), { visible: true });
+	await page.goBack();
+	await page.waitForFunction(() => location.pathname === "/");
+	await click("settings-entry");
+	await page.waitForFunction(s => document.activeElement === document.querySelector(s), {}, selector("settings-search"));
+	await page.goForward();
+	await page.waitForSelector(selector("practice-props-chip"), { visible: true });
+	await page.waitForSelector(composer);
+	await page.keyboard.type("XYZ");
+	assert.equal(await page.$eval(selector("settings-search"), el => (el as HTMLInputElement).value), "XYZ");
+	assert.doesNotMatch(await page.$eval(composer, el => el.textContent!), /XYZ/);
+	await click("settings-search-clear");
+	await click("settings-nav-core-plugins");
+	const toggle = selector("plugin-flashcards") + ' [role="switch"]';
+	await page.waitForSelector(toggle);
+	const original = await page.$eval(toggle, el => el.getAttribute("aria-checked"));
+	await page.locator(toggle).click();
+	try {
+		await page.waitForSelector(toggle + '[aria-busy="true"][aria-disabled="true"]');
+		assert.ok(await page.$eval(toggle, el => el === document.activeElement));
+		await page.keyboard.press("Space");
+	} finally {
+		gate.resolve();
+	}
+	const settled = async (expected: string | null) => {
+		await page.waitForSelector(toggle + '[aria-checked="' + expected + '"]:not([aria-busy="true"])');
+		assert.ok(await page.$eval(toggle, el => el === document.activeElement));
+	};
+	await settled(original === "true" ? "false" : "true");
+	assert.equal(writes, 1);
+	await page.keyboard.press("Space");
+	await settled(original);
+	assert.equal(writes, 2);
+});
+
 test("desktop settings search, delayed pages, reset and undo keep an open practice intact", {
 	timeout: 100_000, skip: process.env.LH_DSH_BROWSER_TEST !== "1" && "Requires Chrome with LH_DSH_BROWSER_TEST=1",
 }, async t => {

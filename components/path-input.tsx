@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { FilePathChip } from "./file-path-chip";
 import { CitationChip } from "./citation-chip";
 import { takeDictationAppend } from "./dictation-draft";
+import { useOptionalInteractionLayers } from "./interaction-layers";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
 import {
@@ -61,6 +62,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 	onCompositionStart, onCompositionEnd, ...props
 }, forwardedRef) {
 	const rootRef = React.useRef<HTMLDivElement>(null);
+	const interactions = useOptionalInteractionLayers();
 	const controllerRef = React.useRef<Controller | null>(null);
 	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion, onPasteImages, readOnly });
 	const composing = React.useRef(false);
@@ -367,7 +369,12 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			},
 		};
 		paint(saved, false);
-		if (initial.current.autoFocus) { root.focus(); restorePathSelection(root, saved); }
+		// History navigation may mount this editor behind a still-open dialog.
+		// Restoring a selection inside contenteditable can itself move focus.
+		if (initial.current.autoFocus && (!interactions || interactions.isElementEligible(root))) {
+			root.focus();
+			if (document.activeElement === root) restorePathSelection(root, saved);
+		}
 		root.addEventListener("focus", focusAfterAppend);
 		root.addEventListener("pointerdown", pointerFocus);
 		root.addEventListener(INSERT_FILE_PATHS_EVENT, insertEvent);
@@ -401,7 +408,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			root.removeEventListener("compositionend", endComposition);
 			document.removeEventListener("selectionchange", remember);
 		};
-	}, []);
+	}, [interactions]);
 
 	React.useLayoutEffect(() => { controllerRef.current?.external(value); }, [value, singleLine, readOnly]);
 
