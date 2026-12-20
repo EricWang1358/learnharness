@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { Quote } from "lucide-react";
 import { SelectionToolbarButtons, resolveSelectionButtons } from "../components/selection-toolbar.tsx";
+import { LanguageProvider } from "../components/ui-language.tsx";
 import { nativeSelectionAction, type SelectionAction } from "../components/selection-action-registry.ts";
 import type { CapturedSelection } from "../components/selection-text.ts";
 
@@ -16,6 +17,19 @@ const action = (over: Partial<Parameters<typeof nativeSelectionAction>[0]> = {})
 const documentFor = (actions: SelectionAction[]) => parseHTML(`<html><body>${renderToStaticMarkup(<SelectionToolbarButtons buttons={resolveSelectionButtons(actions, capture)} onInvoke={() => {}} />)}</body></html>`).document;
 
 describe("SelectionToolbarButtons", () => {
+	it("translates the native toolbar and leaves plugin captions intact", () => {
+		const cite = action({ name: "Cite", ariaLabel: "Cite selection in your input" });
+		const buttons = resolveSelectionButtons([cite, { ...cite, key: "plugin/example/cite" },
+			action({ id: "ask", name: "Ask", disabledLabel: () => "Shorten selection" })], capture);
+		const content = renderToStaticMarkup(<LanguageProvider initial="zh">
+			<SelectionToolbarButtons buttons={buttons} onInvoke={() => {}} />
+		</LanguageProvider>);
+		const { document } = parseHTML(content);
+		const items = [...document.querySelectorAll("button")];
+		assert.deepEqual(items.map(b => b.textContent), ["引用", "Cite", "请缩短选区"]);
+		assert.deepEqual(items.map(b => b.getAttribute("aria-label")), ["将选中文字引用到输入框", "Cite selection in your input", "请缩短选区"]);
+	});
+
 	it("shows one button per visible action and resolves each predicate once", () => {
 		let checks = 0;
 		const document = documentFor([action({ disabledLabel: () => { checks++; return null; } }), action({ id: "b", name: "B", visible: () => false })]);

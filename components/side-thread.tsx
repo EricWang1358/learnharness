@@ -224,14 +224,14 @@ function sideThreadViewport(): SideThreadViewport {
 }
 
 const RESIZE_HANDLES: { edge: SideThreadResizeEdge; className: string }[] = [
-	{ edge: "n", className: "inset-x-3 top-0 h-2 cursor-ns-resize" },
-	{ edge: "s", className: "inset-x-3 bottom-0 h-2 cursor-ns-resize" },
-	{ edge: "w", className: "inset-y-3 left-0 w-2 cursor-ew-resize" },
-	{ edge: "e", className: "inset-y-3 right-0 w-2 cursor-ew-resize" },
-	{ edge: "nw", className: "left-0 top-0 size-3 cursor-nwse-resize" },
-	{ edge: "ne", className: "right-0 top-0 size-3 cursor-nesw-resize" },
-	{ edge: "sw", className: "bottom-0 left-0 size-3 cursor-nesw-resize" },
-	{ edge: "se", className: "bottom-0 right-0 size-3 cursor-nwse-resize" },
+	{ edge: "n", className: "inset-x-2 top-0 h-1 pointer-coarse:inset-x-3 pointer-coarse:h-2 cursor-ns-resize" },
+	{ edge: "s", className: "inset-x-2 bottom-0 h-1 pointer-coarse:inset-x-3 pointer-coarse:h-2 cursor-ns-resize" },
+	{ edge: "w", className: "inset-y-2 left-0 w-1 pointer-coarse:inset-y-3 pointer-coarse:w-2 cursor-ew-resize" },
+	{ edge: "e", className: "inset-y-2 right-0 w-1 pointer-coarse:inset-y-3 pointer-coarse:w-2 cursor-ew-resize" },
+	{ edge: "nw", className: "left-0 top-0 size-2 pointer-coarse:size-3 cursor-nwse-resize" },
+	{ edge: "ne", className: "right-0 top-0 size-2 pointer-coarse:size-3 cursor-nesw-resize" },
+	{ edge: "sw", className: "bottom-0 left-0 size-2 pointer-coarse:size-3 cursor-nesw-resize" },
+	{ edge: "se", className: "bottom-0 right-0 size-2 pointer-coarse:size-3 cursor-nwse-resize" },
 ];
 
 /** Retains #451's anchored placement and draggable header; all eight
