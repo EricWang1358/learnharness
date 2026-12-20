@@ -138,9 +138,10 @@ function renderCode(f: CopyFixture, value: string, language: "en" | "zh") {
 	</LanguageProvider>);
 }
 
-function codeButton(f: CopyFixture) {
-	const control = f.host.querySelector<HTMLButtonElement>('[data-testid="md-copy"][aria-label="Copy code"]');
+function codeButton(f: CopyFixture, label = "Copy code") {
+	const control = f.host.querySelector<HTMLButtonElement>('[data-testid="md-copy"]');
 	assert.ok(control);
+	assert.equal(control.getAttribute("aria-label"), label);
 	return control;
 }
 
@@ -162,14 +163,14 @@ test("a new keyboard copy clears the old check and reports failure without movin
 	await withCopy(async f => {
 		const first = "const sample = 1;\n", second = "const sample = 2;\n";
 		await renderCode(f, first, "zh");
-		const control = codeButton(f), feedback = control.parentElement?.querySelector('[role="status"]');
+		const control = codeButton(f, "复制代码"), feedback = control.parentElement?.querySelector('[role="status"]');
 		control.focus();
 		await activateByKeyboard(control);
 		const successText = feedback?.textContent;
 		assert.ok(control.querySelector(".lucide-check"));
 		assert.equal(document.activeElement, control);
 		await renderCode(f, second, "zh");
-		assert.equal(codeButton(f), control);
+		assert.equal(codeButton(f, "复制代码"), control);
 		assert.deepEqual(f.writes, [first], "a code update does not copy anything");
 
 		const pending = heldWrite();
@@ -199,6 +200,18 @@ test("a new keyboard copy clears the old check and reports failure without movin
 		assert.equal(feedback.textContent, "已复制");
 		assert.equal(feedback.classList.contains("sr-only"), true);
 		assert.equal(document.activeElement, control);
+	});
+});
+
+test("a throwing legacy clipboard cannot leave copied lesson text in the document", async () => {
+	await withCopy(async f => {
+		await renderCode(f, "const example = true;\n", "en");
+		f.setWrite(async () => { throw new Error("Synthetic modern write unavailable"); });
+		f.duringFallback(() => { throw new Error("Synthetic legacy copy refusal"); });
+		const control = codeButton(f);
+		await activateByKeyboard(control);
+		assert.equal(document.querySelector("textarea"), null);
+		assert.equal(control.parentElement?.querySelector('[role="status"]')?.textContent, "Copy failed. Try again.");
 	});
 });
 

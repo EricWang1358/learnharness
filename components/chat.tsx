@@ -2641,7 +2641,7 @@ export function Chat({
 					/>
 				)}
 				<LessonPlan messages={messages} control={planControl} />
-				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} />
+				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} copyMarkdown={!managedDshBeta} />
 				{citationEdit && (
 					<CitationCommentPopover
 						key={`${citationEdit.start}:${citationEdit.link}`}

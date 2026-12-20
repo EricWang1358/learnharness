@@ -167,8 +167,8 @@ export interface CapturedSelection {
 	viewport: Element;
 	messageId: string;
 	range: Range;
-	/** Only rich reconstruction consults the original selection before the
-	 * legacy projection tightens it past excluded content at the ends. */
+	/** Rich reconstruction and the copy caption consult the original range
+	 * before excluded content is trimmed and atomic tables are expanded. */
 	originalRange?: Range;
 	selector: TextSelector;
 }

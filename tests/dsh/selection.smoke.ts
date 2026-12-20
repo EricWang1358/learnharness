@@ -23,9 +23,11 @@ test("packaged DSH · selection after side conversation drags, resizes and Escap
 	await api("/api/settings/general", { uiLanguage: "zh" }, "PUT");
 	const { id } = await (await api("/api/chats", { title: "重试次数与幂等键", kind: "teach", workspace: { space, mode: "learn" } })).json();
 	const path = resolve(data, "chats", id + ".json");
+	const table = "| 次数 | 概率 |\n| :--- | ---: |\n| $n=2$ | $p^2$ |";
 	const messages = Array.from({ length: 7 }, (_, i) => [
 		{ role: "user", id: "q" + i, content: [{ type: "text", text: "支付超时后，应该怎么处理？" }], timestamp: 1000 + i * 2 },
-		{ ...fauxAssistantMessage("若订单已成功，重试时不应重复扣款。\n\n将原始单号作为 **幂等键**，只记录一次成功结果。"), id: "a" + i, timestamp: 1001 + i * 2 },
+		{ ...fauxAssistantMessage("若订单已成功，重试时不应重复扣款。\n\n将原始单号作为 **幂等键**，只记录一次成功结果。" +
+			(i === 6 ? "\n\n" + table : "")), id: "a" + i, timestamp: 1001 + i * 2 },
 	]).flat();
 	await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), messages }));
 
@@ -33,6 +35,12 @@ test("packaged DSH · selection after side conversation drags, resizes and Escap
 	const browser = await puppeteer.launch({ channel: "chrome", headless: true, defaultViewport: { width: 1152, height: 775 } });
 	t.after(() => browser.close());
 	const page = await browser.newPage();
+	// Replace both clipboard paths in this synthetic page before any copy.
+	await page.evaluateOnNewDocument(`{
+		const writes = [];
+		Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { writes.push(text) }, writes } });
+		Object.defineProperty(document, "execCommand", { value: () => false });
+	}`);
 	await page.setRequestInterception(true);
 	page.on("request", request => new URL(request.url()).origin === base
 		? request.continue({ headers: { ...request.headers(), ...headers } }) : request.abort());
@@ -89,5 +97,26 @@ test("packaged DSH · selection after side conversation drags, resizes and Escap
 	await page.keyboard.press("Escape");
 	await page.waitForSelector(toolbar, { hidden: true });
 	assert.equal(await page.$eval(popover + " textarea", el => (el as HTMLTextAreaElement).value), "What if the first request timed out?");
+	const writes = () => page.evaluate(() => Reflect.get(navigator.clipboard, "writes") as string[]);
+	assert.deepEqual(await writes(), []);
+	await page.evaluate(() => {
+		const range = document.createRange();
+		range.selectNodeContents(document.querySelector("table[data-selection-markdown] th")!);
+		getSelection()!.removeAllRanges();
+		getSelection()!.addRange(range);
+	});
+	const copy = '[data-testid="copy-selection-markdown"]';
+	await page.waitForSelector(copy, { visible: true });
+	assert.equal(await page.$eval(copy, el => el.textContent), "复制整表 Markdown");
+	await page.click(copy);
+	assert.deepEqual(await writes(), [table]);
+	// A stale control may not copy or fall back to a previous selection.
+	await page.evaluate(selector => {
+		const old = document.querySelector<HTMLButtonElement>(selector)!;
+		getSelection()!.removeAllRanges();
+		old.click();
+	}, copy);
+	await page.waitForSelector(toolbar, { hidden: true });
+	assert.deepEqual(await writes(), [table]);
 	assert.equal(fixture.requests.length, 0);
 });

@@ -6,6 +6,8 @@ import { PluginIcon } from "@/components/plugin-icon";
 import type { PluginSurfaceTarget } from "@/src/core";
 import { Button } from "./ui/button";
 import { useUiText } from "./ui-language";
+import { MarkdownCopy } from "./markdown-copy";
+import { selectionToMarkdown } from "./selection-markdown";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
@@ -93,6 +95,13 @@ function selectionVisible(range: Range, viewport: HTMLElement): boolean {
 
 type ToolbarState = { viewport: HTMLElement; pageTarget: PluginSurfaceTarget; capture: CapturedSelection; position: SelectionActionPoint };
 
+/** The selection projection treats even a single cell as an atomic table. */
+function markdownCopyLabel(capture: CapturedSelection): string {
+	const node = (capture.originalRange ?? capture.range).commonAncestorContainer;
+	const ancestor = node.nodeType === 1 ? node as Element : node.parentElement;
+	return ancestor?.closest("table[data-selection-markdown]") ? "Copy whole table as Markdown" : "Copy Markdown";
+}
+
 /** A visible, current native page instance is required for all actions. */
 function activeTranscript(viewport: HTMLElement | null, pageTarget: PluginSurfaceTarget | undefined, controller: ReturnType<typeof useOptionalInteractionLayers>): viewport is HTMLElement {
 	const boundary = findSurfaceBoundary(pageTarget);
@@ -116,7 +125,12 @@ function selectionKeyOrigin(event: KeyboardEvent, viewport: HTMLElement, toolbar
 }
 
 /** The floating toolbar over a tutor-text selection inside `viewport`. */
-export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: HTMLElement | null; pageTarget: PluginSurfaceTarget | undefined; actions: readonly SelectionAction[] }) {
+export function SelectionToolbar({ viewport, pageTarget, actions, copyMarkdown = false }: {
+	viewport: HTMLElement | null;
+	pageTarget: PluginSurfaceTarget | undefined;
+	actions: readonly SelectionAction[];
+	copyMarkdown?: boolean;
+}) {
 	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
 	const [state, setState] = useState<ToolbarState | null>(null);
@@ -206,15 +220,19 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 		};
 	}, [viewport, pageTarget, controller]);
 
-	if (!current || !buttons.length) return null;
+	if (!current || (!buttons.length && !copyMarkdown)) return null;
 	const doc = current.viewport.ownerDocument;
-	const invoke = (displayed: SelectionAction) => {
-		const shown = stateRef.current;
-		const selected = shown === current && activeTranscript(viewport, pageTarget, controller) ? visibleCapture(viewport) : null;
-		const action = actionsRef.current.find(action => action.key === displayed.key);
+	const currentSelection = () => {
+		const selected = stateRef.current === current && activeTranscript(viewport, pageTarget, controller) ? visibleCapture(viewport) : null;
 		if (!selected || !sameSelection(current.capture, selected)) {
 			observerRef.current?.cancel(); replaceState(null); return;
 		}
+		return selected;
+	};
+	const invoke = (displayed: SelectionAction) => {
+		const selected = currentSelection();
+		if (!selected) return;
+		const action = actionsRef.current.find(action => action.key === displayed.key);
 		if (!action?.invoke(selected)) { replaceState({ ...current, capture: selected }); return; }
 		// Synchronous actions can focus another field/open a dialog, and async
 		// work may settle long after another selection. Clear only this quote.
@@ -244,5 +262,11 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 			if (next) { event.preventDefault(); next.focus({ preventScroll: true }); }
 		}}>
 		<SelectionToolbarButtons buttons={buttons} onInvoke={invoke} />
+		{copyMarkdown && <MarkdownCopy toolbar label={markdownCopyLabel(current.capture)}
+			key={JSON.stringify([current.capture.messageId, current.capture.selector.start, current.capture.selector.end])}
+			getText={() => {
+				const selected = currentSelection();
+				return selected && selectionToMarkdown(selected);
+			}} />}
 	</div>, controller?.getPortalContainer(current.viewport) ?? doc.body);
 }
