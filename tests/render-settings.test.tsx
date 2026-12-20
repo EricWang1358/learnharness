@@ -26,6 +26,7 @@ import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
 import { DictationLanguageSetting } from "../components/dictation-language.tsx";
 import { SettingsMenuTrigger } from "../components/settings/controls.tsx";
 import { SubscriptionConnections } from "../components/settings/subscription-connections.tsx";
+import { LanguageProvider } from "../components/ui-language.tsx";
 
 function renderToStaticMarkup(node: React.ReactNode) {
 	return renderStatic(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
@@ -261,15 +262,24 @@ describe("AgentSection (thin SSR)", () => {
 		assert.ok(!rowHtml.includes("opacity-40"), "lit while the graph is on (the search row may dim — no keys in SSR)");
 	});
 
-	it("graph disabled dims the graph-tools row with the honest hint (the predicate composes)", () => {
-		const html = renderToStaticMarkup(
-			<AgentSection agent={undefined} models={undefined} graph={{ enabled: false }} onSectionChange={() => true} onModelsChange={() => {}} />,
-		);
-		const row = html.split('data-testid="graph-tools-row"')[1]?.split('data-testid="session-tools-row"')[0] ?? "";
-		assert.ok(row.includes("opacity-40"), "row dims when the graph is off");
-		assert.ok(row.includes("Graph is disabled"), "the reason hint replaces the description");
-		assert.ok(row.includes("disabled"), "toggle untouchable while the graph is off");
-	});
+	for (const [locale, hint] of [
+		["en", "Graph tools require automatic extraction to be on."],
+		["zh", "图谱工具需要开启自动提取。"],
+	] as const) {
+		it(`graph tools explain the automatic extraction dependency in ${locale}`, () => {
+			const html = renderToStaticMarkup(
+				<LanguageProvider initial={locale}>
+					<AgentSection agent={undefined} models={undefined} graph={{ enabled: false, rendering: true }}
+						compaction={undefined} onSectionChange={() => true} onModelsChange={() => {}} onCompactionChange={() => true} />
+				</LanguageProvider>,
+			);
+			const { document } = parseHTML(html);
+			const row = document.querySelector('[data-testid="graph-tools-row"]');
+			assert.ok(row?.classList.contains("opacity-40"));
+			assert.equal(row.querySelector('[role="switch"]')?.hasAttribute("disabled"), true);
+			assert.ok(row.textContent.includes(hint));
+		});
+	}
 
 	it("an explicit graphTools off shows stored-off (the record never lies)", () => {
 		const html = renderToStaticMarkup(
@@ -356,6 +366,21 @@ describe("GraphSection — master switch + chunk budget (wave 7 + 2026-10-02)", 
 	it("a stored off record shows the extraction switch off", () => {
 		const html = renderToStaticMarkup(<GraphSection graph={{ enabled: false }} onSectionChange={() => true} />);
 		assert.ok(tagOf(html, "toggle-extraction-enabled").includes('aria-checked="false"'));
+	});
+
+	it("explains that manual extraction remains available when automatic extraction is off", () => {
+		const section = <GraphSection graph={{ enabled: false }} onSectionChange={() => true} />;
+		const englishHint = "Off: automatic extraction stops. You can still extract manually.";
+		for (const [node, hint] of [
+			[section, englishHint],
+			[<LanguageProvider initial="en">{section}</LanguageProvider>, englishHint],
+			[<LanguageProvider initial="zh">{section}</LanguageProvider>, "关闭后停止自动提取，仍可手动提取。"],
+		] as const) {
+			const { document } = parseHTML(renderToStaticMarkup(node));
+			const row = document.querySelector('[data-testid="graph-row-enabled"]');
+			assert.ok(row?.textContent.includes(hint));
+			assert.equal(row.querySelector('[role="switch"]')?.getAttribute("aria-checked"), "false");
+		}
 	});
 
 	it("the GRAPH RENDERING row (2026-10-06): display-only — absent record = factory ON, stored off shows off", () => {
