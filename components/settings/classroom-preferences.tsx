@@ -37,7 +37,7 @@ export function ClassroomPreferencesPanel({ appearance, save, openAppearance }: 
 	const row = <K extends keyof ClassroomPreferences,>(key: K, label: string, hint: string, fallback: ClassroomPreferences[K],
 		options: { label: string; setting: ClassroomPreferences[K] }[]) =>
 		<PreferenceRow label={label} hint={hint}>
-			<DshPicker testId={"classroom-" + key} label={label} disabled={saving}
+			<DshPicker testId={"classroom-" + key} label={label} busy={saving}
 				options={options.map(({ label, setting }) => ({ label, value: String(setting ?? "inherit") }))}
 				value={String(prefs[key] ?? fallback ?? "inherit")} onChange={value => {
 					const item = options.find(o => String(o.setting ?? "inherit") === value);

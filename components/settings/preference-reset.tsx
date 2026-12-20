@@ -37,7 +37,8 @@ export function PreferenceReset<T extends object>({ value, change, disabled, nam
 		finally { setPending(false); }
 	}
 	return <span className="ds-reset-action ml-auto">
-		<button type="button" className="dsh-button" disabled={disabled || pending || (!configured && !undo)}
+		<button type="button" className="dsh-button" disabled={!pending && (disabled || (!configured && !undo))}
+			aria-disabled={pending || undefined}
 			data-testid={testId} title={undo ? t("在离开本页前恢复刚才的设置。") : title}
 			aria-label={name + " · " + label} aria-busy={pending} onClick={() => void apply()}>
 			{undo && <Undo2 size={14} aria-hidden />}{label}

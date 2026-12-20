@@ -16,6 +16,7 @@
  * Existing core-to-core rebinding behavior is unchanged.
  */
 
+import { ArrowUpRight } from "lucide-react";
 import { useUiText } from "../ui-language";
 import { useEffect, useRef, useState } from "react";
 import { useOptionalInteractionLayers } from "../interaction-layers";
@@ -140,7 +141,7 @@ export function KeyboardSection({ openSubmitPreference }: { openSubmitPreference
 										label={uiText(def.label)}
 										hint={submitBinding && openSubmitPreference
 											? <button type="button" className="ds-preference-link" data-testid="kbd-open-submit-preference"
-												onClick={openSubmitPreference}>{uiText("在阅读与作答中修改")}</button>
+												onClick={openSubmitPreference}>{uiText("在阅读与作答中修改")}<ArrowUpRight size={14} aria-hidden /></button>
 											: def.displayOnly ? uiText("Fixed — part of this screen") : undefined}
 										testid={`kbd-row-${def.id}`}
 									>

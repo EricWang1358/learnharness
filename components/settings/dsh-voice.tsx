@@ -204,9 +204,10 @@ function CloudCard({ id, locked, selected, select }: { id: DictationEngineId; lo
 	</section>;
 }
 
-function VoiceControls({ controls, locked, save }: {
+function VoiceControls({ controls, locked, saving, save }: {
 	controls?: DictationControls;
 	locked: boolean;
+	saving: boolean;
 	save: (controls?: DictationControls) => Promise<boolean>;
 }) {
 	const uiText = useUiText();
@@ -214,18 +215,18 @@ function VoiceControls({ controls, locked, save }: {
 	return <div className="dsh-card dsh-editor" data-testid="voice-controls">
 		<div className="dsh-line">
 			<strong>{uiText("录音与底栏")}</strong>
-			<PreferenceReset name={uiText("录音与底栏")} testId="voice-reset" value={controls} disabled={locked} change={save}
+			<PreferenceReset name={uiText("录音与底栏")} testId="voice-reset" value={controls} disabled={locked || saving} change={save}
 				title={uiText("仅重置本组，不更改麦克风或识别服务。")} />
 		</div>
 		<div className="ds-voice-options">
 			<label>{uiText("自动停止录音")}
-				<DshPicker testId="voice-duration" label={uiText("自动停止录音")} disabled={locked}
+				<DshPicker testId="voice-duration" label={uiText("自动停止录音")} disabled={locked} busy={saving}
 					value={String(controls?.clipSeconds ?? DSH_CLIP_SECONDS)}
 					onChange={value => patch({ clipSeconds: DSH_CLIP_LIMITS.find(n => String(n) === value) })}
 					options={DSH_CLIP_LIMITS.map(n => ({ value: String(n), label: n + " " + uiText("秒") }))} />
 			</label>
 			<label>{uiText("录音计时")}
-				<DshPicker testId="voice-clock" label={uiText("录音计时")} disabled={locked}
+				<DshPicker testId="voice-clock" label={uiText("录音计时")} disabled={locked} busy={saving}
 					value={controls?.clock ?? "elapsed"} onChange={clock => {
 						if (clock === "elapsed" || clock === "remaining") patch({ clock });
 					}} options={[
@@ -234,7 +235,7 @@ function VoiceControls({ controls, locked, save }: {
 					]} />
 			</label>
 			<label>{uiText("追加语音时")}
-				<DshPicker testId="voice-separator" label={uiText("追加语音时")} disabled={locked}
+				<DshPicker testId="voice-separator" label={uiText("追加语音时")} disabled={locked} busy={saving}
 					value={controls?.separator ?? "space"} onChange={separator => {
 						if (separator === "space" || separator === "newline" || separator === "none") patch({ separator });
 					}} options={[
@@ -243,7 +244,7 @@ function VoiceControls({ controls, locked, save }: {
 					]} />
 			</label>
 			<label>{uiText("底栏语音按钮")}
-				<DshPicker testId="voice-toolbar" label={uiText("底栏语音按钮")} disabled={locked}
+				<DshPicker testId="voice-toolbar" label={uiText("底栏语音按钮")} disabled={locked} busy={saving}
 					value={controls?.toolbar ?? "compact"} onChange={toolbar => {
 						if (toolbar === "compact" || toolbar === "labeled" || toolbar === "minimal") patch({ toolbar });
 					}} options={[
@@ -255,7 +256,8 @@ function VoiceControls({ controls, locked, save }: {
 		</div>
 		<label className="flex items-center gap-2">
 			<input type="checkbox" data-testid="voice-reading-mic" checked={controls?.readingMic ?? true}
-				disabled={locked} onChange={e => patch({ readingMic: e.currentTarget.checked })}/>
+			disabled={locked} aria-disabled={saving || undefined}
+			onChange={e => { if (!saving) patch({ readingMic: e.currentTarget.checked }); }}/>
 			{uiText("在阅读思路旁显示麦克风")}
 		</label>
 		<p className="text-xs text-muted-foreground">{uiText("点一次开始，再点一次结束。题目展开后，上方麦克风填入阅读思路，底栏麦克风用于作答。")}</p>
@@ -296,7 +298,8 @@ export function DshVoiceSettings() {
 				}} options={languageChoices.map(({ code, label }) => ({ value: code, label: code === "multi" ? uiText("自动识别") : code === "zh" ? uiText("中文") : label }))} />
 			</label>}
 		</div>
-		<VoiceControls controls={pref.section?.controls} locked={locked} save={controls => pref.savePatch({ controls })}/>
+		<VoiceControls controls={pref.section?.controls} locked={active || !pref.section}
+			saving={pref.saving} save={controls => pref.savePatch({ controls })}/>
 		{pref.error && <p role="alert" className="text-sm text-destructive">{uiText("未能同步语音设置，请重试。")}</p>}
 		<strong>{uiText("本机识别")}</strong>
 		<p className="text-sm">{uiText("语言自动识别。录音留在本机，识别失败也不会自动上传。")}</p>

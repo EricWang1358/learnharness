@@ -110,12 +110,15 @@ it("keeps values on failure, blocks duplicate writes and forgets undo after anot
 	const button = document.querySelector("button")!;
 	const click = () => act(async () => button.click());
 	await click();
-	assert.equal(button.disabled, true);
+	// A pending reset still holds focus so a keyboard user can retry or undo.
+	assert.equal(button.disabled, false);
+	assert.equal(button.getAttribute("aria-disabled"), "true");
 	await click();
 	assert.equal(writes.length, 1);
 	await act(async () => acknowledge(false));
 	assert.ok(document.querySelector("[role=alert]"));
 	assert.equal(button.disabled, false);
+	assert.equal(button.hasAttribute("aria-disabled"), false);
 	await click();
 	await act(async () => acknowledge(true));
 	assert.equal(document.querySelector("[role=alert]"), null);

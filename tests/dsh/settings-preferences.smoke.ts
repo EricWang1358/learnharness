@@ -75,6 +75,7 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 			await click(key);
 			await write(section, () => page.locator(selector(key + "-menu") + ' button[value="' + value + '"]').click());
 			await page.waitForFunction((s, v) => document.querySelector<HTMLButtonElement>(s)?.value === v, {}, selector(key), value);
+			await focused(key);
 		};
 		const find = async (text: string, target: string, pointer = false) => {
 			await page.focus(selector("settings-search"));
@@ -135,6 +136,10 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		await click("classroom-choiceSpacing");
 		await page.locator(selector("classroom-choiceSpacing-menu") + ' button[value="roomy"]').click();
 		const resume = await held;
+		await focused("classroom-choiceSpacing");
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("ArrowDown");
+		assert.equal(await page.$(selector("classroom-choiceSpacing-menu")), null);
 		await click("classroom-open-appearance");
 		await focused("input-prose-size");
 		const saved = page.waitForResponse(r => r.url() === base + "/api/settings/appearance"
@@ -156,6 +161,8 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		await focused("dsh-default-model");
 		await find("Ctrl + Enter", "classroom-submitShortcut");
 		await choose("classroom-submitShortcut", "mod-enter", "appearance");
+		await page.keyboard.press("Tab");
+		await focused("classroom-usageSummary");
 		await find("语音快捷键", "kbd-row-toggle-dictation");
 		await focused("kbd-row-toggle-dictation");
 		await page.keyboard.press("Tab");
@@ -173,9 +180,11 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		assert.deepEqual((await settings()).agent.teaching, { finale: "offer" });
 		await write("agent", () => click("teaching-preset-apply"));
 		await page.waitForSelector(selector("teaching-preset-undo"));
+		await focused("teaching-preset-exam");
 		assert.equal((await settings()).agent.teaching.difficulty, "exam");
 		await write("agent", () => click("teaching-preset-undo"));
 		await page.waitForSelector(selector("teaching-preset-undo"), { hidden: true });
+		await focused("teaching-preset-exam");
 		assert.deepEqual((await settings()).agent.teaching, { finale: "offer" });
 		await find("重置字号", "restore-size");
 		await focused("restore-size");
@@ -192,9 +201,11 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		refuseAppearance = true;
 		await write("appearance", () => page.keyboard.press("Enter"), 500);
 		await page.waitForSelector(selector("restore-size") + " [role=alert]");
+		await focused("reset-size");
 		assert.equal((await settings()).appearance.questionFontSize, 26);
-		await write("appearance", () => click("reset-size"));
+		await write("appearance", () => page.keyboard.press("Enter"));
 		await page.waitForFunction(s => document.querySelector(s)?.textContent === "撤销恢复", {}, selector("reset-size"));
+		await focused("reset-size");
 		assert.equal((await settings()).appearance.questionFontSize, undefined);
 		await write("appearance", () => click("reset-size"));
 		await find("界面语言", "ui-language");

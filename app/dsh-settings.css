@@ -65,7 +65,7 @@
 .dsh-danger { color: var(--warn); border-color: transparent; padding-inline: 5px; }
 .dsh-button:hover, .dsh-danger:hover, .dsh-add:hover, .dsh-refresh:hover { background: var(--selected); }
 .dsh-primary { background: var(--ink); color: var(--surface); padding-inline: 19px; }
-.dsh-panel :disabled { opacity: .55; cursor: default; }
+.dsh-panel :is(:disabled,[aria-disabled=true]) { opacity: .55; cursor: default; }
 .dsh-trial { margin-top: 12px; }
 .dsh-trial .dsh-button { display: inline-flex; align-items: center; gap: 7px; }
 .dsh-trial .dsh-button[aria-pressed=true] { border-color: var(--warn); }

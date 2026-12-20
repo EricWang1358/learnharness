@@ -22,6 +22,8 @@ type PickerProps = {
 	onChange?: (value: string) => void;
 	name?: string;
 	disabled?: boolean;
+	/** A transient save lock keeps the trigger in the keyboard tab order. */
+	busy?: boolean;
 	title?: string;
 	testId?: string;
 	menuTestId?: string;
@@ -34,7 +36,7 @@ type PickerProps = {
 
 /** All classroom choices use the app's menu layer, including inside dialogs.
  * Empty strings are real choices (automatic routing, inherited model, etc.). */
-export function DshPicker({ label, options, value, onChange, name, disabled, title, testId,
+export function DshPicker({ label, options, value, onChange, name, disabled, busy, title, testId,
 	menuTestId, optionPrefix, side = "down", variant = "field", className = "", children }: PickerProps) {
 	const anchor = useRef<HTMLButtonElement>(null);
 	const menuId = useId();
@@ -57,14 +59,15 @@ export function DshPicker({ label, options, value, onChange, name, disabled, tit
 		anchor.current?.focus({ preventScroll: true });
 		return "closed" as const;
 	};
-	const expanded = open && !locked;
+	const expanded = open && !locked && !busy;
 	const trigger: ComponentProps<"button"> = {
 		ref: anchor, type: "button", disabled: locked, value: current, title: title ?? selected?.label ?? label,
+		"aria-disabled": busy || undefined,
 		"aria-label": selected ? label + " · " + selected.label : label, "aria-haspopup": "menu",
 		"aria-expanded": expanded, "aria-controls": expanded ? menuId : undefined,
-		onClick: () => setOpen(!open),
+		onClick: () => { if (!busy) setOpen(!open); },
 		onKeyDown: e => {
-			if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setOpen(true); }
+			if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!busy) setOpen(true); }
 		},
 	};
 	const id = menuTestId ?? (testId ?? "dsh-picker") + "-menu";
