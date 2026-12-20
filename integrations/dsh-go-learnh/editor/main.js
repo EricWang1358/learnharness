@@ -2,6 +2,9 @@ import { FORMAT, VERSION, LIMITS, PackError, byteLength, letter, normalizePack, 
 import { sample } from '../lib/sample.js'
 import { readReview, subset } from '../lib/review.js'
 import { parseBatch, stripLabel } from './import.js'
+import { paperText } from './paper-file.js'
+import { parsePapers, paperQuestion } from './paper.js'
+import { paperPicker } from './paper-picker.js'
 import { offlineDocument } from '../player/document.js'
 
 const $ = id => document.getElementById(id)
@@ -184,11 +187,21 @@ function showEditor() {
   edit.replaceChildren()
   const item = current()
   if (!item) {
+    const start = (label, detail, icon, action) => {
+      const entry = button('', icon, action, 'startOption')
+      entry.append(el('span', '', el('strong', '', label), el('span', 'muted', detail)))
+      return entry
+    }
     edit.append(
-      el('div', 'editTop', el('h1', '', '准备一份题单')),
-      para('可以添加题目，也可以只放阅读资料。'),
-      el('div', 'tools emptyActions', primary('添加题目', newQuestion), btn('添加资料', newReading),
-        quiet('载入示例', () => replace('载入示例？', () => load(sample)))),
+      el('div', 'startGuide',
+        el('h1', '', '准备手机练习'),
+        para('选一个起点。题目和讲义可以放在同一份题单里。'),
+        start('从试卷选题', '读取纯文字 Word、TXT 或 Markdown，按卷和题型勾选。', 'page', () => $('paperFile').click()),
+        start('打开已有题单', '用电脑端导出的 JSON 继续编辑，或按手机记录挑出要复习的题。', 'open', () => $('packFile').click()),
+        start('添加阅读资料', '导入文字讲义，手机上可以翻页、查找和继续阅读。', 'book', () => $('readings').click()),
+        el('div', 'tools emptyActions', button('写一道题', 'plus', newQuestion, 'primary'),
+          button('批量粘贴', 'paste', batch), quiet('输入资料', newReading)),
+        el('p', 'muted', '在本机编辑，不自动上传。离开前记得保存。')),
     )
     return
   }
@@ -311,7 +324,13 @@ function choiceEditor(q) {
 function showPreview() {
   phone.replaceChildren()
   const item = current()
-  if (!item) { phone.append(para('添加内容后，在这里试做。')); return }
+  if (!item) {
+    const demo = btn('载入示例', () => replace('载入示例？', () => load(sample)))
+    demo.id = 'loadSample'
+    phone.append(el('h2', '', '示例 · 5 道题和 1 份讲义'), el('p', 'question', sample.title),
+      para('从一次请求超时开始，看看怎样避免重复扣费。'), demo)
+    return
+  }
   if (!isQuestion()) {
     const pages = readingPages(item.text)
     const n = Math.min(preview.page ?? 0, pages.length - 1)
@@ -484,29 +503,73 @@ function review() {
 async function open(file) {
   if (!file) return
   try {
-    if (!/\.json$/i.test(file.name)) throw new Error('请选择 JSON 题单。Markdown 和 TXT 请从「阅读资料」导入。')
+    if (!/\.json$/i.test(file.name)) throw new Error('请选择 JSON 题单。Word、Markdown 和 TXT 请从「导入试卷」或「阅读资料」导入。')
     if (file.size > LIMITS.bytes) throw new Error('文件超过 1 MiB，请在电脑端拆成几份。')
     const next = readPack(new Uint8Array(await file.arrayBuffer()), file.name)
     replace('打开新的题单？', () => { load(next); notify('已打开「' + next.title + '」') })
   } catch (error) { dialog('未能打开题单', [para(msg(error))]) }
 }
 
+async function openPaper(file) {
+  if (!file) return
+  const room = LIMITS.questions - pack.questions.length
+  if (!room) {
+    dialog('当前题单已满', [para('每份最多 200 题。请先保存当前题单，再新建一份。')])
+    return
+  }
+  const loading = para('正在本机读取试卷…')
+  dialog('导入试卷', [loading], [btn('取消', close)])
+  const currentFile = () => $('dialog').open && loading.isConnected
+  try {
+    const contents = await paperText(file)
+    if (!currentFile()) return
+    const papers = parsePapers(contents, file.name.replace(/\.[^.]+$/, ''))
+    const add = primary('加入题单', () => {
+      try {
+        const { title, items } = review.selection()
+        normalizePack({ ...blank(), questions: items })
+        const nextTitle = !pack.questions.length && !pack.materials.length && pack.title === blank().title &&
+          title.trim() && title.length <= LIMITS.title ? title : pack.title
+        if (byteLength(JSON.stringify({ ...pack, title: nextTitle, questions: [...pack.questions, ...items] })) > LIMITS.bytes) {
+          throw new Error('加入后题单超过 1 MiB。请减少勾选或另建题单。')
+        }
+        close()
+        $('deck').value = pack.title = nextTitle
+        addItems('questions', items)
+        notify('已按原卷顺序加入 ' + items.length + ' 题。请核对题干和答案后保存。')
+      } catch (error) { review.feedback.textContent = msg(error) }
+    })
+    const review = paperPicker(papers, room, el, add)
+    dialog('导入试卷', [review.panel], [btn('取消', close), add])
+    $('dialogbody').scrollTop = 0
+    review.panel.querySelector('select').focus({ preventScroll: true })
+  } catch (error) {
+    if (currentFile()) dialog('未导入试卷', [para(msg(error)), para('当前题单没有改动。')])
+  }
+}
+
 async function addReadings(files) {
   if (!files.length) return
+  const loading = para('正在本机读取资料…')
+  dialog('导入阅读资料', [loading], [btn('取消', close)])
+  const currentFiles = () => $('dialog').open && loading.isConnected
   try {
-    if (files.length + pack.materials.length > LIMITS.materials || files.reduce((n, f) => n + f.size, 0) > LIMITS.bytes) {
-      throw new Error('一次最多 12 份阅读资料，总计不超过 1 MiB。')
-    }
+    if (files.length + pack.materials.length > LIMITS.materials) throw new Error('每份题单最多放 12 份阅读资料。')
     const next = []
+    let size = byteLength(JSON.stringify(pack))
     for (const file of files) {
-      if (!/\.(md|markdown|txt)$/i.test(file.name)) throw new Error('选择 UTF-8 的 Markdown 或 TXT 文件。PDF 请先转成 Markdown。')
-      next.push(...readPack(new Uint8Array(await file.arrayBuffer()), file.name).materials)
+      if (!/\.(docx|md|markdown|txt)$/i.test(file.name)) throw new Error('请选择纯文字 Word、Markdown 或 TXT。PDF 请先转成 Markdown。')
+      const text = await paperText(file)
+      if (!currentFiles()) return
+      const title = file.name.replace(/\.[^.]+$/, '').trim() || 'LearnH'
+      const [item] = normalizePack({ ...blank(), materials: [{ title, text }] }).materials
+      size += byteLength(JSON.stringify(item)) + (pack.materials.length + next.length ? 1 : 0)
+      if (size > LIMITS.bytes) throw new Error('添加后题单会超过 1 MiB。请另起一份题单。')
+      next.push(item)
     }
-    if (byteLength(JSON.stringify({ ...pack, materials: [...pack.materials, ...next] })) > LIMITS.bytes) {
-      throw new Error('添加后题单会超过 1 MiB。请另起一份题单。')
-    }
+    close()
     addItems('materials', next)
-  } catch (error) { dialog('未能导入资料', [para(msg(error))]) }
+  } catch (error) { if (currentFiles()) dialog('未能导入资料', [para(msg(error))]) }
 }
 
 const example = [
@@ -579,6 +642,8 @@ $('close').onclick = close
 $('save').onclick = () => save()
 $('practice').onclick = () => save(true)
 $('open').onclick = () => $('packFile').click()
+$('importPaper').onclick = () => $('paperFile').click()
+$('paperFile').onchange = e => { void openPaper(e.target.files[0]); e.target.value = '' }
 $('chooseReading').onclick = () => $('readings').click()
 $('batch').onclick = batch
 $('review').onclick = review
@@ -586,10 +651,11 @@ $('packFile').onchange = e => { void open(e.target.files[0]); e.target.value = '
 $('readings').onchange = e => { void addReadings([...e.target.files]); e.target.value = '' }
 $('help').onclick = () => dialog('用 LearnH 在手机上复习', [
   heading('准备题单'),
+  para('「导入试卷」在本机读取纯文字 Word、TXT 或 Markdown。请让每道题从「1、」或「第 1 题」开始，答案写在本题下方，另起一行。多套卷可按试卷号拆开。导入前可预览和勾选，带图和表格的文档请先整理成文字。'),
   para('新建题单，逐题添加，或点「批量粘贴」导入原题。也可以打开 DSH 学习版从错题复测导出的 JSON。点击选项左边的标记来指定标准答案。'),
   para('只有题干就能作答的单选题，可勾选「先思考再看选项」。简答题提交后可看参考答案、自己核对，或在手机上请 AI 讲解。'),
   heading('添加资料'),
-  para('支持 UTF-8 的 .md、.markdown 和 .txt，每份题单最多 12 份资料、200 道题，总计 1 MiB。大 PDF 可先用 MinerU 等工具转成 Markdown，再选取相关章节。敏感资料建议在本机处理。'),
+  para('可导入纯文字 Word（.docx）、Markdown 和 TXT，保留文字与段落。每份题单最多放 12 份资料、200 道题，总计 1 MiB。大 PDF 可先用 MinerU 等工具转成 Markdown，再选取相关章节。敏感资料建议在本机处理。'),
   heading('保存并传到手机'),
   para('按 Ctrl + S 或点击「保存题单」，确认浏览器已下载 JSON 文件。请把文件传到自己的手机。编辑内容只在当前页保存，不会自动上传或覆盖原文件。'),
   para('在 DSH-go 的 Android 本机引擎，从设置的插件页选择本地导入，安装 dsh-go-learnh 插件包。然后从 LearnH 随身练习面板导入题单。'),
@@ -604,4 +670,4 @@ document.addEventListener('keydown', e => {
 window.addEventListener('beforeunload', e => {
   if (modified) { e.preventDefault(); e.returnValue = true }
 })
-load(sample)
+load(blank())

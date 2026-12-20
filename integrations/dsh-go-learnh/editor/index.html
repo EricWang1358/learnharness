@@ -42,6 +42,7 @@
     <label class="filelabel" for="deck">题单名称</label>
     <input id="deck" maxlength="96" autocomplete="off" placeholder="给题单命名">
     <div class="size" id="size"></div>
+    <button id="importPaper"><svg class="icon"><use href="#i-open"/></svg>导入试卷<span>Word / TXT</span></button>
     <div class="groups">
       <div class="groupTitle"><h2 id="questions">练习题</h2>
         <div class="tools">
@@ -71,14 +72,15 @@
       <div id="phone"></div>
       <div class="guide">
         <h2>带到手机</h2>
-        <p>把保存的 JSON 文件传到手机。在 DSH-go 打开「LearnH 随身练习」，点「导入题单或资料」。</p>
+        <p>把保存的 JSON 传到手机，在 DSH Go 的「随身练习」里点「导入题单或资料」。也可以导出离线练习页，用手机浏览器打开。</p>
         <p>题单含参考答案时，请只传给自己的设备。</p>
       </div>
     </section>
   </main>
 </div>
 <input id="packFile" type="file" accept=".json,application/json" hidden>
-<input id="readings" type="file" accept=".txt,.md,.markdown" multiple hidden>
+<input id="paperFile" type="file" accept=".docx,.txt,.md,.markdown" hidden>
+<input id="readings" type="file" accept=".docx,.txt,.md,.markdown" multiple hidden>
 <div id="notice" role="status" hidden></div>
 <dialog id="dialog" aria-labelledby="dialogTitle">
   <div class="dialogtop"><h2 id="dialogTitle"></h2>

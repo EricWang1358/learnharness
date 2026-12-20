@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { readPack } from "../../integrations/dsh-go-learnh/lib/pack.js";
 import { reviewList } from "../../integrations/dsh-go-learnh/lib/panel.js";
 import { fresh, submit } from "../../integrations/dsh-go-learnh/lib/practice.js";
+import { examXml, wordArchive } from "./learnh-word-fixture.ts";
 
 test("LearnH single-file editor works offline in real Chrome and round-trips a study pack", {
 	timeout: 85_000, skip: process.env.LH_DSH_BROWSER_TEST !== "1" && "Requires Chrome and npm run desktop:dsh:phone",
@@ -46,6 +47,9 @@ test("LearnH single-file editor works offline in real Chrome and round-trips a s
 	};
 	await page.goto(pathToFileURL(resolve(process.env.LH_LEARNH_EDITOR ?? "dist/learnh-phone/LearnH-editor.html")).href);
 	assert.deepEqual(violations, [] as string[]);
+	assert.equal(await page.$$eval("#qList button", rows => rows.length), 0, "demo items must not enter a new import");
+	await capture("start");
+	await click("#loadSample");
 	await page.waitForSelector("#qList button[aria-current=true]");
 	assert.equal(await page.$$eval("#qList button", rows => rows.length), 5);
 	await capture("sample");
@@ -158,5 +162,89 @@ test("LearnH single-file editor works offline in real Chrome and round-trips a s
 	await page.waitForSelector("dialog[open]");
 	await click("#actions button:first-child");
 	assert.equal(await page.$$eval("#qList button", rows => rows.length), 3);
+
+	// A failed or cancelled local import must leave the current editor intact.
+	const word = resolve(root, "example.docx");
+	for (const source of [examXml("<w:drawing/>"), examXml("<w:tbl/>"), "<!DOCTYPE ignored>" + examXml()]) {
+		await writeFile(word, wordArchive(source));
+		await upload("#paperFile", word);
+		await page.waitForFunction(() => document.querySelector("#dialogTitle")!.textContent === "未导入试卷");
+		await page.keyboard.press("Escape");
+		assert.equal(await page.$$eval("#qList button", rows => rows.length), 3);
+	}
+	await writeFile(word, wordArchive(examXml()));
+	await upload("#paperFile", word);
+	await page.waitForSelector(".paperEntry");
+	await page.select('.paperPicker select[aria-label="筛选题型"]', "判断题");
+	await click(".paperTools button");
+	await page.select('.paperPicker select[aria-label="筛选题型"]', "");
+	assert.equal(await page.$$eval(".paperEntry input:checked", rows => rows.length), 1);
+	await page.keyboard.press("Escape");
+	assert.equal(await page.$$eval("#qList button", rows => rows.length), 3);
+	await click("#new");
+	await click("#actions .primary");
+	await page.setViewport({ width: 1310, height: 839 });
+	await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+	await upload("#paperFile", word);
+	await page.waitForSelector(".paperEntry");
+	assert.equal(await page.$$eval(".paperEntry", rows => rows.length), 5);
+	const checkAll = '.paperPicker input[aria-label="全选本组"]';
+	const checkFlagged = '.paperPicker input[aria-label="只看需核对"]';
+	const useKeys = '.paperPicker input[aria-label="按原卷答案核对"]';
+	const switchPaper = '.paperPicker select[aria-label="选择试卷"]';
+	const filter = '.paperPicker select[aria-label="筛选题型"]';
+	await click(".paperEntry summary");
+	await capture("paper-review");
+	await click(".paperEntry summary");
+	await click(checkFlagged);
+	assert.equal(await page.$$eval(".paperEntry", rows => rows.length), 1);
+	await click(checkAll);
+	await click(checkFlagged);
+	await page.select(filter, "简答题");
+	assert.equal(await page.$$eval(".paperEntry input:checked", rows => rows.length), 1);
+	await page.select(filter, "");
+	assert.equal(await page.$$eval(".paperEntry input:checked", rows => rows.length), 4);
+	await click(useKeys);
+	await page.select(switchPaper, "1");
+	assert.equal(await page.$$eval(".paperEntry input:checked", rows => rows.length), 2);
+	assert.equal(await page.$eval(useKeys, el => (el as HTMLInputElement).checked), false);
+	await page.select(switchPaper, "0");
+	assert.equal(await page.$$eval(".paperEntry input:checked", rows => rows.length), 4);
+	for (const width of [360, 430, 640, 960]) {
+		await page.setViewport({ width, height: width === 640 ? 414 : 800 });
+		assert.equal(await page.evaluate(() => {
+			const dialog = document.querySelector("dialog")!;
+			return dialog.scrollWidth > dialog.clientWidth + 1 ||
+				document.querySelector("#dialogbody")!.scrollWidth > document.querySelector("#dialogbody")!.clientWidth + 1;
+		}), false, "paper dialog overflow at " + width);
+		if (width === 360) await capture("paper-narrow");
+	}
+	await click("#actions .primary");
+	assert.equal(await page.$$eval("#qList button", rows => rows.length), 4);
+	assert.equal(await page.$eval("#deck", el => (el as HTMLInputElement).value), "数据结构期末试卷 A");
+	await click("#save");
+	const savedPaper = resolve(root, "LearnH-数据结构期末试卷-A.json");
+	for (let i = 0; i < 80 && !await readFile(savedPaper).catch(() => null); i++) await wait(60);
+	const questions = readPack(await readFile(savedPaper), savedPaper).questions;
+	assert.equal(questions.length, 4);
+	assert.equal(questions[0]!.key, undefined);
+	assert.match(questions[0]!.solution!, /未核对.*C/);
+	await upload("#paperFile", word);
+	await page.waitForSelector(".paperEntry");
+	await page.select(switchPaper, "1");
+	await click(useKeys);
+	await click("#actions .primary");
+	assert.equal(await page.$$eval("#qList button", rows => rows.length), 6);
+	assert.equal(await page.$eval("#deck", el => (el as HTMLInputElement).value), "数据结构期末试卷 A");
+	assert.equal(await page.$$eval("input[name=key]:checked", rows => rows.length), 2);
+	const lecture = resolve(root, "课堂笔记.docx");
+	await writeFile(lecture, wordArchive(examXml(
+		"<w:t>模拟</w:t><w:t>队列</w:t><w:br/><w:t>&lt;script&gt;literal&lt;/script&gt;</w:t><w:tab/><w:t>长度</w:t>",
+	)));
+	await upload("#readings", lecture);
+	await page.waitForSelector("#materialText");
+	assert.equal(await page.$eval("#materialText", el => (el as HTMLTextAreaElement).value), "模拟队列\n<script>literal</script>\t长度");
+	assert.equal(await page.$eval("#materialTitle", el => (el as HTMLInputElement).value), "课堂笔记");
+	assert.equal(await page.$$eval("#mList button", rows => rows.length), 1);
 	assert.deepEqual(violations, []);
 });

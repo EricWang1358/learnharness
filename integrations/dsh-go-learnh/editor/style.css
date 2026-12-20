@@ -50,6 +50,16 @@ p {line-height:1.75;overflow-wrap:anywhere}
 .brand span {font-size:14px;color:var(--sub);font-weight:500;letter-spacing:0;border-left:1px solid var(--rule);margin-left:5px;padding-left:14px}
 .tools {gap:7px}
 .emptyActions {margin-top:16px;flex-wrap:wrap}
+.startGuide {max-width:620px;margin:clamp(8px,5dvh,75px) auto 0}
+.startGuide h1 {font-size:clamp(23px,2vw,30px);font-weight:650}
+.startGuide p {margin:12px 0 18px;color:var(--sub)}
+.startGuide .startOption {width:100%;justify-content:flex-start;text-align:left;white-space:normal;
+  border:0;border-top:1px solid var(--rule);border-radius:0;padding:18px 4px;gap:16px;line-height:1.6}
+.startOption>.icon {color:var(--primary);width:22px;height:22px}
+.startOption strong {font-weight:620;font-size:16px}
+.startOption .muted {display:block;margin-top:3px;font-weight:400}
+.startOption::after {content:"";width:7px;height:7px;border:solid var(--sub);border-width:1.5px 1.5px 0 0;
+  transform:rotate(45deg);margin:0 6px 0 auto;flex:none}
 .workspace {display:grid;grid-template-columns:clamp(248px,22vw,326px) 1fr;height:calc(100dvh - 68px);min-height:360px}
 .sidebar {display:flex;flex-direction:column;min-width:0;min-height:0;padding:22px 16px 14px;background:var(--desk);border-right:1px solid var(--rule)}
 .filelabel {font-size:13px;color:var(--sub);font-weight:550}
@@ -124,6 +134,40 @@ dialog[open] {display:flex;flex-direction:column}
 #dialogbody p {font-size:14px;margin-block:8px}
 #dialogbody textarea {min-height:160px;max-height:36dvh;font-size:14px}
 #dialogbody h3 {font-size:15px;margin-block:15px 5px}
+body:has(dialog[open]) #notice {visibility:hidden}
+#importPaper {justify-content:flex-start;font-size:14px;width:100%;padding-inline:10px;min-height:38px;flex:none}
+#importPaper span {font-size:12px;color:var(--sub);margin-left:auto;font-weight:400}
+dialog:has(.paperPicker) {width:min(686px,95vw)}
+.paperCounts {font-size:14px;color:var(--sub)}
+.paperControls {display:grid;grid-template-columns:minmax(0,1fr) minmax(122px,auto);gap:8px;margin-top:12px}
+.paperControls select {color:var(--ink);background:var(--paper);font:inherit;font-size:14px;min-width:0;
+  padding:7px 8px;border:1px solid var(--field);border-radius:var(--small);min-height:38px;text-overflow:ellipsis}
+.paperTools {display:flex;justify-content:space-between;align-items:center;gap:5px;flex-wrap:wrap}
+.paperTools .quiet {font-size:13px;color:var(--primary);padding-inline:5px}
+.paperPicker .check {margin:9px 0;line-height:1.6}
+.paperList {max-height:clamp(126px,39dvh,476px);overflow:auto;scrollbar-gutter:stable;
+  border-block:1px solid var(--rule);margin:0 0 10px}
+.paperEntry {display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;padding:10px 6px;font-size:14px}
+.paperEntry+.paperEntry {border-top:1px solid var(--rule)}
+.paperEntry:has(input:checked) {background:var(--desk)}
+.paperEntry details {margin:0;border:0}
+.paperEntry summary {cursor:pointer;overflow-wrap:anywhere;padding:0;font-weight:500}
+.paperEntry>div>details>summary {display:flex;gap:9px;align-items:center;justify-content:space-between}
+.paperEntry>div>details>summary::after {content:"";width:6px;height:6px;border:solid var(--sub);border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg);margin:0 6px 4px 0;flex:none}
+.paperEntry>div>details[open]>summary::after {transform:rotate(225deg);margin-bottom:-2px}
+.paperEntry summary span {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.paperEntry .original {color:var(--sub);font-size:13px;margin-top:9px}
+.paperPreview {margin-top:8px;padding:10px;background:var(--paper);border:1px solid var(--rule);border-radius:var(--small);
+  white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;color:var(--ink)}
+.paperIssue {color:var(--error);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
+.paperPicker .error:not(:empty) {font-size:14px;margin-top:8px}
+@media (max-width:520px) {
+  .paperList {max-height:clamp(126px,31dvh,380px)}
+  .paperControls {grid-template-columns:1fr}
+  .paperTools .check {font-size:13px;gap:5px}
+  #dialogbody:has(.paperPicker) {padding:12px 14px}
+}
 @media (max-width:1110px) {
   .workspace {grid-template-columns:238px 1fr}
   main {grid-template-columns:minmax(0,1fr) 304px}
