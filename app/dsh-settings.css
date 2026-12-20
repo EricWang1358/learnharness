@@ -133,6 +133,18 @@
 /* Desktop settings share a type scale independent of lesson prose and zoom. */
 .dsh-frame .lh-settings-section { padding: 16px 2px; border-top: 1px solid var(--line); }
 .dsh-frame .lh-settings-section > h2 { font: 600 16px/24px var(--ds-font); color: var(--ink); }
+.dsh-frame [data-testid=row-theme] > .grid {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 174px), 1fr));
+}
+.dsh-frame [data-testid=row-theme] > :first-child { flex-wrap: wrap; gap: 10px; }
+.dsh-frame [data-testid=theme-hint] { color: var(--quiet); overflow-wrap: anywhere; }
+.dsh-frame [data-testid=group-colors] > .grid {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 266px), 1fr)); column-gap: 22px;
+}
+.dsh-frame [data-testid=group-colors] .lh-settings-row { gap: 10px; flex-wrap: wrap; }
+.dsh-frame [data-testid=group-colors] .lh-settings-row > span:first-child { flex: 1 1 121px; overflow-wrap: anywhere; }
+.dsh-frame [data-testid=group-colors] input { width: 104px; max-width: 100%; font-variant-numeric: tabular-nums; }
+.dsh-frame [data-testid=group-colors] input::placeholder { color: var(--quiet); }
 .dsh-frame :is(.uppercase, .tracking-widest, .tracking-wider) { text-transform: none; letter-spacing: normal; }
 .dsh-frame .lh-settings-row > span:first-child > span:first-child { font: 500 14px/21px var(--ds-font); color: var(--ink); }
 .dsh-frame .lh-settings-row > span:first-child > span + span { font: 400 13px/20px var(--ds-font); color: var(--quiet); margin-top: 4px; }

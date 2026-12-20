@@ -230,9 +230,9 @@ function ColorOverrideRow({
 }) {
 	const uiText = useUiText();
 	const { label, note } = COLOR_LABELS[colorKey];
-	const empty = `Empty = ${themeColor}`;
+	const empty = `${uiText("Empty")} = ${themeColor}`;
 	return (
-		<SettingsRow label={uiText(label)} hint={note ? `${note} · ${empty}` : empty} testid={`row-color-${colorKey}`}>
+		<SettingsRow label={uiText(label)} hint={note ? `${uiText(note)} · ${empty}` : empty} testid={`row-color-${colorKey}`}>
 			<span className="flex items-center gap-2">
 				<span
 					aria-hidden
