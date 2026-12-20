@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -90,5 +91,69 @@ test("legacy import keeps visible history offline and makes validated lesson pla
 		assert.deepEqual(stores.chatStore.getChat(course.id), prior);
 		assert.deepEqual(classroomTopics([prior!], [{ ...topics()[0]!, id: "extracted" }]), []);
 		assert.deepEqual(classroomTopics([{ ...prior!, tree: saved.tree }], []).map(n => n.id), ["plan:" + course.id + ":add"]);
+	});
+	await t.test("workspace-scoped summaries preserve selected order without projecting other courses", () => {
+		const all = stores.chatStore.listChats();
+		assert.ok(all.length >= 3);
+		const selected = new Set([all[2]!.id, all[0]!.id]);
+		const expected = all.filter(row => selected.has(row.id));
+		const projected = new Set<string>();
+		const result = stores.chatStore.listChats(record => {
+			projected.add(record.id);
+			return record.messages;
+		}, selected);
+		assert.deepEqual(result, expected);
+		assert.deepEqual(projected, selected);
+		let emptyProjections = 0;
+		assert.deepEqual(stores.chatStore.listChats(record => {
+			emptyProjections++;
+			return record.messages;
+		}, new Set()), []);
+		assert.equal(emptyProjections, 0, "an empty scope must not project any sidebar summaries");
+		assert.deepEqual(stores.chatStore.listChats(), all);
+	});
+
+	await t.test("desktop graph GET preserves scoped/global provenance and index errors", async (endpoint) => {
+		const capability = randomBytes(32).toString("hex");
+		const environment = { LH_DSH_DESKTOP_PROVIDERS: "1", LH_DESKTOP_SERVER: "1", LH_WINDOWS_PRIVATE_DSH_BETA: "0",
+			LH_DESKTOP_API_SECRET: capability };
+		for (const [key, value] of Object.entries(environment)) {
+			const previous = process.env[key];
+			endpoint.after(() => {
+				if (previous === undefined) delete process.env[key];
+				else process.env[key] = previous;
+			});
+			process.env[key] = value;
+		}
+		const { GET } = await import("../../app/api/graph/route.ts");
+		const directory = (name: string) => fs.mkdtempSync(path.join(home, name + "-"));
+		const outside = courses.register(directory("outside"));
+		const empty = courses.register(directory("empty"));
+		const other = stores.chatStore.createChat("Other workspace");
+		courses.bind([other.id], outside.id, "read-only");
+		const birth = { chatId: id, messageId: "legacy-anchor" };
+		const linked = { chatId: other.id, messageId: "other-anchor" };
+		stores.graphStore.appendNode({ id: "n_shared", name: "Shared concept", statement: "Shared example", aliases: [],
+			provenance: [birth, linked], createdAt: saved.createdAt });
+		const request = (spaceId?: string) => {
+			const url = new URL("http://localhost/api/graph");
+			if (spaceId) url.searchParams.set("space", spaceId);
+			return new Request(url, { headers: { "x-learnharness-desktop": capability } });
+		};
+		for (const [spaceId, expected] of [[undefined, [birth, linked]], [space.id, [birth]], [outside.id, [linked]], [empty.id, undefined]] as const) {
+			const response = await GET(request(spaceId));
+			assert.equal(response.status, 200);
+			assert.equal(response.headers.get("cache-control"), "no-store");
+			const view: ReturnType<typeof classroomGraph> = await response.json();
+			assert.deepEqual(view.propositions.find(node => node.id === "n_shared")?.provenance, expected);
+		}
+		const index = path.join(courses.folder, "courses.json");
+		const originalIndex = fs.readFileSync(index);
+		try {
+			fs.writeFileSync(index, "{");
+			await assert.rejects(GET(request(space.id)), SyntaxError);
+		} finally {
+			fs.writeFileSync(index, originalIndex);
+		}
 	});
 });

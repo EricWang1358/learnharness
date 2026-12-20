@@ -183,7 +183,7 @@ async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortS
 	}
 }
 
-function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[] {
+function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[], onlyIds?: ReadonlySet<string>): ChatSummary[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
 		return fs
@@ -200,6 +200,8 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
 						return null;
 					}
+					// Scoped data consumers do not need sidebar state for other courses.
+					if (onlyIds && !onlyIds.has(record.id)) return null;
 					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
 					const projected = projectMessages?.(record) ?? messages;
 					return {
