@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, type RefObject } from "react";
+import { trackDockCaret } from "./dock-caret";
 
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
@@ -194,6 +195,11 @@ export function useDockHeight({
 	// Imperative constraints land before the overlay's later layout effect
 	// measures its morph target/reserve, and before paint (including reveal).
 	useIsoLayoutEffect(measure);
+	useIsoLayoutEffect(() => {
+		if (process.env.LH_RELEASE_PREFIX === "dsh-" && enabled && viewportRef.current) {
+			return trackDockCaret(viewportRef.current);
+		}
+	}, [enabled, viewportRef]);
 	useIsoLayoutEffect(() => {
 		// Ignore already-queued deliveries after variant replacement or Activity
 		// cleanup: old observers must never retarget a newer height animation.

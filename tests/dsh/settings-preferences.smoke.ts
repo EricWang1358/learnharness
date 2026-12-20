@@ -96,6 +96,29 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		await page.waitForSelector(answer, { visible: true });
 		await page.locator(answer).click();
 		await page.keyboard.type("7");
+		// Reflow can hide the insertion point in the text area, in the
+		// enclosing question viewport, or both. No second keystroke needed.
+		await page.$eval(answer, el => {
+			const data = new DataTransfer();
+			data.setData("text/plain", "\n这是我的计算过程。".repeat(28) + "结果是 7。");
+			el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+		});
+		for (const viewport of [{ width: 1060, height: 800 }, { width: 640, height: 600 }]) {
+			await page.setViewport(viewport);
+			await page.waitForFunction(s => {
+				const field = document.querySelector(s);
+				const selection = document.getSelection();
+				if (!field?.textContent?.endsWith("结果是 7。") || field !== document.activeElement || !selection?.rangeCount) return false;
+				const cursor = selection.getRangeAt(0).getBoundingClientRect();
+				return cursor.height > 0 && [field, field.closest("[data-dock-viewport]")!].every(el => {
+					const bounds = el.getBoundingClientRect();
+					return bounds.top <= cursor.top + 2 && cursor.bottom <= bounds.bottom + 2;
+				});
+			}, {}, answer);
+		}
+		await page.$eval(answer, el => document.getSelection()!.selectAllChildren(el));
+		await page.keyboard.sendCharacter("7");
+		await page.setViewport({ width: 1060, height: 800 });
 		await click("settings-entry");
 		await click("settings-nav-classroom");
 		const sizes = await page.$eval(selector("classroom-preview"), el => {
