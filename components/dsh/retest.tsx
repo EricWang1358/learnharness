@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ListChecks, LoaderCircle, Search, X } from "lucide-react";
-import type { RetestDetail, RetestItem, RetestPage, RetestReason, RetestStatus } from "@/src/core";
+import { ArrowLeft, ArrowRight, CalendarDays, Check, ListChecks, LoaderCircle, Search, X } from "lucide-react";
+import type { RetestBatch, RetestDetail, RetestItem, RetestPage, RetestReason, RetestStatus } from "@/src/core";
 import { HostDialog } from "../host-dialog";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { DshPicker } from "./picker";
 import { RetestCard, type RetestDraft } from "./retest-card";
+import { RetestLaunch, RetestPreview } from "./retest-selection";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
 const statuses = { pending: "待复测", passed: "已通过", skipped: "已跳过" } satisfies Record<RetestStatus, string>;
@@ -21,6 +22,7 @@ export function RetestDialog({ initialSpace, close }: { initialSpace: string; cl
 	const w = useWorkspace()!;
 	const [space, setSpace] = useState(initialSpace);
 	const [locked, setLocked] = useState(false);
+	const [offline, setOffline] = useState(false);
 	// While the first problem is loading, focus the heading. Otherwise
 	// the host picks the only mounted text field and answers become searches.
 	const heading = useRef<HTMLHeadingElement>(null);
@@ -31,24 +33,36 @@ export function RetestDialog({ initialSpace, close }: { initialSpace: string; cl
 	}} frame={<div className="ds ds-retest" data-testid="dsh-retest-dialog" />} backdropProps={{ className: "ds-shade" }}>
 		<header>
 			<ListChecks size={20} /><h2 ref={heading} tabIndex={-1}>{t("错题复测")}</h2>
+			<button type="button" className="ds-link ds-retest-offline" data-testid="retest-offline" aria-pressed={offline}
+				disabled={locked} onClick={() => setOffline(!offline)}>{offline && <ArrowLeft size={14} />}{t(offline ? "返回选题" : "离线自测")}</button>
 			<DshPicker variant="compact" label={t("复测工作区")} disabled={locked} value={space} onChange={setSpace} options={[
 				{ value: "", label: t("全部工作区") },
 				...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.name, hint: s.root })),
 			]} />
 			<button type="button" className="ds-icon" data-testid="retest-close" aria-label={t("关闭")} disabled={locked} onClick={close}><X size={18} /></button>
 		</header>
-		<Board key={space} space={space || undefined} close={close} locked={locked} setLocked={setLocked} />
+		<Board key={space} space={space || undefined} close={close} locked={locked} setLocked={setLocked} offline={offline} />
 	</HostDialog>;
 }
 
 type Controls = { space?: string; close: () => void; locked: boolean; setLocked: (locked: boolean) => void };
 
-function Board({ space, close, locked, setLocked }: Controls) {
+function Board({ space, close, locked, setLocked, offline }: Controls & { offline: boolean }) {
 	const t = useUiText();
 	const language = useUiLanguage();
 	const [status, select] = useState<RetestStatus>("pending");
 	const [offset, paginate] = useState(0);
 	const [query, filter] = useState("");
+	const [dates, setDates] = useState(false);
+	const [from, setFrom] = useState("");
+	const [to, setTo] = useState("");
+	const [selection, pick] = useState(() => new Set<string>());
+	const [order, arrange] = useState<RetestBatch["order"]>("list");
+	const toggle = (id: string) => pick(previous => {
+		const changed = new Set(previous);
+		if (changed.has(id)) changed.delete(id); else changed.add(id);
+		return changed;
+	});
 	const [page, setPage] = useState<RetestPage>();
 	const [error, fail] = useState("");
 	const [refresh, reload] = useState(0);
@@ -57,13 +71,16 @@ function Board({ space, close, locked, setLocked }: Controls) {
 	const [drafts] = useState(() => new Map<string, RetestDraft>());
 	const refreshList = useCallback(() => { setPage(undefined); reload(n => n + 1); }, []);
 	const move = (position = 0, tab = status, searching = false) => {
+		// Pagination retains checked rows. A new filter defines a new set,
+		// so a hidden question can never be sent by accident.
+		if (searching || tab !== status) pick(new Set());
 		select(tab); paginate(position); open(undefined); requestFocus(n => searching ? 0 : n + 1); setPage(undefined); fail("");
 	};
 	const choose = (item: RetestItem) => { requestFocus(n => n + 1); open(item); };
 	useEffect(() => {
 		let alive = true;
 		const timer = window.setTimeout(() => {
-			void workspaceRequest<RetestPage>({ action: "retest-list", space, status, query, offset, limit }).then(result => {
+			void workspaceRequest<RetestPage>({ action: "retest-list", space, status, query, from, to, offset, limit }).then(result => {
 				if (!alive) return;
 				if (!result.items.length && offset && offset >= result.total) {
 					paginate(Math.max(0, Math.floor((result.total - 1) / limit) * limit));
@@ -77,8 +94,12 @@ function Board({ space, close, locked, setLocked }: Controls) {
 			}).catch(e => { if (alive) fail(errorText(e)); });
 		}, query ? 180 : 0);
 		return () => { alive = false; window.clearTimeout(timer); };
-	}, [space, status, query, offset, refresh]);
+	}, [space, status, query, from, to, offset, refresh]);
 	const items = page?.items ?? [];
+	const selectable = page?.selectable ?? [];
+	const selected = selectable.filter(item => selection.has(item.id));
+	const all = !!selected.length && selected.length === selectable.length;
+	const filtered = !!(query || from || to);
 	const index = items.findIndex(item => item.id === current?.id);
 	const next = items.slice(index + 1).find(item => item.id !== current?.id);
 	const more = !!page && offset + items.length < page.total;
@@ -91,15 +112,39 @@ function Board({ space, close, locked, setLocked }: Controls) {
 					{t(statuses[s])} <span>{page?.counts[s] ?? "–"}</span>
 				</button>)}
 			</div>
-			<label className="ds-retest-search"><Search size={15} />
-				<input type="search" aria-label={t("搜索题目或课程")} placeholder={t("搜索题目或课程")}
+			<div className="ds-retest-filters"><label className="ds-retest-search"><Search size={15} />
+				<input type="search" aria-label={t("搜索题目或课程")} placeholder={t("搜索题目或课程，如 中等 简答")}
 					value={query} maxLength={500} disabled={locked} onChange={e => { filter(e.target.value); move(0, status, true); }} />
 			</label>
+				<button className="ds-icon" data-testid="retest-dates" aria-label={t("按作答日期筛选")} title={t("按作答日期筛选")}
+					aria-expanded={dates} disabled={locked} data-active={!!(from || to)} onClick={() => setDates(!dates)}><CalendarDays size={17} /></button>
+			</div>
+			{dates && <div className="ds-retest-dates">
+				<label>{t("开始日期")}<input type="date" data-testid="retest-from" value={from} max={to || undefined} disabled={locked}
+					onChange={e => { setFrom(e.target.value); move(0, status, true); }} /></label>
+				<label>{t("结束日期")}<input type="date" data-testid="retest-to" value={to} min={from || undefined} disabled={locked}
+					onChange={e => { setTo(e.target.value); move(0, status, true); }} /></label>
+			</div>}
+			{(!offline || from || to) && <div className="ds-retest-bulk">
+				{!offline && <label>
+					<input type="checkbox" data-testid="retest-all" checked={all} disabled={locked || !selectable.length}
+						ref={node => { if (node) node.indeterminate = !all && !!selected.length; }}
+						onChange={e => pick(new Set(e.target.checked ? selectable.map(item => item.id) : []))} />
+					{t("全选搜索结果")} ({selectable.length})
+				</label>}
+				{(from || to) && <button type="button" className="ds-link" disabled={locked} onClick={() => {
+					setFrom(""); setTo(""); move(0, status, true);
+				}}>{t("清除日期")}</button>}
+			</div>}
 			<div className="ds-retest-list" key={status + offset}>
 				{error ? <div className="ds-retest-notice"><p className="ds-error" role="alert">{t(error)}</p>
 					<button className="ds-button" onClick={() => { fail(""); refreshList(); }}>{t("重试")}</button></div>
-					: !page ? <p role="status">{t("读取中…")}</p> : !items.length ? <p>{t(query ? "没有匹配的题目。" : "这一栏暂时没有题目。")}</p>
-						: items.map(item => <button key={item.id} data-retest-id={item.id} aria-current={current?.id === item.id}
+					: !page ? <p role="status">{t("读取中…")}</p> : !items.length ? <p>{t(filtered ? "没有匹配的题目。" : "这一栏暂时没有题目。")}</p>
+						: items.map(item => <div className="ds-retest-row" key={item.id} data-selected={!offline && selection.has(item.id)}>
+							{!offline && <label><input type="checkbox" data-retest-select={item.id} aria-label={t("选择题目") + " " + item.preview}
+								checked={selection.has(item.id)} disabled={locked || item.kind === "plugin"}
+								onChange={() => { toggle(item.id); choose(item); }} /></label>}
+							<button data-retest-id={item.id} aria-current={current?.id === item.id}
 							data-state={item.status} disabled={locked} onClick={() => choose(item)}>
 							<small>{item.status === "passed" && <Check size={13} />}
 								{t(item.last?.outcome === "assisted" ? "借助提示或订正" : item.last?.outcome === "incorrect" ? "仍需复测"
@@ -107,7 +152,7 @@ function Board({ space, close, locked, setLocked }: Controls) {
 								{item.time != null && <time>{new Date(item.time).toLocaleDateString(language === "en" ? "en" : "zh-CN", { month: "short", day: "numeric" })}</time>}
 							</small>
 							<strong>{item.preview}</strong><span title={item.title}>{item.title}</span>
-						</button>)}
+						</button></div>)}
 			</div>
 			{page && (offset > 0 || more) && <div className="ds-row ds-retest-pages">
 				<button className="ds-icon" aria-label={t("上一页")} disabled={!offset || locked} onClick={() => move(offset - limit)}><ArrowLeft size={16} /></button>
@@ -115,22 +160,29 @@ function Board({ space, close, locked, setLocked }: Controls) {
 				<button className="ds-icon" aria-label={t("下一页")} disabled={!more || locked} onClick={() => move(offset + limit)}><ArrowRight size={16} /></button>
 			</div>}
 		</aside>
-		{current ? <Detail key={current.id} item={current} space={space} close={close} drafts={drafts}
+		{!offline && current ? <section className="ds-retest-main">
+			<header><span title={current.title}>{current.title}</span></header>
+			<Detail key={current.id} item={current} space={space} close={close} drafts={drafts} saved={refreshList}
+				locked={locked} setLocked={setLocked} focusAnswer={0} preview={{ selected: selection.has(current.id), toggle: () => toggle(current.id) }} />
+			<RetestLaunch space={space} items={selected} order={order} arrange={arrange} clear={() => pick(new Set())}
+				close={close} locked={locked} setLocked={setLocked} />
+		</section> : current ? <Detail key={current.id} item={current} space={space} close={close} drafts={drafts}
 			locked={locked} setLocked={setLocked} saved={refreshList} focusAnswer={focusAnswer}
 			next={after || more ? () => after ? choose(after) : move(offset + limit) : undefined} />
 			: <div className="ds-retest-empty" role="status">
 				{!page && !error ? <LoaderCircle className="animate-spin" size={22} /> : <>
-					<ListChecks size={32} /><h3>{t(error ? "题单暂时无法读取" : query ? "试试其他关键词" : status === "pending" ? "暂时没有待复测的题" : "这一栏暂时没有题目。")}</h3>
-					{!query && status === "pending" && !error && <p>{t("答错、不会或借助提示完成的题会出现在这里。跳过的题单独存放。")}</p>}
+					<ListChecks size={32} /><h3>{t(error ? "题单暂时无法读取" : filtered ? "试试其他关键词或日期" : status === "pending" ? "暂时没有待复测的题" : "这一栏暂时没有题目。")}</h3>
+					{!filtered && status === "pending" && !error && <p>{t("答错、不会或借助提示完成的题会出现在这里。跳过的题单独存放。")}</p>}
 				</>}
 			</div>}
 	</div>;
 }
 
 type DetailProps = Controls & {
+	preview?: { selected: boolean; toggle: () => void };
 	item: RetestItem; drafts: Map<string, RetestDraft>; saved: () => void; next?: () => void; focusAnswer: number;
 };
-function Detail({ item, space, drafts, saved, ...controls }: DetailProps) {
+function Detail({ item, space, drafts, saved, preview, ...controls }: DetailProps) {
 	const t = useUiText();
 	const [detail, show] = useState<RetestDetail>();
 	const [error, fail] = useState("");
@@ -147,6 +199,7 @@ function Detail({ item, space, drafts, saved, ...controls }: DetailProps) {
 		{error ? <><p role="alert">{t(error)}</p><button className="ds-button" onClick={reload}>{t("重新读取")}</button></>
 			: <p role="status">{t("读取中…")}</p>}
 	</div>;
+	if (preview) return <RetestPreview detail={detail} locked={controls.locked} {...preview} />;
 	return <RetestCard {...controls} space={space} detail={detail} drafts={drafts} reload={reload}
 		commit={result => { show({ ...detail, status: result.status, last: result.last }); saved(); }} />;
 }

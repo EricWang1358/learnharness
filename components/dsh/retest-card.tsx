@@ -85,7 +85,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 		// Removing Next returns focus to the containing dialog until the new
 		// question loads. Never take focus back from search or another dialog.
 		if (!active || active === document.body || active === field.closest('[role="dialog"]') ||
-			active.matches(".ds-retest > header h2, [data-retest-id], [data-retest-status], .ds-retest-pages button")) {
+			active.matches(".ds-retest > header h2, .ds-retest-offline, [data-retest-id], [data-retest-status], .ds-retest-pages button")) {
 			field.focus({ preventScroll: true });
 		}
 	}, [focusAnswer]);

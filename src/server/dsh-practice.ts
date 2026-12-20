@@ -10,6 +10,7 @@ import type { CompletedTool, LessonPrompt, LessonResult, PracticeImageInput } fr
 import { ChatInputError, assertNativeSubmissionTarget, inputAppends, type TurnInput } from "../core/input-events.ts";
 import { activeProblemOf, pendingProblemDismissalOf, type LhMessage } from "../core/native-messages.ts";
 import { dshOwned, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
+import type { RetestTurn } from "./dsh-retest-practice.ts";
 
 export const PREVIOUS_PRACTICE_READ_ONLY = "This previous practice session is read-only. Start a new practice session to continue.";
 
@@ -99,7 +100,7 @@ function desktopTargets(statement: string, targets: unknown[], graphNodes: Pract
 /** No native caret, plugin job, shell, or resumed receipt can authorize a practice tool. */
 export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () => boolean) {
 	const gate = { problemActive: false };
-	let active: { current(): boolean; terminalAction: boolean } | undefined;
+	let active: { current(): boolean; terminalAction: boolean; retest?: RetestTurn } | undefined;
 	const problem = problemTool(gate, graphNodes, graphEnabled
 		? (statement, targets) => desktopTargets(statement, targets, graphNodes, graphEnabled) : undefined);
 	problem.description += " DSH renders clickable choices. Put each labeled option (A. …, B. …) on its own line in the original order, then a blank line before any instructions. Do not assume the learner lacks buttons.";
@@ -113,6 +114,12 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 				return invalidInputResult(tool.name, ["only the learner can dismiss a problem"]);
 			}
 			const turn = active;
+			if (tool.name === "problem" && turn.retest) {
+				if (!turn.retest.statement) return invalidInputResult(tool.name, ["No new review problem is available this turn. Answer the learner, then stop."]);
+				// The model supplies its reasoning and solution. The exact text and
+				// option order on the card are owned by the selected original.
+				input = { ...input, statement: turn.retest.statement, target: undefined };
+			}
 			turn.terminalAction = true;
 			try {
 				const result = await tool.execute(callId, input, signal);
@@ -131,9 +138,9 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 	}));
 	return {
 		tools,
-		begin(messages: readonly LhMessage[], current: () => boolean) {
+		begin(messages: readonly LhMessage[], current: () => boolean, retest?: RetestTurn) {
 			gate.problemActive = activeProblemOf(messages) !== null;
-			active = { current, terminalAction: false };
+			active = { current, terminalAction: false, retest };
 		},
 		end() { active = undefined; },
 	};

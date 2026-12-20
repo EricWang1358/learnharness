@@ -114,7 +114,7 @@ import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-th
 import { useRouter } from "next/navigation";
 import { PracticeDock, hasRecordedPracticeInput, resumePracticeInput } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
-import { practiceProblemForCall } from "@/src/core";
+import { PRACTICE_PROBLEM_TOOL, practiceProblemForCall } from "@/src/core";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
@@ -1511,8 +1511,13 @@ export function Chat({
 	 * kind, nothing active, nothing in flight, and at least one problem
 	 * has ever been posed (the fresh session's opening turn is owed, not
 	 * the move-on). Enter-on-empty and the Next chip both key on it. */
+	const retestTotal = workspace?.state?.courses[chatId]?.retestTotal;
+	const retestPosition = retestTotal ? nativeMessages.filter(m =>
+		m.role === "toolResult" && !m.isError && m.toolName === PRACTICE_PROBLEM_TOOL).length : 0;
+	const retestFinished = !!retestTotal && retestPosition >= retestTotal && !activeProblem;
 	const nextReady =
 		kind === "practice" &&
+		!retestFinished &&
 		!pending &&
 		!pluginOwnsDock &&
 		!activeProblem &&
@@ -2494,6 +2499,7 @@ export function Chat({
 					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
 					workingRef={workingRef}
 					practice={activeProblem}
+					retestProgress={retestTotal ? retestPosition + " / " + retestTotal : undefined}
 					practiceRecorded={!!dockedProblem && !busy && hasRecordedPracticeInput(canonicalMessages, dockedProblem)}
 					pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
 						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
@@ -2569,6 +2575,7 @@ export function Chat({
 							nextProblem={nextReady}
 							onNext={sendNext}
 							placeholder={nextReady ? workspace ? uiText("继续提问，或按回车开始下一题。") : uiText("Ask anything, or press Enter for the next one.") :
+								retestFinished ? uiText("本组已结束，可以继续追问或请主讲总结。") :
 								managedDshBeta ? uiText("Ask a question about this lesson…") : undefined}
 						/>
 					}
@@ -2830,7 +2837,7 @@ export function DockOverlay({
 	initialQuestionDraft,
 	onSaveQuestionDraft,
 	workingRef,
-	practice, practiceRecorded, pluginPractice,
+	practice, practiceRecorded, retestProgress, pluginPractice,
 	compactionRunning,
 	onSubmitThinking,
 	requiresReveal,
@@ -2894,6 +2901,7 @@ export function DockOverlay({
 	 *  question (the composer is replaced); null in teaching sessions. */
 	practice: { toolCallId: string; input: unknown } | null;
 	practiceRecorded?: boolean;
+	retestProgress?: string;
 	pluginPractice?: Omit<PluginProblemDockProps, "expanded" | "onExpand">;
 	/** (commit, text) — the practice dock's two submit lanes. */
 	onSubmitThinking: (text: string) => void;
@@ -3474,6 +3482,7 @@ export function DockOverlay({
 								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
 							) : practice ? (
 								<PracticeDock
+									retestProgress={retestProgress}
 									viewReader={practiceViewReader}
 									problemCallId={practice.toolCallId}
 									recorded={practiceRecorded}

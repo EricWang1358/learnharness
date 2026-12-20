@@ -143,7 +143,7 @@ export class CourseDirectory {
 			return space;
 		});
 	}
-	birth(id: string, permission: AccessLevel, parentId?: string, draft?: { mode?: CoursePrefs["mode"]; space?: string | null }) {
+	birth(id: string, permission: AccessLevel, parentId?: string, draft?: { mode?: CoursePrefs["mode"]; space?: string | null; retestBatch?: CoursePrefs["retestBatch"] }) {
 		requireCourse(validId(id) && isAccess(permission), "课程设置无效。");
 		return this.edit(index => {
 			if (index.courses[id]) return index.courses[id]!;
@@ -152,6 +152,7 @@ export class CourseDirectory {
 			return index.courses[id] = {
 				spaceId: parent ? parent.spaceId : selected, mode: parent?.mode ?? draft?.mode ?? index.flavor.mode,
 				permission: parent?.permission ?? permission, notes: parent?.notes ?? index.flavor.autoNotes,
+				...(draft?.retestBatch && { retestBatch: draft.retestBatch }),
 			};
 		});
 	}

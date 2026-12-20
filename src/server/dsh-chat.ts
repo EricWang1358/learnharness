@@ -41,6 +41,8 @@ import { answerFailure, turnDiagnosticFor } from "./dsh-answer-failure.ts";
 import { privateDshBetaRequested } from "./desktop-access.ts";
 import { rememberTurnFailure, settledTurnResponse } from "./turn-runs.ts";
 import { persistTurn } from "./turn-service.ts";
+import { classroomDesktop, CourseError, courses } from "./dsh-workspaces.ts";
+import { recordRetestOutcome, retestTurn, type RetestTurn } from "./dsh-retest-practice.ts";
 import { assertPracticeImageInput, assertPrivatePracticeResult, createPracticeLane, isPracticeInput, isPracticeMarker, practicePrompt, practiceToolResults, validatePracticeInput } from "./dsh-practice.ts";
 
 type Classroom = ReturnType<typeof startClassroom>;
@@ -355,6 +357,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	if (save && (practice || !currentLessonReply(record.messages, save.replyId))) return failure("The classroom reply changed", 409);
 	if (input.type === "text" && hasUnresolvedQuestion(record.messages)) return failure("A question is pending", 409);
 	let merged: LhMessage[];
+	let retest: RetestTurn | undefined;
 	try {
 		const id = input.type === "text" ? dshTextInputId(input) : undefined;
 		if (practice && isPracticeInput(input)) assertPracticeImageInput(input, binding.imageInput);
@@ -364,6 +367,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		}
 		const appended = practice && isPracticeInput(input) ? validatePracticeInput(record, input)
 			: input.type === "steers" ? input.steers : inputAppends(record, input);
+		if (practice && binding.desktop && isPracticeInput(input)) retest = retestTurn(courses, stores.chatStore, record, input);
 		const appends = appended.map((m, index) => {
 			const isTail = index === appended.length - 1;
 			if ((practice && !isTail) || input.type === "steers") return m;
@@ -371,6 +375,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		});
 		merged = legacy?.messages ?? [...record.messages, ...appends];
 	} catch (error) {
+		if (error instanceof CourseError) return failure(error.message, error.status);
 		if (error instanceof ChatInputError) return failure(error.message, 400);
 		throw error;
 	}
@@ -458,9 +463,9 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			catch { /* An unreadable graph must not block a lesson. */ }
 			const placement = !practice && activeBinding.desktop.workspace.mode === "learn" && input.type === "answer" &&
 				!hasProbeDone(merged) ? probeFollowup(merged.at(-1)) : undefined;
-			prompt.graphContext = [prompt.graphContext, evidence, reports?.text, placement].filter(Boolean).join("\n") || undefined;
+			prompt.graphContext = [prompt.graphContext, evidence, reports?.text, placement, retest?.instructions].filter(Boolean).join("\n") || undefined;
 		}
-		practice?.begin(merged, () => !cancelled && claim?.isCurrent() === true);
+		practice?.begin(merged, () => !cancelled && claim?.isCurrent() === true, retest);
 		const result = input.type === "answer"
 			? await classroom.answer(chatId, merged, stream, prompt)
 			: await classroom.prompt(chatId, prompt, stream, record.messages);
@@ -652,6 +657,16 @@ function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult
 	}
 	const messages = asAgentMessages([...merged, ...replies]);
 	persistTurn(stores.chatStore, chatId, merged.length, messages, false);
+	if (practice && classroomDesktop() && replies.some(m => m.role === "toolResult" && m.toolName === "conclude" && !m.isError)) {
+		try {
+			const saved = stores.chatStore.getChat(chatId);
+			if (saved) recordRetestOutcome(courses, stores.chatStore, saved, merged.length);
+		} catch {
+			// The committed practice grade remains valid if the source was
+			// deleted or its independent local progress file is unavailable.
+			console.warn("[DSH] Could not update the original review item. The practice grade was saved.");
+		}
+	}
 	const response = replies.find(m => m.role === "assistant");
 	const usage = response && lessonUsage(result, response.id);
 	if (usage) stores.chatStore.appendTurnUsage(chatId, usage);

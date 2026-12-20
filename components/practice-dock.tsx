@@ -39,6 +39,7 @@ import type { LhMessage, PluginSubmissionOccurrence } from "@/src/core";
  */
 
 export interface PracticeDockProps {
+	retestProgress?: string;
 	viewReader?: ViewReaderRef<string>;
 	/** The active problem's tool-call id (submissions target it). */
 	problemCallId: string;
@@ -99,8 +100,9 @@ export function resumePracticeInput(field: HTMLElement | null, controller: Inter
 	field.focus({ preventScroll: true });
 }
 
-export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false, retestProgress }: PracticeDockProps) {
 	const uiText = useUiText();
+	const label = retestProgress ? uiText("错题复测") + " · " + retestProgress : dshPractice ? uiText("练习题") : uiText("Problem");
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
@@ -196,7 +198,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, in
 				className="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
 			>
 				<ChevronRightIcon className="size-4 shrink-0 rotate-90" />
-				<span className="font-medium">{dshPractice ? uiText("练习题") : uiText("Problem")}</span>
+				<span className="font-medium">{label}</span>
 				<span className="min-w-0 flex-1 truncate">{input.statement}</span>
 			</button>
 		);
@@ -216,7 +218,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, in
 			<div data-dock-scroll-area="" className={interactive
 				? cn("max-h-[var(--dock-max-h,55dvh)] overflow-y-auto border-b border-border/60", STACKED_AREA_PAD)
 				: "max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2"}>
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? uiText("练习题") : uiText("Problem")}</div>
+				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
 				{interactive ? (
 					<PracticeAnswer statement={input.statement} value={thinking} onChange={changeThinking} focusInput={focusInput} />
 				) : (

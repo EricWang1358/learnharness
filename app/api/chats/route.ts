@@ -1,9 +1,9 @@
 import {
 	chainsForSelection, danglingQuestionOf, formatChainLine, isAccess, isDshMode, newGraphContextMessage,
-	phaseAt3Lh, productDshModelStatus, THINKING_LEVELS, type ChatListItem, type ChatSettings, type GraphContextPick,
+	phaseAt3Lh, productDshModelStatus, THINKING_LEVELS, type ChatListItem, type ChatSettings, type GraphContextPick, type RetestBatch,
 } from "@/src/core";
 import {
-	classroomDesktop, compactionInFlight, courses, createChat, defaultCoursePermission, desktopClassroom,
+	classroomDesktop, compactionInFlight, CourseError, courses, createChat, defaultCoursePermission, desktopAPIAuthorized, desktopClassroom, prepareRetestBatch,
 	isTurnRunning, lessonClarifications, listChats, markNewPrivateDshBetaCourse, notifyCourseChange,
 	privateDshBetaApiMatches, privateDshBetaCourseIds, privateDshBetaDenied, privateDshBetaOwnsCourse,
 	privateDshBetaRequested, privateDshBetaRequestAuthorized, privateDshBetaRuntimePresent,
@@ -123,7 +123,7 @@ export async function GET(req?: Request): Promise<Response> {
 
 export async function POST(req: Request) {
 	if (privateDshBetaRequested()) return createPrivateDshBetaCourse(req);
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown;
+	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown; retestBatch?: unknown;
 		workspace?: { mode?: unknown; permission?: unknown; confirmed?: unknown; space?: unknown } } | null;
 	if (body === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	const title = typeof body.title === "string" ? body.title : "";
@@ -140,11 +140,26 @@ export async function POST(req: Request) {
 	}
 	if (draft?.space !== undefined && draft.space !== null && !courses.read().spaces.some(s => s.id === draft.space))
 		return Response.json({ error: "所选工作区不可用。" }, { status: 409 });
+	let retestBatch: RetestBatch | undefined;
+	if (body.retestBatch !== undefined) {
+		if (!permission || !desktopAPIAuthorized(req.headers) || req.headers.get("x-lh-workspace") !== "1")
+			return Response.json({ error: "仅限学习版桌面窗口。" }, { status: 403 });
+		if (!kind || draft?.mode !== "learn" || (draft.space !== null && typeof draft.space !== "string") || body.graphContext !== undefined)
+			return Response.json({ error: "复测练习参数无效。" }, { status: 400 });
+		try {
+			retestBatch = await prepareRetestBatch(courses, stores.chatStore, body.retestBatch, draft.space ?? undefined, req.signal);
+			req.signal.throwIfAborted();
+		} catch (e) {
+			return e instanceof CourseError ? Response.json({ error: e.message }, { status: e.status })
+				: Response.json({ error: "未能创建复测练习，请重试。" }, { status: 503 });
+		}
+	}
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
 	if (permission) {
 		courses.birth(chat.id, permission, undefined, {
 			mode: isDshMode(draft?.mode) ? draft.mode : undefined,
 			space: typeof draft?.space === "string" || draft?.space === null ? draft.space : undefined,
+			retestBatch,
 		});
 		notifyCourseChange();
 	}

@@ -32,7 +32,10 @@ export async function dshWorkspaceGet(req: Request) {
 		const queue = assistantQueue();
 		const { courses: prefs, active, flavor, spaces } = courses.read();
 		const state: WorkspaceView = {
-			active, spaces, courses: prefs, flavor, tasks: queue.list(),
+			active, spaces, flavor, tasks: queue.list(),
+			// Keep the queue on the server. All the dock needs is its length.
+			courses: Object.fromEntries(Object.entries(prefs).map(([id, { retestBatch, ...course }]) =>
+				[id, retestBatch ? { ...course, retestTotal: retestBatch.items.length } : course])),
 			creator: creatorRevisions(),
 			interludeRunning: interludesRunning(),
 			defaultPermission: isAccess(catalog.defaultPreset) ? catalog.defaultPreset : "read-only",

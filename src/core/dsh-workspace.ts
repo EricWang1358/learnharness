@@ -35,6 +35,7 @@ export function movedPath(file: string, change: FolderChange) {
 	return file === change.from || file.startsWith(change.from + "/") ? change.to + file.slice(change.from.length) : file;
 }
 export interface CoursePrefs {
+	retestBatch?: RetestBatch;
 	spaceId?: string;
 	mode: DshMode;
 	permission: AccessLevel;
@@ -113,7 +114,7 @@ export interface WorkspaceView {
 	defaultPermission: AccessLevel;
 	permissions: { value: string; name: string; description?: string; sandbox: string; approval: string }[];
 	defaultPermissions: WorkspaceView["permissions"];
-	courses: Record<string, CoursePrefs>;
+	courses: Record<string, Omit<CoursePrefs, "retestBatch"> & { retestTotal?: number }>;
 	tasks: AssistantInfo[];
 	approvals: WorkspaceApproval[];
 	traces: Record<string, WorkspaceTrace[]>;
@@ -144,7 +145,9 @@ export type RetestItem = {
 	kind: "quiz" | "explain" | "practice" | "plugin";
 	last?: RetestAttempt;
 };
-export type RetestPage = { items: RetestItem[]; counts: Record<RetestStatus, number>; offset: number; total: number };
+export type RetestRef = Pick<RetestItem, "course" | "id">;
+export type RetestBatch = { order: "list" | "ai"; items: RetestRef[] };
+export type RetestPage = { items: RetestItem[]; selectable: RetestRef[]; counts: Record<RetestStatus, number>; offset: number; total: number };
 export type RetestDetail = RetestItem & {
 	question: string;
 	context?: string;

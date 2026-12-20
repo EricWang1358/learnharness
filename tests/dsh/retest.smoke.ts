@@ -142,6 +142,7 @@ test("DSH retest keeps question context and drafts, distinguishes assisted from 
 		const open = async () => {
 			await page.locator('[data-testid="dsh-retest"]').click();
 			await page.waitForSelector(dialog, { visible: true });
+			await action("offline");
 		};
 		const selectRow = async (item: RetestItem) => {
 			await page.locator(row(item)).click();

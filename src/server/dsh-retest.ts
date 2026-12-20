@@ -1,9 +1,9 @@
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import { readContentSpans, recoverDocumentLayout } from "../core/content-reader.ts";
-import type { RetestAttempt, RetestDetail, RetestItem, RetestPage, RetestReason } from "../core/dsh-workspace.ts";
+import type { RetestAttempt, RetestDetail, RetestItem, RetestPage, RetestReason, RetestRef } from "../core/dsh-workspace.ts";
 import { PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import { toolQuestionKind } from "../core/pending.ts";
-import { parsePracticeOptions } from "../core/practice-options.ts";
+import { isPracticeFillBlank, parsePracticeOptions } from "../core/practice-options.ts";
 import { isCorrect, normalizeOptions, resolveCorrect } from "../core/question-core.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
 import { parseExplainInput, parseQuizInput } from "../core/tool-parts.ts";
@@ -140,12 +140,16 @@ function quizFields(input: unknown, saved: Record<string, unknown> | undefined, 
 	};
 }
 
+function questionInput(record: ChatRecord, pose: SessionEvidenceEvent) {
+	const message = record.messages[pose.messageIndex];
+	const block = message?.role === "assistant" ? message.content[pose.partIndex] : undefined;
+	return block?.type === "toolCall" ? block.arguments : undefined;
+}
+
 function detail(record: ChatRecord, row: Occurrence, last?: RetestAttempt): RetestDetail {
 	const { pose, result, question, previousWork } = row;
 	if (row.kind === "plugin") return { ...item(record, row, last), question };
-	const message = record.messages[pose.messageIndex];
-	const block = message?.role === "assistant" ? message.content[pose.partIndex] : undefined;
-	const input = block?.type === "toolCall" ? block.arguments : undefined;
+	const input = questionInput(record, pose);
 	const saved = savedResult(record, result);
 	const previous = result.choices?.map(option => option.label).join("、") ?? result.text ?? result.otherText;
 	const quiz = row.kind === "quiz" ? quizFields(input, saved, result) : undefined;
@@ -160,22 +164,80 @@ function detail(record: ChatRecord, row: Occurrence, last?: RetestAttempt): Rete
 	};
 }
 
-function page(directory: CourseDirectory, chats: Sources, visible: Set<string> | undefined, input: Record<string, unknown>): RetestPage {
+// Only add labels supported by the question format. In particular, difficulty
+// can be searched verbatim in the question, never inferred from prior answers.
+function questionType(record: ChatRecord, row: Occurrence) {
+	if (row.kind === "quiz") {
+		const quiz = quizFields(questionInput(record, row.pose), savedResult(record, row.result), row.result);
+		return quiz.options ? (quiz.multiple ? "多选题" : "单选题") : "";
+	}
+	if (row.kind === "explain") return "简答题";
+	if (row.kind !== "practice") return "";
+	const format = parsePracticeOptions(row.question)?.kind;
+	if (format === "bank" || isPracticeFillBlank(row.question)) return "填空题";
+	return format === "multiple" ? "多选题" : format === "single" ? "单选题" : "";
+}
+
+function matches(record: ChatRecord, row: Occurrence, terms: string[]) {
+	const title = record.title.toLowerCase();
+	const question = row.question.toLowerCase();
+	let format: string | undefined;
+	return terms.every(term => {
+		if (title.includes(term) || question.includes(term)) return true;
+		if (!/^(?:单选|多选|简答|填空)题?$/.test(term)) return false;
+		format ??= questionType(record, row);
+		return format.includes(term);
+	});
+}
+
+// Date controls supply local calendar dates. End at the next local midnight,
+// including on days whose duration differs from 24 hours.
+function dateBoundary(value: unknown, end: boolean) {
+	if (value === undefined || value === "") return undefined;
+	requireCourse(typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value), "复测日期无效。");
+	const date = new Date(value + "T00:00:00");
+	const [year, month, day] = value.split("-").map(Number);
+	requireCourse(date.getFullYear() === year && date.getMonth() + 1 === month && date.getDate() === day, "复测日期无效。");
+	return end ? date.setHours(24, 0, 0, 0) : date.getTime();
+}
+
+function retestScope(directory: CourseDirectory, space: unknown) {
+	const index = directory.read();
+	if (space != null) {
+		requireCourse(typeof space === "string", "工作区编号无效。");
+		spaceById(index, space);
+	}
+	// Replaying a source problem in a practice session must not add the
+	// resulting mistakes back into the picker as fresh source questions.
+	const allows = (id: unknown): id is string => validId(id) && !index.courses[id]?.retestBatch
+		&& (space == null || index.courses[id]?.spaceId === space);
+	return {
+		allows,
+		courses: (chats: Sources) => new Set((space == null ? chats.listChats().map(chat => chat.id) : Object.keys(index.courses)).filter(allows)),
+	};
+}
+
+function page(directory: CourseDirectory, chats: Sources, scope: ReturnType<typeof retestScope>, input: Record<string, unknown>): RetestPage {
 	const { status = "pending", offset = 0, limit = 30, query = "" } = input;
 	requireCourse(status === "pending" || status === "passed" || status === "skipped", "复测分类无效。");
 	requireCourse(typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0
 		&& typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 && limit <= 100, "复测页码无效。");
 	requireCourse(typeof query === "string" && query.length <= 500, "复测搜索内容过长。");
-	const search = query.trim().toLowerCase();
+	const terms = query.toLowerCase().split(/\s+/u).filter(Boolean);
+	const from = dateBoundary(input.from, false);
+	const until = dateBoundary(input.to, true);
+	requireCourse(from === undefined || until === undefined || from < until, "开始日期不能晚于结束日期。");
 	const counts = { pending: 0, passed: 0, skipped: 0 };
 	const rows: RetestItem[] = [];
-	for (const course of visible ?? new Set(chats.listChats().map(chat => chat.id))) {
-		if (!validId(course)) continue;
+	for (const course of scope.courses(chats)) {
 		const record = chats.getChat(course);
 		if (!record || record.id !== course) continue;
 		let attempts: ReturnType<typeof readRetests> | undefined;
 		for (const row of occurrences(record)) {
-			if (search && !record.title.toLowerCase().includes(search) && !row.question.toLowerCase().includes(search)) continue;
+			const time = row.result.atMs ?? row.pose.atMs;
+			if (from !== undefined && (time == null || time < from)) continue;
+			if (until !== undefined && (time == null || time >= until)) continue;
+			if (terms.length && !matches(record, row, terms)) continue;
 			attempts ??= readRetests(directory, course);
 			const last = attempts[row.id];
 			const value = item(record, row, last && { time: last.time, outcome: last.outcome });
@@ -185,22 +247,49 @@ function page(directory: CourseDirectory, chats: Sources, visible: Set<string> |
 	}
 	rows.sort((a, b) => Number(a.reason === "weakEvidence") - Number(b.reason === "weakEvidence")
 		|| (b.last?.time ?? b.time ?? 0) - (a.last?.time ?? a.time ?? 0) || a.id.localeCompare(b.id));
-	return { items: rows.slice(offset, offset + limit), counts, offset, total: rows.length };
+	const selectable = rows.filter(row => row.kind !== "plugin").map(({ id, course }) => ({ id, course }));
+	return { items: rows.slice(offset, offset + limit), selectable, counts, offset, total: rows.length };
+}
+
+const missing = "原题已删除或不在当前工作区。";
+
+/** Resolve only selected references from live sources, once per course. The
+ * request's order is the practice order, even when courses are interleaved. */
+export function getRetestBatch(directory: CourseDirectory, chats: Sources, refs: readonly RetestRef[], space?: string): RetestDetail[] {
+	const scope = retestScope(directory, space);
+	requireCourse(Array.isArray(refs) && refs.length, "请先选择要练习的原题。");
+	const grouped = new Map<string, Map<string, number>>();
+	for (const [position, ref] of refs.entries()) {
+		requireCourse(validRetestId(ref?.id) && scope.allows(ref.course), missing, 404);
+		const positions = grouped.get(ref.course) ?? new Map<string, number>();
+		requireCourse(!positions.has(ref.id), "请勿重复选择同一道原题。");
+		positions.set(ref.id, position);
+		grouped.set(ref.course, positions);
+	}
+	const resolved: RetestDetail[] = [];
+	for (const [course, positions] of grouped) {
+		const record = chats.getChat(course);
+		requireCourse(record && record.id === course, missing, 404);
+		const attempts = readRetests(directory, course);
+		for (const row of occurrences(record)) {
+			const position = positions.get(row.id);
+			if (position === undefined) continue;
+			requireCourse(row.kind !== "plugin", "插件题仅支持预览，无法加入练习。");
+			resolved[position] = detail(record, row, attempts[row.id]);
+			positions.delete(row.id);
+			if (!positions.size) break;
+		}
+		requireCourse(!positions.size, missing, 404);
+	}
+	return resolved;
 }
 
 export function retestRequest(directory: CourseDirectory, chats: Sources, input: Record<string, unknown>): RetestPage | RetestDetail | RetestItem {
 	const { action, space, course, id } = input;
-	const index = directory.read();
-	let visible: Set<string> | undefined;
-	if (space != null) {
-		requireCourse(typeof space === "string", "工作区编号无效。");
-		spaceById(index, space);
-		visible = new Set(Object.keys(index.courses).filter(key => index.courses[key]?.spaceId === space));
-	}
-	if (action === "retest-list") return page(directory, chats, visible, input);
+	const scope = retestScope(directory, space);
+	if (action === "retest-list") return page(directory, chats, scope, input);
 	requireCourse(action === "retest-record" || action === "retest-detail", "复测操作无效。");
-	const missing = "原题已删除或不在当前工作区。";
-	requireCourse(validId(course) && validRetestId(id) && (!visible || visible.has(course)), missing, 404);
+	requireCourse(scope.allows(course) && validRetestId(id), missing, 404);
 	const record = chats.getChat(course);
 	requireCourse(record && record.id === course, missing, 404);
 	for (const row of occurrences(record)) {

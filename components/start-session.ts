@@ -8,6 +8,7 @@ interface SessionCreation {
 	openingText?: string;
 	workspace?: import("./dsh/workspace").Birth;
 	kind?: "practice";
+	retestBatch?: import("@/src/core").RetestBatch;
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
 }
 
@@ -27,11 +28,14 @@ export class SessionStarter {
 			this.created = undefined;
 			const res = await fetchLike("/api/chats", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: { "Content-Type": "application/json", ...(body.retestBatch && { "x-lh-workspace": "1" }) },
 				body: JSON.stringify(body),
 				signal,
 			});
-			if (!res.ok) throw new Error(OPENING_PROMPT_FAILURE);
+			if (!res.ok) {
+				const reason = body.retestBatch && (await res.json().catch(() => null))?.error;
+				throw new Error(typeof reason === "string" && reason.length <= 160 ? reason : OPENING_PROMPT_FAILURE);
+			}
 			const result = await res.json() as { id?: unknown };
 			// The server may finish creation after the caller has left. It no
 			// longer owns a handoff, even if the late response was successful.
