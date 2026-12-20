@@ -3,12 +3,12 @@
 import { useSyncExternalStore } from "react";
 import {
 	FACTORY_SETTINGS, sanitizeDictationSettings, sanitizeUserSettings, isDictationEngineId,
-	type DictationEngineId, type DictationLanguage, type DictationSettings, type UserSettings,
+	type DictationEngineId, type DictationLanguage, type DictationServiceSettings, type DictationSettings, type UserSettings,
 } from "@/src/core";
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
 
-export type DictationRunConfig = Required<DictationSettings>;
-const resolve = (section: DictationSettings): DictationRunConfig => ({
+export type DictationRunConfig = Required<DictationServiceSettings>;
+const resolve = ({ controls: _controls, ...section }: DictationSettings): DictationRunConfig => ({
 	...FACTORY_SETTINGS.dictation,
 	...(process.env.LH_RELEASE_PREFIX === "dsh-" ? { language: "multi" as const, engine: "sensevoice" as const } : {}),
 	...section,
@@ -67,7 +67,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 	function savePatch(patch: Partial<DictationSettings>): Promise<boolean> {
 		if (writing || snapshot.section === undefined) return Promise.resolve(false);
 		const desired = sanitizeDictationSettings({ ...snapshot.section, ...patch });
-		const changesRouting = Object.keys(patch).some(key => key !== "language");
+		const changesRouting = Object.keys(patch).some(key => key !== "language" && key !== "controls");
 		revision++;
 		reading = null;
 		writing = Promise.resolve().then(async () => {
@@ -151,6 +151,11 @@ function subscribe(listener: () => void) {
 }
 
 const ignoreSubscription = () => () => {};
+
+/** The most recent confirmed controls, also available to deferred draft appends. */
+export function currentDictationControls() {
+	return process.env.LH_RELEASE_PREFIX === "dsh-" ? store.getSnapshot().section?.controls : undefined;
+}
 
 /** Disabled surfaces do not join the settings subscription or see cached routes. */
 export function useDictationLanguage(enabled = true) {

@@ -7,7 +7,7 @@ import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
 import { DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, isLocalDictationEngine, type LocalDictationEngine } from "@/src/core";
 import { selectedMic, VoiceSourcePicker } from "@/components/settings/dsh-voice-source";
-import { useDictationLanguage } from "@/components/dictation-preference";
+import { currentDictationControls, useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 import { DICTATION_KEYLESS, DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
@@ -86,8 +86,9 @@ let dictationFinisher: (() => Promise<void>) | null = null;
 export function finishDictation(): Promise<void> {
 	return dictationFinisher ? dictationFinisher() : Promise.resolve();
 }
-export function joinDictation(current: string, final: string): string {
-	return current ? current.replace(/\s+$/, "") + " " + final : final;
+export function joinDictation(current: string, final: string, separator = currentDictationControls()?.separator) {
+	if (!current || separator === "none") return current + final;
+	return current.replace(/\s+$/, "") + (separator === "newline" ? "\n" : " ") + final;
 }
 export function usePluginQuestionDictationTarget(append: (text: string) => void | Promise<void>, claimed: boolean) {
 	useEffect(() => {
@@ -115,6 +116,7 @@ export function useDictationTarget(append: (text: string) => void, claimed: bool
 export type DictationPhase = "idle" | "connecting" | "recording" | "stopping";
 export interface DictationDestination { id: string; append: (text: string) => void | Promise<void> }
 export type Dictation = {
+	controls?: ReturnType<typeof currentDictationControls>;
 	phase: DictationPhase;
 	destinationId: string;
 	blocked?: boolean;
@@ -145,7 +147,8 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const uiText = useUiText();
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
-	const { confirmRecordingConfig, selectedEngine } = useDictationLanguage(enabled);
+	const { confirmRecordingConfig, selectedEngine, section } = useDictationLanguage(enabled);
+	const clipSeconds = useRef<number>(DSH_CLIP_SECONDS);
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
 	const phaseRef = useRef<DictationPhase>("idle");
 	const setPhase = useCallback((next: DictationPhase) => { phaseRef.current = next; setPhaseState(next); }, []);
@@ -276,6 +279,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			if (dshVoice && visibleEngine !== config.engine && !isLocalDictationEngine(config.engine)) {
 				throw new DictationSetupError(uiText("语音服务已更改，请确认后重新录音"), "dictation");
 			}
+			clipSeconds.current = currentDictationControls()?.clipSeconds ?? DSH_CLIP_SECONDS;
 			const session = await startDictationSession(config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
 				limit: () => { if (gen === genRef.current) stop(); },
@@ -331,7 +335,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	}, [disabled, cancel]);
 	useEffect(() => {
 		if (!dshVoice || phase !== "recording") return;
-		const timer = setTimeout(stop, DSH_CLIP_SECONDS * 1000);
+		const timer = setTimeout(stop, clipSeconds.current * 1000);
 		return () => clearTimeout(timer);
 	}, [phase, stop]);
 	const finishCurrent = useCallback((): Promise<void> => new Promise((resolve, reject) => {
@@ -359,7 +363,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	useEffect(() => enabled ? () => cleanup("", undefined, false) : undefined, [cleanup, enabled]);
 	useEffect(() => enabled ? registerController(owner, { primary, toggle, cancel }) : undefined,
 		[enabled, owner, primary, toggle, cancel]);
-	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); } };
+	return { controls: dshVoice ? section?.controls : undefined, phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); } };
 }
 
 /** A caller with multiple fields keys this by question; unmount cancels delayed results. */
@@ -411,10 +415,11 @@ export function DictationBar({ dictation, disabled = false, compact = false, bef
 	if (!active && dshVoice) {
 		const settings = () => { clearError(); beforeSettings?.(); openSettings("voice"); };
 		const label = error || uiText("语音输入");
-		return <div className="inline-flex h-7 min-w-0 items-center justify-center gap-2 text-muted-foreground">
+		return <div data-voice-toolbar={dictation.controls?.toolbar ?? "compact"} className="inline-flex h-7 min-w-0 items-center justify-center gap-2 text-muted-foreground">
 			<button type="button" title={label} aria-label={label} data-testid="dictation-toggle" data-error={error ? "true" : undefined} disabled={disabled || blocked}
 				onClick={row ? settings : toggle} className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-accent disabled:opacity-50">
 				<MicIcon className="size-4 shrink-0"/>{(!compact || error) && <span className="truncate">{label}</span>}
+				{compact && !error && dictation.controls?.toolbar === "labeled" && <span className="ds-voice-label">{label}</span>}
 			</button>
 			<VoiceSourcePicker openSettings={settings} compact={compact}/>
 		</div>;

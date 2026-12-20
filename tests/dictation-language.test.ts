@@ -8,6 +8,26 @@ import { sanitizeUserSettings } from "../src/core/settings.ts";
 import { resolveSettings } from "../src/core/settings-resolution.ts";
 import { parseDictationSettingsBody } from "../src/server/settings-body.ts";
 
+describe("DSH recording controls", () => {
+	it("round-trips explicit choices without changing the service or older records", () => {
+		for (const clipSeconds of [15, 30, 60, 90]) {
+			const controls = { clipSeconds, separator: "newline", toolbar: "minimal", readingMic: false };
+			const dictation = { engine: "sensevoice", controls };
+			assert.deepEqual(parseDictationSettingsBody(dictation), { ok: true, settings: dictation });
+			const record = sanitizeUserSettings({ version: 1, dictation });
+			assert.deepEqual(resolveSettings(record).dictation.controls, controls);
+		}
+		assert.equal(resolveSettings(null).dictation.controls, undefined);
+	});
+	it("rejects unsafe durations and unknown options without losing an existing engine on load", () => {
+		for (const controls of [null, [], { clipSeconds: 91 }, { clipSeconds: 0 }, { clipSeconds: "30" },
+			{ readingMic: "false" }, { toolbar: "missing" }, { separator: "\n" }]) {
+			assert.equal(parseDictationSettingsBody({ controls }).ok, false);
+			assert.deepEqual(sanitizeUserSettings({ version: 1, dictation: { engine: "parakeet", controls } })?.dictation, { engine: "parakeet" });
+		}
+	});
+});
+
 describe("Nova-3 dictation language contract", () => {
 	it("offers monolingual languages/locales and a distinct multilingual mode", () => {
 		assert.equal(DICTATION_LANGUAGES[0]?.code, "multi");

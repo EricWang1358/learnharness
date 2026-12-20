@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { DICTATION_MAX_PCM_BYTES } from "../src/core/dictation.ts";
-import type { DictationSettings } from "../src/core/settings.ts";
+import type { DictationServiceSettings } from "../src/core/settings.ts";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-batch-stt-"));
 const authFile = path.join(tmp, "auth.json");
@@ -20,7 +20,7 @@ const { PUT: putSettings } = await import("../app/api/settings/[section]/route.t
 const { GET: getSettings } = await import("../app/api/settings/route.ts");
 const { SETTINGS_FILE } = await import("../config.ts");
 
-const defaults: Required<DictationSettings> = {
+const defaults: Required<DictationServiceSettings> = {
 	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo",
 };
 const pcm = new Uint8Array([0, 0, 1, 128, 255, 127]);
@@ -34,7 +34,7 @@ beforeEach(() => {
 });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-function recording(config: Required<DictationSettings> = defaults, options: RequestInit = {}) {
+function recording(config: Required<DictationServiceSettings> = defaults, options: RequestInit = {}) {
 	return new Request(`http://localhost/api/stt/transcribe/${config.engine}`, {
 		method: "POST", body: pcm, ...options,
 		headers: { "content-type": "application/octet-stream", "x-dictation-config": encodeURIComponent(JSON.stringify(config)), ...options.headers },

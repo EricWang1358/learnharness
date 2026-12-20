@@ -36,7 +36,7 @@ import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
+import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, parseDictationControls, type DictationControls, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
@@ -354,13 +354,18 @@ export interface GeneralSettings {
 }
 
 /** One app-wide dictation preference, shared by every composer. */
-export interface DictationSettings {
+export interface DictationServiceSettings {
 	/** Absent preserves existing Deepgram setups; selection is never inferred from other keys. */
 	engine?: DictationEngineId;
 	language?: DictationLanguage;
 	customBaseUrl?: string;
 	customModel?: string;
 	groqModel?: GroqDictationModel;
+}
+
+/** UI preferences stay out of the service configuration sent with audio. */
+export interface DictationSettings extends DictationServiceSettings {
+	controls?: DictationControls;
 }
 
 export function sanitizeDictationSettings(raw: Record<string, unknown>): DictationSettings {
@@ -370,6 +375,8 @@ export function sanitizeDictationSettings(raw: Record<string, unknown>): Dictati
 	if (typeof raw.customBaseUrl === "string" && raw.customBaseUrl.length <= 2048) result.customBaseUrl = normalizeBaseUrl(raw.customBaseUrl);
 	if (typeof raw.customModel === "string" && raw.customModel.length <= 256) result.customModel = raw.customModel.trim();
 	if (isGroqDictationModel(raw.groqModel)) result.groqModel = raw.groqModel;
+	const controls = parseDictationControls(raw.controls);
+	if (controls && Object.keys(controls).length) result.controls = controls;
 	return result;
 }
 
@@ -588,7 +595,7 @@ export interface FactorySettings {
 	version: number;
 	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
 	general: Required<GeneralSettings>;
-	dictation: Required<DictationSettings>;
+	dictation: Required<DictationServiceSettings>;
 	appearance: {
 		theme: string;
 		background: string | null;

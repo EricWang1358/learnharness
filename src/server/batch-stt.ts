@@ -1,7 +1,7 @@
 import {
 	DICTATION_ENGINES, DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, batchDictationLanguageHint, dictationKey, isDictationEngineId, isDictationLanguage, isGroqDictationModel, isLocalDictationEngine,
 } from "../core/dictation.ts";
-import { normalizeBaseUrl, type DictationSettings } from "../core/settings.ts";
+import { normalizeBaseUrl, type DictationServiceSettings } from "../core/settings.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
 import { readSettings } from "../store/settings.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
@@ -10,7 +10,7 @@ import { keyValue } from "./keys.ts";
 import { transcribeParakeet, localSttDeps } from "./local-stt/http.ts";
 
 /** Only public engine ids cross the settings boundary. Never probe a cloud endpoint. */
-export function availableDictationEngines(settings?: DictationSettings) {
+export function availableDictationEngines(settings?: DictationServiceSettings) {
 	return DICTATION_ENGINES.map(e => e.id).filter(id => {
 		try {
 			if (isLocalDictationEngine(id)) {
@@ -27,7 +27,7 @@ export function availableDictationEngines(settings?: DictationSettings) {
 	});
 }
 
-type Config = Required<DictationSettings>;
+type Config = Required<DictationServiceSettings>;
 const HEADER_LIMIT = 8192;
 const RESPONSE_LIMIT = 1024 * 1024;
 const OPENAI_ERROR_LIMIT = 16 * 1024;

@@ -2515,7 +2515,7 @@ export function Chat({
 					onReserve={reportDockReserve}
 					dictationSlot={!managedDshBeta && <><CourseActions course={chatId} /><DictationBar compact dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} /></>}
 					dictationCancel={dictation.cancel}
-					readingDictation={process.env.LH_RELEASE_PREFIX === "dsh-" && !managedDshBeta && (!pluginOwnsDock || pluginMicAvailable) ? recording : undefined}
+					readingDictation={process.env.LH_RELEASE_PREFIX === "dsh-" && recording.controls?.readingMic !== false && !managedDshBeta && (!pluginOwnsDock || pluginMicAvailable) ? recording : undefined}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={!managedDshBeta && (
 						zeroKeys ? (

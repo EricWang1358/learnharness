@@ -139,6 +139,13 @@
 }
 [data-dsh-desktop] .lh-stats-input [data-testid=dsh-voice-picker] { flex: none; gap: 3px; padding-inline: 4px; }
 [data-dsh-desktop] .lh-stats-input > :has(> [data-testid=dictation-toggle]) { height: 30px; gap: 3px; }
+.ds-voice-label, [data-dsh-desktop] .lh-stats-input [data-voice-toolbar=minimal] .ds-voice-settings { display: none; }
+@container ds-stats (min-width: 640px) {
+	[data-dsh-desktop] .lh-stats-input [data-voice-toolbar=labeled] [data-testid=dictation-toggle]:has(.ds-voice-label) {
+		width: auto; border-radius: 8px; padding-inline: 6px;
+	}
+	.lh-stats-input .ds-voice-label { display: inline; white-space: nowrap; }
+}
 @container ds-stats (width > 0) {
 	.lh-stats-input { flex-basis: min(235px, 100%); }
 	.lh-stats-input:has([data-testid=dictation-bar]) { flex-basis: min(300px, 100%); }

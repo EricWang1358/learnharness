@@ -16,6 +16,25 @@ test("engine and language saves preserve the entire confirmed dictation section"
 	assert.equal((await store.getConfig()).engine, "groq");
 });
 
+test("voice controls survive a reload, never enter the audio config and reset independently", async () => {
+	const original: DictationSettings = { engine: "sensevoice", language: "multi", customModel: "spare" };
+	let section = original;
+	const open = () => createDictationLanguageStore(async (_url, init) => {
+		if (init?.method === "PUT") section = JSON.parse(init.body as string);
+		return Response.json({ settings: { version: 1, dictation: section }, dictationEngine: "sensevoice" });
+	});
+	const first = open();
+	await first.getConfig();
+	const controls = { clipSeconds: 15, separator: "none", toolbar: "labeled", readingMic: false } as const;
+	assert.ok(await first.savePatch({ controls }));
+	const second = open();
+	const config = await second.confirmRecordingConfig();
+	assert.deepEqual(second.getSnapshot().section?.controls, controls);
+	assert.ok(config && !("controls" in config));
+	assert.ok(await second.savePatch({ controls: undefined }));
+	assert.deepEqual(section, original);
+});
+
 test("a failed engine switch never records under the previous engine", async () => {
 	let fail = true;
 	const store = createDictationLanguageStore(async (_url, init) => {

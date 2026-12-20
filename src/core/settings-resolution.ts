@@ -38,6 +38,7 @@ import {
 	type DisclosureKind,
 	type FactorySettings,
 	type GeneralSettings,
+	type DictationServiceSettings,
 	type DictationSettings,
 	type CompactionSettings,
 	type CustomModel,
@@ -81,7 +82,7 @@ export function resolveExpandByDefault(stored: AppearanceSettings["expandByDefau
 /** The concrete view: every knob resolved, no absent fields. */
 export interface EffectiveSettings {
 	general: Required<GeneralSettings>;
-	dictation: Required<DictationSettings>;
+	dictation: Required<DictationServiceSettings> & DictationSettings;
 	agent: {
 		workerRequestConcurrency: number;
 		models: Record<BackgroundModelRole, EffectiveModelSpec | undefined>;

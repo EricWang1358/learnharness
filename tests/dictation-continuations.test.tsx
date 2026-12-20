@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { Home } from "../components/home.tsx";
 import { DraftShell } from "../components/new-session.tsx";
 import { Chat } from "../components/chat.tsx";
+import { joinDictation } from "../components/dictation.tsx";
 import { PluginStandardComposer } from "../components/plugin-composer.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { rightPanelLayouts } from "../components/right-panel-layout.ts";
@@ -13,6 +14,12 @@ import type { LhMessage } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 const error = "Fixture transcription failed";
+test("speech separators keep the first note clean and respect existing text", () => {
+	assert.equal(joinDictation("", "首段", "newline"), "首段");
+	assert.equal(joinDictation("原稿\n", "新段", "newline"), "原稿\n新段");
+	assert.equal(joinDictation("原稿", "。", "none"), "原稿。");
+	assert.equal(joinDictation("original  ", "reply", "space"), "original reply");
+});
 class AudioGraph {
 	state = "running"; destination = {};
 	audioWorklet = { addModule: async () => {} };

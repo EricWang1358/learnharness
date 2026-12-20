@@ -19,6 +19,36 @@ export function dictationKey(engine: DictationEngineId) {
 	return item && "keyId" in item ? item.keyId : undefined;
 }
 export const DSH_CLIP_SECONDS = 90;
+export const DSH_CLIP_LIMITS = [15, 30, 60, DSH_CLIP_SECONDS] as const;
+export interface DictationControls {
+	clipSeconds?: (typeof DSH_CLIP_LIMITS)[number];
+	separator?: "space" | "newline" | "none";
+	toolbar?: "compact" | "labeled" | "minimal";
+	readingMic?: boolean;
+}
+export function parseDictationControls(value: unknown): DictationControls | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return;
+	const { clipSeconds, separator, toolbar, readingMic } = value as Record<string, unknown>;
+	const controls: DictationControls = {};
+	if (clipSeconds !== undefined) {
+		const limit = DSH_CLIP_LIMITS.find(n => n === clipSeconds);
+		if (!limit) return;
+		controls.clipSeconds = limit;
+	}
+	if (separator !== undefined) {
+		if (separator !== "space" && separator !== "newline" && separator !== "none") return;
+		controls.separator = separator;
+	}
+	if (toolbar !== undefined) {
+		if (toolbar !== "compact" && toolbar !== "labeled" && toolbar !== "minimal") return;
+		controls.toolbar = toolbar;
+	}
+	if (readingMic !== undefined) {
+		if (typeof readingMic !== "boolean") return;
+		controls.readingMic = readingMic;
+	}
+	return controls;
+}
 export type DictationEngineId = (typeof DICTATION_ENGINES)[number]["id"];
 export function isDictationEngineId(value: unknown): value is DictationEngineId {
 	return DICTATION_ENGINES.some(engine => engine.id === value);

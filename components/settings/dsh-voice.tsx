@@ -8,7 +8,8 @@ import { Check, Mic, Square } from "lucide-react";
 import { useDictation } from "@/components/dictation";
 import { CLOUD, micKey, selectedMic, sources, VoiceSourcePicker } from "./dsh-voice-source";
 import {
-	BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, DSH_CLIP_SECONDS, GROQ_DICTATION_MODELS, LOCAL_DICTATION_ENGINES,
+	BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, DSH_CLIP_SECONDS, DSH_CLIP_LIMITS, GROQ_DICTATION_MODELS, LOCAL_DICTATION_ENGINES,
+	type DictationControls,
 	batchDictationLanguageHint, dictationKey, isDictationLanguage, isGroqDictationModel,
 	isLocalDictationEngine, normalizeBaseUrl, type DictationEngineId, type LocalDictationEngine, type LocalSttStatus,
 } from "@/src/core";
@@ -201,6 +202,55 @@ function CloudCard({ id, locked, selected, select }: { id: DictationEngineId; lo
 	</section>;
 }
 
+function VoiceControls({ controls, locked, save }: {
+	controls?: DictationControls;
+	locked: boolean;
+	save: (controls?: DictationControls) => void;
+}) {
+	const uiText = useUiText();
+	const patch = (delta: DictationControls) => save({ ...controls, ...delta });
+	return <div className="dsh-card dsh-editor" data-testid="voice-controls">
+		<div className="dsh-line">
+			<strong>{uiText("录音与底栏")}</strong>
+			<button type="button" className="dsh-button ml-auto" disabled={locked || !controls} onClick={() => save()}
+				title={uiText("仅重置本组，不更改麦克风或识别服务。")}>{uiText("恢复默认")}</button>
+		</div>
+		<div className="ds-voice-options">
+			<label>{uiText("自动停止录音")}
+				<DshPicker testId="voice-duration" label={uiText("自动停止录音")} disabled={locked}
+					value={String(controls?.clipSeconds ?? DSH_CLIP_SECONDS)}
+					onChange={value => patch({ clipSeconds: DSH_CLIP_LIMITS.find(n => String(n) === value) })}
+					options={DSH_CLIP_LIMITS.map(n => ({ value: String(n), label: n + " " + uiText("秒") }))} />
+			</label>
+			<label>{uiText("追加语音时")}
+				<DshPicker testId="voice-separator" label={uiText("追加语音时")} disabled={locked}
+					value={controls?.separator ?? "space"} onChange={separator => {
+						if (separator === "space" || separator === "newline" || separator === "none") patch({ separator });
+					}} options={[
+						{ value: "space", label: uiText("空一格") }, { value: "newline", label: uiText("另起一行") },
+						{ value: "none", label: uiText("紧接原文") },
+					]} />
+			</label>
+			<label>{uiText("底栏语音按钮")}
+				<DshPicker testId="voice-toolbar" label={uiText("底栏语音按钮")} disabled={locked}
+					value={controls?.toolbar ?? "compact"} onChange={toolbar => {
+						if (toolbar === "compact" || toolbar === "labeled" || toolbar === "minimal") patch({ toolbar });
+					}} options={[
+						{ value: "compact", label: uiText("图标和来源") },
+						{ value: "labeled", label: uiText("宽屏显示文字") },
+						{ value: "minimal", label: uiText("隐藏设置图标") },
+					]} />
+			</label>
+		</div>
+		<label className="flex items-center gap-2">
+			<input type="checkbox" data-testid="voice-reading-mic" checked={controls?.readingMic ?? true}
+				disabled={locked} onChange={e => patch({ readingMic: e.currentTarget.checked })}/>
+			{uiText("在阅读思路旁显示麦克风")}
+		</label>
+		<p className="text-xs text-muted-foreground">{uiText("点一次开始，再点一次结束。题目展开后，上方麦克风填入阅读思路，底栏麦克风用于作答。")}</p>
+	</div>;
+}
+
 export function DshVoiceSettings() {
 	const uiText = useUiText();
 	const pref = useDictationLanguage();
@@ -222,7 +272,7 @@ export function DshVoiceSettings() {
 	const props = (id: DictationEngineId) => ({ id, selected: id === engine, locked, select: () => void pref.savePatch({ engine: id }) });
 	return <div className="dsh-panel" data-testid="voice-settings">
 		<div className="dsh-line"><strong>{uiText("语音输入")}</strong><div className="dsh-actions"><VoiceSourcePicker/></div></div>
-		<p className="text-sm">{uiText("说完点击停止，文字会填入草稿。每次最长")} {DSH_CLIP_SECONDS} {uiText("秒，修改后自行发送。")}</p>
+		<p className="text-sm">{uiText("说完点击停止，文字会填入草稿。每次最长")} {pref.section?.controls?.clipSeconds ?? DSH_CLIP_SECONDS} {uiText("秒，修改后自行发送。")}</p>
 		<div className="dsh-card dsh-editor">
 			<label>{uiText("麦克风")}<DshPicker label={uiText("麦克风")} value={mic} disabled={active} onChange={v => { setMic(v); localStorage.setItem(micKey, v); }}
 				options={[{ value: "", label: uiText("跟随系统") },
@@ -233,6 +283,8 @@ export function DshVoiceSettings() {
 				}} options={languageChoices.map(({ code, label }) => ({ value: code, label: code === "multi" ? uiText("自动识别") : code === "zh" ? uiText("中文") : label }))} />
 			</label>}
 		</div>
+		<VoiceControls controls={pref.section?.controls} locked={locked} save={controls => void pref.savePatch({ controls })}/>
+		{pref.error && <p role="alert" className="text-sm text-destructive">{uiText("未能同步语音设置，请重试。")}</p>}
 		<strong>{uiText("本机识别")}</strong>
 		<p className="text-sm">{uiText("语言自动识别。录音留在本机，识别失败也不会自动上传。")}</p>
 		{LOCAL_DICTATION_ENGINES.map(id => <LocalCard key={id} {...props(id)} id={id}/>)}
