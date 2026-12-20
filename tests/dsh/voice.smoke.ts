@@ -336,6 +336,21 @@ test("packaged Windows DSH · an open teaching check keeps reading and answer di
 		await page.waitForSelector(sel("voice-device-missing"), { hidden: true });
 		assert.equal(await page.evaluate(k => localStorage.getItem(k), deviceKey), null);
 		await page.locator(sel("settings-close")).click();
+		// Recording failures must not replace the toolbar with a truncated
+		// message, hide the selected service or cause an automatic upload.
+		await page.evaluate(() => Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+			configurable: true, async value() { throw new DOMException("Test device busy", "NotReadableError"); },
+		}));
+		await page.locator(toolbarMic).click();
+		const notice = sel("dictation-notice");
+		await page.waitForSelector(notice, { visible: true });
+		assert.match(await read(notice) ?? "", /占用/);
+		assert.equal(await read(toolbarMic), "");
+		assert.equal(await page.$eval(picker + " .truncate", el => el.scrollWidth <= el.clientWidth + 1), true);
+		await page.locator(notice + " button").click();
+		await page.waitForSelector(notice, { hidden: true });
+		await page.evaluate(() => Reflect.deleteProperty(navigator.mediaDevices, "getUserMedia"));
+		assert.deepEqual(uploads, []);
 		await page.locator(notes).click();
 		await page.keyboard.sendCharacter("先看顺序。");
 		await page.locator(readingMic).click();

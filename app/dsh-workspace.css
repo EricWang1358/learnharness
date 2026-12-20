@@ -145,8 +145,9 @@
 }
 [data-dsh-desktop] [data-testid=stats-bar] > [data-testid=dictation-notice] {
 	grid-column: 1 / -1; flex-basis: 100%; margin-top: 4px;
+	font: 13px/20px var(--ds-font); color: color-mix(in srgb, var(--ds-ink) 70%, var(--destructive));
 }
-[data-dsh-desktop] .lh-stats-input [data-testid=dictation-toggle][data-error] { color: var(--destructive); }
+[data-dsh-desktop] .lh-stats-input [data-testid=dictation-toggle][data-error] { color: var(--ds-warn); }
 [data-dsh-desktop] .lh-stats-input [data-testid=dsh-voice-picker] { flex: none; gap: 3px; padding-inline: 4px; }
 [data-dsh-desktop] .lh-stats-input [data-voice-toolbar] { height: 30px; gap: 3px; }
 /* The recording state has a timer. Keep it out of the circular idle button

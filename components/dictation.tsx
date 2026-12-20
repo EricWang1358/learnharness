@@ -455,8 +455,8 @@ export function dictationStrip(actions: ReactNode, dictation: Dictation, disable
 
 function DictationNotice({ error, dismiss }: { error: string; dismiss: () => void }) {
 	const uiText = useUiText();
-	return <div data-testid="dictation-notice" className="flex min-w-0 items-start gap-2 rounded-lg bg-destructive/5 px-2 py-1 font-ui text-xs text-destructive">
-		<span role="alert" className="max-h-16 min-w-0 flex-1 overflow-y-auto py-1 leading-5 whitespace-normal [overflow-wrap:anywhere]">{error}</span>
+	return <div data-testid="dictation-notice" className="flex min-w-0 items-start gap-2 rounded-lg bg-destructive/5 px-2 py-1">
+		<span role="alert" className="max-h-[68px] min-w-0 flex-1 overflow-y-auto py-1 leading-5 whitespace-normal [overflow-wrap:anywhere]">{error}</span>
 		<button type="button" aria-label={uiText("关闭提示")} title={uiText("关闭提示")} onClick={dismiss}
 			className="inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-destructive/10"><XIcon className="size-3.5" /></button>
 	</div>;
