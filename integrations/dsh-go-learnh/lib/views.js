@@ -1,6 +1,7 @@
 import { LIMITS, letter, optionText, readingPages } from './pack.js'
 import { counts, current, reference } from './practice.js'
 import { routeName } from './tutor.js'
+import { GROUP_SIZE, locate, QUERY_LENGTH } from './locate.js'
 
 const compact = (str, n = 74) => str.length > n ? str.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '') + '…' : str
 const text = (value, style) => ({ type: 'text', text: value, ...(style ? { style } : {}) })
@@ -157,11 +158,41 @@ export function render({ s, caps, deck, shelf, teacher, command }) {
     actions(primary(t('取消', 'Cancel'), 'back'), button(id === 'demo' ? t('确认重置', 'Reset sample') : t('确认移除', 'Remove pack'), 'confirmRemove')),
   )
 
+  if (s.screen === 'locate') {
+    const reading = pack.materials[s.reading]
+    const { length, rows, mode } = locate(reading.text, s.lookup)
+    const start = Math.min(s.offset, Math.max(0, Math.floor((rows.length - 1) / GROUP_SIZE) * GROUP_SIZE))
+    const end = Math.min(rows.length, start + GROUP_SIZE)
+    const label = mode === 'outline' ? t('目录', 'Contents') : mode === 'pages' ? t('分页', 'Pages') : '“' + s.lookup + '”'
+    return body(
+      title(reading.title),
+      small(t('当前第 ', 'Reading page ') + (p.pages[s.reading] + 1) + ' / ' + length),
+      has(caps, 'form') && has(caps, 'textField') && {
+        type: 'form', submitLabel: t('查找或跳页', 'Find or jump'), submit: command('lookup'),
+        children: [{
+          type: 'textField', bind: 'data.form.f' + s.form, required: true, maxLength: QUERY_LENGTH,
+          label: t('用空格组合关键词，输入 #3 直达第 3 页', 'Combine keywords with spaces or use #3 for page 3'),
+          placeholder: t('在这份资料中查找', 'Search this reading'),
+        }],
+      },
+      section(label + (end ? '   ·   ' + (start + 1) + '–' + end + ' / ' + rows.length : '')),
+      end ? list(rows.slice(start, end).map(({ page, snippet }) => ({
+        title: compact(snippet || t('空白页', 'Blank page')),
+        trailing: t('第 ', 'p. ') + (page + 1) + t(' 页', ''), action: command('jumpPage', page),
+      }))) : small(t('没有找到匹配的页面，试试更短的关键词。', 'No pages found. Try fewer keywords.')),
+      rows.length > GROUP_SIZE && actions(start > 0 && link(t('上一组', 'Previous'), 'lookupPrev'),
+        end < rows.length && link(t('下一组', 'Next'), 'lookupNext')),
+      actions(link(t('返回阅读', 'Back to reading'), 'returnReading'), s.lookup && link(t('清除搜索', 'Clear search'), 'clearLookup')),
+    )
+  }
+
   if (s.screen === 'reading') {
     const { heading, page, count, excerpt } = pageOf(deck, s.reading)
     return body(
       title(heading),
       meter(page + 1, count, t('阅读进度', 'Reading'), (page + 1) + ' / ' + count),
+      count > 1 && actions(link(has(caps, 'form') && has(caps, 'textField') ?
+        t('目录与查找', 'Contents and search') : t('目录', 'Contents'), 'locate')),
       text(excerpt),
       count > 1 && actions(page > 0 && button(t('上一页', 'Previous'), 'previousPage'),
         page + 1 < count && primary(t('下一页', 'Next page'), 'nextPage'), page + 1 === count && primary(t('读完了', 'Finish'), 'back')),

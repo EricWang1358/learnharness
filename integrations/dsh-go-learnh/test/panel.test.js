@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { apply, name } from '../lib/index.js'
 import { Library } from '../lib/library.js'
+import { locate } from '../lib/locate.js'
 import { sample } from '../lib/sample.js'
 import { studyPanel } from '../lib/panel.js'
 import { readReview, subset } from '../lib/review.js'
@@ -227,6 +228,77 @@ test('file-only packs keep position across restarts and draft only the requested
   assert.doesNotMatch(effects[0].text, /甲/)
   b.click('previousPage')
   assert.equal(b.find('previousPage'), undefined)
+})
+
+test('long readings have private lookup, indexed headings, explicit jumps and durable page position', t => {
+  const dir = home(t)
+  const lines = Array.from({ length: 11 }, (_, i) => [
+    '# 章节 ' + (i + 1),
+    '~~~js\n# 代码中的伪标题\n~~~',
+    i === 8 ? '重试时要校验 Ｔｏｋｅｎ 的来源。' : '其他段落。',
+    '甲'.repeat(750),
+  ].join('\n')).join('\n\n')
+  const a = harness(t, dir, { file: lines, teacher: true })
+  a.pick('handout.md')
+  a.click('read')
+  const original = a.click('copyPage').text
+  a.click('locate')
+  assert.match(a.text(), /目录/)
+  assert.doesNotMatch(a.text(), /伪标题/)
+  a.click('lookupNext')
+  assert.match(a.text(), /章节 9/)
+  a.click('lookupPrev')
+  const before = a.find('jumpPage')
+  a.click('lookup', a.values(null, 'Token  来源'))
+  assert.match(a.text(), /重试时要校验/)
+  assert.doesNotMatch(a.text(), /其他段落/)
+  assert.equal(a.event(before)[0].type, 'toast')
+  assert.equal(a.click('lookup', a.values(null, '#300')).type, 'toast')
+  a.click('jumpPage')
+  const match = a.click('copyPage').text
+  assert.match(match, /重试时要校验/)
+  assert.equal(a.calls.length, 0)
+  const b = harness(t, dir)
+  b.click('open')
+  b.click('read')
+  assert.equal(b.click('copyPage').text, match)
+  b.click('locate')
+  b.click('lookup', b.values(null, '[not a regexp.*'))
+  assert.match(b.text(), /没有找到/)
+  b.click('clearLookup')
+  b.click('lookup', b.values(null, '＃１'))
+  assert.equal(b.click('copyPage').text, original)
+  b.click('locate')
+  b.click('returnReading')
+  assert.equal(b.click('copyPage').text, original)
+})
+
+test('locator links to one entry per page and preserves hard-split words and Unicode', () => {
+  const whole = '字'.repeat(1118) + 'Agent🐦' + '句'.repeat(1120)
+  const result = locate(whole, 'AGENT')
+  assert.equal(result.rows.length, 1)
+  assert.equal(result.rows[0].page, 0)
+  assert.ok(result.rows[0].snippet.includes('Agent🐦'))
+  assert.ok(result.rows[0].snippet.isWellFormed())
+  assert.equal(locate(whole, '🐦').rows[0].page, 1)
+  assert.deepEqual(locate(whole, '#0').rows, [])
+  const many = locate('# 标题\n'.repeat(25000))
+  assert.ok(many.rows.length <= many.length)
+  assert.equal(many.mode, 'outline')
+})
+
+test('older hosts can browse page previews without editable fields', t => {
+  const root = home(t)
+  const a = harness(t, root, { file: '旧版'.repeat(950) })
+  a.pick('old.txt')
+  const b = harness(t, root, { legacy: true, locale: 'en' })
+  b.click('open')
+  b.click('read')
+  b.click('locate')
+  assert.match(b.text(), /Pages/)
+  assert.equal(b.find('lookup'), undefined)
+  b.click('jumpPage')
+  assert.ok(b.find('nextPage'))
 })
 
 test('cross-session edits cannot score a newer question; another session can resume', t => {

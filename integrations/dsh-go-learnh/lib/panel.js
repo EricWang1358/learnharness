@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { Library, studyRoot } from './library.js'
+import { GROUP_SIZE, locate, QUERY_LENGTH } from './locate.js'
 import { PackError, readPack } from './pack.js'
 import { advance, assess, current, questionText, recall, stale, startOver, StudyError, submit } from './practice.js'
 import { defaultTutor, explain, followUp, lesson, sameTutor, teachPage } from './tutor.js'
@@ -25,6 +26,8 @@ function reset(s) {
   s.id = undefined
   s.revision = undefined
   s.start = 0
+  s.lookup = ''
+  s.offset = 0
   s.teacher = undefined
   s.comment = ''
   s.awaiting = false
@@ -46,6 +49,7 @@ function navigate(s, screen, retainForm = false) {
   s.ops.clear()
   if (!retainForm) s.form = tag()
   if (screen === 'teacher') s.note = tag()
+  if (screen !== 'locate') { s.lookup = ''; s.offset = 0 }
   if (['home', 'overview', 'reading'].includes(screen)) s.comment = ''
   publish(s)
   return refresh()
@@ -145,6 +149,35 @@ function act(ctx, s, library, event) {
   }
   if (op === 'read') {
     s.reading = v.index
+    return to('reading')
+  }
+  if (op === 'locate') return to('locate')
+  if (s.screen === 'locate') {
+    if (op === 'returnReading') return to('reading')
+    if (op === 'lookupPrev' || op === 'lookupNext') {
+      s.offset = Math.max(0, s.offset + (op === 'lookupNext' ? GROUP_SIZE : -GROUP_SIZE))
+      return to('locate')
+    }
+    if (op === 'clearLookup') { s.lookup = ''; s.offset = 0; return to('locate') }
+    let target = v.index
+    if (op === 'lookup') {
+      const key = 'data.form.f' + s.form
+      const query = v.values?.[key]
+      if (typeof query !== 'string' || Object.keys(v.values).length !== 1 || query.length > QUERY_LENGTH * 2 ||
+          !query.isWellFormed() || [...query].length > QUERY_LENGTH || /[\u0000-\u001f\u007f]/u.test(query)) throw stale()
+      const result = locate(pack.materials[s.reading].text, query)
+      if (result.mode === 'page') {
+        if (!result.rows.length) return toast(t(s.locale, '页码范围 1–', 'Page range 1–') + result.length)
+        target = result.rows[0].page
+      } else {
+        s.lookup = query.trim()
+        s.offset = 0
+        return to('locate')
+      }
+    } else if (op !== 'jumpPage') throw stale()
+    const { page, count } = pageOf(deck, s.reading)
+    if (!Number.isInteger(target) || target < 0 || target >= count) throw stale()
+    if (target !== page) save(draft => { draft.pages[s.reading] = target })
     return to('reading')
   }
   if (s.screen === 'reading') {
