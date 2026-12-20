@@ -74,7 +74,7 @@ export function StatsBar({
 	 *  space between the session data and the model control — the mic
 	 *  button lives there, and while recording the meter unfurls to fill
 	 *  whatever width the row has (owner placement). */
-	dictationSlot?: ReactNode;
+	dictationSlot?: { controls: ReactNode; notice: ReactNode };
 	/** The row's LEFT edge (practice sessions, 2026-10-04): the home
 	 *  composer's teach | practice switch rides here — before the session
 	 *  data (which renders nothing pre-chat on that surface). */
@@ -233,12 +233,13 @@ export function StatsBar({
 			    meter expand into the row's free width; justify-center keeps the
 			    lone idle mic button visually centered. */}
 			{dictationSlot && (
-				<div className="lh-stats-input flex min-w-0 flex-1 items-center justify-center">{dictationSlot}</div>
+				<div className="lh-stats-input flex min-w-0 flex-1 items-center justify-center">{dictationSlot.controls}</div>
 			)}
 			{/* The model + thinking control — one controller for the conversation
 			    agents (prober/teacher); the record's `turns` above still folds
 			    the ACTUAL models billed, regardless of what the picker says. */}
 			<ModelControl chatId={chatId} onModelChange={modelChanged} />
+			{dictationSlot?.notice}
 		</div>
 	);
 }

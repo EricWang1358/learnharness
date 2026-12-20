@@ -8,7 +8,7 @@ import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Composer } from "@/components/composer";
-import { DictationBar, joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { dictationStrip, joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -277,7 +277,7 @@ function DraftSurface({
 										placeholder={process.env.LH_RELEASE_PREFIX === "dsh-" ? mode === "practice" ? uiText("想练习什么？") : uiText("输入课程主题、问题或任务…") : mode === "practice" ? uiText("What do you want to practice?") : uiText("What do you want to learn?")}
 									/>
 								</div>
-								{dictation && <StatsBar dictationSlot={<><CourseActions /><DictationBar compact dictation={dictation} disabled={starting} /></>} turns={[]} />}
+								{dictation && <StatsBar dictationSlot={dictationStrip(<CourseActions />, dictation, starting)} turns={[]} />}
 							</div>
 						</div>
 					</div>

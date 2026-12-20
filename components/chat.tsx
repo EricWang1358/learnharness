@@ -60,7 +60,7 @@ import { reducedDockMotion, createDockMorph, createDockWidthMorph, moveTranscrip
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
-import { DictationBar, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { dictationStrip, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -2515,7 +2515,7 @@ export function Chat({
 					pricing={pricing}
 					managedDshBeta={managedDshBeta}
 					onReserve={reportDockReserve}
-					dictationSlot={!managedDshBeta && <><CourseActions course={chatId} /><DictationBar compact dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} /></>}
+					dictationSlot={managedDshBeta ? undefined : dictationStrip(<CourseActions course={chatId} />, dictation, pluginOwnsDock && !pluginMicAvailable)}
 					dictationCancel={dictation.cancel}
 					readingDictation={process.env.LH_RELEASE_PREFIX === "dsh-" && recording.controls?.readingMic !== false && !managedDshBeta && (!pluginOwnsDock || pluginMicAvailable) ? recording : undefined}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
@@ -2921,7 +2921,7 @@ export function DockOverlay({
 	onOpenPlan: () => void;
 	/** The dictation strip (STT wave): rendered in the stats bar's middle
 	 *  slot — the mic button + live meter (components/dictation.tsx). */
-	dictationSlot?: React.ReactNode;
+	dictationSlot?: ReturnType<typeof dictationStrip>;
 	/** Esc in a pending question's field stops dictation (the strip is the
 	 *  stats bar's; the stop belongs to the page-owned hook, threaded down). */
 	dictationCancel?: () => void;

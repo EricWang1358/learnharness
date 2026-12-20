@@ -140,9 +140,13 @@
 [data-dsh-desktop] [data-testid=stats-bar] :is([data-testid=stats-model], [data-testid=stats-thinking], [data-testid=stats-summary], [data-testid=dsh-voice-picker], [data-testid=dictation-toggle], .ds-voice-settings) {
 	height: 30px; align-items: center;
 }
-[data-dsh-desktop] .lh-stats-input [data-voice-toolbar] :is([data-testid=dictation-toggle]:not([data-error]), .ds-voice-settings) {
+[data-dsh-desktop] .lh-stats-input [data-voice-toolbar] :is([data-testid=dictation-toggle], .ds-voice-settings) {
 	width: 30px; flex: none; padding: 0; border-radius: 50%;
 }
+[data-dsh-desktop] [data-testid=stats-bar] > [data-testid=dictation-notice] {
+	grid-column: 1 / -1; flex-basis: 100%; margin-top: 4px;
+}
+[data-dsh-desktop] .lh-stats-input [data-testid=dictation-toggle][data-error] { color: var(--destructive); }
 [data-dsh-desktop] .lh-stats-input [data-testid=dsh-voice-picker] { flex: none; gap: 3px; padding-inline: 4px; }
 [data-dsh-desktop] .lh-stats-input [data-voice-toolbar] { height: 30px; gap: 3px; }
 /* The recording state has a timer. Keep it out of the circular idle button
@@ -184,7 +188,7 @@
 	.lh-stats-input { order: -1; flex-basis: 100%; justify-content: flex-start; }
 }
 @container ds-stats (max-width: 410px) {
-	.lh-stats-input [data-testid=dictation-toggle]:not([data-error]) .truncate, .lh-stats-input .ds-voice-model { display: none; }
+	.lh-stats-input [data-testid=dictation-toggle] .truncate, .lh-stats-input .ds-voice-model { display: none; }
 	.lh-stats-input [data-testid=dictation-bar] { gap: 4px; }
 }
 [data-dsh-desktop] :where([data-dock-viewport]:has([data-testid=composer]),div[data-attachment-composer]:has([data-testid=composer]),form[data-attachment-composer]) + [data-testid="stats-bar"] {
@@ -237,8 +241,7 @@
 	[data-testid=stats-bar] [data-testid=stats-model] span:first-child { max-width: clamp(52px,24cqi,183px); text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 }
 @container ds-controls (max-width: 570px) {
-	[data-testid=stats-bar] [data-testid=dictation-toggle]:not([data-error]) span.truncate { display:none; }
-	[data-testid=stats-bar] [data-testid=dictation-toggle][data-error] { color: var(--destructive); }
+	[data-testid=stats-bar] [data-testid=dictation-toggle] span.truncate { display:none; }
 	[data-testid=stats-bar] .ds-actions { margin-right: 2px; }
 	.lh-stats-input [data-testid=dictation-bar] { gap: 4px; }
 }

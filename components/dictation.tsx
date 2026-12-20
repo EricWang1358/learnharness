@@ -1,8 +1,8 @@
 "use client";
 
 import { useUiText } from "./ui-language";
-import { useCallback, useEffect, useRef, useState, type MouseEventHandler } from "react";
-import { Loader2Icon, MicIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
+import { Loader2Icon, MicIcon, XIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
 import { DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, isLocalDictationEngine, type DictationControls, type LocalDictationEngine } from "@/src/core";
@@ -443,8 +443,27 @@ export function VoiceDraftButton({ onText, disabled = false }: { onText: (text: 
 	return <DictationBar dictation={recording} disabled={disabled} compact />;
 }
 
-export function DictationBar({ dictation, disabled = false, compact = false, beforeSettings }: {
-	dictation: Dictation; disabled?: boolean; compact?: boolean; beforeSettings?: () => void;
+/** Keep a failed recording from squeezing the source picker or covering
+ * the send button. StatsBar can give the message its own full-width row. */
+export function dictationStrip(actions: ReactNode, dictation: Dictation, disabled = false) {
+	const error = dshVoice && !dictation.active && dictation.error;
+	return {
+		controls: <>{actions}<DictationBar compact dictation={dictation} disabled={disabled} separateError /></>,
+		notice: error ? <DictationNotice error={error} dismiss={dictation.clearError} /> : null,
+	};
+}
+
+function DictationNotice({ error, dismiss }: { error: string; dismiss: () => void }) {
+	const uiText = useUiText();
+	return <div data-testid="dictation-notice" className="flex min-w-0 items-start gap-2 rounded-lg bg-destructive/5 px-2 py-1 font-ui text-xs text-destructive">
+		<span role="alert" className="max-h-16 min-w-0 flex-1 overflow-y-auto py-1 leading-5 whitespace-normal [overflow-wrap:anywhere]">{error}</span>
+		<button type="button" aria-label={uiText("关闭提示")} title={uiText("关闭提示")} onClick={dismiss}
+			className="inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-destructive/10"><XIcon className="size-3.5" /></button>
+	</div>;
+}
+
+export function DictationBar({ dictation, disabled = false, compact = false, separateError = false, beforeSettings }: {
+	dictation: Dictation; disabled?: boolean; compact?: boolean; separateError?: boolean; beforeSettings?: () => void;
 }) {
 	const uiText = useUiText();
 	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow } = dictation;
@@ -482,8 +501,8 @@ export function DictationBar({ dictation, disabled = false, compact = false, bef
 		return <div data-voice-toolbar={dictation.controls?.toolbar ?? "compact"} className="inline-flex h-7 min-w-0 items-center justify-center gap-2 text-muted-foreground">
 			<button type="button" title={label} aria-label={label} data-testid="dictation-toggle" data-error={error ? "true" : undefined} disabled={disabled || blocked}
 				onClick={row ? settings : toggle} className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-accent disabled:opacity-50">
-				<MicIcon className="size-4 shrink-0"/>{(!compact || error) && <span className="truncate">{label}</span>}
-				{compact && !error && dictation.controls?.toolbar === "labeled" && <span className="ds-voice-label">{label}</span>}
+				<MicIcon className="size-4 shrink-0"/>{(!compact || (error && !separateError)) && <span className="truncate">{label}</span>}
+				{compact && (!error || separateError) && dictation.controls?.toolbar === "labeled" && <span className="ds-voice-label">{uiText("语音输入")}</span>}
 			</button>
 			<VoiceSourcePicker openSettings={settings} compact={compact}/>
 		</div>;
