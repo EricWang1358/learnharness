@@ -1202,7 +1202,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"当前环境无法核对题单，请在桌面应用里打开。": "Cannot verify this pack here. Open it in the desktop app.",
 		"请粘贴一份完整清单，保留最后的 LearnH-1 匹配码。": "Paste one complete review list including the final LearnH-1 code.",
 		"请从手机「查看练习记录」复制完整的复习清单，包含末尾的 LearnH-1 一行。": "Copy the full review list from your phone’s practice history, including the final LearnH-1 line.",
-		"题单内容或顺序不一致。请先打开当时传到手机的那份 JSON 文件。": "Content or order differs. Open the exact JSON file you sent to the phone.",
+		"题单内容或顺序不一致。请打开当时传到手机的 JSON 题单或离线 HTML。": "Content or order differs. Open the original JSON or offline HTML file you sent to your phone.",
 		"正在匹配…": "Matching…",
 		"匹配原题": "Match questions",
 		"修改清单": "Edit list",

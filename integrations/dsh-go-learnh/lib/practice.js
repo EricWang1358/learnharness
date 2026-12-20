@@ -70,8 +70,14 @@ export function startOver(progress, group) {
   progress.results.forEach((r, i) => {
     if (group === 'all' || (group === 'review' ? r && r.outcome !== 'passed' : !r)) list.push(i)
   })
-  if (!list.length) throw stale()
-  progress.run = makeRun(list, group === 'review')
+  startRound(progress, list, group === 'review')
+}
+
+export function startRound(progress, list, review = false) {
+  if (!progress.run || !Array.isArray(list) || !list.length || list.length > progress.results.length ||
+    typeof review !== 'boolean' || !Array.from(list).every((i, k) =>
+      isIndex(i, progress.results.length) && (!k || i > list[k - 1]))) throw stale()
+  progress.run = makeRun([...list], review)
 }
 
 export function advance(progress) {

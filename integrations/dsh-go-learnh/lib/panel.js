@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { Library, studyRoot } from './library.js'
 import { GROUP_SIZE, locate, QUERY_LENGTH } from './locate.js'
 import { PackError, readPack } from './pack.js'
-import { advance, assess, current, questionText, recall, stale, startOver, StudyError, submit } from './practice.js'
+import { advance, assess, current, questionText, recall, stale, startOver, startRound, StudyError, submit } from './practice.js'
+import { changeSelection, orderSelection, selectQuestions } from './selection.js'
 import { defaultTutor, explain, followUp, lesson, sameTutor, teachPage } from './tutor.js'
 import { pageOf, render } from './views.js'
 import { reviewMarker } from './review.js'
@@ -20,6 +21,7 @@ const why = (error, locale) => error instanceof PackError || error instanceof St
 function reset(s) {
   s.screen = 'home'
   s.ticket = tag()
+  s.rowsTicket = undefined
   s.form = tag()
   s.note = tag()
   s.ops = new Map()
@@ -27,6 +29,7 @@ function reset(s) {
   s.revision = undefined
   s.start = 0
   s.lookup = ''
+  s.pick = undefined
   s.offset = 0
   s.teacher = undefined
   s.comment = ''
@@ -45,11 +48,13 @@ function publish(s) {
 
 function navigate(s, screen, retainForm = false) {
   s.ticket = tag()
+  s.rowsTicket = screen === 'pick' ? tag() : undefined
   s.screen = screen
   s.ops.clear()
   if (!retainForm) s.form = tag()
   if (screen === 'teacher') s.note = tag()
   if (screen !== 'locate') { s.lookup = ''; s.offset = 0 }
+  if (screen !== 'pick') s.pick = undefined
   if (['home', 'overview', 'reading'].includes(screen)) s.comment = ''
   publish(s)
   return refresh()
@@ -116,7 +121,8 @@ function ask(ctx, s, library, deck) {
 function act(ctx, s, library, event) {
   const v = event.value
   const op = v?.op
-  if (!v || typeof op !== 'string' || v.ticket !== s.ticket ||
+  const ticket = op === 'toggleItem' && s.screen === 'pick' ? s.rowsTicket : s.ticket
+  if (!v || typeof op !== 'string' || !ticket || v.ticket !== ticket ||
     !s.ops.has(JSON.stringify([op, v.index]))) throw stale()
   const to = (screen, keep) => navigate(s, screen, keep)
   if (op === 'home') { reset(s); return to('home') }
@@ -141,6 +147,39 @@ function act(ctx, s, library, event) {
     return changed
   }
   if (op === 'back') return to('overview')
+  if (op === 'choose') {
+    s.pick = selectQuestions(pack, p)
+    return to('pick')
+  }
+  if (s.screen === 'pick') {
+    const pick = s.pick
+    if (op === 'toggleItem') {
+      // Flutter can queue taps on different rows before the refresh arrives.
+      // Only same-page row actions may survive a change. Keep them idempotent,
+      // preserve an unfinished search and invalidate the old Start button.
+      if (typeof v.checked !== 'boolean') throw stale()
+      if (pick.selected.has(v.index) === v.checked) return
+      changeSelection(pick, op, v.index)
+      s.ticket = tag()
+      return refresh()
+    }
+    if (op === 'beginPick') {
+      const list = orderSelection(pick)
+      save(draft => startRound(draft, list, pick.scope === 'review'))
+      return to('study')
+    }
+    if (op === 'pickSearch') {
+      const values = v.values, key = 'data.form.f' + s.form
+      if (typeof values?.[key] !== 'string' || Object.keys(values).length !== 1) throw stale()
+      s.pick = selectQuestions(pack, p, values[key], pick.scope)
+    } else if (op === 'pickScope') {
+      if (!['all', 'remaining', 'review'].includes(v.index)) throw stale()
+      if (v.index === pick.scope) return
+      s.pick = selectQuestions(pack, p, pick.query, v.index)
+    } else if (op === 'resetQuery') s.pick = selectQuestions(pack, p, '', pick.scope)
+    else changeSelection(pick, op, v.index)
+    return to('pick', op !== 'pickSearch' && op !== 'resetQuery')
+  }
   if (op === 'remove') return to('remove')
   if (op === 'confirmRemove') {
     library.remove(id, p.revision)
@@ -306,7 +345,10 @@ export function studyPanel(ctx, directory) {
           s.form = tag()
           if (s.revision !== undefined && s.revision !== deck?.progress.revision) {
             s.comment = ''
-            if (s.screen === 'teacher') s.screen = 'overview'
+            if (s.screen === 'teacher' || s.screen === 'pick') {
+              s.screen = 'overview'
+              s.pick = undefined
+            }
           }
         }
         s.openIds = ids
@@ -323,6 +365,9 @@ export function studyPanel(ctx, directory) {
         s.ops.clear()
         function command(op, index) {
           s.ops.set(JSON.stringify([op, index]), true)
+          if (op === 'toggleItem') return { id: 'act', args: {
+            op, ticket: s.rowsTicket, index, checked: !s.pick.selected.has(index),
+          } }
           return { id: 'act', args: { op, ticket: s.ticket, ...(index === undefined ? {} : { index }) } }
         }
         return render({ s, caps, deck, shelf, teacher: s.teacher, command })

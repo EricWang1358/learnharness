@@ -33,7 +33,7 @@ test("portable practice: one offline document, mixed answers, private return and
 	};
 	const viewport = async (width: number, height = 846) => {
 		await page.setViewport({ width, height });
-		const spill = await page.evaluate(() => Array.from(document.querySelectorAll("html,main,nav,button,.option,.bottom"))
+		const spill = await page.evaluate(() => Array.from(document.querySelectorAll("html,main,nav,button,.option,.bottom,dialog,.pick-body,.pick-list,.pick-foot"))
 			.filter(el => el.clientWidth > 0 && el.scrollWidth - el.clientWidth > 2)
 			.map(el => [el.nodeName, el.className, el.scrollWidth, el.clientWidth]));
 		assert.deepEqual(spill, [], "no overflowing controls at " + width + " " + JSON.stringify(spill));
@@ -42,6 +42,25 @@ test("portable practice: one offline document, mixed answers, private return and
 	await viewport(393);
 	await capture("think");
 	await page.locator("#answer").fill("这段理由仅留在当前页面。");
+	await click("#choose-questions");
+	await viewport(320, 568);
+	await capture("choose-compact");
+	const filters = "#sheet input[type=search]";
+	await page.locator(filters).fill("#0");
+	assert.equal(await page.$("#begin-pick:enabled"), null);
+	await page.locator(filters).fill("#2, 5-12");
+	await viewport(393);
+	await capture("choose");
+	await click(".pick-list li:nth-child(2) label");
+	await click(".pick-pages button:last-child");
+	await click(".pick-list li:first-child label");
+	await click(".pick-pages button:first-child");
+	assert.equal(await page.$(".pick-list li:nth-child(2) input:checked"), null);
+	assert.match(await page.$eval("#begin-pick", el => el.textContent!), /7 题/);
+	await click("#begin-pick");
+	assert.equal(await page.$eval("#sheet-title", el => el.textContent), "切换练习范围？");
+	await click("#sheet .close");
+	assert.equal(await page.$eval("#answer", el => (el as HTMLTextAreaElement).value), "这段理由仅留在当前页面。");
 	const materials = "#switch button:nth-child(2)";
 	await click(materials);
 	await click("#main .spread .link");
@@ -101,6 +120,13 @@ test("portable practice: one offline document, mixed answers, private return and
 	const digest = createHash("sha256").update(JSON.stringify(pack)).digest("hex");
 	assert.deepEqual(readReview(summary, digest, pack.questions.length), expected);
 	await click("#sheet .close");
+	await click("#choose-questions");
+	await click(".pick-scopes button:nth-child(3)");
+	await viewport(760, 370);
+	assert.equal(await page.$$eval(".pick-list input:checked", els => els.length), 2);
+	await capture("choose-retry");
+	await viewport(390);
+	await click("#sheet .close");
 	await click("#main .row button.primary");
 	assert.match(await page.$eval("main .meta", el => el.textContent!), /复测.*1 \/ 2/);
 	await click("label.option:first-of-type");
@@ -129,6 +155,12 @@ test("portable practice: one offline document, mixed answers, private return and
 	assert.equal(await page.$eval("#sheet-title", el => el.textContent), "打开其他文件？");
 	await click("#sheet .close");
 	assert.equal(await answer(), "尚未交卷");
+	await click("#choose-questions");
+	await page.locator(filters).fill("＃４，７");
+	await click("#begin-pick");
+	await click("#sheet .bottom .primary");
+	assert.match(await page.$eval("main .meta", el => el.textContent!), /1 \/ 2/);
+	assert.equal(await answer(), "");
 	await importFile("lecture.txt", "课堂笔记\n<object>文章</object>");
 	await click("#sheet .bottom .primary");
 	assert.match(await page.$eval("main .reading", el => el.textContent!), /<object>文章<\/object>/);

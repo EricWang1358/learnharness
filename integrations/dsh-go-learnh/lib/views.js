@@ -3,6 +3,7 @@ import { counts, current, reference } from './practice.js'
 import { routeName } from './tutor.js'
 import { GROUP_SIZE, locate, QUERY_LENGTH } from './locate.js'
 import { questionParts } from './heading.js'
+import { FILTER_LIMIT, PICK_PAGE } from './selection.js'
 
 const compact = (str, n = 74) => str.length > n ? str.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '') + '…' : str
 const text = (value, style) => ({ type: 'text', text: value, ...(style ? { style } : {}) })
@@ -80,7 +81,7 @@ export function render({ s, caps, deck, shelf, teacher, command }) {
   const primary = (label, op, index) => button(label, op, 'primary', index)
   const home = () => link(t('题单', 'Library'), 'home')
   const back = () => link(t('返回题单概览', 'Pack overview'), 'back')
-  const demo = id => id === 'demo' ? t('内置示例', 'Sample') : t('本机题单', 'On device')
+  const demo = id => id === 'demo' ? t('内置示例', 'Sample') : t('已导入', 'Imported')
   const files = caps.features?.includes('files')
 
   if (s.screen === 'home') {
@@ -104,7 +105,7 @@ export function render({ s, caps, deck, shelf, teacher, command }) {
       stack([
         section(t('从电脑带到手机', 'Bring a pack from your computer')),
         small(files
-          ? t('支持 LearnH 题单（.json）、Markdown 和 TXT，每份最多 1 MiB。', 'LearnH JSON packs, Markdown or TXT, up to 1 MiB each.')
+          ? t('支持 LearnH 题单（.json）、Markdown 和 TXT，每份最多 1 MiB。所选文件会发到当前 DSH 主机。仅在手机上使用时，请先确认连接的是本机。', 'LearnH JSON packs, Markdown or TXT, up to 1 MiB each. Files go to the connected DSH host. For phone-only use, select the local host first.')
           : t('当前连接不支持选文件。请在新版 DSH-go 本机引擎中打开。', 'Use a recent DSH-go local engine to enable file selection.')),
         actions(files && button(t('导入题单或资料', 'Import a file'), 'pickFile'), link(t('使用说明', 'How it works'), 'help')),
       ], 'outlined'),
@@ -118,7 +119,7 @@ export function render({ s, caps, deck, shelf, teacher, command }) {
     section(t('2　用文件传递', '2　Transfer')),
     text(t('把 JSON 题单发到自己的手机，在本页选择文件。重复导入同一内容会保留进度。纯文字资料可直接导入 .md 或 .txt。', 'Transfer the JSON file to your phone. Importing the same pack again keeps your progress. You can also open .md and .txt readings.')),
     section(t('3　随时接着做', '3　Resume')),
-    text(t('提交后本机会保存本题的最近一次答案。只有标准选项能自动判分，主观题可以自评或请 AI 讲解。错题、借助提示、跳过和待核对的题可单独复测。', 'The latest submitted answer is saved on this host. Explicit keys are graded locally. Check other answers yourself or ask AI. Revisit missed, assisted, skipped and unchecked questions.')),
+    text(t('提交后当前主机会保存本题的最近一次答案。只有标准选项能自动判分，主观题可以自评或请 AI 讲解。错题、借助提示、跳过和待核对的题可单独复测。', 'The latest submitted answer is saved on this host. Explicit keys are graded locally. Check other answers yourself or ask AI. Revisit missed, assisted, skipped and unchecked questions.')),
     note(t('文件保存在当前 DSH 主机，不回写电脑课程。按确认键才调用模型。发往对话框的草稿由你检查后发送。', 'Saved on this DSH host. Desktop courses are unchanged. AI requires confirmation. Review chat drafts before sending.')),
     actions(primary(t('返回题单', 'Back to library'), 'home')),
   )
@@ -140,7 +141,8 @@ export function render({ s, caps, deck, shelf, teacher, command }) {
         totals.redo > 0 && !(!done && run.review) && button(t('复测 ', 'Retry ') + totals.redo + t(' 题', ''), 'review', done ? 'primary' : undefined),
         done && totals.remaining > 0 && button(t('做未答题', 'New questions'), 'remaining'),
         done && button(t('从头再练', 'Practice again'), 'restart', !totals.redo ? 'primary' : undefined)),
-        started && actions(link(t('查看练习记录', 'See results'), 'results')),
+        (started || n > 1) && actions(n > 1 && link(t('挑题练习', 'Choose questions'), 'choose'),
+          started && link(t('查看练习记录', 'See results'), 'results')),
       ]),
       pack.materials.length > 0 && stack([section(t('阅读资料', 'Readings')), list(pack.materials.map((m, i) => ({
         title: compact(m.title),
@@ -149,6 +151,44 @@ export function render({ s, caps, deck, shelf, teacher, command }) {
       })))]),
       !canType(caps) && note(t('升级 DSH-go 可使用输入框。此版本可在心里作答，再对照解析。', 'Update DSH-go for typed answers. You can recall and compare here.')),
       actions(home(), link(id === 'demo' ? t('重置示例', 'Reset sample') : t('移除题单', 'Remove pack'), 'remove')),
+    )
+  }
+
+  if (s.screen === 'pick') {
+    const { query, scope, matches, offset, selected } = s.pick
+    const stop = Math.min(offset + PICK_PAGE, matches.length)
+    const scopes = { all: t('全部', 'All'), remaining: t('未作答', 'New'), review: t('待复测', 'Review') }
+    const scopeButton = id => button(id === scope ? '✓ ' + scopes[id] : scopes[id], 'pickScope',
+      id === scope ? undefined : 'plain', id)
+    return body(
+      title(t('挑题练习', 'Choose questions')),
+      actions(scopeButton('all'), scopeButton('remaining')),
+      actions(scopeButton('review'), query && link(t('清除搜索', 'Clear search'), 'resetQuery')),
+      has(caps, 'form') && has(caps, 'textField') && {
+        type: 'form', submitLabel: t('筛选题目', 'Filter'), submit: command('pickSearch'),
+        children: [{
+          type: 'textField', bind: 'data.form.f' + s.form, required: true, maxLength: FILTER_LIMIT,
+          label: t('输入题干关键词，或用 # 指定题单序号', 'Words in the question, or # and pack numbers'),
+          placeholder: t('例如 任务 重试 或 #1,3-5', 'e.g. task retry or #1,3-5'),
+        }],
+      },
+      query && small(t('当前筛选 · ', 'Filter · ') + query),
+      section(t('已选 ', 'Selected ') + selected.size + ' / ' + matches.length +
+        (matches.length > PICK_PAGE ? '  ·  ' + (offset + 1) + '–' + stop : '')),
+      actions(back(), selected.size > 0 && primary(t('练这 ', 'Practice ') + selected.size + t(' 题', ''), 'beginPick')),
+      !matches.length && small(t('没有匹配的题目。试试其他关键词或切换到全部。', 'No matches. Try other words or switch to All.')),
+      matches.length > 0 && small(t('点题目可选中或取消。更改筛选会选中全部匹配题。', 'Tap to select or deselect. A new filter selects all matches.')),
+      matches.length > 0 && list(matches.slice(offset, stop).map(i => ({
+        title: compact((i + 1) + '. ' + questionParts(pack.questions[i].prompt).stem.replace(/\s+/g, ' ')),
+        subtitle: p.results[i] ? outcome(p.results[i], t) : scopes.remaining,
+        trailing: selected.has(i) ? t('✓ 已选', '✓ In') : t('＋ 选入', '+ Add'), action: command('toggleItem', i),
+      }))),
+      matches.length > PICK_PAGE && actions(offset > 0 && link(t('上一页', 'Previous'), 'pickPrev'),
+        stop < matches.length && link(t('下一页', 'Next'), 'pickNext')),
+      matches.length > 0 && actions(selected.size !== matches.length && link(t('全选匹配题', 'Select all matches'), 'pickAll'),
+        selected.size > 0 && link(t('清空选择', 'Deselect all'), 'pickNone')),
+      matches.length > 0 && small(t('按题单顺序练习。每次只更新当前题目的记录。',
+        'Practice in pack order. Only the current result is updated.')),
     )
   }
 
@@ -229,9 +269,10 @@ export function render({ s, caps, deck, shelf, teacher, command }) {
   const { heading, stem } = questionParts(q.prompt)
   const questions = stack([paragraphs(q.context), heading && small(heading), paragraphs(stem), !first && choices(q), !first && q.after && text(q.after)])
   const number = t('第 ', 'Question ') + (i + 1) + t(' 题', '') + ' · ' + kind(q, t)
+  const completed = run.position + (isFeedback ? 1 : 0)
   const header = stack([small(compact(pack.title)), inspecting ? section(number) :
-    meter(run.position + (isFeedback ? 1 : 0), run.list.length,
-      (run.review ? t('复测 · ', 'Retry · ') : '') + number, (run.position + 1) + ' / ' + run.list.length)])
+    meter(completed, run.list.length, (run.review ? t('复测 · ', 'Retry · ') : '') + number,
+      t('已完成 ', 'Done ') + completed + ' / ' + run.list.length)])
   if (!isFeedback) {
     const bind = suffix => 'data.form.' + suffix + s.form
     const cards = [

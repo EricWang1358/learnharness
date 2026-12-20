@@ -15,7 +15,7 @@ export function readReview(raw, digest, total) {
   const match = /(?:^|\n)LearnH-1 ([a-f0-9]{64}) ([PRHUSN]{1,200})$/.exec(raw.trim())
   if (!match) throw new Error('请从手机「查看练习记录」复制完整的复习清单，包含末尾的 LearnH-1 一行。')
   if (match[1] !== digest || match[2].length !== total) {
-    throw new Error('题单内容或顺序不一致。请先打开当时传到手机的那份 JSON 文件。')
+    throw new Error('题单内容或顺序不一致。请打开当时传到手机的 JSON 题单或离线 HTML。')
   }
   return [...match[2]].map(mark => statuses[mark])
 }

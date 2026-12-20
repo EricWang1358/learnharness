@@ -1,6 +1,7 @@
 import { byId, button, closeSheet, el, icon, notify, render, sheet, small } from './presentation.js'
 import { normalizePack, letter, LIMITS, PackError, readPack, readingPages } from '../lib/pack.js'
-import { advance, assess, counts, current, fresh, reference, startOver, submit } from '../lib/practice.js'
+import { advance, assess, counts, current, fresh, reference, startOver, startRound, submit } from '../lib/practice.js'
+import { chooseQuestions } from './selection.js'
 import { locate, QUERY_LENGTH } from '../lib/locate.js'
 import { reviewMarker } from '../lib/review.js'
 import { stripLabel } from '../editor/label.js'
@@ -62,6 +63,12 @@ function paint() {
   if (total) link('question', '练习', total)
   if (pack.materials.length) link('reading', '资料', pack.materials.length)
   if (total) {
+    if (total > 1) {
+      const pick = button('挑题', () => chooseQuestions(pack, progress, labels, restart))
+      pick.id = 'choose-questions'
+      pick.setAttribute('aria-haspopup', 'dialog')
+      nav.append(pick)
+    }
     link('history', '记录')
     const meter = el('progress')
     meter.max = total
@@ -236,10 +243,11 @@ function feedback(q, r, active = true) {
   }
   return parts
 }
-function restart(scope) {
+function restart(scope, review = false) {
   const start = () => {
     closeSheet()
-    startOver(progress, scope)
+    if (Array.isArray(scope)) startRound(progress, scope, review)
+    else startOver(progress, scope)
     draft = empty()
     move('question')
   }
