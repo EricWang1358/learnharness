@@ -81,6 +81,14 @@
 .dsh-primary { background: var(--ink); color: var(--surface); padding-inline: 19px; }
 .dsh-panel :is(:disabled,[aria-disabled=true]) { opacity: .55; cursor: default; }
 .dsh-trial { margin-top: 12px; }
+.ds-qwen-options { display: grid; gap: 7px; margin-block: 10px 14px; font-size: 14px; line-height: 1.55; }
+.ds-qwen-options p, .ds-qwen-state { color: var(--quiet); font-size: 13px; overflow-wrap: anywhere; }
+.ds-qwen-options .dsh-line:has(input) { padding-top: 10px; border-top: 1px solid var(--line); }
+.ds-qwen-options input { accent-color: var(--ink); }
+.ds-qwen-state { margin-inline-start: auto; }
+.ds-qwen-state[data-state="failed"] { color: var(--warn); }
+.ds-qwen-options summary { cursor: pointer; width: fit-content; font-weight: 500; }
+.ds-qwen-options details[open] > * + * { margin-top: 8px; }
 .dsh-trial .dsh-button { display: inline-flex; align-items: center; gap: 7px; }
 .dsh-trial .dsh-button[aria-pressed=true] { border-color: var(--warn); }
 .dsh-trial small { color: var(--quiet); }

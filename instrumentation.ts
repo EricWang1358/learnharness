@@ -14,6 +14,8 @@ export async function register() {
 		if (process.env.LH_DESKTOP_SERVER === "1" && process.env.LH_DSH_RUNTIME_DIR) {
 			const { attachDshDesktop } = await import("./src/server/dsh-runtime.ts");
 			attachDshDesktop();
+			// Loading the optional GPU model must not delay opening the classroom.
+			void import("./src/server/local-stt/http.ts").then(m => m.preloadSelectedVoice()).catch(() => {});
 		}
 		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
 		initializeModelCatalog();

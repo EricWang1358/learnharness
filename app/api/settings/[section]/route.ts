@@ -44,6 +44,7 @@ import {
 	readSettingsRecord,
 	refreshWorkerRequestAdmission,
 	syncDshPrimary,
+	syncQwenVoice,
 	themeStore,
 	validateChatSettings,
 	validateModelsSettings,
@@ -158,6 +159,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		}
 	}
 	const stored = writeSettingsRecord(next);
+	if (section === "dictation") syncQwenVoice(stored.dictation, record.dictation);
 	let primaryWarning: string | undefined;
 	if (section === "models" && stored.models?.strong?.model &&
 		JSON.stringify(stored.models.strong) !== JSON.stringify(record.models?.strong)) {

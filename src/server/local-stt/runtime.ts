@@ -1,9 +1,10 @@
 /** Native inference lives in a disposable child, never in the server process. */
 import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import path from "node:path";
-import { LOCAL_STT_MAX_BYTES } from "../../core/local-stt.ts";
+import { LOCAL_STT_MAX_BYTES, type LocalSttRuntimeState } from "../../core/local-stt.ts";
 
 export const LOCAL_STT_IDLE_MS = 5 * 60_000;
+export const QWEN_IDLE_MS = 10 * 60_000;
 const REQUEST_TIMEOUT_MS = 5 * 60_000;
 const STOP_TIMEOUT_MS = 10_000;
 export const LOCAL_STT_CRASHED = "On-device dictation stopped unexpectedly";
@@ -17,7 +18,7 @@ export function transcriberEnv(env: Record<string, string | undefined>): NodeJS.
 	return out as NodeJS.ProcessEnv;
 }
 
-type Reply = { id?: number; text?: string; error?: string };
+type Reply = { id?: number; text?: string; error?: string; state?: LocalSttRuntimeState };
 interface Worker {
 	proc: ChildProcess;
 	closed: Promise<void>;
@@ -26,6 +27,7 @@ interface Worker {
 }
 
 export interface LocalTranscriberOptions {
+	qwen?: boolean;
 	workerPath?: string;
 	idleMs?: number;
 	timeoutMs?: number;
@@ -46,7 +48,7 @@ function waitForClose(worker: Worker, signal: AbortSignal): Promise<void> {
 }
 
 export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
-	const workerPath = options.workerPath ?? path.join(/* turbopackIgnore: true */ process.cwd(), "src/server/local-stt/worker.cjs");
+	const workerPath = options.workerPath ?? path.join(/* turbopackIgnore: true */ process.cwd(), "src/server/local-stt", options.qwen ? "qwen-worker.cjs" : "worker.cjs");
 	const spawn = options.forkImpl ?? fork;
 	let worker: Worker | null = null;
 	let nextId = 1;
@@ -54,6 +56,8 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 	let operation: AbortController | null = null;
 	let stopping = false;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
+	let state: LocalSttRuntimeState = "idle";
+	let generation = 0;
 
 	function clearIdle() {
 		clearTimeout(idleTimer);
@@ -65,19 +69,37 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 		current.stopping = true;
 		current.pending?.reject(error);
 		current.pending = undefined;
-		// A synchronous native decode may not handle SIGTERM or IPC promptly.
-		// Do not clear the worker until its close event confirms termination.
-		current.proc.kill("SIGKILL");
+		// Let the Qwen supervisor reap its CUDA process before it exits.
+		// A host crash is covered independently by the IPC disconnect hook.
+		if (options.qwen && current.proc.connected) {
+			current.proc.send({ type: "stop" }, err => {
+				if (err && current.proc.connected) current.proc.disconnect();
+			});
+		} else current.proc.kill("SIGKILL");
+	}
+
+	function armIdle(current: Worker) {
+		clearIdle();
+		if (current.stopping || busy || current !== worker || state === "loading") return;
+		idleTimer = setTimeout(() => terminate(current, new Error("On-device dictation idle")),
+			options.idleMs ?? (options.qwen ? QWEN_IDLE_MS : LOCAL_STT_IDLE_MS));
+		idleTimer.unref?.();
 	}
 
 	function start(): Worker {
-		const proc = spawn(/* turbopackIgnore: true */ workerPath, [], {
+		const forkOptions: ForkOptions & { windowsHide: boolean } = {
 			env: transcriberEnv(process.env), execArgv: [], serialization: "advanced",
-			stdio: ["ignore", "ignore", "ignore", "ipc"],
-		});
+			stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true,
+		};
+		const proc = spawn(/* turbopackIgnore: true */ workerPath, [], forkOptions);
 		let close!: () => void;
 		const current: Worker = { proc, stopping: false, closed: new Promise<void>((resolve) => { close = resolve; }) };
 		proc.on("message", (message: Reply) => {
+			if (options.qwen && message?.state && !current.stopping && worker === current) {
+				state = message.state;
+				armIdle(current);
+				return;
+			}
 			const waiter = current.pending;
 			if (current.stopping || !waiter || message?.id !== waiter.id) return;
 			current.pending = undefined;
@@ -96,7 +118,11 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 			current.stopping = true;
 			current.pending?.reject(new Error(LOCAL_STT_CRASHED));
 			current.pending = undefined;
-			if (worker === current) worker = null;
+			if (worker === current) {
+				worker = null;
+				clearIdle();
+				if (state !== "failed") state = "idle";
+			}
 			close();
 		});
 		worker = current;
@@ -128,6 +154,26 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 	}
 
 	return {
+		status: () => state,
+		/** Preloading doesn't occupy the clip slot. A simultaneous recording
+		 * shares the worker's pending load and can start immediately. */
+		async warmup(dir: string) {
+			if (!options.qwen) return;
+			const request = generation;
+			if (worker?.stopping) await waitForClose(worker, AbortSignal.timeout(options.stopTimeoutMs ?? STOP_TIMEOUT_MS));
+			if (request !== generation || stopping || busy) return;
+			const current = worker ?? start();
+			if (state === "loading" || state === "ready") return armIdle(current);
+			clearIdle();
+			state = "loading";
+			try {
+				current.proc.send({ type: "warmup", dir }, error => {
+					if (error) terminate(current, new Error(LOCAL_STT_CRASHED));
+				});
+			} catch {
+				terminate(current, new Error(LOCAL_STT_CRASHED));
+			}
+		},
 		/** Bounded admission: one clip in flight, no unbounded queue of PCM. */
 		async transcribe(dir: string, pcm: Uint8Array, signal: AbortSignal): Promise<string> {
 			signal.throwIfAborted();
@@ -143,15 +189,13 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 			} finally {
 				busy = false;
 				operation = null;
-				if (worker && !worker.stopping) {
-					const current = worker;
-					idleTimer = setTimeout(() => terminate(current, new Error("On-device dictation idle")), options.idleMs ?? LOCAL_STT_IDLE_MS);
-					idleTimer.unref?.();
-				}
+				if (worker) armIdle(worker);
 			}
 		},
 		/** Abort current inference and wait for the child's files to close. */
 		async stop(): Promise<void> {
+			generation++;
+			state = "idle";
 			clearIdle();
 			stopping = true;
 			operation?.abort(new Error("On-device dictation stopped"));
@@ -167,4 +211,5 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 	};
 }
 
-export type LocalTranscriber = ReturnType<typeof createLocalTranscriber>;
+type Transcriber = ReturnType<typeof createLocalTranscriber>;
+export type LocalTranscriber = Pick<Transcriber, "transcribe" | "stop"> & Partial<Pick<Transcriber, "status" | "warmup">>;

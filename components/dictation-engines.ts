@@ -205,7 +205,8 @@ export async function startDictationSession(config: DictationRunConfig, events: 
 		return deepgramSession(config, token, events);
 	}
 	if (isLocalDictationEngine(config.engine)) {
-		const response = await fetch(config.engine === "parakeet" ? "/api/stt/local" : "/api/stt/local?engine=" + config.engine, { signal });
+		const response = await fetch(config.engine === "parakeet" ? "/api/stt/local" : "/api/stt/local?engine=" + config.engine,
+			config.engine === "qwen3-asr" ? { method: "POST", signal } : { signal });
 		const status = await response.json() as { model?: { state?: string } };
 		if (!response.ok || status.model?.state !== "ready") throw new DictationSetupError(process.env.LH_RELEASE_PREFIX === "dsh-" ? "请先安装本机语音模型" : "Download the Parakeet speech model", "dictation");
 	} else if (config.engine === "custom") {

@@ -500,6 +500,7 @@ export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<Di
 	if (raw.engine !== undefined && !isDictationEngineId(raw.engine)) return { ok: false, error: "Unsupported dictation engine" };
 	if (raw.groqModel !== undefined && !isGroqDictationModel(raw.groqModel)) return { ok: false, error: "Unsupported Groq dictation model" };
 	if (raw.controls !== undefined && !parseDictationControls(raw.controls)) return { ok: false, error: "Invalid dictation controls" };
+	if (raw.qwenPreload !== undefined && typeof raw.qwenPreload !== "boolean") return { ok: false, error: "Invalid Qwen preload preference" };
 	if (raw.customBaseUrl !== undefined && (typeof raw.customBaseUrl !== "string" || raw.customBaseUrl.length > 2048 || (raw.customBaseUrl.trim() && !normalizeBaseUrl(raw.customBaseUrl)))) return { ok: false, error: "Invalid transcription server base URL" };
 	if (raw.customModel !== undefined && (typeof raw.customModel !== "string" || raw.customModel.length > 256)) return { ok: false, error: "Invalid transcription model name" };
 	return { ok: true, settings: sanitizeDictationSettings(raw) };

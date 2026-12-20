@@ -16,6 +16,7 @@ it("finds controls by exact name, bilingual synonyms and normalized keyboard cho
 		["倒计时", "voice-clock"], ["voice time left", "voice-clock"],
 		["考前冲刺", "teaching-presets"], ["Build foundations", "teaching-presets"],
 		["ＳｅｎｓｅＶｏｉｃｅ", "voice-model-sensevoice"], ["Ctrl + Enter", "classroom-submitShortcut"],
+		["预加载", "voice-model-qwen3-asr"], ["VRAM", "voice-model-qwen3-asr"],
 		["输入框字号", "classroom-answerFontSize"], ["题干字号", "row-question-size"],
 		["题目宽度", "classroom-cardWidth"], ["Full width", "classroom-cardWidth"],
 		["输入框高度", "classroom-answerHeight"], ["Answer field height", "classroom-answerHeight"],

@@ -1675,6 +1675,8 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"归档技能": "Archive skill",
 		"删除预设": "Delete preset",
 		"默认 · 快速识别普通话、粤语、英语、日语、韩语": "Default · Mandarin, Cantonese, English, Japanese and Korean",
+		"适合中英混说和专业术语，使用 NVIDIA 显卡识别。": "Local NVIDIA GPU recognition for mixed Chinese and English, including technical terms.",
+		"包含 GGUF 模型和 CrispASR 运行包的文件夹": "Folder with the GGUF model and CrispASR runtime",
 		"多语言 · 对内存和处理器要求较高": "Multilingual · Higher CPU and memory use",
 		"支持 25 种欧洲语言": "25 European languages",
 		"硅基流动": "SiliconFlow",

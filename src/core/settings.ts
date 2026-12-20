@@ -367,6 +367,8 @@ export interface DictationServiceSettings {
 /** UI preferences stay out of the service configuration sent with audio. */
 export interface DictationSettings extends DictationServiceSettings {
 	controls?: DictationControls;
+	/** Opt-in. Only the selected, installed Qwen model can be preloaded. */
+	qwenPreload?: boolean;
 }
 
 export function sanitizeDictationSettings(raw: Record<string, unknown>): DictationSettings {
@@ -376,6 +378,7 @@ export function sanitizeDictationSettings(raw: Record<string, unknown>): Dictati
 	if (typeof raw.customBaseUrl === "string" && raw.customBaseUrl.length <= 2048) result.customBaseUrl = normalizeBaseUrl(raw.customBaseUrl);
 	if (typeof raw.customModel === "string" && raw.customModel.length <= 256) result.customModel = raw.customModel.trim();
 	if (isGroqDictationModel(raw.groqModel)) result.groqModel = raw.groqModel;
+	if (typeof raw.qwenPreload === "boolean") result.qwenPreload = raw.qwenPreload;
 	const controls = parseDictationControls(raw.controls);
 	if (controls && Object.keys(controls).length) result.controls = controls;
 	return result;

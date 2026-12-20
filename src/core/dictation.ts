@@ -5,11 +5,12 @@ export const DICTATION_ENGINES = [
 	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
 	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
 	{ id: "sensevoice", label: "SenseVoice Small" },
+	{ id: "qwen3-asr", label: "Qwen3-ASR 1.7B Q8" },
 	{ id: "whisper-turbo", label: "Whisper large-v3-turbo" },
 	{ id: "siliconflow", label: "硅基流动", keyId: "SILICONFLOW_API_KEY" },
 	{ id: "gemini-asr", label: "Gemini Transcribe", keyId: "GEMINI_API_KEY" },
 ] as const;
-export const LOCAL_DICTATION_ENGINES = ["sensevoice", "whisper-turbo", "parakeet"] as const;
+export const LOCAL_DICTATION_ENGINES = ["sensevoice", "qwen3-asr", "whisper-turbo", "parakeet"] as const;
 export type LocalDictationEngine = (typeof LOCAL_DICTATION_ENGINES)[number];
 export function isLocalDictationEngine(engine: unknown): engine is LocalDictationEngine {
 	return LOCAL_DICTATION_ENGINES.some(id => id === engine);

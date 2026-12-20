@@ -4,14 +4,17 @@ import { createRequire } from "node:module";
 import type { ChildProcess, ForkOptions } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { createLocalTranscriber, transcriberEnv } from "../src/server/local-stt/runtime.ts";
+import { createLocalTranscriber, QWEN_IDLE_MS, transcriberEnv } from "../src/server/local-stt/runtime.ts";
 import { LOCAL_STT_MAX_BYTES } from "../src/core/local-stt.ts";
 
 class FakeWorker extends EventEmitter {
 	killed = false;
-	message?: { id: number; dir: string; pcm: Uint8Array };
+	connected = true;
+	messages: string[] = [];
+	message?: { type: string; id?: number; dir?: string; pcm?: Uint8Array };
 	send(message: typeof this.message, done: (error: Error | null) => void) {
 		this.message = message;
+		if (message) this.messages.push(message.type);
 		done(null);
 	}
 	kill() { this.killed = true; return true; }
@@ -63,6 +66,55 @@ test("long audio is split into bounded adjacent windows with a cut in the quiet 
 
 test("worker gets no provider keys", () => {
 	assert.deepEqual(transcriberEnv({ PATH: "path", DEEPGRAM_API_KEY: "secret", LH_AUTH_FILE: "secretpath", ELECTRON_RUN_AS_NODE: "1" }), { PATH: "path", ELECTRON_RUN_AS_NODE: "1" });
+});
+
+test("only Qwen preloads, shares a pending load with a clip and releases after ten idle minutes", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	assert.equal(QWEN_IDLE_MS, 600_000);
+	const standard = fixture();
+	await standard.transcriber.warmup("other");
+	assert.equal(standard.children.length, 0);
+	const { transcriber, children, child, clip } = fixture({ qwen: true });
+	await Promise.all([transcriber.warmup("gpu"), transcriber.warmup("gpu")]);
+	assert.equal(transcriber.status(), "loading");
+	const first = transcriber.transcribe("gpu", clip, signal());
+	child(0).emit("message", { state: "ready" });
+	t.mock.timers.tick(QWEN_IDLE_MS);
+	assert.deepEqual(child(0).messages, ["warmup", "transcribe"]);
+	child(0).answer("Agent");
+	assert.equal(await first, "Agent");
+	t.mock.timers.tick(QWEN_IDLE_MS - 1);
+	assert.equal(transcriber.status(), "ready");
+	await transcriber.warmup("gpu"); // pressing the mic refreshes the deadline
+	t.mock.timers.tick(QWEN_IDLE_MS - 1);
+	assert.equal(children.length, 1);
+	assert.equal(child(0).message?.type, "transcribe");
+	t.mock.timers.tick(1);
+	assert.equal(child(0).message?.type, "stop");
+	assert.equal(child(0).killed, false);
+	child(0).close();
+	assert.equal(transcriber.status(), "idle");
+	await transcriber.warmup("gpu");
+	assert.equal(children.length, 2);
+	const stop = transcriber.stop();
+	assert.equal(child(1).message?.type, "stop");
+	child(1).close();
+	await stop;
+	assert.equal(transcriber.status(), "idle");
+});
+
+test("disabling Qwen during startup fences delayed load callbacks and pending warmups", async () => {
+	const { transcriber, child, children } = fixture({ qwen: true });
+	await transcriber.warmup("gpu");
+	const stop = transcriber.stop();
+	const pending = transcriber.warmup("gpu");
+	child(0).emit("message", { state: "ready" });
+	const off = transcriber.stop();
+	child(0).close();
+	await Promise.all([stop, pending, off]);
+	assert.equal(transcriber.status(), "idle");
+	assert.equal(children.length, 1);
+	assert.deepEqual(child(0).messages, ["warmup", "stop"]);
 });
 
 test("idle worker shutdown fences the next request until close; old child cannot reject new request", async () => {

@@ -231,6 +231,7 @@ const sherpaFiles = [
 ];
 for (const asset of [
 	"src/server/local-stt/worker.cjs", "src/server/local-stt/split.cjs",
+	"src/server/local-stt/qwen-worker.cjs", "src/server/local-stt/qwen-manifest.cjs",
 	...sherpaFiles.map((name) => `node_modules/sherpa-onnx-node/${name}`),
 	...["sherpa-onnx.node", "package.json", ...sherpaLibs].map((name) => `node_modules/${sherpaPlatform}/${name}`),
 ]) {

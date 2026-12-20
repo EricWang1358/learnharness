@@ -35,6 +35,24 @@ test("voice controls survive a reload, never enter the audio config and reset in
 	assert.deepEqual(section, original);
 });
 
+test("Qwen preload is opt-in, persists across switches, and never appears on a clip", async () => {
+	let section: DictationSettings = { engine: "qwen3-asr", language: "multi" };
+	const store = createDictationLanguageStore(async (_url, init) => {
+		if (init?.method === "PUT") section = JSON.parse(init.body as string);
+		return Response.json({ settings: { version: 1, dictation: section }, dictationEngine: section.engine });
+	});
+	await store.getConfig();
+	assert.equal(store.getSnapshot().section?.qwenPreload, undefined);
+	assert.ok(await store.savePatch({ qwenPreload: true }));
+	assert.ok(await store.savePatch({ engine: "sensevoice" }));
+	assert.equal(section.qwenPreload, true);
+	assert.ok(await store.savePatch({ engine: "qwen3-asr" }));
+	const config = await store.confirmRecordingConfig();
+	assert.ok(config && config.engine === "qwen3-asr" && !("qwenPreload" in config));
+	assert.ok(await store.savePatch({ qwenPreload: false }));
+	assert.equal(section.qwenPreload, false);
+});
+
 test("a failed engine switch never records under the previous engine", async () => {
 	let fail = true;
 	const store = createDictationLanguageStore(async (_url, init) => {

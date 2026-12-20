@@ -8,7 +8,10 @@ export type LocalSttModelState =
 
 export interface LocalSttStatus {
 	model: LocalSttModelState & { id: string; label: string };
+	runtime?: LocalSttRuntimeState;
 }
+
+export type LocalSttRuntimeState = "idle" | "loading" | "ready" | "failed";
 
 export const LOCAL_STT_SAMPLE_RATE = DICTATION_SAMPLE_RATE;
 export const LOCAL_STT_MAX_BYTES = DICTATION_MAX_PCM_BYTES;

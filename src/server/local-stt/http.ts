@@ -1,6 +1,9 @@
 import path from "node:path";
 import { DICTATION_MODELS_DIR } from "../../../config.ts";
 import type { LocalSttStatus } from "../../core/local-stt.ts";
+import type { DictationSettings } from "../../core/settings.ts";
+import { readSettings } from "../../store/settings.ts";
+import QWEN from "./qwen-manifest.cjs";
 import { createLocalSttModel, PARAKEET_V3, SENSEVOICE, WHISPER_TURBO, type LocalSttModel } from "./model.ts";
 import { isLocalDictationEngine, type LocalDictationEngine } from "../../core/dictation.ts";
 import { apiRequestRefusal } from "../desktop-access.ts";
@@ -14,16 +17,57 @@ export interface LocalSttDeps {
 
 // The gate and child must be shared across route bundles and dev reloads.
 export function localSttDeps(engine: LocalDictationEngine = "parakeet"): LocalSttDeps & { model: LocalSttModel } {
-	const spec = engine === "sensevoice" ? SENSEVOICE : engine === "whisper-turbo" ? WHISPER_TURBO : PARAKEET_V3;
+	const spec = engine === "qwen3-asr" ? QWEN : engine === "sensevoice" ? SENSEVOICE : engine === "whisper-turbo" ? WHISPER_TURBO : PARAKEET_V3;
 	const GLOBAL_KEY = Symbol.for("learnharness.localStt." + spec.id);
 	const store = globalThis as unknown as Record<symbol, (LocalSttDeps & { model: LocalSttModel }) | undefined>;
 	return (store[GLOBAL_KEY] ??= {
 		model: createLocalSttModel({ spec, dir: path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, spec.id) }),
-		transcriber: createLocalTranscriber(),
+		transcriber: createLocalTranscriber({ qwen: engine === "qwen3-asr" }),
 	});
 }
 
 const headers = { "Cache-Control": "no-store" };
+
+export function qwenSupported() {
+	return process.platform === "win32" && process.arch === "x64" &&
+		process.env.LH_DSH_DESKTOP_PROVIDERS === "1" && process.env.LH_DESKTOP_SERVER === "1";
+}
+
+function prepareQwen(deps: LocalSttDeps) {
+	const dir = !deps.removal && deps.model.directory();
+	if (dir) void deps.transcriber.warmup?.(dir).catch(() => {});
+}
+
+/** Apply a saved transition once. Settings reads, polling and unrelated
+ * writes must never restart a model that was released after ten minutes. */
+export function syncQwenVoice(next: DictationSettings | undefined, previous?: DictationSettings) {
+	if (!qwenSupported()) return;
+	const selected = next?.engine === "qwen3-asr";
+	const wasSelected = previous?.engine === "qwen3-asr";
+	if (wasSelected && (!selected || (previous.qwenPreload && !next?.qwenPreload))) {
+		void localSttDeps("qwen3-asr").transcriber.stop().catch(() => {});
+	} else if (selected && next.qwenPreload && !(wasSelected && previous.qwenPreload)) {
+		prepareQwen(localSttDeps("qwen3-asr"));
+	}
+}
+
+export function preloadSelectedVoice() {
+	if (qwenSupported()) syncQwenVoice(readSettings()?.dictation);
+}
+
+/** An explicit microphone press only prepares the already selected model.
+ * This endpoint can neither download a model nor change the saved choice. */
+export function prepareLocalStt(request: Request) {
+	const refusal = apiRequestRefusal(request);
+	if (refusal) return Response.json({ error: refusal }, { status: 403, headers });
+	if (request.method !== "POST" || request.body || !qwenSupported() ||
+		new URL(request.url).searchParams.get("engine") !== "qwen3-asr" || readSettings()?.dictation?.engine !== "qwen3-asr") {
+		return Response.json({ error: "请确认当前语音模型" }, { status: 409, headers });
+	}
+	const deps = localSttDeps("qwen3-asr");
+	prepareQwen(deps);
+	return localSttStatusResponse(deps);
+}
 
 /** One authenticated endpoint per selected model, with no automatic download. */
 export async function manageLocalStt(request: Request) {
@@ -31,6 +75,8 @@ export async function manageLocalStt(request: Request) {
 	if (refusal) return Response.json({ error: refusal }, { status: 403, headers });
 	const engine = new URL(request.url).searchParams.get("engine") ?? "parakeet";
 	if (!isLocalDictationEngine(engine)) return Response.json({ error: "未找到语音模型" }, { status: 404, headers });
+	const qwen = engine === "qwen3-asr";
+	if (qwen && !qwenSupported()) return Response.json({ unsupported: true }, { status: 409, headers });
 	const deps = localSttDeps(engine);
 	const { model } = deps;
 	if (request.method === "DELETE") return localSttRemoveResponse(deps);
@@ -50,9 +96,10 @@ export async function manageLocalStt(request: Request) {
 			}
 			folder = body.folder;
 		}
-		void model.download(folder).catch(() => {});
+		void model.download(folder).then(() => { if (qwen) preloadSelectedVoice(); }).catch(() => {});
 	}
-	return Response.json({ model: { ...model.status(), id: model.spec.id, label: model.spec.label }, location: model.location }, { headers });
+	return Response.json({ model: { ...model.status(), id: model.spec.id, label: model.spec.label }, location: model.location,
+		...(qwen && { runtime: deps.transcriber.status?.() }) }, { headers });
 }
 
 export function localSttStatusResponse(deps: LocalSttDeps = localSttDeps()): Response {

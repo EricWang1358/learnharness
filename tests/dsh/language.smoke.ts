@@ -106,7 +106,8 @@ test("Chinese first launch, live English switch, persistent language and availab
 		await page.waitForSelector('[data-testid="voice-settings"]');
 		const picker = '[data-testid="dsh-voice-picker"]';
 		assert.equal(await page.$(picker), null);
-		assert.equal((await page.$$('[data-testid^="voice-model-"]')).length, 3);
+		assert.equal((await page.$$('[data-testid^="voice-model-"]')).length, 4);
+		await page.waitForSelector('[data-testid="voice-model-qwen3-asr"]');
 		await api("/api/keys/GROQ_API_KEY", { value: "local-test-only" }, "PUT");
 		await page.reload();
 		await page.waitForSelector(picker);

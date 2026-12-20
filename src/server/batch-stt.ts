@@ -7,13 +7,14 @@ import { readSettings } from "../store/settings.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
 import { keyValue } from "./keys.ts";
-import { transcribeParakeet, localSttDeps } from "./local-stt/http.ts";
+import { transcribeParakeet, localSttDeps, qwenSupported } from "./local-stt/http.ts";
 
 /** Only public engine ids cross the settings boundary. Never probe a cloud endpoint. */
 export function availableDictationEngines(settings?: DictationServiceSettings) {
 	return DICTATION_ENGINES.map(e => e.id).filter(id => {
 		try {
 			if (isLocalDictationEngine(id)) {
+				if (id === "qwen3-asr" && !qwenSupported()) return false;
 				const deps = localSttDeps(id);
 				return !deps.removal && deps.model.status().state === "ready";
 			}
@@ -156,6 +157,7 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 	const refusal = apiRequestRefusal(request);
 	if (refusal) return failure(refusal, 403);
 	if (!isDictationEngineId(engine) || engine === "deepgram") return failure("Unknown batch dictation engine.", 404);
+	if (engine === "qwen3-asr" && !qwenSupported()) return failure("Qwen3-ASR requires DSH for Windows x64.", 409);
 	if (request.headers.get("content-type") !== "application/octet-stream") return failure("Expected PCM audio.", 415);
 	const config = recordingConfig(request);
 	if (!config || config.engine !== engine) return failure("Invalid recording settings.");
@@ -231,6 +233,7 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 	} catch {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);
 		if (signal.aborted) return failure("Transcription timed out.", 504);
+		if (engine === "qwen3-asr") return failure("Qwen3-ASR 本机识别失败，请检查 NVIDIA 驱动、可用显存和模型文件，或切换至 SenseVoice Small。", 503);
 		return failure("Transcription could not be completed. Check your dictation provider settings and try again.", 502);
 	}
 }

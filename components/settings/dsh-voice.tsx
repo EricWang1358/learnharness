@@ -16,6 +16,7 @@ import {
 import { useDictationActive } from "@/components/dictation-state";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { PreferenceReset } from "./preference-reset";
+import { QwenOptions } from "./qwen-options";
 
 const mib = (bytes: number) => Math.round(bytes / 1_048_576) + " MiB";
 
@@ -45,6 +46,9 @@ function LocalTrial({ model, disabled }: { model: LocalDictationEngine; disabled
 type LocalStatus = LocalSttStatus & { location?: string };
 function LocalCard({ id, locked, selected, select }: { id: LocalDictationEngine; locked: boolean; selected: boolean; select: () => void }) {
 	const uiText = useUiText();
+	const qwen = id === "qwen3-asr";
+	const watchQwen = qwen && selected && !locked;
+	const [unsupported, setUnsupported] = useState(false);
 	const [status, setStatus] = useState<LocalStatus>();
 	const [busy, setBusy] = useState(false);
 	const [notice, setNotice] = useState("");
@@ -64,20 +68,25 @@ function LocalCard({ id, locked, selected, select }: { id: LocalDictationEngine;
 		async function check() {
 			try {
 				const res = await fetch("/api/stt/local?engine=" + id, { signal: controller.signal, cache: "no-store" });
+				if (qwen && res.status === 409) {
+					if (!controller.signal.aborted) setUnsupported(true);
+					return;
+				}
 				if (!res.ok) throw Error();
 				const body: LocalStatus = await res.json();
 				if (controller.signal.aborted) return;
 				if (body.model.state !== (status?.model.state ?? "missing")) notifySettingsSaved("dictation");
 				setStatus(body);
 				setPollFailed(false);
-				if (body.model.state === "downloading") retry = setTimeout(check, 650);
+				if (body.model.state === "downloading" || body.runtime === "loading") retry = setTimeout(check, 650);
+				else if (watchQwen && body.runtime === "ready") retry = setTimeout(check, 5000);
 			} catch {
 				if (!controller.signal.aborted) { setPollFailed(true); retry = setTimeout(check, 3000); }
 			}
 		}
 		void check();
 		return () => { controller.abort(); clearTimeout(retry); };
-	}, [id, busy, status?.model.state]);
+	}, [id, busy, status?.model.state, qwen, watchQwen]);
 	async function action(method: "POST" | "PATCH" | "DELETE", source?: string) {
 		if (busy || locked) return;
 		setBusy(true); setNotice(""); setDeleting(false);
@@ -104,6 +113,7 @@ function LocalCard({ id, locked, selected, select }: { id: LocalDictationEngine;
 			</div>
 		</div>
 		<p className="dsh-muted">{uiText(sources[id].hint)}</p>
+		{qwen && <QwenOptions enabled={ready && selected} locked={disabled} runtime={status?.runtime} unsupported={unsupported} />}
 		{downloading && <><progress className="w-full" value={model.receivedBytes} max={model.totalBytes} aria-label={uiText("安装进度")}/><small>{mib(model.receivedBytes)} / {mib(model.totalBytes)}</small></>}
 		{model?.state === "missing" && model.error && <p role="alert" className="text-sm text-destructive">{uiText("安装未完成 ·")} {model.error}</p>}
 		{model && !downloading && <div className="dsh-line">
@@ -114,7 +124,9 @@ function LocalCard({ id, locked, selected, select }: { id: LocalDictationEngine;
 			</> : <button type="button" className="dsh-button" onClick={() => setImporting(!importing)}>{importing ? uiText("取消导入") : uiText("从已有目录导入")}</button>}
 		</div>}
 		{!ready && importing && <div className="dsh-editor mt-3">
-			<label>{uiText("包含 ONNX 模型和词表的本机文件夹")}<input value={folder} onChange={e => setFolder(e.target.value)} placeholder="例如 D:\\StudyHub\\LiveLocal\\models\\sense-voice"/></label>
+			<label>{qwen ? uiText("包含 GGUF 模型和 CrispASR 运行包的文件夹") : uiText("包含 ONNX 模型和词表的本机文件夹")}
+				<input value={folder} onChange={e => setFolder(e.target.value)} placeholder={qwen ? "D:\\Models\\Qwen3-ASR" : "例如 D:\\StudyHub\\LiveLocal\\models\\sense-voice"}/></label>
+			{qwen && <div className="dsh-muted font-mono">qwen3-asr-1.7b-q8_0.gguf<br/>crispasr-windows-x86_64-cuda13.zip</div>}
 			<button type="button" disabled={disabled || !folder.trim()} className="dsh-button" onClick={() => void action("POST", folder.trim())}>{uiText("校验并复制到学习版")}</button>
 		</div>}
 		{selected && ready && <LocalTrial model={id} disabled={disabled} />}

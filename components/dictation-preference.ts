@@ -8,7 +8,7 @@ import {
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
 
 export type DictationRunConfig = Required<DictationServiceSettings>;
-const resolve = ({ controls: _controls, ...section }: DictationSettings): DictationRunConfig => ({
+const resolve = ({ controls: _controls, qwenPreload: _preload, ...section }: DictationSettings): DictationRunConfig => ({
 	...FACTORY_SETTINGS.dictation,
 	...(process.env.LH_RELEASE_PREFIX === "dsh-" ? { language: "multi" as const, engine: "sensevoice" as const } : {}),
 	...section,
@@ -67,7 +67,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 	function savePatch(patch: Partial<DictationSettings>): Promise<boolean> {
 		if (writing || snapshot.section === undefined) return Promise.resolve(false);
 		const desired = sanitizeDictationSettings({ ...snapshot.section, ...patch });
-		const changesRouting = Object.keys(patch).some(key => key !== "language" && key !== "controls");
+		const changesRouting = Object.keys(patch).some(key => key !== "language" && key !== "controls" && key !== "qwenPreload");
 		revision++;
 		reading = null;
 		writing = Promise.resolve().then(async () => {
