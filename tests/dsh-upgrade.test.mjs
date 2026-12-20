@@ -10,6 +10,26 @@ import { configuration } from "../scripts/package-windows-dsh.mjs";
 
 const require = createRequire(import.meta.url);
 
+test("Windows installer reports one cumulative percentage across all four steps", {
+	skip: process.platform !== "win32" || process.env.LH_BUILD_DSH_WINDOWS !== "1",
+}, async t => {
+	const { getMakeNsisPath } = require("app-builder-lib/out/toolsets/windows");
+	const compiler = await getMakeNsisPath(configuration().toolsets.nsis);
+	const root = realpathSync.native(mkdtempSync(join(tmpdir(), "lh-dsh-progress-")));
+	t.after(() => {
+		assert.equal(realpathSync.native(root), root);
+		rmSync(root, { recursive: true, force: true, maxRetries: 4 });
+	});
+	const options = { cwd: root, windowsHide: true, timeout: 30_000,
+		env: { ...process.env, ...compiler.env, TMP: root, TEMP: root } };
+	execFileSync(compiler.path, [
+		"/V1", "/INPUTCHARSET", "UTF8", "/DTEST_ROOT=" + root,
+		"/DSERVER_MACROS=" + resolve(import.meta.dirname, "../build/dsh-server.nsh"),
+		resolve(import.meta.dirname, "dsh/progress.fixture.nsi"),
+	], options);
+	execFileSync(join(root, "progress.exe"), [], options);
+});
+
 // Use the release build's compiler and plug-ins. The regular unit suite
 // does not install NSIS, and must not download it as a test side effect.
 test("Release upgrade stages only the matching classroom and rolls back on uninstall failure", {

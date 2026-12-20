@@ -23,7 +23,10 @@
 
   # Use the install page's own language. The NSIS instruction counter is
   # unrelated to bytes extracted, and resets after the 7z plugin returns.
-  LangString lhPrepare 1033 "1/4  Preparing the app and replacing any previous installation"
+  LangString lhOverall 1033 "Overall"
+  LangString lhOverall 2052 "总进度"
+  LangString lhOverall 1028 "總進度"
+  LangString lhPrepare 1033 "1/4  Preparing the app"
   LangString lhPrepare 2052 "1/4  正在准备应用，升级时会先移除旧版文件"
   LangString lhPrepare 1028 "1/4  正在準備應用程式，升級時會先移除舊版檔案"
   LangString lhExtract 1033 "2/4  Extracting classroom components"
@@ -56,6 +59,14 @@
   Var lhTotal
   Var lhBatch
   Var lhLast
+  Var lhShown
+
+  # Milestones for the entire installation. Only customInstall can reach 100.
+  !define LH_EXTRACT_START 10
+  !define LH_RESTORE_START 60
+  !define LH_VERIFY_START 95
+  !define /math LH_EXTRACT_WEIGHT ${LH_RESTORE_START} - ${LH_EXTRACT_START}
+  !define /math LH_RESTORE_WEIGHT ${LH_VERIFY_START} - ${LH_RESTORE_START}
 
   !macro customPageAfterChangeDir
     !define MUI_PAGE_CUSTOMFUNCTION_SHOW LH_Begin
@@ -86,10 +97,11 @@
     System::Free $2
     IntOp $5 $5 - $3
     IntOp $6 $6 - $4
-    System::Call 'user32::CreateWindowExW(i 0, w "msctls_progress32", w "", i 0x50000008, i r3, i r4, i r5, i r6, p r0, p 0, p 0, p 0) p.r7'
+    System::Call 'user32::CreateWindowExW(i 0, w "msctls_progress32", w "", i 0x50000000, i r3, i r4, i r5, i r6, p r0, p 0, p 0, p 0) p.r7'
     StrCpy $lhBar $7
+    ShowWindow $1 0
     ${If} $lhBar != 0
-      ShowWindow $1 0
+      SendMessage $lhBar 1030 0 100 ; PBM_SETRANGE32
     ${EndIf}
     IntOp $4 $4 + $6
     IntOp $4 $4 + $6
@@ -100,7 +112,10 @@
     SendMessage $lhHint 0x30 $9 1
     SendMessage $lhHint 0x0C 0 "STR:$(lhWait)"
     StrCpy $lhStage "$(lhPrepare)"
-    StrCpy $lhPercent -1
+    StrCpy $lhPercent 0
+    StrCpy $lhShown -1
+    StrCpy $lhCounter ""
+    StrCpy $lhLast -1
     Call LH_Update
     Pop $9
     Pop $8
@@ -116,6 +131,8 @@
 
   Function LH_Update
     StrCmp $lhStatus "" lh_done
+    # A late callback must not rewind the bar or the accompanying status.
+    IntCmp $lhPercent $lhShown 0 lh_done
     Push $0
     Push $1
     Push $2
@@ -125,19 +142,16 @@
     IntOp $1 $0 / 60
     IntOp $2 $0 % 60
     IntFmt $2 "%02u" $2
-    StrCpy $0 "$lhStage$lhCounter"
+    StrCpy $0 "$(lhOverall) $lhPercent%    $lhStage$lhCounter"
     ${If} $1 != 0
     ${OrIf} $2 != "00"
       StrCpy $0 "$0    $(lhElapsed) $1:$2"
     ${EndIf}
     SendMessage $lhStatus 0x0C 0 "STR:$0"
-    ${If} $lhPercent < 0
-      System::Call 'user32::SetWindowLongW(p $lhBar, i -16, i 0x50000008)'
-      SendMessage $lhBar 1034 1 32
-    ${Else}
-      SendMessage $lhBar 1034 0 0
-      System::Call 'user32::SetWindowLongW(p $lhBar, i -16, i 0x50000000)'
-      SendMessage $lhBar 1026 $lhPercent 0
+    ${If} $lhBar != 0
+    ${AndIf} $lhPercent != $lhShown
+      SendMessage $lhBar 1026 $lhPercent 0 ; PBM_SETPOS
+      StrCpy $lhShown $lhPercent
     ${EndIf}
     Pop $2
     Pop $1
@@ -151,16 +165,34 @@
     Pop $lhTotal
     StrCmp $lhStatus "" done
     IntCmp $lhTotal 0 done done
-    IntOp $lhBytes $lhBytes >> 20
-    StrCmp $lhLast $lhBytes done
-    StrCpy $lhLast $lhBytes
+    IntCmp $lhBytes $lhTotal 0 0 done
+    Push $0
+    IntOp $0 $lhBytes >> 20
+    ${If} $0 <= $lhLast
+      Pop $0
+      Goto done
+    ${EndIf}
+    StrCpy $lhLast $0
+    Pop $0
+    # Multiply before rounding to MiB. A 32-bit product overflows even at 41 MiB.
+    System::Int64Op $lhBytes * ${LH_EXTRACT_WEIGHT}
+    Pop $lhPercent
+    System::Int64Op $lhPercent / $lhTotal
+    Pop $lhPercent
+    IntOp $lhPercent $lhPercent + ${LH_EXTRACT_START}
     IntOp $lhTotal $lhTotal >> 20
-    IntCmp $lhTotal 0 done done
-    IntOp $lhPercent $lhBytes * 100
-    IntOp $lhPercent $lhPercent / $lhTotal
-    StrCpy $lhCounter "    $lhPercent%  ($lhBytes / $lhTotal MiB)"
+    StrCpy $lhCounter "  ($lhLast / $lhTotal MiB)"
     Call LH_Update
     done:
+  FunctionEnd
+
+  Function LH_RestoreProgress
+    # lhBatch counts completed batches, not the batch about to be written.
+    IntOp $lhPercent $lhBatch * ${LH_RESTORE_WEIGHT}
+    IntOp $lhPercent $lhPercent / ${LH_TEXT_BATCHES}
+    IntOp $lhPercent $lhPercent + ${LH_RESTORE_START}
+    StrCpy $lhCounter "    $lhBatch / ${LH_TEXT_BATCHES}"
+    Call LH_Update
   FunctionEnd
 
   # All executable inputs are supplied by this installer. Use the bundled,
@@ -194,11 +226,15 @@
     IfErrors lh_server_error
     IfFileExists "$INSTDIR\resources\server\.lh-ready" lh_server_error
     StrCpy $lhStage "$(lhExtract)"
+    StrCpy $lhPercent ${LH_EXTRACT_START}
     Call LH_Update
     GetFunctionAddress $R2 LH_ExtractProgress
     ClearErrors
     Nsis7z::ExtractWithCallback "$PLUGINSDIR\lh-server.7z" $R2
     IfErrors lh_server_error
+    StrCpy $lhPercent ${LH_RESTORE_START}
+    StrCpy $lhCounter ""
+    Call LH_Update
     SetOutPath "$PLUGINSDIR\lh-text"
     !insertmacro LH_CheckServerFile "dsh\node.exe" "${LH_NODE_HASH}"
     !insertmacro LH_CheckServerFile "dsh\worker.ts" "${LH_WORKER_HASH}"
@@ -210,16 +246,13 @@
     StrCpy $lhStage "$(lhRestore)"
     StrCpy $lhBatch 0
     lh_more:
-      IntOp $lhPercent $lhBatch * 100
-      IntOp $lhPercent $lhPercent / ${LH_TEXT_BATCHES}
-      StrCpy $lhCounter "    $lhBatch / ${LH_TEXT_BATCHES}"
-      Call LH_Update
+      Call LH_RestoreProgress
       !insertmacro LH_RunRestore "$lhBatch" "${LH_TEXT_INDEX}"
       IntOp $lhBatch $lhBatch + 1
       IntCmp $lhBatch ${LH_TEXT_BATCHES} 0 lh_more
     StrCpy $lhStage "$(lhVerify)"
     StrCpy $lhCounter ""
-    StrCpy $lhPercent -1
+    StrCpy $lhPercent ${LH_VERIFY_START}
     Call LH_Update
     !insertmacro LH_RunRestore "verify" "${LH_SERVER_COUNT}"
     SetOutPath "$INSTDIR"
