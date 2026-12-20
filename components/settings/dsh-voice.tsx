@@ -300,7 +300,6 @@ export function DshVoiceSettings() {
 		</div>
 		<VoiceControls controls={pref.section?.controls} locked={active || !pref.section}
 			saving={pref.saving} save={controls => pref.savePatch({ controls })}/>
-		{pref.error && <p role="alert" className="text-sm text-destructive">{uiText("未能同步语音设置，请重试。")}</p>}
 		<strong>{uiText("本机识别")}</strong>
 		<p className="text-sm">{uiText("语言自动识别。录音留在本机，识别失败也不会自动上传。")}</p>
 		{LOCAL_DICTATION_ENGINES.map(id => <LocalCard key={id} {...props(id)} id={id}/>)}

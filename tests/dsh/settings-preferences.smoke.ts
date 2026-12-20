@@ -42,12 +42,16 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		const privateQuery = "synthetic-search-only-16384";
 		const answers: string[] = [];
 		let leaked = false;
+		let malformedRead = false;
 		let refuseAppearance = false;
 		let pauseAppearance: ((resume: () => Promise<void>) => void) | undefined;
 		await page.setRequestInterception(true);
 		page.on("request", request => {
 			if (request.url().includes(privateQuery) || request.postData()?.includes(privateQuery)) leaked = true;
 			if (new URL(request.url()).origin !== base) return void request.abort();
+			if (malformedRead && request.url() === base + "/api/settings" && request.method() === "GET") {
+				return void request.respond({ status: 200, contentType: "application/json", body: "{}" });
+			}
 			const resume = () => request.continue({ headers: { ...request.headers(), ...headers } });
 			if (pauseAppearance && request.url() === base + "/api/settings/appearance" && request.method() === "PUT") {
 				pauseAppearance(resume);
@@ -60,7 +64,8 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 			}
 			if (refuseAppearance && request.url() === base + "/api/settings/appearance" && request.method() === "PUT") {
 				refuseAppearance = false;
-				return void request.respond({ status: 500, contentType: "application/json", body: '{"error":"Test failure"}' });
+				const error = "Test failure\n".repeat(40) + "secret=fixture-only-475\nLAST";
+				return void request.respond({ status: 500, contentType: "application/json", body: JSON.stringify({ error }) });
 			}
 			void resume();
 		});
@@ -120,7 +125,11 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		await page.$eval(answer, el => document.getSelection()!.selectAllChildren(el));
 		await page.keyboard.sendCharacter("7");
 		await page.setViewport({ width: 1060, height: 800 });
+		malformedRead = true;
 		await click("settings-entry");
+		await page.waitForSelector(selector("settings-reload"), { visible: true });
+		malformedRead = false;
+		await click("settings-reload");
 		await click("settings-nav-classroom");
 		const sizes = await page.$eval(selector("classroom-preview"), el => {
 			const rows = el.querySelectorAll('[data-testid="classroom-preview-options"] > div');
@@ -205,10 +214,20 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		refuseAppearance = true;
 		await write("appearance", () => page.keyboard.press("Enter"), 500);
 		await page.waitForSelector(selector("restore-size") + " [role=alert]");
+		const notice = await page.$eval(selector("settings-error"), el => {
+			const r = el.getBoundingClientRect();
+			const body = el.querySelector("[role=alert]")!;
+			return { text: el.textContent ?? "", scroll: body.scrollHeight > body.clientHeight,
+				hit: el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
+		});
+		assert.ok(notice.hit && notice.scroll);
+		assert.match(notice.text, /HTTP 500[\s\S]*LAST/);
+		assert.doesNotMatch(notice.text, /fixture-only-475/);
 		await focused("reset-size");
 		assert.equal((await settings()).appearance.questionFontSize, 26);
 		await write("appearance", () => page.keyboard.press("Enter"));
 		await page.waitForFunction(s => document.querySelector(s)?.textContent === "撤销恢复", {}, selector("reset-size"));
+		assert.equal(await page.$(selector("settings-error")), null);
 		await focused("reset-size");
 		assert.equal((await settings()).appearance.questionFontSize, undefined);
 		await write("appearance", () => click("reset-size"));

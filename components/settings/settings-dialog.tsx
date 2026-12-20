@@ -68,6 +68,7 @@ import { ClassroomPreferencesPanel } from "./classroom-preferences";
 import { replaySettingsEdit } from "./pending-edits";
 import { TeachingPreferencesPanel } from "./teaching-preferences";
 import { useSettingDestination, useSettingsFinder } from "./settings-finder";
+import { SettingsNotice, VoiceSettingsNotice, type SettingsIssue } from "./settings-notice";
 import { PreferenceDefaultsPanel } from "./preference-defaults";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
@@ -240,7 +241,8 @@ export function SettingsDialogBody({
 	const [record, setRecord] = useState<UserSettings | null | undefined>(
 		undefined,
 	);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<SettingsIssue | null>(null);
+	const [readAttempt, setReadAttempt] = useState(0);
 	const [fileAccessError, setFileAccessError] = useState<string | null>(null);
 	// MenuShell open-count — drives the content column's scroll lock.
 	const [openMenus, setOpenMenus] = useState(0);
@@ -300,6 +302,7 @@ export function SettingsDialogBody({
 		if (missingPlugin) setActive(management);
 	}, [missingPlugin, management, setActive]);
 	const selected = missingPlugin ? management : active;
+	const visibleError = !activePluginId && selected !== "plugins" && selected !== "core-plugins" ? error : null;
 	const navSections: ({ id: SectionId; label: string } & ({ icon: LucideIcon } | { plugin: PluginInfo }))[] = [
 		...(dshWindows ? dshSections : SECTIONS),
 		{ id: "core-plugins", label: dshWindows ? uiText("核心插件") : uiText("Core plugins"), icon: PlugIcon },
@@ -340,12 +343,17 @@ export function SettingsDialogBody({
 			.then((r) =>
 				r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`)),
 			)
-			.then((body: { settings: UserSettings | null; fileAccessError?: string }) =>
-				applyLoaded(body.settings ?? { version: CURRENT_SETTINGS_VERSION }, body.fileAccessError ?? null),
-			)
+			.then((body: { settings: UserSettings | null; fileAccessError?: string }) => {
+				// A missing record is different from an explicit first-launch null.
+				if (dshWindows && body.settings !== null && body.settings?.version !== CURRENT_SETTINGS_VERSION) {
+					applyLoaded(null);
+					return;
+				}
+				applyLoaded(body.settings ?? { version: CURRENT_SETTINGS_VERSION }, body.fileAccessError ?? null);
+			})
 			.catch(() => applyLoaded(null));
 		return () => { alive = false; };
-	}, [writeOrder]);
+	}, [writeOrder, readAttempt]);
 
 	/** ONE writer for the whole dialog: PUT the whole section, keep the
 	 *  record mirror in sync, surface route errors inline (a 400 is a
@@ -383,7 +391,9 @@ export function SettingsDialogBody({
 					const detail = (await res.json().catch(() => ({}))) as {
 						error?: string;
 					};
-					if (ticket === writeOrder.current.issued) setError(`${section}: ${detail.error ?? res.status}`);
+					if (ticket === writeOrder.current.issued) setError({
+						kind: "http", status: res.status, message: `${section}: ${detail?.error ?? res.status}`,
+					});
 					return false;
 				}
 				// Only the acknowledged record is canonical: never substitute the
@@ -392,7 +402,9 @@ export function SettingsDialogBody({
 				const stored = reply?.settings;
 				if (!stored || typeof stored !== "object" || Array.isArray(stored) || stored.version !== 1 ||
 					!stored[section] || typeof stored[section] !== "object" || Array.isArray(stored[section])) {
-					if (ticket === writeOrder.current.issued) setError(`${section}: Could not confirm saved settings. Your input has been kept.`);
+					if (ticket === writeOrder.current.issued) setError({
+						kind: "unconfirmed", section, message: `${section}: Could not confirm saved settings. Your input has been kept.`,
+					});
 					return false;
 				}
 				if (ticket >= writeOrder.current.acknowledged) {
@@ -405,11 +417,13 @@ export function SettingsDialogBody({
 					onAppearanceChange(stored.appearance);
 					changeLanguage(stored.general?.uiLanguage ?? "zh");
 				}
-				if (ticket === writeOrder.current.issued && reply?.primaryWarning) setError(reply.primaryWarning);
+				if (ticket === writeOrder.current.issued && reply?.primaryWarning) setError({ kind: "warning", message: reply.primaryWarning });
 				notifySettingsSaved(section);
 				return confirms?.(stored) ?? true;
 			} catch (error) {
-				if (ticket === writeOrder.current.issued) setError(`${section}: ${error instanceof Error ? error.message : String(error)}`);
+				if (ticket === writeOrder.current.issued) setError({
+					kind: "unconfirmed", section, message: `${section}: ${error instanceof Error ? error.message : String(error)}`,
+				});
 				return false;
 			} finally {
 				authority.pendingWrites--;
@@ -498,6 +512,8 @@ export function SettingsDialogBody({
 				</button>
 					</Hint>
 			</header>
+			{dshWindows && visibleError && <SettingsNotice issue={visibleError} dismiss={() => setError(null)} />}
+			{dshWindows && record && active === "voice" && <VoiceSettingsNotice />}
 
 			<div className="flex min-h-0 flex-1">
 				{/* Left nav — mono labels and theme-inherited decorative icons,
@@ -541,13 +557,13 @@ export function SettingsDialogBody({
 					className="min-w-0 flex-1 overflow-y-auto"
 					data-testid="settings-content"
 				>
-					{error && !activePluginId && selected !== "plugins" && selected !== "core-plugins" && (
+					{!dshWindows && visibleError && (
 						<p
 							role="alert"
 							className="m-4 rounded-sm border border-error/40 px-3 py-2 text-xs text-error"
 							data-testid="settings-error"
 						>
-							{error}
+							{visibleError.message}
 						</p>
 					)}
 					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
@@ -557,6 +573,12 @@ export function SettingsDialogBody({
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
 							{uiText("Loading settings…")}
 						</p>
+					) : record === null && dshWindows ? (
+						<div className="dsh-panel dsh-line" role="alert">
+							{uiText("未能读取设置。请重新加载后再修改。")}
+							<button type="button" data-testid="settings-reload" className="dsh-button"
+								onClick={() => { setRecord(undefined); setReadAttempt(n => n + 1); }}>{uiText("重新读取设置")}</button>
+						</div>
 					) : record === null ? (
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
 							{uiText("Settings could not be loaded — refresh to retry.")}

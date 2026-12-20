@@ -8,6 +8,18 @@
 }
 .dsh-frame { width: min(960px,95vw); height: min(900px,92vh); border-radius: 18px; border: 1px solid #ffffff12; }
 .dsh-frame > header { border: none; min-height: 60px; gap: 12px; }
+.ds-settings-notice {
+	display: flex; align-items: center; flex: none; gap: 10px; margin: 0 16px 8px;
+	padding: 8px 12px; border: 1px solid var(--line); border-radius: 11px; font-size: 13px;
+}
+.ds-settings-notice > svg { flex: none; color: var(--warn); }
+.ds-settings-notice > [role=alert] {
+	flex: 1; min-width: 0; max-height: min(16vh, 104px); overflow: auto; overscroll-behavior: contain;
+	overflow-wrap: anywhere; user-select: text;
+}
+.ds-settings-detail { color: var(--quiet); white-space: pre-wrap; }
+.ds-settings-notice .ds-dismiss { padding: 6px; border-radius: 7px; color: var(--quiet); }
+.ds-settings-notice .ds-dismiss:hover { background: var(--selected); color: var(--ink); }
 .dsh-frame > header > h2 { font: 600 18px/1.3 var(--ds-font, "Segoe UI"); margin-right: auto; }
 .dsh-frame > header button { margin-left: 0; color: var(--ink); }
 .ds-settings-finder {
