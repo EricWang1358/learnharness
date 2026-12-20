@@ -3,8 +3,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { FileJson, Smartphone, X } from "lucide-react";
 import {
-	STUDY_PACK_LIMITS as LIMITS, StudyPackError, readStudyPack, type RetestQuestion, type RetestRef,
+	STUDY_PACK_LIMITS as LIMITS, StudyPackError, type RetestQuestion, type RetestRef,
 } from "@/src/core";
+import { readPortableFile } from "../../integrations/dsh-go-learnh/editor/portable.js";
 import { HostDialog } from "../host-dialog";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { matchPhoneReview, phoneReview, type ReviewMatch } from "./mobile-pack";
@@ -39,9 +40,8 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 		working(true);
 		fail("");
 		try {
-			if (!/\.json$/i.test(file.name) || file.size > LIMITS.bytes)
-				throw new Error("请选择不超过 1 MiB 的 JSON 题单。");
-			const pack = readStudyPack(new Uint8Array(await file.arrayBuffer()), file.name);
+			const pack = await readPortableFile(file);
+			signal.throwIfAborted();
 			const statuses = await phoneReview(pack, text);
 			const count = statuses.filter(s => s !== "passed").length;
 			const source: RetestQuestion[] = [];
@@ -92,11 +92,11 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 			</>}
 		</div> : <div className="ds-mobile-content">
 			<div>
-				<p>{t("选择当时传到手机的 JSON 题单。")}</p>
+				<p>{t("选择当时传到手机的 JSON 题单或离线 HTML。")}</p>
 				<small>{t("仅在当前筛选范围内匹配，文件和清单留在本机。")}</small>
 			</div>
 			<div className="ds-mobile-files">
-				<input hidden type="file" ref={picker} accept=".json" data-testid="mobile-original"
+				<input hidden type="file" ref={picker} accept=".json,.html" data-testid="mobile-original"
 					onChange={e => { if (e.target.files?.[0]) setFile(e.target.files[0]); e.target.value = ""; fail(""); }} />
 				<button type="button" className="ds-button" disabled={busy} onClick={() => picker.current?.click()}>
 					<FileJson size={15} />{t("选择题单")}</button>

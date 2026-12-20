@@ -65,8 +65,9 @@ await writeFile(join(destination, 'SHA256SUMS.txt'), sums.join('\n') + '\n')
 // The desktop downloads these as data on demand. In particular, never
 // serve the standalone editor as a page on the classroom's own origin.
 if (process.argv[3] === '--desktop') {
-  for (const [kind, name] of Object.entries({ plugin: info.filename, editor: 'LearnH-editor.html' })) {
-    const bytes = await readFile(join(destination, name))
+  const assets = { plugin: info.filename, editor: 'LearnH-editor.html', player: 'LearnH-practice.html' }
+  for (const [kind, name] of Object.entries(assets)) {
+    const bytes = kind === 'player' ? Buffer.from(shell, 'utf8') : await readFile(join(destination, name))
     await writeFile(join(destination, kind + '.json'), JSON.stringify({
       name, sha256: sha(bytes, 'hex'), data: bytes.toString('base64'),
     }))

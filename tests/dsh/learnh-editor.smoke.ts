@@ -127,6 +127,10 @@ test("LearnH single-file editor works offline in real Chrome and round-trips a s
 	assert.match(await phone.$eval("#main pre", el => el.textContent!), /<script>alert\(1\)<\/script>/);
 	await phone.close();
 	await click("#new");
+	await upload("#packFile", playable);
+	await page.waitForSelector("#qList button:nth-child(2)");
+	assert.equal(await page.$eval("#deck", el => (el as HTMLInputElement).value), pack.title);
+	await click("#new");
 	await upload("#packFile", filename);
 	await page.waitForSelector("#qList button:nth-child(2)");
 	const progress = fresh(pack);

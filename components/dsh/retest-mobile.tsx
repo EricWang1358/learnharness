@@ -5,6 +5,8 @@ import { ChevronRight, Download, FileText, Paperclip, Smartphone, X } from "luci
 import {
 	STUDY_PACK_LIMITS as LIMITS, StudyPackError, readStudyPack, type RetestQuestion, type RetestRef, type StudyMaterial,
 } from "@/src/core";
+import { paperText } from "../../integrations/dsh-go-learnh/editor/paper-file.js";
+import { offlineDocument } from "../../integrations/dsh-go-learnh/player/document.js";
 import { downloadFile } from "../artifacts/download";
 import { HostDialog } from "../host-dialog";
 import { useUiLanguage, useUiText } from "../ui-language";
@@ -30,6 +32,7 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 	const english = useUiLanguage() === "en";
 	const id = useId();
 	const heading = useRef<HTMLHeadingElement>(null);
+	const notice = useRef<HTMLParagraphElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
 	const pending = useRef<AbortController | null>(null);
 	const [picked, choose] = useState<string[]>([]);
@@ -37,6 +40,7 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 	const hasQuestions = count > 0;
 	const [title, setTitle] = useState(() => t(course ? "课程复习" : hasQuestions ? "错题复测" : "阅读资料") + " " + new Date().toLocaleDateString("sv-SE"));
 	const [references, include] = useState(true);
+	const [web, setWeb] = useState(false);
 	const [recall, think] = useState(true);
 	const [materials, attach] = useState<StudyMaterial[]>([]);
 	const [busy, working] = useState(false);
@@ -45,6 +49,9 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 	const [tool, setTool] = useState("");
 	const reset = () => { fail(""); show(""); setTool(""); };
 	useEffect(() => () => pending.current?.abort(), []);
+	useEffect(() => {
+		if (error || saved) notice.current?.scrollIntoView({ block: "nearest" });
+	}, [error, saved]);
 
 	async function run(task: (signal: AbortSignal) => Promise<void>) {
 		if (pending.current) return;
@@ -67,18 +74,32 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 	function add(files: File[]) {
 		if (!files.length) return;
 		void run(async signal => {
-			if (materials.length + files.length > LIMITS.materials || files.reduce((n, f) => n + f.size, 0) > LIMITS.bytes) {
+			if (materials.length + files.length > LIMITS.materials) {
 				throw new Error(t("最多附 12 份资料，整份题单不能超过 1 MiB。"));
 			}
 			const next: StudyMaterial[] = [];
+			const encoder = new TextEncoder();
+			let size = encoder.encode(JSON.stringify(materials)).length;
 			for (const file of files) {
-				if (!/\.(md|markdown|txt)$/i.test(file.name)) throw new Error(t("仅可附加 Markdown 或 TXT 资料。"));
-				const data = new Uint8Array(await file.arrayBuffer());
+				if (!/\.(md|markdown|txt|docx)$/i.test(file.name)) throw new Error(t("请选择纯文字 Word、Markdown 或 TXT 资料。"));
+				const data = encoder.encode(await paperText(file));
 				signal.throwIfAborted();
-				next.push(...readStudyPack(data, file.name).materials);
+				size += data.length;
+				if (size > LIMITS.bytes) throw new Error(t("最多附 12 份资料，整份题单不能超过 1 MiB。"));
+				next.push(...readStudyPack(data, file.name.replace(/\.docx$/i, ".txt")).materials);
 			}
 			attach([...materials, ...next]);
 		});
+	}
+
+	async function fromKit(kind: MobileTool, signal: AbortSignal) {
+		try {
+			const asset = await readMobileTool(kind, AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+			signal.throwIfAborted();
+			return asset;
+		} catch {
+			throw new Error(t("无法读取随附文件。请使用完整的 DSH 桌面版，仍可保存 JSON 题单。"));
+		}
 	}
 
 	function save() {
@@ -91,22 +112,25 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 			signal.throwIfAborted();
 			if (source.length !== count) throw new Error(t("题目数量有变化，请重新选择。"));
 			const pack = mobilePack(title, source, materials, references, recall);
-			const filename = packFilename(pack.title);
-			downloadFile(filename, JSON.stringify(pack), "application/json");
+			const filename = packFilename(pack.title).replace(/\.json$/, web ? ".html" : ".json");
+			if (web) {
+				const { bytes } = await fromKit("player", signal);
+				signal.throwIfAborted();
+				const shell = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+				downloadFile(filename, offlineDocument(shell, pack), "text/html;charset=utf-8");
+			} else {
+				downloadFile(filename, JSON.stringify(pack), "application/json");
+			}
 			show(filename);
 		});
 	}
 
-	function getTool(kind: MobileTool) {
+	function getTool(kind: "plugin" | "editor") {
 		void run(async signal => {
-			try {
-				const asset = await readMobileTool(kind, AbortSignal.any([signal, AbortSignal.timeout(15000)]));
-				signal.throwIfAborted();
-				downloadFile(asset.name, asset.bytes, "application/octet-stream");
-				setTool(asset.name);
-			} catch {
-				if (!signal.aborted) throw new Error(t("无法读取随附文件。请使用完整的 DSH 桌面版，仍可保存 JSON 题单。"));
-			}
+			const asset = await fromKit(kind, signal);
+			signal.throwIfAborted();
+			downloadFile(asset.name, asset.bytes, "application/octet-stream");
+			setTool(asset.name);
 		});
 	}
 
@@ -126,6 +150,13 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 				<input data-testid="mobile-title" maxLength={LIMITS.title} value={title} disabled={busy}
 					onChange={e => { setTitle(e.target.value); reset(); }} />
 			</label>
+			<fieldset className="ds-mobile-format" disabled={busy}>
+				<legend className="sr-only">{t("导出格式")}</legend>
+				<label><input type="radio" name={id} data-testid="mobile-format-json" checked={!web}
+					onChange={() => { setWeb(false); reset(); }} />{t("DSH Go 题单")}</label>
+				<label><input type="radio" name={id} data-testid="mobile-format-html" checked={web}
+					onChange={() => { setWeb(true); reset(); }} />{t("离线网页")}</label>
+			</fieldset>
 			{hasQuestions && <>
 				<label><input type="checkbox" data-testid="mobile-reference" checked={references} disabled={busy}
 					onChange={e => { include(e.target.checked); reset(); }} />
@@ -137,11 +168,11 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 				</label>
 			</>}
 			<div className="ds-mobile-files">
-				<input hidden type="file" ref={picker} accept=".txt,.md,.markdown" multiple data-testid="mobile-attachments"
+				<input hidden type="file" ref={picker} accept=".txt,.md,.markdown,.docx" multiple data-testid="mobile-attachments"
 					onChange={e => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
 				<button type="button" className="ds-button" disabled={busy || materials.length >= LIMITS.materials}
 					onClick={() => picker.current?.click()}><Paperclip size={15} />{t("附加资料")}</button>
-				<small>{t("Markdown 或 TXT，题单总计不超过 1 MiB")}</small>
+				<small>{t("纯文字 DOCX、Markdown 或 TXT，题单总计不超过 1 MiB")}</small>
 			</div>
 			{!!materials.length && <ul>{materials.map((m, i) =>
 				<li key={i}><FileText size={15} /><span>{m.title}</span>
@@ -149,9 +180,10 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 						onClick={() => { attach(materials.filter((_, j) => j !== i)); reset(); }} disabled={busy}><X size={15} /></button>
 				</li>)}</ul>}
 			<div className="ds-mobile-tip">
-				{saved && <strong role="status" data-testid="mobile-saved">{t("已请求保存")} · {saved}</strong>}
-				<p>{t("把 JSON 文件传到手机，在 DSH Go 的「全部功能 → 随身练习」里点「导入题单或资料」。")}</p>
-				<details className="ds-mobile-help" open={!course && !hasQuestions}>
+				{saved && <p ref={notice} role="status" data-testid="mobile-saved"><strong>{t("已请求保存")} · {saved}</strong></p>}
+				<p>{web ? t("把 HTML 文件传到手机，用浏览器打开即可离线使用。保留原文件，之后可以按复习清单选题。")
+					: t("把 JSON 文件传到手机，在 DSH Go 的「全部功能 → 随身练习」里点「导入题单或资料」。")}</p>
+				<details className="ds-mobile-help" open={!web && !course && !hasQuestions}>
 					<summary data-testid="mobile-help"><ChevronRight size={15} />{t("首次使用？安装插件或自己编题")}</summary>
 					<p>{t("把 .tgz 原样传到安卓手机。在 DSH Go 启动本机引擎，进入「设置 → 插件 → 已安装 → 从本地导入」。按提示重启引擎。")}</p>
 					<button type="button" className="ds-button" data-testid="mobile-plugin" disabled={busy}
@@ -162,7 +194,7 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 					{tool && <strong data-testid="mobile-tool-saved" role="status">{t("已请求保存")} · {tool}</strong>}
 				</details>
 			</div>
-			{error && <p role="alert" className="ds-error">{error}</p>}
+			{error && <p ref={notice} role="alert" className="ds-error">{error}</p>}
 		</div>
 		<footer>
 			{hasQuestions && <small data-testid="mobile-summary">
@@ -171,7 +203,7 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 			<button type="button" className="ds-button" data-testid="mobile-back" onClick={close}>{t(course ? "关闭" : "返回选题")}</button>
 			<button type="button" className="ds-button primary" data-testid="mobile-save"
 				disabled={busy || !title.trim() || (!hasQuestions && !materials.length)} onClick={save}>
-				<Download size={16} />{t(busy ? "正在准备…" : saved ? "再次保存" : hasQuestions ? "保存题单" : "保存资料")}
+				<Download size={16} />{t(busy ? "正在准备…" : saved ? "再次保存" : web ? "保存离线网页" : hasQuestions ? "保存题单" : "保存资料")}
 			</button>
 		</footer>
 	</HostDialog>;

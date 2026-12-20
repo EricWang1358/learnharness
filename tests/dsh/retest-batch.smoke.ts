@@ -6,6 +6,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import test from "node:test";
 import { readPack } from "../../integrations/dsh-go-learnh/lib/pack.js";
+import { readPortableFile } from "../../integrations/dsh-go-learnh/editor/portable.js";
+import { examXml, wordArchive } from "./learnh-word-fixture.ts";
 import type { RetestPage } from "../../src/core/dsh-workspace.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { tutorFixture } from "./upstream.ts";
@@ -268,8 +270,19 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		assert.deepEqual(pack.questions[30]!.choices, ["A. 使用幂等键", "B. 缩短请求超时"]);
 		assert.equal(pack.questions[0]!.solution, solution);
 		assert.deepEqual(pack.materials, [{ title: "复习提纲", text: "章节一\n\n工具调用的重试策略" }]);
+		assert.equal(await page.$eval(mobileInput("format-json"), el => (el as HTMLInputElement).checked), true);
+		await click(mobileInput("format-html"));
+		await contains(mobileInput("save"), "保存离线网页");
+		await capture("mobile-html");
+		await click(mobileInput("save"));
+		const htmlName = "LearnH-Agent-复习.html";
+		await contains(mobileInput("saved"), htmlName);
+		const html = await downloaded(htmlName);
+		assert.ok(html.includes("Content-Security-Policy"));
+		assert.deepEqual(await readPortableFile(new File([new Uint8Array(html)], htmlName)), pack);
 		for (const secret of [course, space.id, previous, "还不确定", "请再独立完成一次。", folder]) {
 			assert.ok(!bytes.includes(secret), "No prior work or host identifiers in exports");
+			assert.ok(!html.includes(secret), "Offline practice keeps the same privacy boundaries");
 		}
 		assert.equal(created.length, 0);
 		assert.equal(sent.length, 0);
@@ -318,6 +331,17 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		const reading = readPack(await downloaded("LearnH-资料包.json"), "资料包.json");
 		assert.deepEqual(reading.questions, []);
 		assert.deepEqual(reading.materials, pack.materials);
+		const lecture = resolve(folder, "课堂摘要.docx");
+		await writeFile(lecture, wordArchive(examXml("<w:t>阅读题 &amp; 练习</w:t>")));
+		await (await page.$(mobileInput("attachments")))!.toElement("input").then(input => input.uploadFile(lecture));
+		await contains(mobile, "课堂摘要");
+		await click(mobileInput("format-html"));
+		await click(mobileInput("save") + ":enabled");
+		const lectureName = "LearnH-资料包.html";
+		const web = new File([new Uint8Array(await downloaded(lectureName))], lectureName);
+		const lessons = await readPortableFile(web);
+		assert.deepEqual(lessons.questions, []);
+		assert.deepEqual(lessons.materials, [...pack.materials, { title: "课堂摘要", text: "阅读题 & 练习" }]);
 		assert.equal(created.length, 0);
 		assert.equal(sent.length, 0);
 		await click(mobileInput("back"));
@@ -346,7 +370,8 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		for (const apply of [false, true]) {
 			await click(control("phone-return"));
 			await page.waitForSelector(phone("return-dialog"), { visible: true });
-			await (await page.$(phone("original")))!.toElement("input").then(input => input.uploadFile(target));
+			const original = apply ? resolve(downloads, htmlName) : target;
+			await (await page.$(phone("original")))!.toElement("input").then(input => input.uploadFile(original));
 			if (!apply) {
 				await pasteMarker(marker.replace(digest, "0".repeat(64)));
 				await click(phone("match"));

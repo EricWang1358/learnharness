@@ -36,7 +36,7 @@ type PhoneStatus = keyof typeof states | "passed";
 /** Validate the original portable file and order before interpreting positions.
  * The marker is a study aid, never proof that the learner has passed. */
 export async function phoneReview(pack: StudyPack, text: string): Promise<PhoneStatus[]> {
-	if (!pack.questions.length) throw new Error("这份文件只有资料，请选择当时导出的 JSON 题单。");
+	if (!pack.questions.length) throw new Error("这份文件只有资料，请选择当时导出的含题目文件。");
 	if (!crypto.subtle) throw new Error("当前环境无法核对题单，请在桌面应用里打开。");
 	const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(pack))));
 	const digest = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");

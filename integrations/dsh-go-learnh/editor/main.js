@@ -1,4 +1,5 @@
-import { FORMAT, VERSION, LIMITS, PackError, byteLength, letter, normalizePack, optionText, readPack, readingPages } from '../lib/pack.js'
+import { FORMAT, VERSION, LIMITS, PackError, byteLength, letter, normalizePack, optionText, readingPages } from '../lib/pack.js'
+import { readPortableFile } from './portable.js'
 import { sample } from '../lib/sample.js'
 import { readReview, subset } from '../lib/review.js'
 import { parseBatch, stripLabel } from './import.js'
@@ -197,7 +198,7 @@ function showEditor() {
         el('h1', '', '准备手机练习'),
         para('选一个起点。题目和讲义可以放在同一份题单里。'),
         start('从试卷选题', '读取纯文字 Word、TXT 或 Markdown，按卷和题型勾选。', 'page', () => $('paperFile').click()),
-        start('打开已有题单', '用电脑端导出的 JSON 继续编辑，或按手机记录挑出要复习的题。', 'open', () => $('packFile').click()),
+        start('打开已有题单', '用 JSON 题单或离线练习网页继续编辑，或按手机记录挑出要复习的题。', 'open', () => $('packFile').click()),
         start('添加阅读资料', '导入文字讲义，手机上可以翻页、查找和继续阅读。', 'book', () => $('readings').click()),
         el('div', 'tools emptyActions', button('写一道题', 'plus', newQuestion, 'primary'),
           button('批量粘贴', 'paste', batch), quiet('输入资料', newReading)),
@@ -407,7 +408,7 @@ function save(offline = false) {
   if (offline) {
     dialog('导出离线练习页', [
       para('这个 HTML 文件包含原题、资料和题单中的参考答案。对方用浏览器打开就能练习。'),
-      para('如需继续编辑或在 DSH Go 里使用，请再保存一份 JSON 题单。'),
+      para('离线网页也可以重新打开编辑。如需在 DSH Go 里使用，请再保存一份 JSON 题单。'),
     ], [quiet('取消', close), primary('导出 HTML', () => { close(); download(file, true) })])
     return
   }
@@ -503,9 +504,8 @@ function review() {
 async function open(file) {
   if (!file) return
   try {
-    if (!/\.json$/i.test(file.name)) throw new Error('请选择 JSON 题单。Word、Markdown 和 TXT 请从「导入试卷」或「阅读资料」导入。')
-    if (file.size > LIMITS.bytes) throw new Error('文件超过 1 MiB，请在电脑端拆成几份。')
-    const next = readPack(new Uint8Array(await file.arrayBuffer()), file.name)
+    if (!/\.(json|html)$/i.test(file.name)) throw new Error('请选择 JSON 题单或离线练习网页。Word、Markdown 和 TXT 请从「导入试卷」或「阅读资料」导入。')
+    const next = await readPortableFile(file)
     replace('打开新的题单？', () => { load(next); notify('已打开「' + next.title + '」') })
   } catch (error) { dialog('未能打开题单', [para(msg(error))]) }
 }

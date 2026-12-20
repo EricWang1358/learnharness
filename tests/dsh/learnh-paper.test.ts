@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { documentBytes, paperText } from "../../integrations/dsh-go-learnh/editor/paper-file.js";
 import { parsePapers, paperQuestion } from "../../integrations/dsh-go-learnh/editor/paper.js";
 import { parseBatch, stripLabel } from "../../integrations/dsh-go-learnh/editor/import.js";
+import { readPortableFile } from "../../integrations/dsh-go-learnh/editor/portable.js";
+import { readPack } from "../../integrations/dsh-go-learnh/lib/pack.js";
+import { offlineDocument } from "../../integrations/dsh-go-learnh/player/document.js";
 import { examSource, examXml, wordArchive } from "./learnh-word-fixture.ts";
 
 test("paper imports split by paper then section, keep printed answers for review and trust only on request", () => {
@@ -97,4 +100,25 @@ test("plain text must have a known encoding and an allowed file type", async () 
 	assert.equal(await paperText(new File([new Uint8Array([255, 254, 65, 0])], "sample.md")), "A");
 	await assert.rejects(paperText(new File([new Uint8Array([0xff])], "a.txt")), /编码/);
 	await assert.rejects(paperText(new File(["1、原题"], "sample.docm")), /请选择/);
+});
+
+test("portable pages restore the bounded data only, including escaped markup, code, and Unicode", async () => {
+	const read = (body: string | Uint8Array<ArrayBuffer>, name = "讲义.HTML") =>
+		readPortableFile(new File([body], name));
+	const marker = '<div hidden id="payload">';
+	const shell = marker + "__LEARNH_DATA__</div>";
+	const value = "</div><script>alert(1)</script> 🌙 $& $1 " + "<>".repeat(120000);
+	const pack = readPack(Buffer.from(value), "算法.txt");
+	const page = offlineDocument(shell, pack);
+	assert.ok(page.length > 1024 ** 2);
+	assert.ok(!page.includes("<script>"));
+	assert.deepEqual(await read(page), pack);
+	assert.deepEqual(await read(JSON.stringify(pack), "学习.json"), pack);
+	for (const damaged of [page + page, page.slice(0, -2), page.replace(marker, marker + "&#x20;"),
+		page.replace(marker, marker + "<p>"), page.replace(marker, marker + "{"), "{}", new Uint8Array([255])]) {
+		await assert.rejects(read(damaged));
+	}
+	await assert.rejects(read(page, "dummy.svg"));
+	await assert.rejects(read(new Uint8Array(7 * 1024 ** 2 + 1)));
+	await assert.rejects(read(new Uint8Array(1024 ** 2 + 1), "oversize.json"));
 });

@@ -43,7 +43,7 @@ try {
 			{ cwd: root, stdio: "inherit" });
 		const assets = join(standalone, "public", "learnh-phone");
 		mkdirSync(assets, { recursive: true });
-		for (const file of ["plugin.json", "editor.json"]) copyFileSync(join(kit, file), join(assets, file));
+		for (const file of ["plugin.json", "editor.json", "player.json"]) copyFileSync(join(kit, file), join(assets, file));
 	}
 	rmSync(target, { recursive: true, force: true });
 	renameSync(directory, target);

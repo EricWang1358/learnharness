@@ -124,6 +124,20 @@
 	overflow-wrap: anywhere;
 }
 .ds-mobile-content label { align-items: flex-start; cursor: pointer; }
+.ds-mobile-format {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	min-width: 0;
+	margin: 0;
+	padding: 3px;
+	border-radius: 10px;
+	border: 1px solid var(--ds-line);
+}
+.ds-mobile-format label { align-items: center; justify-content: center; padding: 7px; border-radius: 7px; min-height: 34px; }
+.ds-mobile-format label:hover:has(:enabled) { background: var(--ds-hover); }
+.ds-mobile-format label:has(:checked) { background: var(--ds-side); font-weight: 600; }
+.ds-mobile-format label:has(:focus-visible) { outline: 2px solid currentColor; outline-offset: -2px; }
+.ds-mobile-format input { flex: none; margin: 0; }
 .ds-mobile-content input[type="checkbox"] { margin-top: 3px; flex: none; }
 .ds-mobile-content .ds-mobile-title { display: grid; gap: 6px; font-weight: 500; }
 .ds-mobile-content small { display: block; font-size: 12.5px; color: var(--ds-muted); }
