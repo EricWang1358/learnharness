@@ -81,14 +81,30 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 	const checkControls = async () => {
 		const failures = await page.evaluate(() => {
 			const dock = document.querySelector("[data-attachment-composer]")!.getBoundingClientRect();
-			const errors = [];
-			let previous = 0;
-			for (const name of ["attach-files","dsh-access","dictation-toggle","stats-model","stats-thinking","submit"]) {
-				const button = document.querySelector(name === "submit" ? "[data-testid=composer] button[type=submit]" :
-					'[data-testid="' + name + '"]')!;
-				const r = button.getBoundingClientRect();
-				if (r.width < 10 || r.left < previous - 1 || r.right > dock.right + 1 || r.top < dock.top || r.bottom > dock.bottom) errors.push(name);
-				previous = r.right;
+			const bar = document.querySelector("[data-testid=stats-bar]")!.getBoundingClientRect();
+			const controls = ["dsh-access","dictation-toggle","stats-model","stats-thinking"];
+			const errors: string[] = [];
+			// A narrow composer puts the whole toolbar below the editor. Each row
+			// must stay in order, aligned, in the viewport and usable.
+			const stacked = dock.width <= 372;
+			if (stacked && bar.top < dock.bottom) errors.push("toolbar overlaps editor");
+			const rows = stacked ? [["attach-files","submit"], controls] : [["attach-files", ...controls,"submit"]];
+			for (const [i, row] of rows.entries()) {
+				const bounds = i ? bar : dock;
+				let previous = dock.left;
+				let center: number | undefined;
+				for (const name of row) {
+					const button = document.querySelector(name === "submit" ? "[data-testid=composer] button[type=submit]" :
+						'[data-testid="' + name + '"]')!;
+					const r = button.getBoundingClientRect();
+					const y = r.top + r.height / 2;
+					center ??= y;
+					if (r.width < 10 || r.height < 10 || Math.abs(y - center) > 1 ||
+						r.left < previous - 1 || r.right > dock.right + 1 || r.top < bounds.top || r.bottom > bounds.bottom ||
+						r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight ||
+						(!button.matches(":disabled") && !button.contains(document.elementFromPoint(r.left + r.width / 2, y)))) errors.push(name);
+					previous = r.right;
+				}
 			}
 			return errors;
 		});
@@ -259,7 +275,7 @@ test("packaged DSH · first-run setup, one model, real Creator tool, same-course
 		await page.waitForSelector(sel("model-menu"), {hidden:true});
 		await click("dsh-close-panel");
 		await page.waitForSelector(sel("dsh-panel"),{hidden:true});
-		for (const width of [960,640]) {
+		for (const width of [960,703,702,640]) {
 			await page.setViewport({width,height:720});
 			await wait(400);
 			await checkControls();

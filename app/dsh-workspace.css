@@ -209,7 +209,9 @@
 [data-dsh-desktop] [data-dock-viewport]:has([data-testid=next-problem-button]) + [data-testid=stats-bar] {
 	margin-right: calc(var(--ds-next-width) + 17px);
 }
-@container ds-composer (max-width: 350px) {
+/* Keep both controls in one strip. Below 270px plus the two 51px insets,
+   the model picker would wrap by itself across the editor's lower edge. */
+@container ds-composer (max-width: 372px) {
 	[data-dsh-desktop] :is([data-dock-viewport], [data-attachment-composer]) + [data-testid=stats-bar] { margin: 4px 0 0; }
 }
 @container ds-composer (max-width: 500px) {
