@@ -117,6 +117,18 @@ test("native default dimensions are 2000x2000 and dimension hints use the native
 	assert.equal(tall.height, 2000);
 });
 
+for (const [width, height] of [[10000, 1], [1, 10000]] as const) {
+	test(`thin ${width}x${height} screenshots retain a decodable short edge`, async () => {
+		const result = await processImage(png(width, height), "image/png");
+		assert.ok(result.ok);
+		const decoded = photon.PhotonImage.new_from_byteslice(Buffer.from(result.data, "base64"));
+		try {
+			assert.equal(decoded.get_width(), Math.min(width, 2000));
+			assert.equal(decoded.get_height(), Math.min(height, 2000));
+		} finally { decoded.free(); }
+	});
+}
+
 test("model dimensions use sequential rounding, not a one-step scale", async () => {
 	const result = await resizeImage(png(301, 503), "image/png", { maxWidth: 101, maxHeight: 100 });
 	assert.ok(result);
