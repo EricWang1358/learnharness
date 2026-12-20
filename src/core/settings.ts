@@ -450,6 +450,10 @@ export interface ClassroomPreferences {
 	readingLineHeight?: (typeof CLASSROOM_LINE_HEIGHTS)[number];
 	questionLineHeight?: (typeof CLASSROOM_LINE_HEIGHTS)[number];
 	answerFontSize?: number;
+	/** Only widen built-in question cards. The transcript and composer stay unchanged. */
+	cardWidth?: "wide" | "full";
+	/** Omitted keeps the distinct teaching and practice field limits. */
+	answerHeight?: "short" | "tall";
 	choiceSpacing?: "compact" | "regular" | "roomy";
 	notesLimitRem?: (typeof CLASSROOM_NOTES_LIMITS)[number];
 	submitShortcut?: "enter" | "mod-enter";
@@ -467,7 +471,15 @@ export function parseClassroomPreferences(value: unknown): ClassroomPreferences 
 		if (!lineHeight) return;
 		result[key] = lineHeight;
 	}
-	const { answerFontSize, choiceSpacing, notesLimitRem, submitShortcut, usageSummary } = raw;
+	const { answerFontSize, cardWidth, answerHeight, choiceSpacing, notesLimitRem, submitShortcut, usageSummary } = raw;
+	if (cardWidth !== undefined) {
+		if (cardWidth !== "wide" && cardWidth !== "full") return;
+		result.cardWidth = cardWidth;
+	}
+	if (answerHeight !== undefined) {
+		if (answerHeight !== "short" && answerHeight !== "tall") return;
+		result.answerHeight = answerHeight;
+	}
 	if (answerFontSize !== undefined) {
 		if (typeof answerFontSize !== "number" || !Number.isInteger(answerFontSize) || answerFontSize < PROSE_FONT_MIN || answerFontSize > PROSE_FONT_MAX) return;
 		result.answerFontSize = answerFontSize;

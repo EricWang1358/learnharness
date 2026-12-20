@@ -100,6 +100,7 @@ export function appearanceVars(
 	if (classroom?.readingLineHeight) vars["--lh-prose-leading"] = String(classroom.readingLineHeight);
 	if (classroom?.questionLineHeight) vars["--lh-question-leading"] = String(classroom.questionLineHeight);
 	if (classroom?.answerFontSize) vars["--lh-answer-size"] = `${classroom.answerFontSize}px`;
+	if (classroom?.answerHeight) vars["--lh-answer-limit"] = classroom.answerHeight === "short" ? "6rem" : "20rem";
 	if (classroom?.notesLimitRem) vars["--lh-notes-limit"] = `${classroom.notesLimitRem}rem`;
 	if (classroom?.choiceSpacing) {
 		const spacing = { compact: 4, regular: 8, roomy: 12 }[classroom.choiceSpacing];

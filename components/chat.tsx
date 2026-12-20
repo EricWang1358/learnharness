@@ -58,7 +58,7 @@ import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { reducedDockMotion, createDockMorph, createDockWidthMorph, moveTranscript, questionScrollOrigin } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
-import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
+import { dockContainerMax, layoutFontKey, questionCardGeometry, requestedCardWidth, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
 import { dictationStrip, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
@@ -3135,7 +3135,9 @@ export function DockOverlay({
 	// dock's own gutters and card borders. Cap extra widening, not the base.
 	const pluginW = widthPreference.adapt && pluginAvailableForWidth && pluginWidth?.owner === widthOwner
 		? Math.min(containerMax, pluginWidth.width + geometry.chrome + 2 * rem) : 0;
-	const preferredW = Math.max(nativeW, pluginW);
+	const requestedW = process.env.LH_RELEASE_PREFIX === "dsh-" && (pending || practice) && !pluginQuestion && !unreadablePlugin && !pluginPractice
+		? requestedCardWidth(appearance.classroom?.cardWidth, containerMax, rem) : 0;
+	const preferredW = Math.max(nativeW, pluginW, requestedW);
 	const adaptedW = expanded && !revealPending && preferredW > DOCK_W ? preferredW : null;
 	const dockW = Math.min(adaptedW ?? DOCK_W, blockW || Infinity);
 	const flankW = Math.round(blockW / 2 - dockW / 2 - 2 * MARGIN_GAP);

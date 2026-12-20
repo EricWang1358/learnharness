@@ -65,6 +65,11 @@ export function ClassroomPreferencesPanel({ appearance, save, openAppearance }: 
 				{ label: t("标准"), setting: "regular" },
 				{ label: t("宽松"), setting: "roomy" },
 			])}
+			{row("cardWidth", t("题卡宽度"), t("大字或长题可选加宽。可用空间取决于窗口和对话宽度。"), undefined, [
+				{ label: t("默认"), setting: undefined },
+				{ label: t("加宽"), setting: "wide" },
+				{ label: t("尽量铺满"), setting: "full" },
+			])}
 			<div className="ds-classroom-sample" data-testid="classroom-preview" role="group" aria-label={t("预览")}>
 				<div className="ds-sample-sizes">
 					<span className="mr-auto">{t("预览")}</span>
@@ -95,6 +100,11 @@ export function ClassroomPreferencesPanel({ appearance, save, openAppearance }: 
 			</PreferenceRow>
 			{row("notesLimitRem", t("阅读思路高度"), t("内容较多时在框内滚动，保留更多题目空间。"), 10,
 				CLASSROOM_NOTES_LIMITS.map((n, i) => ({ label: [t("较矮"), t("标准"), t("较高")][i]!, setting: n })))}
+			{row("answerHeight", t("作答框高度"), t("限制长答案占用的高度。选较矮能多看几行题目。"), undefined, [
+				{ label: t("较矮"), setting: "short" },
+				{ label: t("标准"), setting: undefined },
+				{ label: t("较高"), setting: "tall" },
+			])}
 			{row("submitShortcut", t("提交按键"), t("使用组合键提交内置题目时，回车用于换行。看到“下一题”后，仍可按回车继续。"), "enter", [
 				{ label: "Enter", setting: "enter" },
 				{ label: "Ctrl + Enter", setting: "mod-enter" },

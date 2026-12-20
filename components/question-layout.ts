@@ -213,6 +213,13 @@ export function dockContainerMax(blockWidth: number, rem: number, transcriptMaxW
 	return Math.min(cap, blockWidth - rem);
 }
 
+/** A larger starting width for long, large-print questions. The layout
+ * solver can still expand it for columns. Never shrink the default card. */
+export function requestedCardWidth(choice: import("../src/core/settings").ClassroomPreferences["cardWidth"], cap: number, rem: number) {
+	if (!choice) return 0;
+	return Math.max(0, choice === "wide" ? Math.min(60 * rem, cap) : cap);
+}
+
 /** Everything a solved layout's measurements depend on besides content and
  *  widths: the reading font and size, and the markdown styles that change
  *  text metrics (heading weight, code ligatures). */

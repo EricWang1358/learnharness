@@ -17,6 +17,8 @@ it("finds controls by exact name, bilingual synonyms and normalized keyboard cho
 		["考前冲刺", "teaching-presets"], ["Build foundations", "teaching-presets"],
 		["ＳｅｎｓｅＶｏｉｃｅ", "voice-model-sensevoice"], ["Ctrl + Enter", "classroom-submitShortcut"],
 		["输入框字号", "classroom-answerFontSize"], ["题干字号", "row-question-size"],
+		["题目宽度", "classroom-cardWidth"], ["Full width", "classroom-cardWidth"],
+		["输入框高度", "classroom-answerHeight"], ["Answer field height", "classroom-answerHeight"],
 		["对话字号", "row-prose-size"], ["COMPACT session list", "row-compact-session-list"],
 		["测验方式", "quiz-mechanics-row"], ["结课 综合题", "teaching-finale"],
 		["先问我", "teaching-finale"], ["Exam level", "teaching-difficulty"],

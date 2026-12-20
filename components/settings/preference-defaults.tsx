@@ -66,7 +66,7 @@ export function PreferenceDefaultsPanel({ record, save }: {
 		<p className="ds-preferences-description">{t("按组恢复，离开本页前可以撤销。账号、密钥、模型、权限、主题和课程都会保留。")}</p>
 		{group("voice", "录音与底栏", "恢复录音时长、追加方式和语音按钮，保留麦克风和识别服务。",
 			voice.section?.controls, controls => voice.savePatch({ controls }), recording || voice.saving || !voice.section)}
-		{group("classroom", "阅读与作答", "恢复行距、选项间距、作答字号、思路框高度、提交按键和用量显示。",
+		{group("classroom", "阅读与作答", "恢复行距、选项间距、题卡宽度、作答字号、输入框高度、提交按键和用量显示。",
 			record.appearance?.classroom, classroom => save("appearance", { ...record.appearance, classroom }))}
 		{group("teaching", "学习偏好", "恢复主讲自动安排摸底、教学和练习。你指定的测验方式会保留。",
 			record.agent?.teaching, teaching => save("agent", { ...record.agent, teaching }))}

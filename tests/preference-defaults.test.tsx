@@ -57,11 +57,13 @@ it("previews only explicit values and distinguishes inherited settings, false an
 		codeLigatures: true, compactSessionList: false, adaptiveQuestions: false, transcriptMaxWidth: 60, sessionNameSerif: false,
 		expandByDefault: { userThinking: false, why: true, agentThinking: true },
 		classroom: { readingLineHeight: 1.75, questionLineHeight: 1.5, choiceSpacing: "roomy", answerFontSize: 21,
-			notesLimitRem: 16, submitShortcut: "mod-enter", usageSummary: "context" },
+			notesLimitRem: 16, cardWidth: "full", answerHeight: "tall", submitShortcut: "mod-enter", usageSummary: "context" },
 	}, { clock: "remaining", readingMic: false, toolbar: "labeled", separator: "newline", clipSeconds: 15 },
 	{ materials: "original", difficulty: "exam", assessment: "challenge", path: "core", emphasis: "diagnose",
 		feedback: "hints", finale: "case", pace: "brisk" });
-	assert.deepEqual(Object.values(rows).map(list => list.length), [5, 7, 8, 2, 5, 3]);
+	assert.deepEqual(Object.values(rows).map(list => list.length), [5, 9, 8, 2, 5, 3]);
+	assert.ok(rows.classroom.some(row => row.label === "题卡宽度" && row.from === "尽量铺满" && row.to === "默认"));
+	assert.ok(rows.classroom.some(row => row.label === "作答框高度" && row.from === "较高" && row.to === "标准"));
 	assert.deepEqual(rows.voice[0], { label: "自动停止录音", from: "15 s", to: "90 s" });
 	assert.deepEqual(rows.voice.at(-1), { label: "在阅读思路旁显示麦克风", from: "Disabled", to: "Enabled" });
 	assert.deepEqual(rows.size[1], { label: "Question font size", from: "24 px", to: "跟随正文" });

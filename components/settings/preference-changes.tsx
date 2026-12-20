@@ -43,8 +43,10 @@ export function resetPreviews(appearance: AppearanceSettings = {}, voice: Dictat
 	reading.add("正文行距", classroom.readingLineHeight, "1.5 ×", n => n + " ×");
 	reading.add("题目行距", classroom.questionLineHeight, "跟随正文", n => n + " ×");
 	reading.add("选项间距", classroom.choiceSpacing, "标准", v => ({ compact: "紧凑", regular: "标准", roomy: "宽松" })[v]);
+	reading.add("题卡宽度", classroom.cardWidth, "默认", v => v === "full" ? "尽量铺满" : "加宽");
 	reading.add("作答字号", classroom.answerFontSize, "跟随正文", n => n + " px");
 	reading.add("阅读思路高度", classroom.notesLimitRem, "标准", v => ({ 6: "较矮", 10: "标准", 16: "较高" })[v]);
+	reading.add("作答框高度", classroom.answerHeight, "标准", v => v === "short" ? "较矮" : "较高");
 	reading.add("提交按键", classroom.submitShortcut, "Enter", v => v === "mod-enter" ? "Ctrl + Enter" : "Enter");
 	reading.add("底栏用量", classroom.usageSummary, "用量和费用", v => ({ full: "用量和费用", context: "仅显示用量", icon: "仅显示图标" })[v]);
 	const lesson = group();

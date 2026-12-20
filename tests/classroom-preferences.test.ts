@@ -3,9 +3,11 @@ import { it } from "node:test";
 import { DEFAULT_THEME, resolveSettings, sanitizeUserSettings, type ClassroomPreferences } from "../src/core/index.ts";
 import { parseAppearanceSettingsBody } from "../src/server/settings-body.ts";
 import { appearanceVars, resolveAppearance, staleVarNames } from "../components/settings/appearance.tsx";
+import { requestedCardWidth } from "../components/question-layout.ts";
 
 const prefs: ClassroomPreferences = {
 	readingLineHeight: 1.75, questionLineHeight: 2, answerFontSize: 26,
+	cardWidth: "wide", answerHeight: "short",
 	choiceSpacing: "roomy", notesLimitRem: 6, submitShortcut: "mod-enter", usageSummary: "icon",
 };
 const base = { theme: "default", proseFontSize: 18, questionFontSize: 23 };
@@ -15,6 +17,7 @@ it("old settings keep their shortcuts, inherited sizing and statistics with no c
 	assert.equal(vars["--lh-prose-size"], "18px");
 	assert.equal(vars["--lh-question-size"], "23px");
 	assert.equal(vars["--lh-answer-size"], undefined);
+	assert.equal(vars["--lh-answer-limit"], undefined);
 	assert.equal(vars["--lh-choice-spacing"], undefined);
 	assert.equal(resolveSettings({ version: 1, appearance: base }).appearance.classroom, undefined);
 	assert.deepEqual(parseAppearanceSettingsBody({ ...base, classroom: {} }), { ok: true, settings: base });
@@ -33,9 +36,21 @@ it("persists only the supported fields and applies typography without changing t
 	const changes = {
 		"--lh-prose-leading": "1.75", "--lh-question-leading": "2", "--lh-answer-size": "26px",
 		"--lh-notes-limit": "6rem", "--lh-choice-spacing": "12px",
+		"--lh-answer-limit": "6rem",
 	};
 	assert.deepEqual(next, { ...initial, ...changes });
 	assert.deepEqual(staleVarNames(Object.keys(next), initial).sort(), Object.keys(changes).sort());
+});
+
+it("respects the available transcript width and keeps answer scrolling separate from notes", () => {
+	assert.equal(requestedCardWidth(undefined, 1200, 16), 0);
+	assert.equal(requestedCardWidth("wide", 1200, 16), 960);
+	assert.equal(requestedCardWidth("wide", 830, 16), 830);
+	assert.equal(requestedCardWidth("full", 1200, 16), 1200);
+	assert.equal(requestedCardWidth("full", -16, 16), 0);
+	const vars = appearanceVars(resolveAppearance({ classroom: { answerHeight: "tall" } }), DEFAULT_THEME);
+	assert.equal(vars["--lh-answer-limit"], "20rem");
+	assert.equal(vars["--lh-notes-limit"], undefined);
 });
 
 it("accepts the answer font limits and sparse preferences, rejects invalid numbers, shortcuts and sizes", () => {
@@ -45,7 +60,7 @@ it("accepts the answer font limits and sparse preferences, rejects invalid numbe
 	}
 	for (const classroom of [null, [], false, "18", { answerFontSize: 11 }, { answerFontSize: 49 },
 		{ answerFontSize: 12.5 }, { questionLineHeight: "1.5" }, { readingLineHeight: Infinity },
-		{ choiceSpacing: "2rem" }, { notesLimitRem: 1000 }, { submitShortcut: "send" }, { usageSummary: 0 }]) {
+		{ cardWidth: 2000 }, { answerHeight: "12rem" }, { choiceSpacing: "2rem" }, { notesLimitRem: 1000 }, { submitShortcut: "send" }, { usageSummary: 0 }]) {
 		assert.equal(parseAppearanceSettingsBody({ classroom }).ok, false, JSON.stringify(classroom));
 		const record = sanitizeUserSettings({ version: 1, appearance: { ...base, classroom } });
 		assert.deepEqual(record?.appearance, base);

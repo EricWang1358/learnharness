@@ -136,6 +136,8 @@
 [data-dsh-desktop] [data-testid=reading-thinking-field] .lh-input {
 	max-height: var(--lh-notes-limit, 10rem);
 }
+[data-dsh-desktop] [data-dock-answer] .lh-input { max-height: var(--lh-answer-limit, 12rem); }
+[data-dsh-desktop] [data-testid=practice-dock] [data-dock-answer] .lh-input { max-height: var(--lh-answer-limit, 16rem); }
 /* Match the classroom access and assistant buttons, including the hit area. */
 [data-dsh-desktop] [data-testid=stats-bar] :is([data-testid=stats-model], [data-testid=stats-thinking], [data-testid=stats-summary], [data-testid=dsh-voice-picker], [data-testid=dictation-toggle], .ds-voice-settings) {
 	height: 30px; align-items: center;
