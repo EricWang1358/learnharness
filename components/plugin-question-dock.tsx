@@ -133,7 +133,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 		if (now.reveal || keyOf(now.snapshot) !== key) return; // Reading owns the unrevealed phase.
 		// Host thinking is a draft channel, not plugin execution authority:
 		// an already-captured final must survive reconciliation or compaction.
-		if (snapshot.showThinking) { draft.thinking = joinDictation(draft.thinking, text, separator); render(); }
+		if (snapshot.showThinking) { draft.thinking = joinDictation(draft.thinking, text, separator, thinking.current); render(); }
 		else if (!failed && speechLease === lease.current && now.registration && leaseRegistration.current === now.registration && now.available) await speechLease?.append(text);
 	}, [key, snapshot.showThinking, speechLease, reveal, failed, draft]);
 	usePluginQuestionDictationTarget(append, !reveal);

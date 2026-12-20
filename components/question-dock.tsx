@@ -500,6 +500,8 @@ function QuestionDockForm({
 	 * in time — submit reads these, kept current at every write site. */
 	const thinkingTextRef = useRef(initialDraft?.thinking ?? "");
 	const answerTextRef = useRef(initialDraft?.text ?? "");
+	const thinkingRef = useRef<HTMLDivElement>(null);
+	const answerRef = useRef<HTMLDivElement>(null);
 	// Capture the first available preference for this question. Desktop
 	// settings can arrive after hydration. An existing draft or an earlier
 	// manual change always wins, including a deliberate 0% or 50%.
@@ -530,11 +532,11 @@ function QuestionDockForm({
 				// the mirror, then both mirrors agree with state — a submit
 				// resuming post-finish reads the tail, never a stale closure.
 				if (qd.mode === "text") {
-					const v = joinDictation(answerTextRef.current, t, separator);
+					const v = joinDictation(answerTextRef.current, t, separator, answerRef.current);
 					answerTextRef.current = v;
 					setText(v);
 				} else {
-					const v = joinDictation(thinkingTextRef.current, t, separator);
+					const v = joinDictation(thinkingTextRef.current, t, separator, thinkingRef.current);
 					thinkingTextRef.current = v;
 					setThinking(v);
 				}
@@ -649,7 +651,6 @@ function QuestionDockForm({
 	// Selecting Other moves focus into its input during keydown. Remember only
 	// that physical shortcut's repeats, not fresh typing in the newly focused field.
 	const otherFocusKey = useRef<string | null>(null);
-	const thinkingRef = useRef<HTMLDivElement>(null);
 	// One row past the options is the trailing row: quiz → don't-know,
 	// ask → Other (a question never has both). Text mode (ask/explain)
 	// has no rows — the composer IS the answer surface.
@@ -1086,6 +1087,7 @@ function QuestionDockForm({
 					<LearnerImageStrip clipboard={clipboard} />
 					{qd.mode === "text" ? (
 						<PathInput
+							ref={answerRef}
 							onPasteImages={clipboard.onPasteImages}
 							value={text}
 							onValueChange={(value) => {

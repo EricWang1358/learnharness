@@ -8,6 +8,7 @@ import { Hint } from "@/components/ui/hint";
 import { DICTATION_SAMPLE_RATE, DSH_CLIP_SECONDS, isLocalDictationEngine, type DictationControls, type LocalDictationEngine } from "@/src/core";
 import { selectedMic, VoiceSourcePicker } from "@/components/settings/dsh-voice-source";
 import { currentDictationControls, useDictationLanguage } from "@/components/dictation-preference";
+import { appendDictation } from "./dictation-draft";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 import { DICTATION_KEYLESS, DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
@@ -88,9 +89,8 @@ let dictationFinisher: (() => Promise<void>) | null = null;
 export function finishDictation(): Promise<void> {
 	return dictationFinisher ? dictationFinisher() : Promise.resolve();
 }
-export function joinDictation(current: string, final: string, separator = currentDictationControls()?.separator) {
-	if (!current || separator === "none") return current + final;
-	return current.replace(/\s+$/, "") + (separator === "newline" ? "\n" : " ") + final;
+export function joinDictation(current: string, final: string, separator = currentDictationControls()?.separator, field?: HTMLElement | null) {
+	return appendDictation(current, final, separator, process.env.LH_RELEASE_PREFIX === "dsh-" ? field : null);
 }
 export function usePluginQuestionDictationTarget(append: DraftAppender<void | Promise<void>>, claimed: boolean) {
 	useEffect(() => {

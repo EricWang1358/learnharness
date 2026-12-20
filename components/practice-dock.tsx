@@ -150,7 +150,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, in
 	useDictationTarget(
 		useCallback<DraftAppender>(
 			(t, separator) => {
-				const v = joinDictation(thinkingRef.current, t, separator);
+				const v = joinDictation(thinkingRef.current, t, separator, inputRef.current);
 				thinkingRef.current = v; editRevision.current++;
 				setThinking(v);
 			},

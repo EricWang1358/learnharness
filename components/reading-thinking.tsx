@@ -66,7 +66,7 @@ export function ReadingThinkingField({
 		setDraft(next);
 		changeRef.current(next);
 	}, []);
-	const append = useCallback<DraftAppender>((text, separator) => applyDraft(joinDictation(draftRef.current, text, separator)), [applyDraft]);
+	const append = useCallback<DraftAppender>((text, separator) => applyDraft(joinDictation(draftRef.current, text, separator, inputRef?.current)), [applyDraft, inputRef]);
 	useDictationTarget(append, claim);
 	const owns = dictation?.destinationId === "reading";
 	const active = owns && dictation.active;

@@ -4,6 +4,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { FilePathChip } from "./file-path-chip";
 import { CitationChip } from "./citation-chip";
+import { takeDictationAppend } from "./dictation-draft";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
 import {
@@ -82,7 +83,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		let appendCaretOnFocus = false;
 		let beforeEdit: PathEditSnapshot | null = null;
 		let compositionStart: PathEditSnapshot | null = null;
-		let pendingExternal: string | null = null;
+		let pendingExternal: { value: string; append?: (draft: string) => string } | null = null;
 		let pendingPaths: string[] = [];
 		let pendingPaste: string[] = [];
 		let pendingCitations: InsertCitationDetail[] = [];
@@ -301,23 +302,18 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			queueMicrotask(() => {
 				if (!mounted) return;
 				if (callbacks.current.readOnly) {
-					controllerRef.current?.external(pendingExternal ?? current);
+					controllerRef.current?.external(pendingExternal?.value ?? current);
 					return;
 				}
 				let nextValue = readPathInput(root);
 				let selection = readPathSelection(root) ?? saved;
 				const previous = compositionStart ?? snapshot();
-				const reset = pendingExternal !== null && !pendingExternal.startsWith(previous.value);
-				const nativeChanged = normalizePathInputValue(nextValue, callbacks.current.singleLine) !== current;
-				const notify = pendingExternal === null || (!reset && nativeChanged);
-				if (pendingExternal !== null) {
-					if (pendingExternal.startsWith(previous.value)) {
-						nextValue += pendingExternal.slice(previous.value.length);
-					} else {
-						nextValue = pendingExternal;
-						selection = clampPathSelection(nextValue, selection);
-					}
+				const reset = pendingExternal !== null && !pendingExternal.append;
+				if (pendingExternal) {
+					nextValue = pendingExternal.append?.(nextValue) ?? pendingExternal.value;
+					selection = clampPathSelection(nextValue, selection);
 				}
+				const notify = !pendingExternal || normalizePathInputValue(nextValue, callbacks.current.singleLine) !== pendingExternal.value;
 				pendingExternal = null;
 				compositionStart = null;
 				beforeEdit = null;
@@ -333,6 +329,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			remember,
 			external(next) {
 				next = normalizePathInputValue(next, callbacks.current.singleLine);
+				const append = takeDictationAppend(root, pendingExternal?.value ?? current, next);
 				if (callbacks.current.readOnly) {
 					// Reconcile with the controlled draft as soon as it locks,
 					// even if a browser event arrived before the React commit.
@@ -341,15 +338,24 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 					pendingExternal = null;
 					pendingPaste = []; pendingPaths = []; pendingCitations = [];
 					if (next === current && readPathInput(root) !== current) paint(saved, document.activeElement === root);
-				} else if (composing.current) { pendingExternal = next; return; }
+				} else if (composing.current) {
+					// Reapply the exact speech separator to the committed IME text.
+					// A real controlled reset supersedes both the edit and any prior tails.
+					const prior = pendingExternal?.append;
+					if (append && (!pendingExternal || prior)) {
+						pendingExternal = { value: next, append: prior ? draft => append(prior(draft)) : append };
+					} else if (next !== pendingExternal?.value) {
+						const tail = next.startsWith(current) ? next.slice(current.length) : undefined;
+						pendingExternal = { value: next, append: tail === undefined ? undefined : draft => draft + tail };
+					}
+					return;
+				}
 				if (next === current) return;
 				remember();
 				const previous = snapshot();
-				// joinDictation trims trailing whitespace and inserts a space before the tail.
-				// Only updates with that shape get the deferred caret; an arbitrary
-				// prefix update keeps its existing selection and undo behavior.
+				// Keep the original space-delimited fallback for unmarked callers.
 				const trimmed = current.trimEnd();
-				const dictationAppend = !!next && (!current || (next.startsWith(`${trimmed} `) && next.length > trimmed.length + 1));
+				const dictationAppend = !!append || (!!next && (!current || (next.startsWith(`${trimmed} `) && next.length > trimmed.length + 1)));
 				if (dictationAppend || (next && next.startsWith(current))) history.push(previous);
 				else history.reset();
 				const focused = document.activeElement === root;

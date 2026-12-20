@@ -1264,10 +1264,11 @@ export function Chat({
 		];
 	}, []);
 	useFieldCycle(cycleChatFields);
+	const composerInputRef = useRef<HTMLDivElement>(null);
 	const recording = useDictation({
 		// Ref-first (see textRef): the join is computed from the mirror so a
 		// send resuming after `await finish()` reads the dictated tail.
-		append: (t, separator) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t, separator)); },
+		append: (t, separator) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t, separator, composerInputRef.current)); },
 		enabled: !managedDshBeta,
 		disabled: pluginOwnsDock && !pluginMicAvailable,
 	});
@@ -1283,7 +1284,6 @@ export function Chat({
 	 * composer: with a question pending the Composer is unmounted, the ref
 	 * is null, and the thinking field is left alone by design. */
 	const dictationWasActiveRef = useRef(false);
-	const composerInputRef = useRef<HTMLDivElement>(null);
 	const inPractice = !!dockedProblem;
 	const wasInPractice = useRef(false);
 	useLayoutEffect(() => {

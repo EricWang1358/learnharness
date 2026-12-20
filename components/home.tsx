@@ -67,13 +67,14 @@ export function Home({
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const workspace = useWorkspace();
 	const [setupOpen, setSetupOpen] = useState(false);
+	const topicInputRef = useRef<HTMLDivElement>(null);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
 	const dictation = useDictation({
 		// Ref-first: the join reads the mirror so the send resuming after
 		// `await finish()` sees the dictated tail.
 		append: (t, separator) => {
-			const v = joinDictation(topicRef.current, t, separator);
+			const v = joinDictation(topicRef.current, t, separator, topicInputRef.current);
 			topicRef.current = v;
 			setTopic(v);
 		},
@@ -85,7 +86,6 @@ export function Home({
 	/* Run end focuses the topic input (owner, 2026-10-01): the hands are on
 	 * the keyboard from the stop. Falling edge only; this surface's only
 	 * dictation target IS this textarea, so no case-split is needed. */
-	const topicInputRef = useRef<HTMLDivElement>(null);
 	// Tab navigates INTO the topic composer (owner, keyboard round
 	// 2026-10-06): the only text field on this surface — and home's
 	// composer is its OWN textarea, not the shared Composer component,

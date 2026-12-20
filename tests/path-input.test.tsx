@@ -4,6 +4,7 @@ import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PathInput, INSERT_CITATION_EVENT, INSERT_FILE_PATHS_EVENT, UPDATE_CITATION_EVENT } from "../components/path-input.tsx";
+import { appendDictation, takeDictationAppend } from "../components/dictation-draft.ts";
 import {
 	PATH_CARET_ATTRIBUTE, PATH_SOURCE_ATTRIBUTE, PathInputHistory, adjacentPathRange, atomicPathRange,
 	insertCitation, insertFilePaths, normalizePathEdit, normalizePathInputValue, pathInputOffset, pathInputPoint, pathInputStaticRange, readPathInput,
@@ -759,6 +760,66 @@ test("copying even a partial visual chip label copies its complete source", asyn
 	let copied = "";
 	await f.event("copy", { clipboardData: { setData: (_type: string, value: string) => { copied = value; } } });
 	assert.equal(copied, "`/deep/course/notes.pdf`");
+});
+
+for (const [separator, before, after] of [
+	["space", "草稿  ", "草稿  测试 语音"],
+	["space", "草稿\n", "草稿\n测试 语音"],
+	["newline", "草稿  ", "草稿  测试\n语音"],
+	["newline", "草稿\n", "草稿\n测试\n语音"],
+	["none", "草稿\n", "草稿\n测试语音"],
+] as const) test(`voice and native IME both survive ${separator} on ${JSON.stringify(before)}`, async () => {
+	const f = await fixture(before);
+	f.select(before.length);
+	await f.event("compositionstart");
+	f.root.replaceChildren(f.doc.createTextNode(before + "测试"));
+	f.select(before.length + 2);
+	await f.event("input", { isComposing: true });
+	await f.external(appendDictation(before, "语音", separator, f.root));
+	assert.equal(readPathInput(f.root), before + "测试");
+	assert.deepEqual(f.writes, []);
+	await f.event("compositionend");
+	assert.equal(readPathInput(f.root), after);
+	assert.deepEqual(f.writes, [after]);
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, before);
+});
+
+test("a controlled reset takes precedence over queued voice and IME edits", async () => {
+	const f = await fixture("草稿  ");
+	await f.event("compositionstart");
+	f.root.replaceChildren(f.doc.createTextNode("草稿  测试"));
+	await f.external(appendDictation(f.value, "语音", "newline", f.root));
+	await f.external("另一道题");
+	await f.event("compositionend");
+	assert.equal(readPathInput(f.root), "另一道题");
+	assert.deepEqual(f.writes, []);
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "另一道题");
+});
+
+test("a voice edit belongs only to the matching field and immediately following update", () => {
+	const a = editor(), b = editor();
+	const first = appendDictation("draft", "A", "none", a);
+	const both = appendDictation(first, "B", "newline", a);
+	assert.equal(takeDictationAppend(b, "draft", both), undefined);
+	assert.equal(takeDictationAppend(a, "draft", both)?.("new"), "newA\nB");
+	assert.equal(takeDictationAppend(a, "draft", both), undefined);
+	appendDictation("draft", "A", "none", a);
+	assert.equal(takeDictationAppend(a, "draft", "another draft"), undefined);
+	assert.equal(takeDictationAppend(a, "draft", first), undefined);
+});
+
+test("voice with no separator defers the caret until keyboard focus", async () => {
+	const f = await fixture("draft");
+	f.select(1);
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	await f.external(appendDictation(f.value, "。", "none", f.root));
+	assert.equal(f.doc.activeElement, elsewhere);
+	f.root.focus();
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 6, focus: 6 });
 });
 
 test("composition keeps native DOM untouched, emits once, and suppresses consumer Enter", async () => {
