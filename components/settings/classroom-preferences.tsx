@@ -65,8 +65,8 @@ export function ClassroomPreferencesPanel({ appearance, save, openAppearance }: 
 			])}
 			<div className="ds-classroom-sample" data-testid="classroom-preview">
 				<span>{t("预览")}</span>
-				<p className="lh-prose">{t("阅读一段代码时，可以先标记变量的初始值，再逐行记录变化。")}</p>
-				<p className="lh-question-text">{t("循环结束时，变量的值是多少？")}</p>
+				<p className="lh-prose">{t("从 1 开始，每次加 1。")}</p>
+				<p className="lh-question-text">{t("加了三次后，结果是多少？")}</p>
 				<div className="ds-sample-options" aria-hidden="true"><div className="lh-question-text">A.  3</div><div className="lh-question-text">B.  4</div></div>
 			</div>
 		</div>

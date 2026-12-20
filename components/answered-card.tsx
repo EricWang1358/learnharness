@@ -95,7 +95,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		: null;
 	const multiSelect = (answer.kind === "quiz" ? parseQuizInput(input)?.multiSelect : parseAskInput(input)?.multiSelect) ?? false;
 	const dsh = process.env.LH_RELEASE_PREFIX === "dsh-";
-	const label = questionCardLabel(answer.tool, answer.kind, answer.questionType);
+	const label = uiText(questionCardLabel(answer.tool, answer.kind, answer.questionType));
 	const layout = useQuestionLayout({
 		cacheId: `answered|${toolCallId ?? ""}`,
 		request,
@@ -287,7 +287,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 					</button>
 					{whyOpen && (
 						<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
-							<span className="font-medium text-muted-foreground">{dsh ? uiText("解析") : uiText("Why:") + " "}</span>
+							<span className="font-medium text-muted-foreground">{dsh ? uiText("解析") : uiText("Why:")}{" "}</span>
 							{/* Keep the first paragraph beside the label, not every paragraph:
 							   later paragraphs must retain their recovered document structure. */}
 							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse>
@@ -301,7 +301,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			    the model's next reply IS the grading. */}
 			{isExplain && answer.committed && (
 				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
-					<span className="font-medium text-foreground">{dsh ? uiText("参考答案") : uiText("The answer:") + " "}</span>
+					<span className="font-medium text-foreground">{dsh ? uiText("参考答案") : uiText("The answer:")}{" "}</span>
 					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
 				</div>
 			)}

@@ -16,7 +16,7 @@
 .dsh-frame nav[data-testid=settings-nav] button[aria-current=true] { background: var(--selected); }
 .dsh-frame nav[data-testid=settings-nav] button:hover { background: var(--selected); }
 .dsh-frame [data-testid=settings-content] { padding: 0 26px 22px; }
-.dsh-frame [data-testid=settings-content] > .dsh-panel { border-top: 1px solid var(--line); padding-top: 14px; }
+.dsh-frame [data-testid=settings-content] > div > .dsh-panel { border-top: 1px solid var(--line); padding-top: 14px; }
 .dsh-panel, .dsh-editor { display: flex; flex-direction: column; gap: 13px; }
 .dsh-panel { padding: 2px; }
 .dsh-card { padding: 14px 16px; border-radius: 19px; border: 1px solid var(--line); }
@@ -66,9 +66,11 @@
 	color: var(--ink); background: var(--surface); font: 400 14px/20px var(--ds-font);
 }
 .ds-preference-row input[type=number] { max-width: 88px; }
+.ds-preference-row input[type=number]::placeholder { color: var(--quiet); }
+.ds-preference-row :is(input,button):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .ds-preference-row .ds-picker-field:hover:enabled { background: var(--selected); }
 .ds-classroom-sample {
-	max-height: 205px; overflow: auto; margin-top: 14px; padding: 12px 14px;
+	max-height: clamp(230px, 34vh, 310px); overflow: auto; margin-top: 14px; padding: 12px 14px;
 	border-radius: 12px; border: 1px solid var(--border); color: var(--foreground); background: var(--background);
 	overflow-wrap: anywhere;
 }

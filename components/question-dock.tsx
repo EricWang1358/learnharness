@@ -1015,7 +1015,7 @@ function QuestionDockForm({
 										if (!requireModifier || e.metaKey || e.ctrlKey) submit();
 									}
 							}}
-							placeholder={OTHER_PLACEHOLDER}
+							placeholder={uiText(OTHER_PLACEHOLDER)}
 							className={QC_OTHER_INPUT}
 							onClick={(e) => e.stopPropagation()}
 						/>

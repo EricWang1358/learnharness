@@ -220,10 +220,17 @@ export function layoutFontKey(appearance: {
 	fontFamily?: string | null;
 	proseFontSize: number;
 	questionFontSize?: number;
+	classroom?: import("../src/core/settings").ClassroomPreferences;
 	codeLigatures?: boolean;
 	mdRendering?: { headingWeight?: number };
 }): string {
-	return `${appearance.fontFamily ?? ""}|${appearance.proseFontSize}|${appearance.questionFontSize ?? appearance.proseFontSize}|${appearance.codeLigatures ? 1 : 0}|${appearance.mdRendering?.headingWeight ?? ""}`;
+	const { classroom, proseFontSize } = appearance;
+	return [
+		appearance.fontFamily ?? "", proseFontSize, appearance.questionFontSize ?? proseFontSize,
+		appearance.codeLigatures ? 1 : 0, appearance.mdRendering?.headingWeight ?? "",
+		classroom?.questionLineHeight ?? classroom?.readingLineHeight ?? 1.5,
+		classroom?.choiceSpacing ?? "regular", classroom?.answerFontSize ?? proseFontSize,
+	].join("|");
 }
 
 export interface QuestionParts {

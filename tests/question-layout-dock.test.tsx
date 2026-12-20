@@ -365,6 +365,12 @@ test("geometry follows the root font size; text-metric styles are part of the la
 	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, proseFontSize: 18 }));
 	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, questionFontSize: 32 }));
 	assert.equal(layoutFontKey(a), layoutFontKey({ ...a, questionFontSize: a.proseFontSize }));
+	assert.equal(layoutFontKey(a), layoutFontKey({ ...a, classroom: { readingLineHeight: 1.5, choiceSpacing: "regular" } }));
+	assert.equal(layoutFontKey(a), layoutFontKey({ ...a, classroom: { usageSummary: "icon" } }));
+	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, classroom: { questionLineHeight: 2 } }));
+	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, classroom: { readingLineHeight: 1.75 } }));
+	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, classroom: { choiceSpacing: "roomy" } }));
+	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, classroom: { answerFontSize: 28 } }));
 });
 
 test("the width probe includes local inline overflow that row chrome hides, then restores wrapping for height reads", () => {
