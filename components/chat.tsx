@@ -2513,8 +2513,9 @@ export function Chat({
 					pricing={pricing}
 					managedDshBeta={managedDshBeta}
 					onReserve={reportDockReserve}
-					dictationSlot={!managedDshBeta && <><CourseActions course={chatId} /><DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} /></>}
+					dictationSlot={!managedDshBeta && <><CourseActions course={chatId} /><DictationBar compact dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} /></>}
 					dictationCancel={dictation.cancel}
+					readingDictation={process.env.LH_RELEASE_PREFIX === "dsh-" && !managedDshBeta && (!pluginOwnsDock || pluginMicAvailable) ? recording : undefined}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={!managedDshBeta && (
 						zeroKeys ? (
@@ -2843,6 +2844,7 @@ export function DockOverlay({
 	onOpenPlan,
 	dictationSlot,
 	dictationCancel,
+	readingDictation,
 	setupCta,
 	queuedSteers,
 }: {
@@ -2921,6 +2923,7 @@ export function DockOverlay({
 	/** Esc in a pending question's field stops dictation (the strip is the
 	 *  stats bar's; the stop belongs to the page-owned hook, threaded down). */
 	dictationCancel?: () => void;
+	readingDictation?: Dictation;
 	/** The queued-steer indicator's lines (composer steering, 2026-10-03):
 	 *  already filtered by visibleQueuedSteers — only undrained steers. */
 	queuedSteers: QueuedSteerLine[];
@@ -3395,6 +3398,8 @@ export function DockOverlay({
 					    (the dock reclaims then). Rides the check answer on submit. */}
 					{(pending || pluginQuestion) && requiresReveal && (
 						<ReadingThinkingField
+							key={pendingId}
+							dictation={readingDictation}
 							inputRef={readingInputRef}
 							value={readingThinking}
 							revision={readingThinkingRevision}

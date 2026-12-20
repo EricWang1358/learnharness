@@ -313,7 +313,7 @@ export function Home({
 					    while the RIGHT keeps the strong-slot control (fix wave: the
 					    pills write /api/settings/models). */}
 					<StatsBar
-						dictationSlot={<><CourseActions /><DictationBar dictation={dictation} /></>}
+						dictationSlot={<><CourseActions /><DictationBar compact dictation={dictation} /></>}
 						turns={[] as TurnUsage[]}
 						leadingSlot={
 							<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">

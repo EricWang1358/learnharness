@@ -103,12 +103,11 @@ export function usePluginQuestionDictationTarget(append: (text: string) => void 
 }
 export function useDictationTarget(append: (text: string) => void, claimed: boolean) {
 	useEffect(() => {
-		if (!claimed) return;
-		questionTarget = append;
+		if (claimed) questionTarget = append;
 		return () => {
-			if (questionTarget !== append) return;
+			// A field can own an explicit recording without owning the default mic.
 			if (dshVoice && recordingTarget === append) cancelGlobalDictation();
-			questionTarget = null;
+			if (questionTarget === append) questionTarget = null;
 		};
 	}, [append, claimed]);
 }
@@ -344,7 +343,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 		if (phaseRef.current === "recording" || phaseRef.current === "connecting") stop();
 	}), [stop]);
 	const finishFor = useCallback((id: string) => destinationRef.current?.id === id ? finishCurrent() : Promise.resolve(), [finishCurrent]);
-	const finish = useCallback(() => finishFor("main"), [finishFor]);
+	// Reading notes and answers travel together on reveal/submit. Side threads
+	// still finish independently.
+	const finish = useCallback(() => finishFor(destinationRef.current?.id === "reading" ? "reading" : "main"), [finishFor]);
 	useEffect(() => {
 		if (!enabled || !primary) return;
 		dictationFinisher = finish;

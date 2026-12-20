@@ -43,7 +43,7 @@ export function VoiceSourcePicker({ openSettings, compact = false }: { openSetti
 			<span className="truncate">{selected && selectedEngine ? (isLocalDictationEngine(selectedEngine) ? uiText("本机") : uiText("上传")) : uiText("语音")}
 				{!compact && selected && <span className="ds-voice-model"> · {uiText(selected.label)}</span>}</span>
 		</DshPicker>}
-		{openSettings && <button type="button" className="rounded p-1 hover:bg-accent" aria-label={uiText("语音输入设置")} title={uiText("语音输入设置")} onClick={openSettings}><Settings2 size={14}/></button>}
+		{openSettings && <button type="button" className="ds-voice-settings inline-flex items-center justify-center rounded p-1 hover:bg-accent" aria-label={uiText("语音输入设置")} title={uiText("语音输入设置")} onClick={openSettings}><Settings2 size={14}/></button>}
 		{error && <small role="alert">{uiText("请检查语音设置")}</small>}
 	</span>;
 }

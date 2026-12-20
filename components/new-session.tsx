@@ -277,7 +277,7 @@ function DraftSurface({
 										placeholder={process.env.LH_RELEASE_PREFIX === "dsh-" ? mode === "practice" ? uiText("想练习什么？") : uiText("输入课程主题、问题或任务…") : mode === "practice" ? uiText("What do you want to practice?") : uiText("What do you want to learn?")}
 									/>
 								</div>
-								{dictation && <StatsBar dictationSlot={<><CourseActions /><DictationBar dictation={dictation} disabled={starting} /></>} turns={[]} />}
+								{dictation && <StatsBar dictationSlot={<><CourseActions /><DictationBar compact dictation={dictation} disabled={starting} /></>} turns={[]} />}
 							</div>
 						</div>
 					</div>

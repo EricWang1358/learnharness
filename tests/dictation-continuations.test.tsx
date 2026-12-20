@@ -139,12 +139,65 @@ test("Chat answer preparation aborts before interceptors and releases reservatio
 	} finally { await f.close(); }
 });
 
-test("native check reveal via click, reading input or bare Enter aborts on failed speech", async () => {
-	const messages: LhMessage[] = [
+function teachingCheck(): LhMessage[] {
+	return [
 		{ ...lesson[0]!, id: "probe", content: [{ type: "toolCall", id: "done", name: "probe_done", arguments: {} }] } as LhMessage,
 		{ id: "done-result", role: "toolResult", toolCallId: "done", toolName: "probe_done", content: [{ type: "text", text: "Done" }], details: { ok: true }, isError: false, timestamp: 2 },
 		{ ...lesson[0]!, content: [{ type: "text", text: "Synthetic lesson." }, { type: "toolCall", id: "pending", name: "explain", arguments: { type: "check", nodeId: "node", question: "Explain the result", correctAnswer: "Fixture" } }] } as LhMessage,
 	];
+}
+
+test("DSH reading mic keeps its own destination across reveal, answer edits and submit", async t => {
+	const prefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => {
+		if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = prefix;
+	});
+	const messages = teachingCheck();
+	const f = await fixture("/chat/one", <Chat chatId="one" title="Synthetic lesson" initialMessages={messages} />, messages);
+	try {
+		const notes = '[data-testid="reading-thinking-field"] [data-file-path-input]';
+		const answer = '[data-testid="answer-field"] [data-file-path-input]';
+		const mic = () => document.querySelector<HTMLButtonElement>('[data-testid="reading-dictation-toggle"]')!;
+		const main = () => document.querySelector<HTMLButtonElement>('[data-testid="dictation-toggle"]')!;
+		const reveal = () => document.querySelector<HTMLElement>('[data-testid="teach-check-reveal"]');
+		await type("first", notes);
+		await f.click(mic());
+		assert.equal(mic().getAttribute("aria-pressed"), "true");
+		assert.ok(main().disabled);
+		await f.click(reveal()!);
+		assert.ok(reveal());
+		await f.settle(Response.json({ text: "second" }));
+		assert.equal(reveal(), null);
+		assert.equal(field(notes).textContent, "first second");
+		await f.click(mic());
+		await type("edited", notes);
+		await type("separate", answer);
+		await f.click(mic());
+		assert.ok(mic().disabled && main().disabled);
+		await f.settle(Response.json({ text: "notes" }));
+		assert.equal(field(notes).textContent, "edited notes");
+		assert.equal(field(answer).textContent, "separate");
+		await f.dictate();
+		assert.ok(mic().disabled);
+		await f.click(main());
+		await f.settle(Response.json({ text: "answer" }));
+		assert.equal(field(answer).textContent, "separate answer");
+		assert.equal(field(notes).textContent, "edited notes");
+		await f.click(mic());
+		await submitForm(document.querySelector<HTMLButtonElement>('[type="submit"]')!);
+		assert.equal(f.preparations(), 0);
+		await f.settle();
+		assert.equal(f.preparations(), 0);
+		assert.equal(field(notes).textContent, "edited notes");
+		assert.equal(field(answer).textContent, "separate answer");
+		assert.equal(f.uploads(), 4);
+	} finally { await f.close(); }
+});
+
+test("native check reveal via click, reading input or bare Enter aborts on failed speech", async () => {
+	const messages = teachingCheck();
 	const f = await fixture("/chat/one", <Chat chatId="one" title="Synthetic lesson" initialMessages={messages} />, messages);
 	try {
 		const selector = '[data-testid="reading-thinking-field"] [data-file-path-input]';

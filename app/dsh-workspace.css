@@ -130,6 +130,15 @@
 	white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 [data-dsh-desktop] .lh-stats-input [data-testid=dictation-meter] { overflow: hidden; }
+/* Match the classroom access and assistant buttons, including the hit area. */
+[data-dsh-desktop] [data-testid=stats-bar] :is([data-testid=stats-model], [data-testid=stats-thinking], [data-testid=stats-summary], [data-testid=dsh-voice-picker], [data-testid=dictation-toggle], .ds-voice-settings) {
+	height: 30px; align-items: center;
+}
+[data-dsh-desktop] .lh-stats-input :is([data-testid=dictation-toggle]:not([data-error]), .ds-voice-settings) {
+	width: 30px; flex: none; padding: 0; border-radius: 50%;
+}
+[data-dsh-desktop] .lh-stats-input [data-testid=dsh-voice-picker] { flex: none; gap: 3px; padding-inline: 4px; }
+[data-dsh-desktop] .lh-stats-input > :has(> [data-testid=dictation-toggle]) { height: 30px; gap: 3px; }
 @container ds-stats (width > 0) {
 	.lh-stats-input { flex-basis: min(235px, 100%); }
 	.lh-stats-input:has([data-testid=dictation-bar]) { flex-basis: min(300px, 100%); }

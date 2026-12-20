@@ -859,6 +859,8 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"麦克风断开，请重新录音": "Microphone disconnected. Try again.",
 		"请在系统设置中允许麦克风访问": "Allow microphone access in system settings.",
 		"语音输入": "Voice input",
+		"语音输入阅读思路": "Dictate reading notes",
+		"停止录音并填入阅读思路": "Stop and insert into reading notes",
 		"停止并插入草稿": "Stop and insert into draft",
 		"转写中": "Transcribing",
 		"准备中": "Preparing",

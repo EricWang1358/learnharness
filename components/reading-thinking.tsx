@@ -2,7 +2,8 @@
 
 import { useUiText } from "./ui-language";
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { joinDictation, useDictationTarget } from "@/components/dictation";
+import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
+import { joinDictation, useDictationTarget, type Dictation } from "@/components/dictation";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput } from "@/components/path-input";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -21,7 +22,8 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
  * Dictation: while the check sits UNREVEALED this field is the primary
  * target (the dock releases its claim — dictated reading-thoughts land
  * here, not in the hidden quiz field); once the learner reveals the
- * check, the dock reclaims and this field is plain typing.
+ * check, the dock reclaims the default mic. The inline mic always targets
+ * this question's reading notes.
  */
 export function ReadingThinkingField({
 	value,
@@ -31,6 +33,7 @@ export function ReadingThinkingField({
 	onOpen,
 	claim,
 	inputRef,
+	dictation,
 }: {
 	value: string;
 	revision: number;
@@ -45,6 +48,7 @@ export function ReadingThinkingField({
 	/** Primary dictation claim — true while the check is behind its reveal. */
 	claim: boolean;
 	inputRef?: RefObject<HTMLDivElement | null>;
+	dictation?: Dictation;
 }) {
 	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
@@ -52,20 +56,26 @@ export function ReadingThinkingField({
 	// Appends may arrive back-to-back before React commits. Like Chat's
 	// submit mirror, this ref includes every edit synchronously.
 	const draftRef = useRef(value);
+	// Keep the same target for the life of this question, even when starting
+	// the recorder causes the parent to render a new onChange callback.
+	const changeRef = useRef(onChange);
+	useLayoutEffect(() => { changeRef.current = onChange; }, [onChange]);
 	useLayoutEffect(() => { draftRef.current = value; setDraft(value); }, [revision, value]);
 	const applyDraft = useCallback((next: string) => {
 		draftRef.current = next;
 		setDraft(next);
-		onChange(next);
-	}, [onChange]);
-	useDictationTarget(
-		useCallback((text: string) => applyDraft(joinDictation(draftRef.current, text)), [applyDraft]),
-		claim,
-	);
+		changeRef.current(next);
+	}, []);
+	const append = useCallback((text: string) => applyDraft(joinDictation(draftRef.current, text)), [applyDraft]);
+	useDictationTarget(append, claim);
+	const owns = dictation?.destinationId === "reading";
+	const active = owns && dictation.active;
+	const stopping = active && dictation.phase === "stopping";
+	const label = stopping ? uiText("转写中") : active ? uiText("停止录音并填入阅读思路") : uiText("语音输入阅读思路");
 	return (
 		<div
 			data-testid="reading-thinking-field"
-			className="pointer-events-auto mb-2 rounded-2xl border bg-card/60 px-3 py-2 transition-colors focus-within:border-primary/50"
+			className="pointer-events-auto relative mb-2 rounded-2xl border bg-card/60 px-3 py-2 transition-colors focus-within:border-primary/50"
 		>
 			<div className="pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 				{uiText("Thinking while reading")}
@@ -115,8 +125,17 @@ export function ReadingThinkingField({
 					}
 				}}
 				placeholder={uiText("Whatever comes to mind as you read.")}
-				className="field-sizing-content lh-input max-h-40 w-full resize-none bg-transparent py-0.5 outline-none placeholder:text-muted-foreground/70"
+				className={`field-sizing-content lh-input max-h-40 w-full resize-none bg-transparent py-0.5 outline-none placeholder:text-muted-foreground/70${dictation ? " pr-8" : ""}`}
 			/>
+			{dictation && <button type="button" data-testid="reading-dictation-toggle"
+				title={label} aria-label={label} aria-pressed={active}
+				disabled={stopping || (dictation.active && !owns)}
+				onClick={() => dictation.toggleFor({ id: "reading", append })}
+				className="absolute right-2 bottom-1.5 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-destructive/10 aria-pressed:text-destructive disabled:opacity-50">
+				{stopping ? <Loader2Icon className="size-4 animate-spin" /> : active
+					? <SquareIcon className="size-3.5 fill-current" /> : <MicIcon className="size-4" />}
+			</button>}
+			{owns && dictation.error && <div role="alert" className="mt-1 pr-8 text-xs text-destructive">{dictation.error}</div>}
 		</div>
 	);
 }
