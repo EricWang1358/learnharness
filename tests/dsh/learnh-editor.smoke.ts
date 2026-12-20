@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+import test from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import { readPack } from "../../integrations/dsh-go-learnh/lib/pack.js";
+import { reviewList } from "../../integrations/dsh-go-learnh/lib/panel.js";
+import { fresh, submit } from "../../integrations/dsh-go-learnh/lib/practice.js";
+
+test("LearnH single-file editor works offline in real Chrome and round-trips a study pack", {
+	timeout: 85_000, skip: process.env.LH_DSH_BROWSER_TEST !== "1" && "Requires Chrome and npm run desktop:dsh:phone",
+}, async t => {
+	const { default: puppeteer } = await import("puppeteer-core");
+	const root = await mkdtemp(resolve(tmpdir(), "learnh-editor-"));
+	t.after(() => rm(root, { recursive: true, maxRetries: 4, force: true }));
+	const browser = await puppeteer.launch({ channel: "chrome", headless: true, pipe: true,
+		defaultViewport: { width: 1480, height: 952 } });
+	t.after(() => browser.close());
+	const page = await browser.newPage();
+	const cdp = await page.createCDPSession();
+	await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: root });
+	const violations: string[] = [];
+	page.on("pageerror", e => violations.push(String(e)));
+	page.on("console", e => { if (e.type() === "error") violations.push(e.text().slice(0, 220)); });
+	await page.setRequestInterception(true);
+	page.on("request", r => {
+		if (/^(file|blob):/.test(r.url())) return void r.continue();
+		violations.push(r.url().slice(0, 150));
+		void r.abort();
+	});
+	page.setDefaultTimeout(5000);
+	const capture = async (name: string) => {
+		const out = process.env.LH_DSH_SCREENSHOTS;
+		if (!out) return;
+		await mkdir(out, { recursive: true });
+		await page.screenshot({ path: resolve(out, "editor-" + name + ".png") as `${string}.png` });
+	};
+	const click = (s: string) => page.locator(s).click();
+	const fill = (s: string, text: string) => page.locator(s).fill(text);
+	const filename = resolve(root, "LearnH-复习原题.json");
+	const upload = async (id: string, file: string) => {
+		const element = await (await page.$(id))!.toElement("input");
+		await element.uploadFile(file);
+	};
+	await page.goto(pathToFileURL(resolve(process.env.LH_LEARNH_EDITOR ?? "dist/learnh-phone/LearnH-editor.html")).href);
+	assert.deepEqual(violations, []);
+	await page.waitForSelector("#qList button[aria-current=true]");
+	assert.equal(await page.$$eval("#qList button", rows => rows.length), 5);
+	await capture("sample");
+	await click("#phone button.primary");
+	await click("#phone .option:nth-of-type(2)");
+	await click("#phone button.primary");
+	assert.match(await page.$eval(".feedback", p => p.textContent!), /独立通过/);
+	await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+	await capture("checked");
+	for (const w of [1280, 1024, 960, 830, 715, 430, 360]) {
+		await page.setViewport({ width: w, height: 800 });
+		const status = await page.evaluate(() => {
+			const root = document.documentElement;
+			const spills = Array.from(document.querySelectorAll("nav, #edit, #phone, .sidebar, .top, .tools, button, .field"))
+				.filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 2).map(e => [e.id || e.className, e.scrollWidth, e.clientWidth]);
+			return { spills, width: root.scrollWidth, client: root.clientWidth };
+		});
+		assert.equal(status.width, status.client, "document horizontal overflow at " + w);
+		assert.deepEqual(status.spills, [], "content overflow at " + w + " · " + JSON.stringify(status.spills));
+	}
+	await page.setViewport({ width: 1270, height: 820 });
+	await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+	await click("#new");
+	await fill("#deck", "复习原题");
+	await click("#batch");
+	const plain = "单选题\n处理超时重试，怎样降低重复执行风险？\nA. 变更所有键\nB. 保持原业务键\n答案：B\n---\n代码题\n~~~xml\n<script>alert(1)</script>\n~~~\n参考答案：原样显示";
+	await fill("#pasted", plain);
+	await click("#actions button:nth-child(2)");
+	await page.waitForSelector("#actions button.primary:enabled");
+	await capture("import");
+	await click("#actions button.primary");
+	await page.waitForSelector("#qList button:nth-child(2)");
+	await click("#qList button:nth-child(2)");
+	assert.equal((await page.$$("#phone script")).length, 0);
+	assert.match(await page.$eval("#phone", el => el.textContent!), /alert\(1\)/);
+	await click("#qList button:first-child");
+	await click("#recall");
+	const md = resolve(root, "提纲.md");
+	await writeFile(md, "保留\n\n原文\n" + "中文字符".repeat(400));
+	await upload("#readings", md);
+	await page.waitForSelector("#materialText");
+	assert.match(await page.$eval("#phone", el => el.textContent!), /第 1 \/ 2 页/);
+	await click("#phone button.primary");
+	assert.match(await page.$eval("#phone", el => el.textContent!), /第 2 \/ 2 页/);
+	await page.keyboard.down("Control");
+	await page.keyboard.press("KeyS");
+	await page.keyboard.up("Control");
+	for (let i = 0; i < 80; i++) {
+		if (await readFile(filename).catch(() => null)) break;
+		await wait(60);
+	}
+	const pack = readPack(await readFile(filename), filename);
+	assert.equal(pack.questions.length, 2);
+	assert.equal(pack.questions[0]!.recallFirst, true);
+	assert.deepEqual(pack.questions[0]!.key, [1]);
+	assert.equal(pack.questions[1]!.solution, "原样显示");
+	assert.equal(pack.materials[0]!.text, await readFile(md, "utf8"));
+	await click("#new");
+	await upload("#packFile", filename);
+	await page.waitForSelector("#qList button:nth-child(2)");
+	const progress = fresh(pack);
+	submit(progress, pack, { selected: [0], text: "不会传到电脑" });
+	const review = reviewList(pack, progress, "zh-CN");
+	assert.doesNotMatch(review, /不会传到电脑/);
+	await click("#review");
+	await fill("#reviewText", review);
+	await click("#actions button:nth-child(2)");
+	await page.waitForSelector("#actions button.primary:enabled");
+	await capture("review");
+	await click("#actions button.primary");
+	const retry = resolve(root, "LearnH-复习原题-复测.json");
+	for (let i = 0; i < 80; i++) {
+		if (await readFile(retry).catch(() => null)) break;
+		await wait(60);
+	}
+	const result = readPack(await readFile(retry), retry);
+	assert.deepEqual(result.questions, [pack.questions[0]]);
+	assert.deepEqual(result.materials, pack.materials);
+	assert.equal(await page.$$eval("#qList button", rows => rows.length), 2);
+	await click("#addQ");
+	await click("#save");
+	await page.waitForSelector("dialog[open]");
+	assert.match(await page.$eval("#dialogbody", el => el.textContent!), /第 3 项/);
+	await page.keyboard.press("Escape");
+	await fill("#prompt", "多次重试可能有什么后果？");
+	await click('button[data-kind="multiple"]');
+	await fill("textarea[aria-label='选项 A']", "重复扣费");
+	await fill("textarea[aria-label='选项 B']", "负载放大");
+	await click('input[name=key]');
+	await click("#new");
+	await page.waitForSelector("dialog[open]");
+	await click("#actions button:first-child");
+	assert.equal(await page.$$eval("#qList button", rows => rows.length), 3);
+	assert.deepEqual(violations, []);
+});

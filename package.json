@@ -27,6 +27,7 @@
 		"desktop:dsh:windows": "node scripts/build-windows-dsh.mjs",
 		"desktop:dsh:main": "node scripts/build-windows-dsh.mjs --main",
 		"desktop:dsh:package": "node scripts/package-windows-dsh.mjs",
+		"desktop:dsh:phone": "node scripts/package-learnh-phone.mjs",
 		"dev:fresh": "bash scripts/dev-fresh.sh",
 		"desktop:dist": "rm -rf dist .next/standalone && npm run build && node scripts/smoke-provider-runtime.mjs && node scripts/build-server.mjs && npm run desktop:dsh && node scripts/smoke-server.mjs && node --import tsx --test tests/dsh/standalone.smoke.ts && DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer} APPLE_KEYCHAIN_PROFILE=LH_NOTARY APPLE_TEAM_ID=JS6XN22HY6 electron-builder --mac --arm64"
 	},
@@ -103,6 +104,7 @@
 		"concurrently": "^10.0.5",
 		"electron": "^44.9.3",
 		"electron-builder": "26.16.1",
+		"esbuild": "0.28.2",
 		"eslint": "^9.39.5",
 		"eslint-import-resolver-typescript": "^4.4.5",
 		"eslint-plugin-import": "^2.32.0",
