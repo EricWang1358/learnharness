@@ -13,7 +13,8 @@ const manifest = require("./qwen-manifest.cjs");
 const tier = process.argv[2] ?? manifest.id;
 const spec = tier === manifest.q4.id ? manifest.q4 : tier === manifest.id ? manifest : null;
 if (!spec) throw Error("Unknown Qwen3-ASR model");
-const { splitAtQuietPoints, pcm16ToFloat32 } = require("./split.cjs");
+const { qwenWindows, pcm16ToFloat32 } = require("./split.cjs");
+const { stripQwenHeader } = require("./qwen-transcript.cjs");
 
 const host = "127.0.0.1";
 let child = null;
@@ -132,16 +133,14 @@ async function transcribePart(dir, pcm) {
 	if (!response.ok) { await response.body?.cancel(); throw Error(); }
 	const result = await response.json();
 	if (typeof result.text !== "string") throw Error();
-	return result.text.trim();
+	return stripQwenHeader(result.text).trim();
 }
 
 async function transcribe(dir, pcm) {
 	if (!(pcm instanceof Uint8Array) || pcm.byteLength % 2 || pcm.byteLength > 90 * 32000) throw Error();
-	// The Qwen endpoint can silently drop the beginning of a 90-second clip.
-	// Use the same bounded, contiguous windows as the other local engines.
 	const samples = pcm16ToFloat32(pcm);
 	const parts = [];
-	for (const [start, end] of splitAtQuietPoints(samples, 16000)) {
+	for (const [start, end] of qwenWindows(samples, 16000)) {
 		if (end - start < 4800 || !samples.subarray(start, end).some(n => Math.abs(n) >= 0.01)) continue;
 		const text = await transcribePart(dir, pcm.subarray(start * 2, end * 2));
 		if (text) parts.push(text);

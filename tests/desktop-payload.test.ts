@@ -107,7 +107,7 @@ function withPayload(test: (fixture: {
 			write(path.join(STANDALONE, manifest), metadata);
 			write(path.join(STANDALONE, binary));
 		}
-		for (const file of ["worker.cjs", "split.cjs", "qwen-worker.cjs", "qwen-manifest.cjs"]) write(path.join(STANDALONE, "src/server/local-stt", file));
+		for (const file of ["worker.cjs", "split.cjs", "qwen-worker.cjs", "qwen-manifest.cjs", "qwen-transcript.cjs"]) write(path.join(STANDALONE, "src/server/local-stt", file));
 		for (const file of [
 			"package.json", "addon.js", "addon-static-import.js", "sherpa-onnx.js", "audio-tagg.js", "keyword-spotter.js",
 			"non-streaming-asr.js", "non-streaming-speaker-diarization.js", "non-streaming-speech-denoiser.js", "non-streaming-tts.js",

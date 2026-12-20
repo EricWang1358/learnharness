@@ -8,6 +8,7 @@ import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
 import { keyValue } from "./keys.ts";
 import { transcribeParakeet, localSttDeps, qwenSupported } from "./local-stt/http.ts";
+import { stripQwenHeader } from "./local-stt/qwen-transcript.cjs";
 
 /** Only public engine ids cross the settings boundary. Never probe a cloud endpoint. */
 export function availableDictationEngines(settings?: DictationServiceSettings) {
@@ -229,7 +230,7 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 		}
 		const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, RESPONSE_LIMIT, signal))) as { text?: unknown } | null;
 		if (!result || typeof result.text !== "string") return failure(`${label} returned an invalid transcription.`, 502);
-		return response({ text: result.text });
+		return response({ text: engine === "custom" ? stripQwenHeader(result.text) : result.text });
 	} catch {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);
 		if (signal.aborted) return failure("Transcription timed out.", 504);

@@ -131,6 +131,29 @@ for (const engine of ["openai", "groq", "custom"] as const) {
 	});
 }
 
+test("custom Qwen transcripts drop just the leading language envelope, including when the server uses a model alias", async () => {
+	const config = { ...custom, customModel: "speech-local", language: "multi" } as const;
+	writeSettings({ version: 1, dictation: config });
+	for (const [input, expected] of [
+		["language Russian<asr_text>Привет", "Привет"],
+		["language Chinese<asr_text>复盘一下 LangGraph 的 state。", "复盘一下 LangGraph 的 state。"],
+		["\nlanguage English<asr_text>  tools\ncode: <asr_text>\n", "  tools\ncode: <asr_text>\n"],
+		["language None<asr_text>", ""],
+		["Explain language English<asr_text> and XML", "Explain language English<asr_text> and XML"],
+		["language Chinese\n<asr_text>example", "language Chinese\n<asr_text>example"],
+		["language Python", "language Python"],
+		["<asr_text>example", "<asr_text>example"],
+	]) {
+		const res = await batchTranscriptionPost(recording(config), "custom", deps(async () => Response.json({ text: input })));
+		assert.equal(res.status, 200);
+		assert.deepEqual(await res.json(), { text: expected });
+	}
+	const original = "language Chinese<asr_text>原样保留";
+	writeSettings({ version: 1, dictation: defaults });
+	const res = await batchTranscriptionPost(recording(), "openai", deps(async () => Response.json({ text: original })));
+	assert.deepEqual(await res.json(), { text: original });
+});
+
 test("keyless custom and multilingual omit authorization and language; other cloud keys cannot substitute", async () => {
 	const config = { ...custom, language: "multi" } as const;
 	writeSettings({ version: 1, dictation: config });

@@ -40,10 +40,40 @@ function fixture(overrides: Parameters<typeof createLocalTranscriber>[0] = {}) {
 }
 
 const signal = () => new AbortController().signal;
-const { splitAtQuietPoints, pcm16ToFloat32 } = createRequire(import.meta.url)("../src/server/local-stt/split.cjs") as {
+const { splitAtQuietPoints, qwenWindows, pcm16ToFloat32 } = createRequire(import.meta.url)("../src/server/local-stt/split.cjs") as {
 	splitAtQuietPoints: (samples: Float32Array, sampleRate: number, maxSeconds?: number) => [number, number][];
+	qwenWindows: (samples: Float32Array, sampleRate: number) => [number, number][];
 	pcm16ToFloat32: (pcm: Uint8Array) => Float32Array;
 };
+
+test("Qwen separates sustained speech across a pause while retaining brief hesitations and short terms", () => {
+	const mixed = new Float32Array(16_380).fill(0.08);
+	mixed.fill(0.001, 8_000, 9_280);
+	mixed.fill(0, 3_040, 3_980);
+	mixed.fill(0, 5_080, 5_520);
+	mixed.fill(-0.002, 12_880, 13_100);
+	assert.deepEqual(qwenWindows(mixed, 1000), [[0, 8640], [8640, mixed.length]]);
+	const terms = new Float32Array(12_000).fill(0.09);
+	terms.fill(0, 1_000, 1_600);
+	terms.fill(0.001, 9_700, 10_600);
+	assert.deepEqual(qwenWindows(terms, 1000), [[0, terms.length]]);
+	assert.deepEqual(qwenWindows(new Float32Array(0), 1000), []);
+});
+
+test("Qwen windows are contiguous with no tiny trailing clip at 30s or at the 90s limit", () => {
+	for (const len of [30_001, 44_721, 60_211, 90_000]) {
+		const audio = new Float32Array(len).fill(0.25);
+		audio.fill(0, 29_960, 29_980);
+		if (len > 41_000) audio.fill(0, 34_240, 35_000);
+		let offset = 0;
+		for (const [start, end] of qwenWindows(audio, 1000)) {
+			assert.equal(start, offset);
+			assert.ok(end - start <= 30_000 && end - start >= 1500);
+			offset = end;
+		}
+		assert.equal(offset, len);
+	}
+});
 
 test("PCM conversion respects little-endian signs and subarray offsets", () => {
 	const pcm = new Uint8Array([99, 0, 128, 0, 0, 255, 127, 99]);
