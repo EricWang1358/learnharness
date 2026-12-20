@@ -49,7 +49,7 @@ function OpenFiles({ course }: { course: string }) {
 	</>;
 }
 
-async function mount(t: TestContext, course: string, assistant = false) {
+async function mount(t: TestContext, course: string, assistant = false, locale: "zh" | "en" = "zh") {
 	const dom = parseHTML('<!doctype html><html><body><main id="root"></main></body></html>');
 	const space = { id: "fixture-space", name: "Fixture", root: "/fixture-only", output: "/fixture-only/output" };
 	const task: AssistantInfo = {
@@ -132,7 +132,7 @@ async function mount(t: TestContext, course: string, assistant = false) {
 	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
 	await act(async () => app.render(
 		<PathnameContext.Provider value={"/chat/" + course}><ServerEventsProvider connect={connect}>
-			<InteractionLayersProvider><LanguageProvider initial="zh"><WorkspaceProvider>
+			<InteractionLayersProvider><LanguageProvider initial={locale}><WorkspaceProvider>
 				<OpenFiles course={course} /><WorkspacePanel />
 			</WorkspaceProvider></LanguageProvider></InteractionLayersProvider>
 		</ServerEventsProvider></PathnameContext.Provider>,
@@ -168,7 +168,7 @@ async function mount(t: TestContext, course: string, assistant = false) {
 		await type(resolution(), reviewed);
 		assert.equal(resolution()?.value, reviewed);
 	};
-	return { begin, saves, resolutions, disk, id, editor, conflict, resolution, conflictButton, type, click,
+	return { begin, saves, resolutions, disk, id, query, editor, conflict, resolution, conflictButton, type, click,
 		hold() {
 			assert.equal(next, undefined);
 			const held = Promise.withResolvers<void>();
@@ -306,3 +306,33 @@ test("a different disk revision does not reuse remembered reconciliation text", 
 	assert.equal(v.disk.get(main)?.text, diskB);
 	assert.equal(v.saves.length, 1, "discarding the reconciliation does not write");
 });
+
+for (const [locale, reload, synced, stale, missing] of [
+	["zh", "重新读取原件", "已与磁盘同步", "显示上次读取的内容", "文件已移动或删除。"],
+	["en", "Reload from disk", "Synced with disk", "Showing the last read version", "File moved or deleted."],
+] as const) {
+	test(`the file editor reports a stale read honestly in ${locale}`, async t => {
+		const v = await mount(t, "fixture-stale-" + locale, false, locale);
+		const status = () => v.query(".ds-editor + small")?.textContent;
+		const reread = () => v.click(v.query<HTMLButtonElement>('.ds-doc button[title="' + reload + '"]'));
+		await v.click(v.id("fixture-main"));
+		await v.click(v.id("dsh-edit"));
+		assert.equal(v.editor()?.value, base);
+		assert.equal(status(), synced);
+		v.disk.set(main, { ...file(main, ""), exists: false });
+		await reread();
+		assert.equal(v.query(".ds-doc .ds-error")?.textContent, missing);
+		assert.equal(v.editor()?.value, base, "last read contents are not discarded");
+		assert.equal(status(), stale);
+		v.disk.set(main, file(main, diskA));
+		await reread();
+		assert.equal(v.query(".ds-doc .ds-error"), null);
+		assert.equal(v.editor()?.value, diskA);
+		assert.equal(status(), synced);
+		await v.click(v.id("fixture-other"));
+		await v.click(v.id("dsh-edit"));
+		assert.equal(v.editor()?.value, neighbor);
+		assert.equal(status(), synced);
+		assert.deepEqual(v.saves, [], "read recovery never saves");
+	});
+}

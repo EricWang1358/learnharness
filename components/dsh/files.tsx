@@ -51,7 +51,7 @@ function Editor({ course, path }: { course: string; path: string }) {
 	const [doc, set] = useState<Edit | undefined>(() => drafts.get(id));
 	const docRef = useRef(doc);
 	const [conflict, review] = useState<WorkspaceFile>();
-	const [error, fail] = useState("");
+	const [error, fail] = useState<{ kind: "read" | "save"; message: string }>();
 	const [busy, saving] = useState(false);
 	const [edit, setEdit] = useState(!!doc);
 	const sequence = useRef(0);
@@ -72,9 +72,9 @@ function Editor({ course, path }: { course: string; path: string }) {
 			const disk = await workspaceRequest<WorkspaceFile>({ action: "read", course, path });
 			if (n !== sequence.current) return;
 			const d = docRef.current;
-			fail("");
+			fail(undefined);
 			if (!d || d.text === d.base.text) {
-				if (!disk.exists) { fail(uiText("文件已移动或删除。")); return; }
+				if (!disk.exists) { fail({ kind: "read", message: uiText("文件已移动或删除。") }); return; }
 				replace({ base: disk, text: disk.text });
 				review(undefined);
 			} else if (disk.revision !== d.base.revision) {
@@ -83,7 +83,7 @@ function Editor({ course, path }: { course: string; path: string }) {
 				replace({ base: disk, text: merged.text });
 				review(undefined);
 			}
-		} catch (e) { if (n === sequence.current) fail(errorText(e)); }
+		} catch (e) { if (n === sequence.current) fail({ kind: "read", message: errorText(e) }); }
 	}, [course, path, replace]);
 	useEffect(() => {
 		void read();
@@ -105,10 +105,10 @@ function Editor({ course, path }: { course: string; path: string }) {
 			// This file may have been reopened and edited while this request was pending.
 			if (docRef.current === submitted && drafts.get(id) === cachedAtSubmit) {
 				replace({ base: result.file, text: result.file.text });
-				review(undefined); fail("");
+				review(undefined); fail(undefined);
 			}
 			w.notice(result.merged ? uiText("已合并并保存修改") : uiText("已保存原件"));
-		} catch (e) { fail(errorText(e)); }
+		} catch (e) { fail({ kind: "save", message: errorText(e) }); }
 		finally { action.current = false; saving(false); }
 	};
 	return <div className="ds-doc">
@@ -120,7 +120,7 @@ function Editor({ course, path }: { course: string; path: string }) {
 				{(edit || dirty) && <button className="ds-button" data-testid="dsh-save" disabled={!doc || readOnly || busy || !dirty} onClick={() => doc && void save(doc.base, doc.text)}><Save size={15} />{uiText("保存")}</button>}
 			</>}
 		</div>
-		{error && <p className="ds-error">{error}</p>}
+		{error && <p className="ds-error">{error.message}</p>}
 		{doc && (conflict ? <Conflict key={conflict.revision} current={conflict} incoming={doc.text} busy={busy || readOnly} saving={busy}
 			initialText={reconciliation?.revision === conflict.revision ? reconciliation.text : undefined}
 			onEdit={text => reconciliationDrafts.set(doc, { revision: conflict.revision, text })}
@@ -128,7 +128,7 @@ function Editor({ course, path }: { course: string; path: string }) {
 			: edit ? <><textarea className="ds-editor" data-testid="dsh-note-editor" aria-label={uiText("编辑 Markdown 原件")} value={doc.text} readOnly={readOnly || busy}
 				onChange={e => replace({ base: doc.base, text: e.target.value })}
 				onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!readOnly && dirty) void save(doc.base, doc.text); } }} />
-				<small>{readOnly ? uiText("当前为仅查看") : dirty ? uiText("草稿保留在此窗口，按 Ctrl + S 保存到原文件") : uiText("已与磁盘同步")}</small></>
+				<small>{readOnly ? uiText("当前为仅查看") : dirty ? uiText("草稿保留在此窗口，按 Ctrl + S 保存到原文件") : uiText(error?.kind === "read" ? "显示上次读取的内容" : "已与磁盘同步")}</small></>
 				: md(path) ? <article className="ds-markdown"><Streamdown mode="static" components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{doc.text}</Streamdown></article>
 				: /\.html?$/iu.test(path) ? !error && <HtmlPreview key={doc.base.revision} filename={path.split("/").at(-1)!} html={doc.text} />
 				: <pre>{doc.text}</pre>)}

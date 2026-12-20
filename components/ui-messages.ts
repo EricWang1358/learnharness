@@ -1409,6 +1409,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"当前为仅查看": "Read only",
 		"草稿保留在此窗口，按 Ctrl + S 保存到原文件": "Draft kept in this window. Ctrl + S saves to disk.",
 		"已与磁盘同步": "Synced with disk",
+		"显示上次读取的内容": "Showing the last read version",
 		"静态网页预览": "Static web preview",
 		"当前为静态预览。请只运行你信任的网页。": "Static preview. Only run pages you trust.",
 		"交互预览已在独立窗口中打开。": "Interactive preview is open in a separate window.",
