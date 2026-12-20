@@ -223,6 +223,15 @@ function VoiceControls({ controls, locked, save }: {
 					onChange={value => patch({ clipSeconds: DSH_CLIP_LIMITS.find(n => String(n) === value) })}
 					options={DSH_CLIP_LIMITS.map(n => ({ value: String(n), label: n + " " + uiText("秒") }))} />
 			</label>
+			<label>{uiText("录音计时")}
+				<DshPicker testId="voice-clock" label={uiText("录音计时")} disabled={locked}
+					value={controls?.clock ?? "elapsed"} onChange={clock => {
+						if (clock === "elapsed" || clock === "remaining") patch({ clock });
+					}} options={[
+						{ value: "elapsed", label: uiText("已录时长") },
+						{ value: "remaining", label: uiText("剩余时长") },
+					]} />
+			</label>
 			<label>{uiText("追加语音时")}
 				<DshPicker testId="voice-separator" label={uiText("追加语音时")} disabled={locked}
 					value={controls?.separator ?? "space"} onChange={separator => {

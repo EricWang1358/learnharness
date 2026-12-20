@@ -116,9 +116,11 @@ export function useDictationTarget(append: DraftAppender, claimed: boolean) {
 }
 
 export type DictationPhase = "idle" | "connecting" | "recording" | "stopping";
+type RecordingClock = { started: number; limit: number; countdown: boolean };
 export interface DictationDestination { id: string; append: DraftAppender<void | Promise<void>> }
 export type Dictation = {
 	controls?: ReturnType<typeof currentDictationControls>;
+	clock?: RecordingClock;
 	phase: DictationPhase;
 	destinationId: string;
 	blocked?: boolean;
@@ -150,7 +152,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
 	const { confirmRecordingConfig, selectedEngine, section } = useDictationLanguage(enabled);
-	const clipSeconds = useRef<number>(DSH_CLIP_SECONDS);
+	const [clock, setClock] = useState<RecordingClock>();
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
 	const phaseRef = useRef<DictationPhase>("idle");
 	const setPhase = useCallback((next: DictationPhase) => { phaseRef.current = next; setPhaseState(next); }, []);
@@ -281,9 +283,17 @@ export function useDictation({ append, destination = "primary", disabled = false
 			if (dshVoice && visibleEngine !== config.engine && !isLocalDictationEngine(config.engine)) {
 				throw new DictationSetupError(uiText("语音服务已更改，请确认后重新录音"), "dictation");
 			}
-			clipSeconds.current = currentDictationControls()?.clipSeconds ?? DSH_CLIP_SECONDS;
+			const controls = currentDictationControls();
 			const session = await startDictationSession(config, {
-				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
+				ready: () => {
+					if (gen !== genRef.current || phaseRef.current !== "connecting") return;
+					if (dshVoice) setClock({
+						started: performance.now(),
+						limit: controls?.clipSeconds ?? DSH_CLIP_SECONDS,
+						countdown: controls?.clock === "remaining",
+					});
+					setPhase("recording");
+				},
 				limit: () => { if (gen === genRef.current) stop(); },
 			}, controller.signal);
 			if (gen !== genRef.current) { session.cancel(); return; }
@@ -331,15 +341,23 @@ export function useDictation({ append, destination = "primary", disabled = false
 		}
 	}, [confirmRecordingConfig, cleanup, localTrial, owner, primary, setPhase, stop]);
 
-	const cancel = useCallback(() => { if (phaseRef.current !== "idle") cleanup(); }, [cleanup]);
+	const cancel = useCallback(() => {
+		if (phaseRef.current === "idle") return;
+		// A reveal or submit may be awaiting the transcript. Explicitly
+		// discarding it must not submit a partial draft or advance the check.
+		if (dshVoice || destinationRef.current?.id === "reading") {
+			for (const waiter of waitersRef.current.splice(0)) waiter.reject(new DOMException("Recording canceled", "AbortError"));
+		}
+		cleanup();
+	}, [cleanup]);
 	useEffect(() => {
 		if (dshVoice && disabled) cancel();
 	}, [disabled, cancel]);
 	useEffect(() => {
-		if (!dshVoice || phase !== "recording") return;
-		const timer = setTimeout(stop, clipSeconds.current * 1000);
+		if (phase !== "recording" || !clock) return;
+		const timer = setTimeout(stop, clock.limit * 1000 - (performance.now() - clock.started));
 		return () => clearTimeout(timer);
-	}, [phase, stop]);
+	}, [clock, phase, stop]);
 	const finishCurrent = useCallback((): Promise<void> => new Promise((resolve, reject) => {
 		if (phaseRef.current === "idle") {
 			if (appendFailureRef.current) reject(appendFailureRef.current.error); else resolve();
@@ -365,7 +383,29 @@ export function useDictation({ append, destination = "primary", disabled = false
 	useEffect(() => enabled ? () => cleanup("", undefined, false) : undefined, [cleanup, enabled]);
 	useEffect(() => enabled ? registerController(owner, { primary, toggle, cancel }) : undefined,
 		[enabled, owner, primary, toggle, cancel]);
-	return { controls: dshVoice ? section?.controls : undefined, phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); } };
+	return { controls: dshVoice ? section?.controls : undefined, clock: phase === "recording" ? clock : undefined, phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); } };
+}
+
+/** Only this label needs a tick. A hidden window or a remounted toolbar
+ * catches up from the same start instant as the automatic stop. */
+export function DictationClock({ clock }: { clock: RecordingClock }) {
+	const uiText = useUiText();
+	const [elapsed, setElapsed] = useState(0);
+	useEffect(() => {
+		let timer: ReturnType<typeof setTimeout>;
+		function tick() {
+			const ms = Math.max(0, performance.now() - clock.started);
+			const seconds = Math.min(clock.limit, Math.floor(ms / 1000));
+			setElapsed(seconds);
+			if (seconds < clock.limit) timer = setTimeout(tick, (seconds + 1) * 1000 - ms);
+		}
+		tick();
+		return () => clearTimeout(timer);
+	}, [clock]);
+	return <span data-testid="dictation-clock" className="whitespace-nowrap tabular-nums" role="timer"
+		title={clock.countdown ? uiText("剩余时长") : uiText("已录时长")}>
+		{clock.countdown ? uiText("剩 {n}s").replace("{n}", String(clock.limit - elapsed)) : elapsed + "s"}
+	</span>;
 }
 
 /** A caller with multiple fields keys this by question; unmount cancels delayed results. */
@@ -389,13 +429,6 @@ export function DictationBar({ dictation, disabled = false, compact = false, bef
 		beforeSettings?.();
 		openSettings("voice");
 	}, [row, active, clearError, openSettings, beforeSettings]);
-	const [seconds, setSeconds] = useState(0);
-	useEffect(() => {
-		if (!dshVoice || phase !== "recording") return;
-		setSeconds(0);
-		const timer = setInterval(() => setSeconds(n => n + 1), 1000);
-		return () => clearInterval(timer);
-	}, [phase]);
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
 	const [cellCount, setCellCount] = useState(METER_CELLS);
 	const meterRef = useRef<HTMLDivElement | null>(null);
@@ -440,10 +473,13 @@ export function DictationBar({ dictation, disabled = false, compact = false, bef
 		<Hint label={dshVoice ? uiText("停止并插入草稿") : uiText("Stop dictation (Esc)")} side="top">
 			<button type="button" onClick={toggle} disabled={phase === "stopping"} aria-label={dshVoice ? uiText("停止并插入草稿") : uiText("Stop dictation")} data-testid="dictation-toggle"
 				className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20">
-				{phase === "stopping" ? <Loader2Icon className="size-3.5 animate-spin" /> : <MicIcon className="size-3.5" />}{dshVoice ? phase === "stopping" ? uiText("转写中") : phase === "connecting" ? uiText("准备中") : uiText("停止 ·") + " " + seconds + "s" : uiText("Stop")}
+				{phase === "stopping" ? <Loader2Icon className="size-3.5 animate-spin" /> : <MicIcon className="size-3.5" />}
+				{dshVoice ? phase === "stopping" ? uiText("转写中") : phase === "connecting" ? uiText("准备中")
+					: <span>{uiText("停止 ·")} {dictation.clock && <DictationClock clock={dictation.clock} />}</span> : uiText("Stop")}
 			</button>
 		</Hint>
-		{dshVoice && <button type="button" data-testid="dictation-cancel" className="shrink-0 text-xs" onClick={dictation.cancel}>{uiText("取消")}</button>}
+		{dshVoice && <button type="button" data-testid="dictation-cancel" className="shrink-0 text-xs"
+			title={uiText("取消本次录音，不填入草稿")} onClick={dictation.cancel}>{uiText("取消")}</button>}
 		<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
 		<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
 			{levels.slice(-cellCount).map((v, i) => <span key={i} className="min-w-0 flex-1 rounded-full bg-foreground/40" style={{ height: `${2 + Math.round(v * 14)}px` }} />)}

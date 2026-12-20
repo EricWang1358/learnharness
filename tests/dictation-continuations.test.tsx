@@ -192,9 +192,23 @@ test("DSH reading mic keeps its own destination across reveal, answer edits and 
 		const notes = '[data-testid="reading-thinking-field"] [data-file-path-input]';
 		const answer = '[data-testid="answer-field"] [data-file-path-input]';
 		const mic = () => document.querySelector<HTMLButtonElement>('[data-testid="reading-dictation-toggle"]')!;
+		const cancel = () => document.querySelector<HTMLButtonElement>('[data-testid="reading-dictation-cancel"]');
 		const main = () => document.querySelector<HTMLButtonElement>('[data-testid="dictation-toggle"]')!;
 		const reveal = () => document.querySelector<HTMLElement>('[data-testid="teach-check-reveal"]');
 		await type("first", notes);
+		assert.equal(cancel(), null);
+		await f.click(mic());
+		await f.click(cancel()!);
+		assert.equal(f.uploads(), 0);
+		assert.equal(cancel(), null);
+		assert.equal(main().disabled, false);
+		assert.equal(field(notes).textContent, "first");
+		await f.click(mic());
+		await f.click(reveal()!);
+		await f.click(cancel()!);
+		await f.settle(Response.json({ text: "discard" }));
+		assert.ok(reveal(), "canceling before transcription must also cancel the pending reveal");
+		assert.equal(field(notes).textContent, "first");
 		await f.click(mic());
 		assert.equal(mic().getAttribute("aria-pressed"), "true");
 		assert.ok(main().disabled);
@@ -219,12 +233,19 @@ test("DSH reading mic keeps its own destination across reveal, answer edits and 
 		assert.equal(field(notes).textContent, "edited notes");
 		await f.click(mic());
 		await submitForm(document.querySelector<HTMLButtonElement>('[type="submit"]')!);
+		await f.click(cancel()!);
+		await f.settle(Response.json({ text: "discard" }));
+		assert.equal(f.preparations(), 0, "do not submit an incomplete answer after canceling");
+		assert.equal(field(notes).textContent, "edited notes");
+		assert.equal(field(answer).textContent, "separate answer");
+		await f.click(mic());
+		await submitForm(document.querySelector<HTMLButtonElement>('[type="submit"]')!);
 		assert.equal(f.preparations(), 0);
 		await f.settle();
 		assert.equal(f.preparations(), 0);
 		assert.equal(field(notes).textContent, "edited notes");
 		assert.equal(field(answer).textContent, "separate answer");
-		assert.equal(f.uploads(), 4);
+		assert.equal(f.uploads(), 6);
 	} finally { await f.close(); }
 });
 

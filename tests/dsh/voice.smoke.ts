@@ -134,6 +134,8 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		const preview = '[data-testid="voice-trial-toggle"]';
 		await page.locator(preview).click();
 		await page.waitForSelector(preview + '[aria-pressed="true"]');
+		const timer = '[data-testid="voice-clock"]';
+		assert.ok(await page.$eval(timer, el => el.matches(":disabled") && el.textContent?.includes("已录时长")));
 		await wait(5400);
 		await page.locator(preview).click();
 		await page.waitForSelector('[data-testid="voice-trial-text"]');
@@ -142,6 +144,12 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		assert.deepEqual(uploads.splice(0), ["/api/stt/transcribe/sensevoice"]);
 		assert.equal(requests.length, 1);
 		if (process.env.LH_DSH_VOICE_SCREENSHOT) await page.screenshot({ path: process.env.LH_DSH_VOICE_SCREENSHOT as `${string}.png` });
+		await page.locator(timer).click();
+		const [saved] = await Promise.all([
+			page.waitForResponse(r => r.url() === base + "/api/settings/dictation" && r.request().method() === "PUT"),
+			page.locator('[data-testid="voice-clock-menu"] button[value="remaining"]').click(),
+		]);
+		assert.ok(saved.ok());
 		await page.locator('[data-testid="settings-close"]').click();
 		await page.waitForSelector(config, { hidden: true });
 
@@ -160,6 +168,7 @@ test("packaged Windows DSH · offline voice settings, editable main and side dra
 		await page.locator(mic).click();
 		await page.waitForFunction(s => document.querySelector(s)?.textContent?.includes("停止"), {}, bar);
 		await wait(5500);
+		assert.match(await page.$eval(bar + ' [data-testid="dictation-clock"]', el => el.textContent ?? ""), /^剩 \d+s$/);
 		const transcript = await finish(bar + " " + mic);
 		await page.waitForFunction((s, text) => document.querySelector(s)?.textContent?.includes(text), {}, editor, transcript);
 		const draft = await page.$eval(editor, el => el.textContent);

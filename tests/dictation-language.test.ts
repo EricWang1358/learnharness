@@ -11,7 +11,7 @@ import { parseDictationSettingsBody } from "../src/server/settings-body.ts";
 describe("DSH recording controls", () => {
 	it("round-trips explicit choices without changing the service or older records", () => {
 		for (const clipSeconds of [15, 30, 60, 90]) {
-			const controls = { clipSeconds, separator: "newline", toolbar: "minimal", readingMic: false };
+			const controls = { clipSeconds, clock: "remaining", separator: "newline", toolbar: "minimal", readingMic: false };
 			const dictation = { engine: "sensevoice", controls };
 			assert.deepEqual(parseDictationSettingsBody(dictation), { ok: true, settings: dictation });
 			const record = sanitizeUserSettings({ version: 1, dictation });
@@ -21,7 +21,7 @@ describe("DSH recording controls", () => {
 	});
 	it("rejects unsafe durations and unknown options without losing an existing engine on load", () => {
 		for (const controls of [null, [], { clipSeconds: 91 }, { clipSeconds: 0 }, { clipSeconds: "30" },
-			{ readingMic: "false" }, { toolbar: "missing" }, { separator: "\n" }]) {
+			{ clock: 0 }, { clock: "timer" }, { readingMic: "false" }, { toolbar: "missing" }, { separator: "\n" }]) {
 			assert.equal(parseDictationSettingsBody({ controls }).ok, false);
 			assert.deepEqual(sanitizeUserSettings({ version: 1, dictation: { engine: "parakeet", controls } })?.dictation, { engine: "parakeet" });
 		}

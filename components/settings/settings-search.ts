@@ -33,6 +33,7 @@ const destinations: Record<string, readonly Link[]> = {
 		["选择语音识别服务", "voice-settings", "语音来源 引擎 切换 本地模型 engine provider"],
 		["麦克风", "voice-device", "设备 默认 输入源 话筒 microphone audio device mic"],
 		["自动停止录音", "voice-duration", "秒 录音时长 录音时间 录音上限 时限 duration seconds limit timer"],
+		["录音计时", "voice-clock", "倒计时 剩余时长 已录时长 计时器 countdown remaining elapsed time left clock"],
 		["追加语音时", "voice-separator", "分隔符 换行 追加方式 空格 回车 separator newline space"],
 		["底栏语音按钮", "voice-toolbar", "底部 工具栏 图标 按钮 显示文字 compact toolbar icon"],
 		["在阅读思路旁显示麦克风", "voice-reading-mic", "思路语音 阅读笔记 话筒 mic reading thinking"],

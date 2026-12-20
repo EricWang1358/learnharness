@@ -13,6 +13,7 @@ const sections = [
 it("finds controls by exact name, bilingual synonyms and normalized keyboard chords", () => {
 	for (const [query, target] of [
 		["阅读思路 麦克风", "voice-reading-mic"], ["voice 录音时长", "voice-duration"],
+		["倒计时", "voice-clock"], ["voice time left", "voice-clock"],
 		["ＳｅｎｓｅＶｏｉｃｅ", "voice-model-sensevoice"], ["Ctrl + Enter", "classroom-submitShortcut"],
 		["输入框字号", "classroom-answerFontSize"], ["题干字号", "row-question-size"],
 		["对话字号", "row-prose-size"], ["COMPACT session list", "row-compact-session-list"],

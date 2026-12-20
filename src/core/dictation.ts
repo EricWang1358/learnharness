@@ -22,18 +22,23 @@ export const DSH_CLIP_SECONDS = 90;
 export const DSH_CLIP_LIMITS = [15, 30, 60, DSH_CLIP_SECONDS] as const;
 export interface DictationControls {
 	clipSeconds?: (typeof DSH_CLIP_LIMITS)[number];
+	clock?: "elapsed" | "remaining";
 	separator?: "space" | "newline" | "none";
 	toolbar?: "compact" | "labeled" | "minimal";
 	readingMic?: boolean;
 }
 export function parseDictationControls(value: unknown): DictationControls | undefined {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return;
-	const { clipSeconds, separator, toolbar, readingMic } = value as Record<string, unknown>;
+	const { clipSeconds, clock, separator, toolbar, readingMic } = value as Record<string, unknown>;
 	const controls: DictationControls = {};
 	if (clipSeconds !== undefined) {
 		const limit = DSH_CLIP_LIMITS.find(n => n === clipSeconds);
 		if (!limit) return;
 		controls.clipSeconds = limit;
+	}
+	if (clock !== undefined) {
+		if (clock !== "elapsed" && clock !== "remaining") return;
+		controls.clock = clock;
 	}
 	if (separator !== undefined) {
 		if (separator !== "space" && separator !== "newline" && separator !== "none") return;

@@ -25,7 +25,7 @@ test("voice controls survive a reload, never enter the audio config and reset in
 	});
 	const first = open();
 	await first.getConfig();
-	const controls = { clipSeconds: 15, separator: "none", toolbar: "labeled", readingMic: false } as const;
+	const controls = { clipSeconds: 15, clock: "elapsed", separator: "none", toolbar: "labeled", readingMic: false } as const;
 	assert.ok(await first.savePatch({ controls }));
 	const second = open();
 	const config = await second.confirmRecordingConfig();
