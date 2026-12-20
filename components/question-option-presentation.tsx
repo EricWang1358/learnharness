@@ -15,7 +15,7 @@ export function QuestionOptionMark({ multiple, selected, letter }: { multiple: b
 	return <span className={cn(QC_OPTION_MARK, multiple ? "rounded-sm" : "rounded-full",
 		selected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40")}>
 		{letter ? <span data-option-letter={letter} className={cn(QC_OPTION_LETTER, !selected && "text-muted-foreground/70")}>{letter}</span>
-			: selected && <span className={cn(multiple ? "text-base leading-none" : "size-1.5 rounded-full bg-current")}>{multiple ? "✓" : ""}</span>}
+			: selected && <span aria-hidden="true" className={cn(multiple ? "text-base leading-none" : "size-1.5 rounded-full bg-current")}>{multiple ? "✓" : ""}</span>}
 	</span>;
 }
 
