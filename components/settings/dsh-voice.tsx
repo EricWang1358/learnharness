@@ -5,7 +5,7 @@ import { useUiText } from "../ui-language";
 import { useEffect, useRef, useState } from "react";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { Check, Mic, Square } from "lucide-react";
-import { useDictation } from "@/components/dictation";
+import { DictationClock, useDictation } from "@/components/dictation";
 import { CLOUD, micKey, selectedMic, sources, VoiceSourcePicker } from "./dsh-voice-source";
 import {
 	BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, DSH_CLIP_SECONDS, DSH_CLIP_LIMITS, GROQ_DICTATION_MODELS, LOCAL_DICTATION_ENGINES,
@@ -31,6 +31,7 @@ function LocalTrial({ model, disabled }: { model: LocalDictationEngine; disabled
 				disabled={ready ? disabled : !capturing} onClick={() => { if (ready) set(""); trial.toggle(); }}>
 				{capturing ? <Square size={14} /> : <Mic size={14} />}
 				{ready ? uiText("本机试录") : capturing ? uiText("停止并识别") : trial.phase === "connecting" ? uiText("正在连接…") : uiText("正在识别…")}
+				{trial.clock && <DictationClock clock={trial.clock} />}
 			</button>
 			{trial.active && <button type="button" className="dsh-button" onClick={trial.cancel}>{uiText("取消")}</button>}
 			{ready && text && <button type="button" className="dsh-button" onClick={() => set("")}>{uiText("清除结果")}</button>}

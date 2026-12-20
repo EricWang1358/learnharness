@@ -4,7 +4,7 @@ import { useUiText } from "./ui-language";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square } from "lucide-react";
 import { actionForBinding, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
-import { rmsToMeter, type DictationPhase } from "./dictation";
+import { DictationStatus, rmsToMeter, type Dictation } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
@@ -37,7 +37,8 @@ export function sideThreadPlaceholder(state: SideThreadState): string {
 	return state.pendingPassage ? "Ask about this passage…" : state.messages.length ? "Ask a follow-up…" : "Ask a side question…";
 }
 export interface SideThreadHandlers {
-	dictation?: { phase: DictationPhase; active: boolean; blocked: boolean; error: string | null; levelRef?: { current: number }; toggle: () => void; finish: () => Promise<void> };
+	dictation?: Pick<Dictation, "phase" | "active" | "error" | "clock" | "toggle" | "finish"> &
+		Partial<Pick<Dictation, "cancel" | "levelRef">> & { blocked: boolean };
 	readDraft?: () => string;
 	draft?: string;
 	onDraftChange?: (text: string) => void;
@@ -161,10 +162,14 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				</button>}
 				{state.pendingPassage && <Passage text={state.pendingPassage.text} chatId={chatId} sourceMessageId={state.pendingPassage.sourceMessageId} selector={state.pendingPassage.selector} />}
 				{dictation?.error && <p role="alert" className="font-ui text-xs text-destructive">{dictation.error}</p>}
+				{dictation?.active && dictation.cancel && <div data-testid="side-dictation-status" className="flex items-center justify-end gap-2 font-ui text-xs text-muted-foreground">
+					<DictationStatus phase={dictation.phase} clock={dictation.clock} cancelId="side-dictation-cancel"
+						onCancel={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.cancel?.(); }} />
+				</div>}
 				<div className="flex items-end gap-1.5">
 					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
 					<Textarea ref={inputRef} aria-label={uiText("Side question")} data-testid="side-thread-input" className="min-h-9 resize-none border-0 bg-transparent pr-14 font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent" rows={1}
-						value={question} maxLength={SIDE_QUESTION_MAX_CHARS} placeholder={sideThreadPlaceholder(state)} onChange={(event) => changeDraft(event.target.value)}
+						value={question} maxLength={SIDE_QUESTION_MAX_CHARS} placeholder={uiText(sideThreadPlaceholder(state))} onChange={(event) => changeDraft(event.target.value)}
 						onKeyDown={(event) => {
 							if (event.nativeEvent.isComposing || !isInteractionScopeEligible(inputRef.current, controller)) return;
 							if (event.key === "Enter" && (!event.shiftKey || event.metaKey || event.ctrlKey)) { event.preventDefault(); event.stopPropagation(); void submit(); }
@@ -177,7 +182,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 						title={dictation.error ?? (dictation.active ? uiText("Stop side dictation") : uiText("Dictate side question"))}
 						disabled={dictation.blocked || dictation.phase === "stopping"} onClick={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.toggle(); }}
 						className={`flex size-7 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
-						<Mic aria-hidden="true" className="size-3.5" />
+						{dictation.active && dictation.cancel ? <Square aria-hidden="true" className="size-3.5" /> : <Mic aria-hidden="true" className="size-3.5" />}
 					</button></div>}
 					</div>
 					<button type="button" aria-label={state.answering ? uiText("Stop side answer") : uiText("Send side question")}

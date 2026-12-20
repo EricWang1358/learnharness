@@ -1410,6 +1410,8 @@ export function Chat({
 		const owns = recording.destinationId === destinationId;
 		return { phase: owns ? recording.phase : "idle" as const, active: owns && recording.active,
 			blocked: !owns && recording.active, error: owns ? recording.error : null, levelRef: recording.levelRef,
+			clock: owns ? recording.clock : undefined,
+			cancel: owns && process.env.LH_RELEASE_PREFIX === "dsh-" ? recording.cancel : undefined,
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId) };
 	};

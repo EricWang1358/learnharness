@@ -3,7 +3,7 @@
 import { useUiText } from "./ui-language";
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
-import { DictationClock, joinDictation, useDictationTarget, type Dictation, type DraftAppender } from "@/components/dictation";
+import { DictationStatus, joinDictation, useDictationTarget, type Dictation, type DraftAppender } from "@/components/dictation";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput } from "@/components/path-input";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -80,16 +80,8 @@ export function ReadingThinkingField({
 			<div className="flex flex-wrap items-center justify-between gap-x-2 pb-1 text-xs font-medium text-muted-foreground">
 				<span className="uppercase tracking-wide">{uiText("Thinking while reading")}</span>
 				{active && <div className="mr-8 flex items-center gap-2">
-					<span className="inline-flex items-center gap-1.5 text-destructive">
-						<span className="size-1.5 rounded-full bg-current" aria-hidden />
-						{stopping ? uiText("转写中") : dictation.phase === "connecting" ? uiText("准备中")
-							: dictation.clock && <DictationClock clock={dictation.clock} />}
-					</span>
-					<button type="button" data-testid="reading-dictation-cancel" onClick={dictation.cancel}
-						title={uiText("取消本次录音，不填入草稿")}
-						className="-my-1 inline-flex h-6 items-center rounded-md px-1.5 hover:bg-accent hover:text-foreground">
-						{uiText("取消")}
-					</button>
+					<DictationStatus phase={dictation.phase} clock={dictation.clock} cancelId="reading-dictation-cancel"
+						onCancel={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.cancel(); }} />
 				</div>}
 			</div>
 			<PathInput

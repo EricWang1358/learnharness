@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEventHandler } from "react";
 import { Loader2Icon, MicIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
@@ -406,6 +406,25 @@ export function DictationClock({ clock }: { clock: RecordingClock }) {
 		title={clock.countdown ? uiText("剩余时长") : uiText("已录时长")}>
 		{clock.countdown ? uiText("剩 {n}s").replace("{n}", String(clock.limit - elapsed)) : elapsed + "s"}
 	</span>;
+}
+
+/** The clock and discard action belong to the field that started the recording. */
+export function DictationStatus({ phase, clock, onCancel, cancelId }: Pick<Dictation, "phase" | "clock"> & {
+	onCancel: MouseEventHandler<HTMLButtonElement>;
+	cancelId: string;
+}) {
+	const uiText = useUiText();
+	return <>
+		<span className="inline-flex items-center gap-1.5 text-destructive">
+			<span className="size-1.5 rounded-full bg-current" aria-hidden />
+			{phase === "stopping" ? uiText("转写中") : phase === "connecting" ? uiText("准备中")
+				: clock && <DictationClock clock={clock} />}
+		</span>
+		<button type="button" data-testid={cancelId} onClick={onCancel} title={uiText("取消本次录音，不填入草稿")}
+			className="-my-1 inline-flex h-6 items-center rounded-md px-1.5 hover:bg-accent hover:text-foreground">
+			{uiText("取消")}
+		</button>
+	</>;
 }
 
 /** A caller with multiple fields keys this by question; unmount cancels delayed results. */
