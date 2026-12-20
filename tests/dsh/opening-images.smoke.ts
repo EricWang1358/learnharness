@@ -127,9 +127,13 @@ test("DSH screenshot opening preserves the draft through a model switch and send
 			// A second signal from the embedded DSH runtime can invalidate
 			// the just-saved slot right as the learner presses Enter.
 			if (label !== "teach") {
-				await page.waitForNetworkIdle({ idleTime: 350, concurrency: 2 });
+				// The graph keeps several event streams open. Only this GET
+				// needs to be pending when the two Enter presses arrive.
 				holdReads = true;
-				await page.evaluate(() => window.dispatchEvent(new CustomEvent("lh:settings-saved", { detail: { section: "keys" } })));
+				await Promise.all([
+					page.waitForRequest(request => request.method() === "GET" && request.url() === base + "/api/models"),
+					page.evaluate(() => window.dispatchEvent(new CustomEvent("lh:settings-saved", { detail: { section: "keys" } }))),
+				]);
 				await page.waitForSelector(warning);
 			}
 			await page.focus(editor);
