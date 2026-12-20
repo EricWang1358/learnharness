@@ -8,14 +8,21 @@ import { useUiText } from "./ui-language";
 
 export { isPracticeFillBlank } from "@/src/core";
 
-export function PracticeAnswer({ statement, value, onChange, focusInput }: {
+export function PracticeAnswer({ statement, value, onChange, focusInput, retestMultiple }: {
 	statement: string;
+	retestMultiple?: boolean;
 	value: string;
 	onChange: (value: string) => void;
 	focusInput: () => void;
 }) {
 	const uiText = useUiText();
-	const problem = useMemo(() => parsePracticeOptions(statement), [statement]);
+	const problem = useMemo(() => {
+		const parsed = parsePracticeOptions(statement);
+		// Native teaching quizzes carry the choice mode separately. Their stem
+		// may never say "select all", even when several choices are correct.
+		if (!parsed || parsed.kind === "bank" || typeof retestMultiple !== "boolean") return parsed;
+		return { ...parsed, kind: retestMultiple ? "multiple" as const : "single" as const };
+	}, [statement, retestMultiple]);
 	const selection = problem && practiceSelection(problem, value);
 	const multiple = problem?.kind === "multiple";
 	// Use the teaching dock's stacked presentation. Keep the original

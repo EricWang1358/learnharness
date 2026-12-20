@@ -1517,6 +1517,9 @@ export function Chat({
 	const retestFinished = !!retestTotal && retestPosition >= retestTotal && !activeProblem;
 	const nextReady =
 		kind === "practice" &&
+		// A saved grade can reach the screen before the desktop course index.
+		// Wait for it so reloading the last item cannot offer an extra Next.
+		(!workspace || !!workspace.state) &&
 		!retestFinished &&
 		!pending &&
 		!pluginOwnsDock &&

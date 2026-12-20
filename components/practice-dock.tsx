@@ -48,7 +48,7 @@ export interface PracticeDockProps {
 	recorded?: boolean;
 	/** The pose's arguments — only the statement is the learner's (the
 	 *  mode badge would edge toward announcing the target; dropped). */
-	input: { statement: string };
+	input: { statement: string; retestMultiple?: boolean };
 	/** Collapse state, owned by the DockOverlay. */
 	expanded: boolean;
 	onExpand: () => void;
@@ -220,7 +220,8 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, in
 				: "max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2"}>
 				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
 				{interactive ? (
-					<PracticeAnswer statement={input.statement} value={thinking} onChange={changeThinking} focusInput={focusInput} />
+					<PracticeAnswer statement={input.statement} retestMultiple={retestProgress ? input.retestMultiple : undefined}
+						value={thinking} onChange={changeThinking} focusInput={focusInput} />
 				) : (
 					<div className="lh-prose text-[15px]">
 						<ToolContentResponse className="lh-question-text">{input.statement}</ToolContentResponse>

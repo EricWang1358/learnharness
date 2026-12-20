@@ -80,6 +80,14 @@ test("a quiz keeps its passage and displayed choice order without disclosing lea
 	assert.equal(originalProblem(detail), "Passage\n\nQuestion\n\nA. One\nB. Two");
 });
 
+test("a completed review refuses stale Next requests while leaving follow-up explanation open", t => {
+	const { directory, chats, items, record } = setup(t);
+	directory.edit(index => { index.courses[record.id]!.retestBatch = { order: "list", items: items.slice(0, 1) }; });
+	assert.throws(() => retestTurn(directory, chats, record, { type: "next" }), (e: unknown) => e instanceof CourseError && e.status === 409);
+	const followup = retestTurn(directory, chats, record, { type: "text", text: "Why?" });
+	assert.ok(followup && !followup.statement);
+});
+
 test("a model cannot replace the original, pose twice, or advance on a follow-up", async () => {
 	const lane = createPracticeLane(() => []);
 	const tool = lane.tools.find(tool => tool.name === "problem")!;

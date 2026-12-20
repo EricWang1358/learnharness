@@ -118,7 +118,7 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 				if (!turn.retest.statement) return invalidInputResult(tool.name, ["No new review problem is available this turn. Answer the learner, then stop."]);
 				// The model supplies its reasoning and solution. The exact text and
 				// option order on the card are owned by the selected original.
-				input = { ...input, statement: turn.retest.statement, target: undefined };
+				input = { ...input, statement: turn.retest.statement, target: undefined, retestMultiple: turn.retest.multiple };
 			}
 			turn.terminalAction = true;
 			try {

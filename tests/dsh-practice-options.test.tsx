@@ -91,10 +91,11 @@ test("DSH option clicks edit the native field, restore focus and wait for explic
 	t.after(fixture.close);
 	const host = fixture.document.body;
 	const sent: string[] = [];
-	const show = async (statement: string) => {
-		const input = { statement, modelSolution: "PRIVATE SOLUTION" };
+	const show = async (statement: string, retestMultiple?: boolean) => {
+		const input = { statement, modelSolution: "PRIVATE SOLUTION", retestMultiple };
 		await fixture.render(<LanguageProvider initial="en">
-			<PracticeDock key={statement} problemCallId="p" input={input} expanded onExpand={() => {}} onSubmit={text => sent.push(text)} />
+			<PracticeDock key={statement} problemCallId="p" input={input} retestProgress={retestMultiple ? "1 / 2" : undefined}
+				expanded onExpand={() => {}} onSubmit={text => sent.push(text)} />
 		</LanguageProvider>);
 		assert.doesNotMatch(host.textContent!, /PRIVATE SOLUTION/);
 	};
@@ -127,6 +128,11 @@ test("DSH option clicks edit the native field, restore focus and wait for explic
 	await click("A");
 	assert.equal(host.querySelectorAll('[role="checkbox"][aria-checked="true"]').length, 2);
 	assert.equal(field().textContent, "A、C");
+	await show("哪些做法能让失败批次安全重试？\nA. 按业务键更新\nB. 跳过失败记录\nC. 回滚整个事务", true);
+	await click("A");
+	await click("C");
+	assert.equal(field().textContent, "A、C");
+	assert.equal(host.querySelectorAll('[role="checkbox"][aria-checked="true"]').length, 2);
 	await show("填空：请选择 ___。\n备选词：甲、乙\n\n每个词使用一次。");
 	await click("乙");
 	assert.equal(field().textContent, "乙");

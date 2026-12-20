@@ -249,6 +249,10 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		assert.equal(await page.$(answer), null, "Asking for more detail must not advance the batch");
 		assert.deepEqual(sent.map(input => input.type), ["text", "thinking", "text"]);
 		await capture("followup");
+		await page.reload();
+		await page.waitForSelector(next, { visible: true });
+		await contains("body", reply);
+		assert.equal(prompts.length, 4, "loading the saved practice should not reissue a turn");
 		await click(next);
 		await page.waitForSelector(answer, { visible: true });
 		await contains("[data-dock-scroll-area]", second);
@@ -257,6 +261,11 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		assert.equal(sent.at(-1)!.type, "next");
 		assert.ok(prompts[4]!.includes(second));
 		await capture("second");
+		await page.reload();
+		await page.waitForSelector(answer, { visible: true });
+		await contains("[data-dock-scroll-area]", second);
+		await contains("[data-dock-scroll-area]", "2 / 2");
+		assert.equal(prompts.length, 5);
 		await click('[data-practice-option="A"]');
 		await page.keyboard.sendCharacter("，我是看了提示才想起来的。");
 		await page.keyboard.press("Enter");
@@ -267,6 +276,12 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		await page.waitForSelector(idle, { visible: true });
 		assert.equal(await page.$(next), null);
 		await capture("finished");
+		await page.reload();
+		await contains("body", closing);
+		await page.waitForSelector(editor, { visible: true });
+		assert.equal(await page.$(next), null, "a completed review must not flash a Next button during reload");
+		await page.waitForSelector(idle, { visible: true });
+		assert.equal(prompts.length, 7);
 		await click(editor);
 		await page.keyboard.sendCharacter(after);
 		await page.keyboard.press("Enter");
