@@ -52,7 +52,7 @@ function OutputDirectory({ space }: { space: LearningSpace }) {
 	const course = current && current.spaceId === space.id ? current : undefined;
 	const preview = workspaceNotePath({ ...space, output }, course ?? { mode: "learn", permission: "read-only", notes: false });
 	useEffect(() => { edit(space.output); }, [space.output]);
-	return <div className="ds-group">
+	return <div className="ds-group" data-testid="dsh-note-location">
 		<div className="ds-row"><strong>{uiText("笔记与讲义位置")}</strong><button className="ds-icon" title={uiText("打开工作区")} onClick={() => w.openFolder(space.id)}><FolderOpen size={17} /></button></div>
 		<p>{space.root}</p>
 		<div className="ds-row"><input aria-label={uiText("工作区笔记目录")} value={output} onChange={e => edit(e.target.value)} placeholder="DSHLearn" />
@@ -164,7 +164,7 @@ export function FlavorSettings() {
 	const { flavor } = state;
 	const space = state.spaces.find(s => s.id === (spaceId ?? (w.current && state.courses[w.current]?.spaceId) ?? state.active)) ?? w.space ?? state.spaces[0];
 	return <div className="ds ds-flavor" data-testid="dsh-flavor">
-		<section className="ds-group">
+		<section className="ds-group" data-testid="dsh-default-mode">
 			<strong>{uiText("新课默认模式")}</strong>
 			<ModeChoice value={flavor.mode} onChange={mode => void w.act({ action: "flavor", mode })} />
 			<p>{uiText("纯净带学由主讲教学，助教制作文件。创造模式以完成作品为主。智能模式按每轮意图分工。已开课程保留上次手选的模式。")}</p>
@@ -214,7 +214,7 @@ export function PermissionSetting() {
 	const uiText = useUiText();
 	const w = useWorkspace();
 	const option = w?.state?.defaultPermissions?.find(o => o.value === w.state?.defaultPermission);
-	return <section className="ds ds-group ds-security">
+	return <section className="ds ds-group ds-security" data-testid="dsh-default-permission">
 		<div className="ds-row"><strong className="dsh-setting-label"><ShieldCheck size={17} aria-hidden />{uiText("新会话默认权限")}</strong><AccessControl global /></div>
 		<p>{uiText("仅对新会话生效。可在输入框旁更改本课权限，已派发的任务保留原权限。")}</p>
 		{option && <small>{uiText("沙箱")} {option.sandbox} {uiText("· 审批")} {option.approval}</small>}

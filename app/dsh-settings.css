@@ -10,6 +10,36 @@
 .dsh-frame > header { border: none; min-height: 60px; gap: 12px; }
 .dsh-frame > header > h2 { font: 600 18px/1.3 var(--ds-font, "Segoe UI"); margin-right: auto; }
 .dsh-frame > header button { margin-left: 0; color: var(--ink); }
+.ds-settings-finder {
+	flex: 0 1 330px; min-width: 0; display: flex; align-items: center; gap: 8px;
+	padding: 0 10px; height: 34px; background: var(--surface); border: 1px solid var(--line);
+	color: var(--quiet); border-radius: 10px;
+}
+.ds-settings-finder:focus-within { border-color: var(--quiet); box-shadow: 0 0 0 2px var(--selected); }
+.ds-settings-finder > svg { flex: none; }
+.ds-settings-finder input {
+	width: 100%; min-width: 0; padding: 0; color: var(--ink); font: 400 14px/20px var(--ds-font);
+	border: none; outline: none; background: transparent;
+}
+.ds-settings-finder input::placeholder { color: var(--quiet); }
+.ds-settings-finder input::-webkit-search-cancel-button { display: none; }
+.ds-settings-finder button { border-radius: 6px; cursor: pointer; padding: 4px; margin-right: -4px; }
+.ds-settings-finder button:hover { background: var(--selected); }
+.ds-settings-finder kbd { font: 12px/18px var(--ds-font); flex: none; color: var(--quiet); }
+.dsh-frame .ds-search-results { overflow-wrap: anywhere; }
+.ds-search-results [role=status], .ds-search-results p { padding: 6px 12px; font-size: 13px; color: var(--quiet); }
+.dsh-frame nav[data-testid=settings-nav] .ds-search-results button {
+	display: block; width: 100%; text-align: left; cursor: pointer; margin: 3px 0;
+}
+.ds-search-results button small { display: block; color: var(--quiet); line-height: 1.45; margin-top: 2px; }
+.ds-search-results button[aria-selected=true] { background: var(--selected); }
+.dsh-frame [data-setting-found] {
+	outline: 2px solid color-mix(in srgb, var(--quiet) 64%, transparent); outline-offset: 3px; border-radius: 9px;
+}
+@media (max-width: 680px) {
+	.dsh-frame > header { flex-wrap: wrap; gap: 8px; height: auto; padding-block: 10px; }
+	.ds-settings-finder { order: 1; flex-basis: 100%; }
+}
 .dsh-frame nav[data-testid=settings-nav] { width: 25%; border: none; gap: 5px; padding: 8px; }
 .dsh-frame nav[data-testid=settings-nav] button { color: var(--ink); border-radius: 11px; font: inherit; padding: 11px 14px; }
 .dsh-frame nav[data-testid=settings-nav] button svg { width: 18px; height: 18px; }

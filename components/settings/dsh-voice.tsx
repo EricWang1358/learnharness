@@ -274,7 +274,7 @@ export function DshVoiceSettings() {
 		<div className="dsh-line"><strong>{uiText("语音输入")}</strong><div className="dsh-actions"><VoiceSourcePicker/></div></div>
 		<p className="text-sm">{uiText("说完点击停止，文字会填入草稿。每次最长")} {pref.section?.controls?.clipSeconds ?? DSH_CLIP_SECONDS} {uiText("秒，修改后自行发送。")}</p>
 		<div className="dsh-card dsh-editor">
-			<label>{uiText("麦克风")}<DshPicker label={uiText("麦克风")} value={mic} disabled={active} onChange={v => { setMic(v); localStorage.setItem(micKey, v); }}
+			<label>{uiText("麦克风")}<DshPicker testId="voice-device" label={uiText("麦克风")} value={mic} disabled={active} onChange={v => { setMic(v); localStorage.setItem(micKey, v); }}
 				options={[{ value: "", label: uiText("跟随系统") },
 					...devices.filter(d => d.deviceId).map((d, i) => ({ value: d.deviceId, label: d.label || uiText("麦克风") + " " + (i+1) }))]} /></label>
 			{engine && !isLocalDictationEngine(engine) && !["gemini-asr", "siliconflow"].includes(engine) && <label>{uiText("识别语言")}
@@ -288,7 +288,7 @@ export function DshVoiceSettings() {
 		<strong>{uiText("本机识别")}</strong>
 		<p className="text-sm">{uiText("语言自动识别。录音留在本机，识别失败也不会自动上传。")}</p>
 		{LOCAL_DICTATION_ENGINES.map(id => <LocalCard key={id} {...props(id)} id={id}/>)}
-		<strong>{uiText("云端服务")}</strong>
+		<strong data-testid="voice-cloud">{uiText("云端服务")}</strong>
 		<p className="text-sm">{uiText("手动选用后，录音会发送到指定服务，可能产生费用。保存密钥不会自动切换服务。")}</p>
 		{pref.section && CLOUD.map(id => <CloudCard key={id} {...props(id)}/>)}
 	</div>;

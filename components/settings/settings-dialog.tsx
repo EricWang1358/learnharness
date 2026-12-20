@@ -28,7 +28,6 @@ import {
 	useContext,
 	useEffect,
 	useId,
-	useLayoutEffect,
 	useRef,
 	useState,
 	type ReactElement,
@@ -67,6 +66,7 @@ import { SlidersHorizontal } from "lucide-react";
 import { UserRound, DatabaseZap, Workflow, FileCode, BookOpenText, GraduationCap } from "lucide-react";
 import { ClassroomPreferencesPanel } from "./classroom-preferences";
 import { TeachingPreferencesPanel } from "./teaching-preferences";
+import { useSettingDestination, useSettingsFinder } from "./settings-finder";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
@@ -270,20 +270,10 @@ export function SettingsDialogBody({
 			window.removeEventListener(MENU_CLOSE_EVENT, onClose);
 		};
 	}, []);
-	const [active, setActive] = useState<SectionId>(initialSection);
-	const scrollTarget = useRef<string | null>(null);
-	useLayoutEffect(() => {
-		const content = contentRef.current;
-		if (!dshWindows || !content) return;
-		const id = scrollTarget.current;
-		scrollTarget.current = null;
-		content.scrollTop = 0;
-		if (id) {
-			const row = content.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-			row?.scrollIntoView?.({ block: "center" });
-			row?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)")?.focus({ preventScroll: true });
-		}
-	}, [active]);
+	const [location, setLocation] = useState<{ section: SectionId; target?: string }>({ section: initialSection });
+	const active = location.section;
+	const setActive = useCallback((section: SectionId, target?: string) => setLocation({ section, target }), []);
+	useSettingDestination(contentRef, location, dshWindows);
 	// A deep-link fired while the dialog is ALREADY open (first exercised by
 	// the wave-6 embedding picker's "Add a provider key first…" link — the
 	// picker itself died with wave 7, the mechanism is general) changes
@@ -291,7 +281,7 @@ export function SettingsDialogBody({
 	// nothing.
 	useEffect(() => {
 		setActive(initialSection);
-	}, [initialSection, navigationRequest]);
+	}, [initialSection, navigationRequest, setActive]);
 
 	const enabledPlugins = snapshot.plugins.filter(plugin => plugin.info.enabled && (plugin.info.origin === "core" || snapshot.communityEnabled));
 	const activePluginId = active.startsWith("plugin:") ? active.slice("plugin:".length) : null;
@@ -304,7 +294,7 @@ export function SettingsDialogBody({
 	const management = installedPlugin?.info.origin === "core" ? "core-plugins" : "plugins";
 	useEffect(() => {
 		if (missingPlugin) setActive(management);
-	}, [missingPlugin, management]);
+	}, [missingPlugin, management, setActive]);
 	const selected = missingPlugin ? management : active;
 	const navSections: ({ id: SectionId; label: string } & ({ icon: LucideIcon } | { plugin: PluginInfo }))[] = [
 		...(dshWindows ? dshSections : SECTIONS),
@@ -312,6 +302,7 @@ export function SettingsDialogBody({
 		{ id: "plugins", label: dshWindows ? uiText("社区插件") : uiText("Community plugins"), icon: PuzzleIcon },
 		...enabledPlugins.map(({ info }) => ({ id: `plugin:${info.id}` as const, label: info.manifest?.name ?? info.id, plugin: info })),
 	];
+	const finder = useSettingsFinder(navSections, setActive, navigationRequest);
 
 	// A save may finish after its original dialog closes. Publish its
 	// acknowledged snapshot to whichever Settings instance is mounted now.
@@ -453,12 +444,14 @@ export function SettingsDialogBody({
 			aria-modal="true"
 			aria-label={uiText("Settings")}
 			data-testid="settings-dialog"
+			onKeyDown={dshWindows && !openMenus ? finder.onKeyDown : undefined}
 			className={dshWindows ? `settings-dialog-pop flex flex-col overflow-hidden shadow-xl ${dshFrame}` : "settings-dialog-pop flex h-[620px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"}
 			onClick={(e) => e.stopPropagation()}
 		>
 			{/* Header — the app's quiet CMU title language. */}
 			<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
 				<h2 className="font-title text-2xl tracking-tight">{dshWindows ? uiText("设置") : uiText("Settings")}</h2>
+				{dshWindows && finder.field}
 				{dshWindows && <DshOpenFile />}
 				<Hint
 						// Esc closes through the shared interaction owner.
@@ -494,7 +487,7 @@ export function SettingsDialogBody({
 					data-testid="settings-nav"
 					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-2"
 				>
-					{navSections.map((s, index) => (
+					{finder.list ?? navSections.map((s, index) => (
 						<div key={s.id} className="shrink-0">
 							{index === (dshWindows ? 5 : SECTIONS.length) && <hr className="my-2 border-border" />}
 							<button
@@ -572,7 +565,7 @@ export function SettingsDialogBody({
 							{dshWindows && active === "voice" && <DshVoiceSettings />}
 							{dshWindows && active === "teaching" && <TeachingPreferencesPanel
 								agent={record.agent} save={next => write("agent", next)}
-								openMechanics={() => { scrollTarget.current = "quiz-mechanics-row"; setActive("agent"); }} />}
+								openMechanics={() => setActive("agent", "quiz-mechanics-row")} />}
 							{dshWindows && active === "classroom" && <ClassroomPreferencesPanel
 								appearance={record.appearance} save={next => write("appearance", next)}
 								openAppearance={() => setActive("appearance")} />}

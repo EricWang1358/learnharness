@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { searchSettings } from "../components/settings/settings-search.ts";
+
+const sections = [
+	{ id: "general", label: "通用设置" }, { id: "voice", label: "语音输入" },
+	{ id: "classroom", label: "阅读与作答" }, { id: "appearance", label: "外观" },
+	{ id: "teaching", label: "学习偏好" }, { id: "agent", label: "教学与模型分工" },
+	{ id: "plugin:abc", label: "Flashcards" },
+];
+
+it("finds controls by exact name, bilingual synonyms and normalized keyboard chords", () => {
+	for (const [query, target] of [
+		["阅读思路 麦克风", "voice-reading-mic"], ["voice 录音时长", "voice-duration"],
+		["ＳｅｎｓｅＶｏｉｃｅ", "voice-model-sensevoice"], ["Ctrl + Enter", "classroom-submitShortcut"],
+		["输入框字号", "classroom-answerFontSize"], ["题干字号", "row-question-size"],
+		["对话字号", "row-prose-size"], ["COMPACT session list", "row-compact-session-list"],
+		["测验方式", "quiz-mechanics-row"], ["结课 综合题", "teaching-finale"],
+		["先问我", "teaching-finale"], ["Exam level", "teaching-difficulty"],
+		["题册", "teaching-materials"], ["回退", "row-version"], ["权限", "dsh-default-permission"],
+	] as const) {
+		for (const language of ["zh", "en"] as const) {
+			assert.equal(searchSettings(query, sections, language)[0]?.target, target, query);
+		}
+	}
+	assert.equal(searchSettings("字号", sections, "en").some(hit => hit.label === "Question font size"), true);
+	assert.equal(searchSettings("question font size", sections, "zh")[0]?.label, "题目字号");
+	assert.equal(searchSettings("语音输入", sections, "zh")[0]?.target, undefined);
+	assert.equal(searchSettings("flashcards", sections, "zh")[0]?.section, "plugin:abc");
+});
+
+it("does not search live setting values or plugin content, nor return unavailable sections", () => {
+	const privateValues = [{ id: "general", label: "通用设置", token: "unlisted-value" },
+		{ id: "plugin:private-identifier", label: "Cards", content: "private-body" }];
+	for (const query of ["", "  ", "*", ".*", "unlisted-value", "private-identifier", "private-body", "语音"]) {
+		assert.deepEqual(searchSettings(query, privateValues, "zh"), []);
+	}
+	assert.deepEqual(searchSettings("alpha", [], "en"), []);
+});

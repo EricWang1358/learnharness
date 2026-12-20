@@ -6,7 +6,8 @@ import { parseHTML } from "linkedom";
 import { TEACHING_CHOICES, type AgentSettings } from "../src/core/index.ts";
 import { LanguageProvider } from "../components/ui-language.tsx";
 import { localize } from "../components/ui-messages.ts";
-import { TeachingPreferencesPanel, TEACHING_COPY } from "../components/settings/teaching-preferences.tsx";
+import { TeachingPreferencesPanel } from "../components/settings/teaching-preferences.tsx";
+import { TEACHING_COPY } from "../components/settings/teaching-options.ts";
 
 (globalThis as Record<string, unknown>).React = React;
 function panel(language: "zh" | "en", agent?: AgentSettings) {
