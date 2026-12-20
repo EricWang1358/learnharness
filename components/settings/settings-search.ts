@@ -1,4 +1,5 @@
 import { localize, type UiLanguage } from "../ui-messages";
+import { KEYBOARD_ACTIONS, type KeyAction } from "@/src/core";
 import { STUDY_PRESETS, TEACHING_COPY } from "./teaching-options";
 
 type Link = readonly [label: string, target: string, keywords?: string];
@@ -14,10 +15,21 @@ const pageKeywords: Record<string, string> = {
 	classroom: "阅读设置 答题 习惯 题卡 answer exercises",
 	appearance: "主题 theme dark light 夜间 深色 浅色",
 	graph: "知识点 learning graph",
-	keyboard: "快捷键 组合键 hotkeys shortcuts",
+	keyboard: "快捷键 组合键 按键绑定 键盘快捷键 重新绑定 hotkeys shortcuts rebind",
 	defaults: "还原 重置 设置重置 恢复出厂 撤销 undo restore reset defaults",
 	plugins: "插件市场 社区 扩展 extension",
 	"core-plugins": "内置插件 core plugins",
+};
+
+// Action names are stable. Bindings are editable and deliberately not indexed.
+const shortcutAliases: Partial<Record<KeyAction, string>> = {
+	"toggle-dictation": "语音快捷键 录音快捷键 话筒快捷键 麦克风快捷键 麦克风 录音 voice microphone speech recording",
+	"cycle-thinking": "推理强度快捷键 reasoning",
+	"toggle-sidebar": "侧边栏快捷键 侧栏快捷键",
+	"toggle-question-thread": "侧问快捷键 追问快捷键 题目提示",
+	"sessions-search": "搜索课程快捷键 课程搜索",
+	"open-settings": "设置快捷键",
+	"open-model-picker": "切换模型快捷键 模型快捷键",
 };
 
 // Only product-owned labels and search terms. Never index setting values,
@@ -33,10 +45,10 @@ const destinations: Record<string, readonly Link[]> = {
 		["选择语音识别服务", "voice-settings", "语音来源 引擎 切换 本地模型 engine provider"],
 		["麦克风", "voice-device", "设备 默认 输入源 话筒 microphone audio device mic"],
 		["自动停止录音", "voice-duration", "秒 录音时长 录音时间 录音上限 时限 duration seconds limit timer"],
-		["录音计时", "voice-clock", "倒计时 剩余时长 已录时长 计时器 countdown remaining elapsed time left clock"],
+		["录音计时", "voice-clock", "倒计时 录音倒计时 语音倒计时 剩余时长 已录时长 计时器 countdown remaining elapsed time left clock"],
 		["追加语音时", "voice-separator", "分隔符 换行 追加方式 空格 回车 separator newline space"],
 		["底栏语音按钮", "voice-toolbar", "底部 工具栏 图标 按钮 显示文字 compact toolbar icon"],
-		["在阅读思路旁显示麦克风", "voice-reading-mic", "思路语音 阅读笔记 话筒 mic reading thinking"],
+		["在阅读思路旁显示麦克风", "voice-reading-mic", "阅读思路语音 阅读思路录音 阅读思路麦克风 阅读笔记 话筒 mic reading thinking"],
 		["本机识别", "voice-model-sensevoice", "SenseVoice 本地 离线 不上传 中文 on-device offline local"],
 		["Whisper", "voice-model-whisper-turbo", "本机 本地 离线 turbo"],
 		["Parakeet", "voice-model-parakeet", "本机 本地 离线"],
@@ -71,9 +83,9 @@ const destinations: Record<string, readonly Link[]> = {
 		["正文行距", "classroom-readingLineHeight", "对话行距 正文行高 聊天行距 line spacing"],
 		["题目行距", "classroom-questionLineHeight", "题干行距 选项行高 题目行高 question line spacing"],
 		["选项间距", "classroom-choiceSpacing", "选择题 选项间隙 紧凑 宽松 compact spacing"],
-		["作答字号", "classroom-answerFontSize", "输入框字号 答案字号 答题字号 思路字号 回答字体 输入字体 answer font"],
+		["作答字号", "classroom-answerFontSize", "输入框字号 回答框字号 作答框字号 答案字号 答题字号 思路字号 回答字体 输入字体 answer font"],
 		["阅读思路高度", "classroom-notesLimitRem", "思路框 输入框 笔记高度 reading thinking notes limit"],
-		["提交按键", "classroom-submitShortcut", "回车 换行 快捷键 提交快捷键 Ctrl+Enter Ctrl+回车 newline keyboard shortcut"],
+		["提交按键", "classroom-submitShortcut", "回车提交 回车换行 快捷键 提交快捷键 Ctrl+Enter Ctrl+回车 newline keyboard shortcut"],
 		["底栏用量", "classroom-usageSummary", "统计 费用 价格 成本 余额 上下文 隐藏 图标 显示用量 token cost usage stats"],
 	],
 	appearance: [
@@ -87,7 +99,11 @@ const destinations: Record<string, readonly Link[]> = {
 		["Heading weight", "row-heading-weight", "标题粗细 加粗 bold"],
 		["Transcript width", "row-transcript-width", "正文宽度 页面宽度 聊天宽度 chat width"],
 		["Adapt question layout", "row-adaptive-questions", "题卡布局 自适应 分栏 column layout"],
+		["Your thinking", "row-expand-userThinking", "自动展开思路 展开回答 折叠作答 start expanded collapse"],
+		["Why explanations", "row-expand-why", "自动展开解析 自动展开答案 折叠解析 start expanded collapse"],
+		["Agent thinking", "row-expand-agentThinking", "自动展开思考过程 折叠思考 显示推理 start expanded collapse reasoning"],
 	],
+	keyboard: KEYBOARD_ACTIONS.map(action => [action.label, "kbd-row-" + action.id, shortcutAliases[action.id]] as const),
 	graph: [
 		["Extraction", "graph-row-enabled", "抽取 知识图谱开关 提取文件 PDF"],
 		["Graph rendering", "graph-row-rendering", "显示 渲染 关系图"],

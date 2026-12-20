@@ -7,7 +7,7 @@ import { searchSettings, type SettingsMatch } from "./settings-search";
 
 const focusable = "button:not(:disabled), input:not(:disabled), [tabindex='0']";
 function isActionGroup(id: string | undefined) {
-	return id === "row-version" || id?.startsWith("restore-") || id?.startsWith("voice-model-");
+	return id === "row-version" || id?.startsWith("restore-") || id?.startsWith("voice-model-") || id?.startsWith("kbd-row-");
 }
 
 /** The input lives in the header and its list replaces only the navigation.

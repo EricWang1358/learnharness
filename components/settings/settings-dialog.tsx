@@ -654,7 +654,7 @@ export function SettingsDialogBody({
 									hint={uiText("Stored on this device")}
 									testid="section-keyboard"
 								>
-									<KeyboardSection />
+									<KeyboardSection openSubmitPreference={dshWindows ? () => setActive("classroom", "classroom-submitShortcut") : undefined} />
 								</SettingsSection>
 							)}
 						</div>

@@ -168,6 +168,14 @@ export function useAppearance() {
 	return useContext(AppearanceContext);
 }
 
+/** Built-in classroom questions own this key. The keyboard reference
+ * must follow the same preference without registering a global shortcut. */
+export function useQuestionSubmitBinding() {
+	const shortcut = useAppearance().appearance.classroom?.submitShortcut;
+	if (process.env.LH_RELEASE_PREFIX !== "dsh-") return undefined;
+	return shortcut === "mod-enter" ? "mod+enter" : "enter";
+}
+
 export function AppearanceProvider({
 	children,
 	initialAppearance,

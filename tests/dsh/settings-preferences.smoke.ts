@@ -156,6 +156,15 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		await focused("dsh-default-model");
 		await find("Ctrl + Enter", "classroom-submitShortcut");
 		await choose("classroom-submitShortcut", "mod-enter", "appearance");
+		await find("语音快捷键", "kbd-row-toggle-dictation");
+		await focused("kbd-row-toggle-dictation");
+		await page.keyboard.press("Tab");
+		await focused("kbd-rebind-toggle-dictation");
+		await find("Question submit", "kbd-row-question-submit");
+		await focused("kbd-row-question-submit");
+		assert.match(await page.$eval(selector("kbd-row-question-submit") + " kbd", el => el.textContent ?? ""), /^(Ctrl\+|⌘)↵$/);
+		await click("kbd-open-submit-preference");
+		await focused("classroom-submitShortcut");
 		await find("综合题", "teaching-finale");
 		await choose("teaching-finale", "offer", "agent");
 		await find("考前冲刺", "teaching-presets");
@@ -170,6 +179,12 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		assert.deepEqual((await settings()).agent.teaching, { finale: "offer" });
 		await find("重置字号", "restore-size");
 		await focused("restore-size");
+		const sizeSummary = selector("restore-preview-size") + " summary";
+		await page.locator(sizeSummary).click();
+		await page.waitForSelector(selector("restore-preview-size") + " dl", { visible: true });
+		assert.match(await page.$eval(selector("restore-preview-size"), el => el.textContent ?? ""), /22 px.*16 px/);
+		await page.locator(sizeSummary).click();
+		await page.focus(selector("restore-size"));
 		await page.keyboard.press("Enter");
 		assert.equal((await settings()).appearance.questionFontSize, 26);
 		await page.keyboard.press("Tab");

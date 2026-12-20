@@ -34,6 +34,7 @@ import {
 	resolvePluginShortcuts,
 } from "@/src/core";
 import { SettingsRow } from "./controls.tsx";
+import { useQuestionSubmitBinding } from "./appearance";
 import { coreShortcutBindings, pluginShortcutScopeLabel, useKeymapRevision, usePluginShortcutRows } from "../plugin-shortcuts";
 
 const SCOPES: { scope: KeyScope; label: string }[] = [
@@ -56,8 +57,9 @@ export function nextOverrides(
 	return next;
 }
 
-export function KeyboardSection() {
+export function KeyboardSection({ openSubmitPreference }: { openSubmitPreference?: () => void } = {}) {
 	const uiText = useUiText();
+	const questionBinding = useQuestionSubmitBinding();
 	const controller = useOptionalInteractionLayers();
 	const rootRef = useRef<HTMLDivElement>(null);
 	const [overrides, setOverrides] = useState<KeymapOverrides>({});
@@ -130,12 +132,16 @@ export function KeyboardSection() {
 						<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">{uiText(label)}</p>
 						<div className="flex flex-col gap-2">
 							{actions.map((def) => {
-								const effective = overrides[def.id] ?? def.binding;
+								const submitBinding = def.id === "question-submit" ? questionBinding : undefined;
+								const effective = submitBinding ?? overrides[def.id] ?? def.binding;
 								return (
 									<SettingsRow
 										key={def.id}
 										label={uiText(def.label)}
-										hint={def.displayOnly ? uiText("Fixed — part of this screen") : undefined}
+										hint={submitBinding && openSubmitPreference
+											? <button type="button" className="ds-preference-link" data-testid="kbd-open-submit-preference"
+												onClick={openSubmitPreference}>{uiText("在阅读与作答中修改")}</button>
+											: def.displayOnly ? uiText("Fixed — part of this screen") : undefined}
 										testid={`kbd-row-${def.id}`}
 									>
 										<span className="flex items-center gap-2">

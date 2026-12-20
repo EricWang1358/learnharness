@@ -8,7 +8,7 @@ import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget, type DraftAppender } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
-import { useAppearance } from "@/components/settings/appearance";
+import { useQuestionSubmitBinding } from "@/components/settings/appearance";
 import { useOptionalInteractionLayers, type InteractionLayersController } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
@@ -166,8 +166,8 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, input, expan
 	 * means the field is often never focused — the window-level Enter
 	 * (typing surfaces and buttons excluded) submits the trace. Mounted
 	 * while the dock is — collapsed bar included (the trace survives). */
-	const shortcut = useAppearance().appearance.classroom?.submitShortcut;
-	const requireModifier = nativeDsh && shortcut === "mod-enter";
+	const shortcut = useQuestionSubmitBinding();
+	const requireModifier = nativeDsh && shortcut === "mod+enter";
 	useEnterSubmits(submit, rootRef, requireModifier);
 
 	/* ── the collapsed bar ── */

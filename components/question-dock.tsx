@@ -7,7 +7,7 @@ import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget, type DraftAppender } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
-import { useAppearance } from "@/components/settings/appearance";
+import { useQuestionSubmitBinding } from "@/components/settings/appearance";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, isPluginWidgetLocalKey } from "./plugin-input-focus";
 import { isFocusedThinSelectKey } from "./thin-select-keys";
@@ -622,8 +622,7 @@ function QuestionDockForm({
 	/* ENTER SUBMITS FROM ANYWHERE (owner round 6, 2026-10-05): the same
 	 * law as the practice dock — dictated answers rarely focus the field.
 	 * Rides submit() so the dictation-flush law is shared, not forked. */
-	const shortcut = useAppearance().appearance.classroom?.submitShortcut;
-	const requireModifier = dshCourse && shortcut === "mod-enter";
+	const requireModifier = useQuestionSubmitBinding() === "mod+enter";
 	useEnterSubmits(submit, rootRef, requireModifier);
 
 	// Selecting Other never clears the thinking field — two channels, the

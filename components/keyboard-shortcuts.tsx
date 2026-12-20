@@ -41,6 +41,8 @@ import { findCurrentSurfaceBoundary } from "./plugin-surface-targets";
 import { isDictationActive } from "@/components/dictation";
 import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
+import { useQuestionSubmitBinding } from "@/components/settings/appearance";
+import { useUiText } from "./ui-language";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
 
@@ -243,6 +245,8 @@ export function KeyboardShortcuts({ product = false }: { product?: boolean } = {
  *  stay discoverable. */
 function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 	const headingId = useId();
+	const uiText = useUiText();
+	const questionBinding = useQuestionSubmitBinding();
 	const { rows: pluginRows } = usePluginShortcutRows();
 	const scopes = ["global", "right-panel", "chat", "graph"] as const;
 	const scopeLabels: Record<(typeof scopes)[number], string> = {
@@ -263,8 +267,8 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 			/>}
 		>
 				<div className="mb-4 flex items-baseline justify-between">
-					<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">Keyboard shortcuts</span>
-					<span className="text-xs text-muted-foreground">Esc to close</span>
+					<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">{uiText("Keyboard shortcuts")}</span>
+					<span className="text-xs text-muted-foreground">{uiText("Esc to close")}</span>
 				</div>
 				{scopes.map((scope) => {
 					const actions = KEYBOARD_ACTIONS.filter((a) => a.scope === scope);
@@ -272,16 +276,16 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 					return (
 						<div key={scope} className="mb-4">
 							<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">
-								{scopeLabels[scope]}
+								{uiText(scopeLabels[scope])}
 							</div>
 							<div className="flex flex-col gap-1">
 								{actions.map((a) => {
-									const binding = bindingForAction(a.id);
+									const binding = a.id === "question-submit" && questionBinding ? questionBinding : bindingForAction(a.id);
 									return (
-										<div key={a.id} className="flex items-center justify-between gap-4 text-sm">
-											<span className="text-muted-foreground">{a.label}</span>
-											<kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">
-												{binding ? formatBinding(binding) : "Unbound"}
+										<div key={a.id} data-testid={"shortcut-" + a.id} className="flex items-center justify-between gap-4 text-sm">
+											<span className="text-muted-foreground">{uiText(a.label)}</span>
+											<kbd className="shrink-0 rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">
+												{binding ? formatBinding(binding) : uiText("Unbound")}
 											</kbd>
 										</div>
 									);

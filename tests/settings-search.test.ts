@@ -6,7 +6,7 @@ const sections = [
 	{ id: "general", label: "通用设置" }, { id: "voice", label: "语音输入" },
 	{ id: "classroom", label: "阅读与作答" }, { id: "appearance", label: "外观" },
 	{ id: "teaching", label: "学习偏好" }, { id: "agent", label: "教学与模型分工" },
-	{ id: "defaults", label: "恢复默认设置" },
+	{ id: "defaults", label: "恢复默认设置" }, { id: "keyboard", label: "快捷键" },
 	{ id: "plugin:abc", label: "Flashcards" },
 ];
 
@@ -21,6 +21,10 @@ it("finds controls by exact name, bilingual synonyms and normalized keyboard cho
 		["测验方式", "quiz-mechanics-row"], ["结课 综合题", "teaching-finale"],
 		["先问我", "teaching-finale"], ["Exam level", "teaching-difficulty"],
 		["题册", "teaching-materials"], ["回退", "row-version"], ["权限", "dsh-default-permission"],
+		["阅读思路语音", "voice-reading-mic"], ["语音倒计时", "voice-clock"], ["回车换行", "classroom-submitShortcut"],
+		["自动展开解析", "row-expand-why"], ["自动展开思考", "row-expand-agentThinking"],
+		["语音快捷键", "kbd-row-toggle-dictation"], ["shortcut microphone", "kbd-row-toggle-dictation"],
+		["Keyboard Question submit", "kbd-row-question-submit"], ["侧问快捷键", "kbd-row-toggle-question-thread"],
 	] as const) {
 		for (const language of ["zh", "en"] as const) {
 			assert.equal(searchSettings(query, sections, language)[0]?.target, target, query);
