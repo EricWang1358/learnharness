@@ -157,7 +157,7 @@
 @container (max-width: 235px) {
 	[data-dsh-desktop] .lh-stats-input { flex-wrap: wrap; row-gap: 4px; }
 	[data-dsh-desktop] .lh-stats-input [data-voice-toolbar] { flex: none; max-width: 100%; }
-	[data-dsh-desktop] .lh-stats-input [data-testid=dictation-bar] { flex-basis: 100%; gap: 3px; }
+	[data-dsh-desktop] .lh-stats-input [data-testid=dictation-bar] { flex-basis: min(136px, 100%); gap: 3px; }
 	[data-dsh-desktop] .lh-stats-input [data-testid=dictation-bar] button { padding-inline: 4px; gap: 3px; }
 }
 .ds-voice-label, [data-dsh-desktop] .lh-stats-input [data-voice-toolbar=minimal] .ds-voice-settings { display: none; }
@@ -189,7 +189,7 @@
 }
 [data-dsh-desktop] :where([data-dock-viewport]:has([data-testid=composer]),div[data-attachment-composer]:has([data-testid=composer]),form[data-attachment-composer]) + [data-testid="stats-bar"] {
 	container: ds-controls / inline-size; font-family: var(--ds-font); display: grid; grid-template-columns: minmax(0,1fr) auto;
-	grid-template-rows: 42px auto; align-items: center; gap: 0 4px; padding: 0; margin: -47px 51px 0;
+	grid-template-rows: minmax(42px, auto) auto; align-items: center; gap: 0 4px; padding: 0; margin: -47px 51px 0;
 }
 /* The toolbar floats between the attachment and submit buttons. Share the
    actual Next width with the inset, including the longer English label.
