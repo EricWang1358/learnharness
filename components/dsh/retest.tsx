@@ -9,6 +9,7 @@ import { DshPicker } from "./picker";
 import { RetestCard, type RetestDraft } from "./retest-card";
 import { RetestAdvisor, type Suggestion } from "./retest-advisor";
 import { RetestLaunch, RetestPreview } from "./retest-selection";
+import { RetestMobileReturn } from "./retest-mobile-return";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
 const statuses = { pending: "待复测", passed: "已通过", skipped: "已跳过" } satisfies Record<RetestStatus, string>;
@@ -67,6 +68,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 	const [selection, pick] = useState(() => new Set<string>());
 	const [order, arrange] = useState<RetestBatch["order"]>("list");
 	const [plan, setPlan] = useState<Suggestion>();
+	const [returning, setReturning] = useState(false);
 	const toggle = (id: string) => pick(previous => {
 		const changed = new Set(previous);
 		if (changed.has(id)) changed.delete(id); else changed.add(id);
@@ -162,6 +164,8 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 						onChange={e => pick(new Set(e.target.checked ? selectable.map(item => item.id) : []))} />
 					{t("全选搜索结果")} ({selectable.length})
 				</label>}
+				{!offline && <button type="button" className="ds-link" data-testid="retest-phone-return"
+					disabled={locked || !selectable.length} onClick={() => setReturning(true)}>{t("从手机选题")}</button>}
 				{(from || to) && <button type="button" className="ds-link" disabled={locked} onClick={() => {
 					setFrom(""); setTo(""); move(0, status, true);
 				}}>{t("清除日期")}</button>}
@@ -206,6 +210,13 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 		</section> : current ? <Detail key={current.id} item={current} space={space} close={close} drafts={drafts}
 			locked={locked} setLocked={setLocked} saved={refreshList} focusAnswer={focusAnswer}
 			next={after || more ? () => after ? choose(after) : move(offset + limit) : undefined} /> : empty}
+		{returning && <RetestMobileReturn items={selectable} space={space} close={() => setReturning(false)}
+			onPick={ids => {
+				pick(ids);
+				setPlan(undefined);
+				open(selectable.find(item => ids.has(item.id)));
+				setReturning(false);
+			}} />}
 	</div>;
 }
 

@@ -3,7 +3,7 @@ import { readContentSpans, recoverDocumentLayout } from "../core/content-reader.
 import type { RetestAttempt, RetestCandidate, RetestDetail, RetestItem, RetestPage, RetestQuestion, RetestReason, RetestRef } from "../core/dsh-workspace.ts";
 import { PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import { toolQuestionKind } from "../core/pending.ts";
-import { isPracticeFillBlank, parsePracticeOptions } from "../core/practice-options.ts";
+import { isPracticeFillBlank, parsePracticeOptions, practicePreview } from "../core/practice-options.ts";
 import { isCorrect, normalizeOptions, resolveCorrect } from "../core/question-core.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
 import { parseExplainInput, parseQuizInput } from "../core/tool-parts.ts";
@@ -92,12 +92,9 @@ function* occurrences(record: ChatRecord): Generator<Occurrence> {
 
 function item(record: ChatRecord, row: Occurrence, last?: RetestAttempt, parsed = parsePracticeOptions(row.question)): RetestItem {
 	const stem = parsed?.kind === "bank" ? parsed.prompt.replace(/\n[ \t]*(?:备选(?:词语?|项|答案)?|候选(?:词语?|项)?|词库|选项|word bank|options|choices)[：:]$/iu, "") : parsed?.prompt ?? row.question;
-	// The list and a new variation's title are plain text. Preserve source
-	// Markdown, including code, for the question itself.
-	const short = stem.replace(/^#{1,6}[ \t]+/gmu, "").replace(/\*\*([^*\r\n]+)\*\*/gu, "$1").trim().replace(/\s+/gu, " ");
 	return {
 		id: row.id, course: record.id, title: record.title, messageId: row.pose.messageId, time: row.result.atMs ?? row.pose.atMs,
-		kind: row.kind, reason: row.reason, preview: short.length > 120 ? short.slice(0, 120) + "…" : short,
+		kind: row.kind, reason: row.reason, preview: practicePreview(stem),
 		status: last?.outcome === "independent" ? "passed" :
 			(last ? last.outcome === "skipped" : row.reason === "skipped") ? "skipped" : "pending",
 		...(last && { last }),

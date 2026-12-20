@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -230,6 +231,61 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		await page.waitForSelector(mobile, { hidden: true });
 		await selected(42);
 		await cdp.detach();
+		// Bring back a review list. Neither the pasted text nor the portable
+		// reading belongs in a network request. A dry run must not change the
+		// current selection, let alone write a passing mark or open a chat.
+		const digest = createHash("sha256").update(JSON.stringify(pack)).digest("hex");
+		const marker = "LearnH-1 " + digest + " H" + "P".repeat(29) + "R" + "N".repeat(11);
+		const phone = (id: string) => '[data-testid="mobile-' + id + '"]';
+		const pasteMarker = async (value: string) => {
+			// Long locator.fill() calls set the DOM value directly, bypassing
+			// React. Insert the full string as one input event without a clipboard.
+			await page.focus(phone("marker"));
+			await page.$eval(phone("marker"), el => (el as HTMLTextAreaElement).select());
+			await page.keyboard.sendCharacter(value);
+		};
+		const outgoing: string[] = [];
+		const track = (r: import("puppeteer-core").HTTPRequest) => { if (r.postData()) outgoing.push(r.postData()!); };
+		page.on("request", track);
+		for (const apply of [false, true]) {
+			await click(control("phone-return"));
+			await page.waitForSelector(phone("return-dialog"), { visible: true });
+			await (await page.$(phone("original")))!.toElement("input").then(input => input.uploadFile(target));
+			if (!apply) {
+				await pasteMarker(marker.replace(digest, "0".repeat(64)));
+				await click(phone("match"));
+				await contains(phone("return-dialog") + " [role=alert]", "顺序不一致");
+				assert.equal(await page.$(phone("pick")), null);
+			}
+			await pasteMarker("我的复习清单\n" + marker);
+			if (!apply) await capture("phone-form");
+			await click(phone("match"));
+			await contains(phone("pick"), "2 题");
+			await contains(phone("preview"), first);
+			await contains(phone("preview"), second);
+			assert.equal(await page.$$eval(phone("preview") + " li", list => list.length), 2);
+			if (!apply) {
+				await capture("phone-preview");
+				await click(phone("unanswered"));
+				await contains(phone("pick"), "13 题");
+				await page.setViewport({ width: 640, height: 600 });
+				await capture("phone-narrow");
+				await click(phone("cancel"));
+				await page.setViewport({ width: 1500, height: 960 });
+			} else {
+				await click(phone("pick"));
+			}
+			await page.waitForSelector(phone("return-dialog"), { hidden: true });
+			await selected(apply ? 2 : 42);
+		}
+		page.off("request", track);
+		assert.ok(!outgoing.some(body => body.includes(digest) || body.includes("工具调用的重试策略") || body.includes("我的复习清单")));
+		assert.equal(created.length, 0);
+		assert.equal(sent.length, 0);
+		assert.deepEqual(await list("pending").then(r => r.items), items);
+		await click(control("clear"));
+		await click(control("all"));
+		await selected(42);
 		await click(control("order"));
 		await click('[data-testid="retest-order-ai"]');
 		await click(dialog + " .ds-retest-pages button:last-child");

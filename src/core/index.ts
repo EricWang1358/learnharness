@@ -26,7 +26,7 @@ export * from "./source-label.ts";
 export * from "./render-settings.ts";
 
 export * from "./question-core.ts";
-export { parsePracticeOptions, practiceSelection, isPracticeFillBlank } from "./practice-options.ts";
+export { parsePracticeOptions, practiceSelection, practicePreview, isPracticeFillBlank } from "./practice-options.ts";
 // The event bus (push architecture, 2026-10-02): vocabulary + emit/subscribe
 // for every layer; the browser shell consumes the types + the runtime names
 // through this barrel (shell law: pure core via @/src/core only).
@@ -62,6 +62,7 @@ export {
 	normalizePack as normalizeStudyPack, readPack as readStudyPack, PackError as StudyPackError,
 	type StudyQuestion, type StudyMaterial, type StudyPack,
 } from "../../integrations/dsh-go-learnh/lib/pack.js";
+export { readReview as readStudyReview } from "../../integrations/dsh-go-learnh/lib/review.js";
 export { mergeNote } from "./dsh-merge.ts";
 export {
 	parseProductDshAction, parseProductDshChoices, parseProductDshModelStatus, productDshModelSelection, productDshModelStatus,

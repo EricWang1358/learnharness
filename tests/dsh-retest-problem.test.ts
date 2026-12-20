@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import type { RetestDetail } from "../src/core/dsh-workspace.ts";
 import { checkRetest, retestProblem, retestResponse, retestSource, variantDraft } from "../components/dsh/retest-problem.ts";
-import { mobilePack, packFilename } from "../components/dsh/mobile-pack.ts";
+import { matchPhoneReview, mobilePack, packFilename, phoneReview } from "../components/dsh/mobile-pack.ts";
 import { readPack } from "../integrations/dsh-go-learnh/lib/pack.js";
 
 const sample: RetestDetail = {
@@ -11,6 +12,50 @@ const sample: RetestDetail = {
 	question: "若 n=10，整数除法 n/3 的值是多少？",
 	options: ["A、5", "B、6", "C、3", "D、4"], correct: [2],
 };
+
+test("a review marker only identifies questions in its original order and pack", async () => {
+	const pack = mobilePack("单测", Array.from("123456", n => ({ ...sample, question: n })), [], true, true);
+	const hash = createHash("sha256").update(JSON.stringify(pack)).digest("hex");
+	const marker = "LearnH-1 " + hash + " PHURSN";
+	assert.deepEqual(await phoneReview(pack, "复习清单\r\n" + marker + "\r\n"),
+		["passed", "helped", "unrated", "review", "skipped", "remaining"]);
+	await assert.rejects(() => phoneReview(pack, marker + "\n" + marker), /一份完整/);
+	await assert.rejects(() => phoneReview(pack, marker + "X"), /完整/);
+	await assert.rejects(() => phoneReview(pack, marker.slice(0, -1)), /顺序/);
+	await assert.rejects(() => phoneReview(pack, "a".repeat(12000) + "\n" + marker), /完整/);
+	await assert.rejects(() => phoneReview({ ...pack, questions: [...pack.questions].reverse() }, marker), /顺序/);
+	await assert.rejects(() => phoneReview({ ...pack, title: "别的题单" }, marker), /顺序/);
+	await assert.rejects(() => phoneReview({ ...pack, questions: [] }, marker), /只有资料/);
+});
+
+test("a phone review picks only exact local originals, even when filters, answers or order change", () => {
+	const short = { ...sample, kind: "practice" as const, question: "### 第 1 题\n\n解释**并发**。", solution: "参考解" };
+	const multi = { ...sample, context: "还有一个限制", correct: [1, 2], multiple: true };
+	const pack = mobilePack("练习", [short, sample, multi], [], true, true);
+	const refs = [{ course: "s", id: "f" }, { course: "s", id: "g" }, { course: "b", id: "h" }];
+	const rows = [multi, short, sample];
+	const stable = JSON.stringify([pack, refs, rows]);
+	const result = matchPhoneReview(pack, ["helped", "passed", "remaining"], refs, rows);
+	assert.equal(result[0]?.prompt, "第 1 题 解释并发。");
+	assert.deepEqual(result.map(r => [r.id, r.position, r.label, r.remaining]),
+		[["g", 1, "借助提示", false], ["f", 3, "未作答", true]]);
+	assert.equal(JSON.stringify([pack, refs, rows]), stable);
+	assert.deepEqual(matchPhoneReview(pack, ["passed", "passed", "passed"], refs, rows), []);
+	assert.throws(() => matchPhoneReview(pack, ["review"], refs, rows), /数量/);
+	assert.throws(() => matchPhoneReview(pack, ["review", "review", "review"], refs, []), /数量/);
+	const all = ["review", "unrated", "skipped"] as const;
+	assert.deepEqual(matchPhoneReview(pack, [...all], refs, [
+		{ ...multi, correct: [0, 1] }, { ...short, solution: "更正" }, { ...sample, options: [...sample.options!].reverse() },
+	]), []);
+	assert.deepEqual(matchPhoneReview(pack, [...all], refs, [
+		{ ...multi, context: "另一道题" }, { ...short, question: "过长".repeat(30000) }, { ...sample, question: "已改" },
+	]), []);
+	assert.deepEqual(matchPhoneReview(pack, [...all], refs, [sample, sample, short]).map(r => r.id), ["h"]);
+	const ambiguous = mobilePack("练习", [sample, sample, short], [], false, false);
+	assert.deepEqual(matchPhoneReview(ambiguous, [...all], refs, rows).map(r => r.id), ["g"]);
+	const blind = mobilePack("不带参考", [multi], [], false, false);
+	assert.deepEqual(matchPhoneReview(blind, ["review"], refs.slice(0, 1), [multi]).map(r => r.id), ["f"]);
+});
 
 test("a phone pack keeps original wording and explicit keys, never old attempts or source identifiers", () => {
 	const rich = { ...sample, solution: "整数除法舍去小数。", previous: "旧答案", thinking: "不导出",

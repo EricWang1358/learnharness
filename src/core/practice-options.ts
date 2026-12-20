@@ -14,6 +14,13 @@ export function isPracticeFillBlank(statement: string): boolean {
 	return /填空|选词填|fill[- ]in[- ]the[- ]blank|[_＿]{3,}/i.test(statement);
 }
 
+/** Plain text for selection lists only. Compare and show the full original
+ * question separately, including any code and Markdown. */
+export function practicePreview(stem: string): string {
+	const short = stem.replace(/^#{1,6}[ \t]+/gmu, "").replace(/\*\*([^*\r\n]+)\*\*/gu, "$1").trim().replace(/\s+/gu, " ");
+	return short.length > 120 ? short.slice(0, 120).replace(/[\uD800-\uDBFF]$/, "") + "…" : short;
+}
+
 // A new paragraph or a clearly marked instruction ends the choices. Keep
 // ambiguous wrapped lines as ordinary Markdown rather than losing content.
 const instructionBreak = /\r?\n[ \t]*(?:\r?\n|(?:>\s*)?(?:\*\*|__)?(?:请|作答要求|答题要求|回答要求|要求[：:]|please\b|instructions?:|choose\b|select\b|explain\b))/i;
