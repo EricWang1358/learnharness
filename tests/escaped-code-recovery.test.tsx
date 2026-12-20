@@ -48,6 +48,35 @@ test("local fence decoding leaves native math/rows and physical prose outside it
 	assert.equal(repairMathForDisplay(extraLayer(framed)), framed);
 });
 
+test("layout-only escapes in a complete fence can surround ordinary quoted string literals", () => {
+	for (const eol of ["\n", "\r\n"]) {
+		const source = [
+			"```java",
+			'String a = "left", b = "right";',
+			'System.out.println((a == b) + " " + (a == c));',
+			"```",
+		].join(eol);
+		const escapedLayout = source.replaceAll(eol, eol === "\n" ? "\\n" : "\\r\\n");
+		assert.equal(repairMathForDisplay(escapedLayout), source);
+		assert.equal(repairMathForDisplay(repairMathForDisplay(escapedLayout)), source);
+		assert.equal(readContentSpans(escapedLayout).map(s => s.raw).join(""), escapedLayout);
+		assert.equal(documentOf(<ToolContentResponse mode="static">{escapedLayout}</ToolContentResponse>)
+			.querySelector("pre")?.textContent, documentOf(<ToolContentResponse mode="static">{source}</ToolContentResponse>)
+			.querySelector("pre")?.textContent);
+	}
+});
+
+test("raw quotes never authorize decoding escapes inside code literals or ambiguous neighbors", () => {
+	for (const body of [
+		'String path = "C:\\new\\notes";', 'print("\\n")', 'print("a\\tb")', 'print("a\\\\b")',
+		'print("a\\nb")', 'print("a\\rb")', 'print("unfinished)', 'print("x", "\\u003c")',
+		"print(\"ok\", '\\n')", 'print("ok")\\n`bad\\nmore`', 'print("ok")\\npath = C:\\new',
+	]) {
+		const encoded = '~~~text\\n' + body + '\\n~~~';
+		assert.equal(repairMathForDisplay(encoded), encoded, encoded);
+	}
+});
+
 test("multiple local fences recover independently without decoding invalid neighbors", () => {
 	const invalid = '```python\\nprint("\\n")\\n```';
 	const source = extraLayer(fence) + "\n\n" + invalid + "\n\n" + extraLayer("~~~text\nsecond\n~~~");

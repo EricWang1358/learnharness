@@ -241,6 +241,27 @@ export function outsideTexComments(body: string, transform: (part: string) => st
 	out.push(transform(body.slice(from))); return out.join("");
 }
 
+/** Some tools escape just the line breaks around otherwise verbatim code
+ * (#1545). Accept this profile only when all backslashes are structural.
+ * Never convert an escape in a quoted value, path or multiline template. */
+function decodeLayoutOnlyFence(raw: string): string | null {
+	if (!raw.includes('"') || /[A-Za-z]:\\/.test(raw)) return null;
+	const decoded = raw.replace(/(?:\\r)?\\n/g, match => match === "\\n" ? "\n" : "\r\n");
+	if (decoded.includes("\\")) return null;
+	const lines = decoded.split(/\r?\n/);
+	if (lines.length < 3 || lines[0]!.includes('"')) return null;
+	for (const line of lines.slice(1, -1)) {
+		let quote = "";
+		for (const char of line) {
+			if (quote) {
+				if (char === quote) quote = "";
+			} else if (char === '"' || char === "'" || char === "`") quote = char;
+		}
+		if (quote) return null;
+	}
+	return decoded;
+}
+
 /** One extra JSON-string layer, local to a complete standalone fence. The
  * layer-aware idea is from joneskim's PR #67; unlike its historical parser
  * placement this is display-only. Never replace individual code escapes.
@@ -248,7 +269,11 @@ export function outsideTexComments(body: string, transform: (part: string) => st
 function decodeEscapedCodeFence(raw: string): string | null {
 	if (/[\r\n]/.test(raw)) return null; // mixed physical/encoded layout
 	let decoded: string;
-	try { decoded = JSON.parse(`"${raw}"`) as string; } catch { return null; }
+	try { decoded = JSON.parse(`"${raw}"`) as string; } catch {
+		const layout = decodeLayoutOnlyFence(raw);
+		if (layout === null) return null;
+		decoded = layout;
+	}
 	const lines = decoded.split(/\r?\n/);
 	if (lines.length < 2) return null;
 	const open = /^[ ]{0,3}(`{3,}|~{3,})/.exec(lines[0]!)?.[1];
