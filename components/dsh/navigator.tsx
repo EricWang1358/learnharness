@@ -61,6 +61,7 @@ export function CourseLibrary() {
 
 type CurrentCourse = Pick<ChatListItem, "id" | "title" | "updatedAt">;
 type LegacyPreview = LegacyCourse & { excerpt?: string };
+type CoursePick = { id: string; kind: "current" | "legacy" };
 type PreviewControl = "title" | "icon";
 type LegacyView = { course?: LegacyPreview; opener: { id: string; control: PreviewControl } };
 type Row = { id: string; title: string; origin?: LegacyCourse; path?: string; space?: string; updated: string };
@@ -83,7 +84,7 @@ function Library({ selected }: { selected: string }) {
 	const searchRef = useRef<HTMLInputElement>(null);
 	const backRef = useRef<HTMLButtonElement>(null);
 	const openerRef = useRef<HTMLButtonElement>(null);
-	const [picked, setPicked] = useState<string[]>(selected === "*" ? [] : [selected]);
+	const [picked, setPicked] = useState<CoursePick[]>(selected === "*" ? [] : [{ id: selected, kind: "current" }]);
 	const [filter, setFilter] = useState(selected === "*" ? "all" : "pending");
 	const [target, setTarget] = useState(w.space?.id ?? "");
 	const [list, setList] = useState<CurrentCourse[]>([]);
@@ -175,17 +176,22 @@ function Library({ selected }: { selected: string }) {
 		close();
 		router.push("/chat/" + row.id);
 	};
+	// A refreshed archive can remove an already-imported row. The old
+	// selection keeps its kind and can never fall through to a bind.
+	const currentIds = new Set(list.map(c => c.id));
+	const legacyKeys = new Set(archive.map(c => c.key));
+	const ids = picked.filter(p => p.kind === "current" && currentIds.has(p.id)).map(p => p.id);
+	const keys = picked.filter(p => p.kind === "legacy" && legacyKeys.has(p.id)).map(p => p.id);
+	const assignCount = ids.length + keys.length;
+	const reconciling = loadState === "loading" && assignCount > 0;
 	const assign = async () => {
-		if (!target || assigning.current || !picked.length) return;
+		if (!target || assigning.current || reconciling || !assignCount) return;
 		// An earlier preview must not replace the assignment status or retry control.
 		previewIntent.current++;
 		// The pending control stays focusable; guard even before React commits.
 		assigning.current = true;
 		setBusy(true);
 		setActionError(undefined);
-		const legacy = new Set(archive.map(a => a.key));
-		const keys = picked.filter(id => legacy.has(id));
-		const ids = picked.filter(id => !legacy.has(id));
 		try {
 			if (ids.length) await workspaceRequest({ action: "bind", ids, space: target });
 			if (keys.length) await workspaceRequest({ action: "import", keys, space: target });
@@ -201,8 +207,10 @@ function Library({ selected }: { selected: string }) {
 		}
 	};
 	const openAvailability = { "aria-disabled": busy || undefined, "aria-describedby": busy ? actionStatusId : undefined };
-	const actionStatus = busy ? uiText("正在归入所选课程…") : err
-		? [uiText(err.action === "assign" ? "无法完成所选课程的归入，请重试。" : "无法预览这节旧课，请重试。"), uiText(err.detail)].filter(Boolean).join(" ")
+	const unavailable = err?.action === "assign" && loadState === "ready" && !assignCount;
+	const actionStatus = busy ? uiText("正在归入所选课程…")
+		: unavailable ? uiText("所选课程已不在可归入列表。")
+		: err ? [uiText(err.action === "assign" ? "无法完成所选课程的归入，请重试。" : "无法预览这节旧课，请重试。"), uiText(err.detail)].filter(Boolean).join(" ")
 		: "";
 	return <HostDialog open aria-label={uiText("全局课程")} onClose={() => { close(); return busy ? "blocked" : "closed"; }}
 		backdropProps={{ className: "ds-shade" }} frame={<div className="ds ds-library" data-testid="dsh-library-dialog" />}>
@@ -227,14 +235,24 @@ function Library({ selected }: { selected: string }) {
 					}}>{uiText("重试")}</button>
 				</div>}
 				<p role="status" className={loadStatus ? undefined : "sr-only"}>{loadStatus}</p>
-				{filtered.map(r => <div className="ds-course" key={r.id}>
-					{r.space ? <FolderOpen size={17} /> : <input type="checkbox" aria-label={uiText("选择") + " " + r.title} checked={picked.includes(r.id)} onChange={e => setPicked(e.target.checked ? [...picked, r.id] : picked.filter(id => id !== r.id))} />}
-					<button {...openAvailability} ref={returnTo?.id === r.id && returnTo.control === "title" ? openerRef : undefined}
-						onClick={() => void open(r, "title")}><strong>{r.title}</strong><small>{r.path || uiText("待归入工作区") + (r.origin ? " · " + r.origin.source + " " + uiText("· 只读预览") : "")}</small></button>
-					<time>{new Date(r.updated).toLocaleDateString(locale)}</time>
-					<button {...openAvailability} ref={returnTo?.id === r.id && returnTo.control === "icon" ? openerRef : undefined}
-						className="ds-icon" aria-label={uiText("打开") + " " + r.title} onClick={() => void open(r, "icon")}><ArrowUpRight size={16} /></button>
-				</div>)}
+				{filtered.map(r => {
+					const kind = r.origin ? "legacy" : "current";
+					const samePick = (pick: CoursePick) => pick.id === r.id && pick.kind === kind;
+					return <div className="ds-course" key={kind + ":" + r.id}>
+						{r.space ? <FolderOpen size={17} /> : <input type="checkbox" aria-label={uiText("选择") + " " + r.title} checked={picked.some(samePick)} onChange={e => {
+							const checked = e.target.checked;
+							setPicked(picks => {
+								if (!checked) return picks.filter(pick => !samePick(pick));
+								return picks.some(samePick) ? picks : [...picks, { id: r.id, kind }];
+							});
+						}} />}
+						<button {...openAvailability} ref={returnTo?.id === r.id && returnTo.control === "title" ? openerRef : undefined}
+							onClick={() => void open(r, "title")}><strong>{r.title}</strong><small>{r.path || uiText("待归入工作区") + (r.origin ? " · " + r.origin.source + " " + uiText("· 只读预览") : "")}</small></button>
+						<time>{new Date(r.updated).toLocaleDateString(locale)}</time>
+						<button {...openAvailability} ref={returnTo?.id === r.id && returnTo.control === "icon" ? openerRef : undefined}
+							className="ds-icon" aria-label={uiText("打开") + " " + r.title} onClick={() => void open(r, "icon")}><ArrowUpRight size={16} /></button>
+					</div>;
+				})}
 			</div>
 			<footer>
 				{archive.length > 0 && <p>{uiText("导入所选旧课的可见对话，续课时使用最近 32,000 字的上下文。原始课程保留在原处。")}</p>}
@@ -245,8 +263,8 @@ function Library({ selected }: { selected: string }) {
 						...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.root })),
 					]} />
 					<button className="ds-icon" title={uiText("选择新工作区")} onClick={() => void w.pick().then(id => { if (id) setTarget(id); })}><CirclePlus size={18} /></button>
-					<button type="button" className="ds-button primary" data-testid="dsh-bind" aria-disabled={busy || undefined}
-						disabled={!busy && (!target || !picked.length)} onClick={() => void assign()}>{uiText("归入所选课程")}{picked.length ? " (" + picked.length + ")" : ""}</button>
+					<button type="button" className="ds-button primary" data-testid="dsh-bind" aria-disabled={busy || reconciling || (!!picked.length && !assignCount) || undefined}
+						disabled={!busy && (!target || !picked.length)} onClick={() => void assign()}>{uiText("归入所选课程")}{assignCount ? " (" + assignCount + ")" : ""}</button>
 				</div>
 			</footer>
 		</>}
