@@ -126,7 +126,7 @@
 .ds-mobile-content label { align-items: flex-start; cursor: pointer; }
 .ds-mobile-format {
 	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+	grid-template-columns: repeat(3, minmax(0, 1fr));
 	min-width: 0;
 	margin: 0;
 	padding: 3px;
@@ -138,6 +138,10 @@
 .ds-mobile-format label:has(:checked) { background: var(--ds-side); font-weight: 600; }
 .ds-mobile-format label:has(:focus-visible) { outline: 2px solid currentColor; outline-offset: -2px; }
 .ds-mobile-format input { flex: none; margin: 0; }
+@media (max-width: 465px) {
+	.ds-mobile-format { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.ds-mobile-format label:last-child { grid-column: 1 / -1; }
+}
 .ds-mobile-content input[type="checkbox"] { margin-top: 3px; flex: none; }
 .ds-mobile-content .ds-mobile-title { display: grid; gap: 6px; font-weight: 500; }
 .ds-mobile-content small { display: block; font-size: 12.5px; color: var(--ds-muted); }

@@ -8,6 +8,7 @@ import test from "node:test";
 import { readPack } from "../../integrations/dsh-go-learnh/lib/pack.js";
 import { readPortableFile } from "../../integrations/dsh-go-learnh/editor/portable.js";
 import { examXml, wordArchive } from "./learnh-word-fixture.ts";
+import { openPhoneArchive } from "./mobile-archive-fixture.ts";
 import type { RetestPage } from "../../src/core/dsh-workspace.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { tutorFixture } from "./upstream.ts";
@@ -280,6 +281,20 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		const html = await downloaded(htmlName);
 		assert.ok(html.includes("Content-Security-Policy"));
 		assert.deepEqual(await readPortableFile(new File([new Uint8Array(html)], htmlName)), pack);
+		await click(mobileInput("format-zip"));
+		await contains(mobileInput("save"), "保存 ZIP");
+		await page.setViewport({ width: 414, height: 680 });
+		await capture("phone-zip");
+		assert.equal(await page.$eval(mobile + " fieldset.ds-mobile-format", el => el.scrollWidth <= el.clientWidth), true);
+		await click(mobileInput("save"));
+		const archiveName = "LearnH-Agent-复习.zip";
+		await contains(mobileInput("saved"), archiveName);
+		const archive = openPhoneArchive(await downloaded(archiveName));
+		assert.deepEqual(archive.get("LearnH.json"), bytes);
+		assert.deepEqual(archive.get("LearnH.html"), html);
+		assert.ok(archive.get("01-Start.txt")!.includes("从本地导入"));
+		assert.ok(!archive.get("01-Start.txt")!.includes(course));
+		await page.setViewport({ width: 1500, height: 960 });
 		for (const secret of [course, space.id, previous, "还不确定", "请再独立完成一次。", folder]) {
 			assert.ok(!bytes.includes(secret), "No prior work or host identifiers in exports");
 			assert.ok(!html.includes(secret), "Offline practice keeps the same privacy boundaries");
@@ -321,7 +336,10 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 			const name = await page.$eval(mobileInput("tool-saved"), el => el.textContent!.split(" · ").at(-1)!);
 			assert.match(name, tool === "plugin" ? /^dsh-go-learnh-\d+\.\d+\.\d+\.tgz$/ : /^LearnH-editor\.html$/);
 			const data = await downloaded(name);
-			if (tool === "plugin") assert.ok(gunzipSync(data).includes("package/cordis.patch.yml"));
+			if (tool === "plugin") {
+				assert.ok(gunzipSync(data).includes("package/cordis.patch.yml"));
+				assert.deepEqual(archive.get(name), data);
+			}
 			else assert.ok(data.includes("Content-Security-Policy") && data.includes("connect-src 'none'"));
 			assert.ok(!data.includes(course) && !data.includes(folder));
 		}

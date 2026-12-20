@@ -40,7 +40,7 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 	const hasQuestions = count > 0;
 	const [title, setTitle] = useState(() => t(course ? "课程复习" : hasQuestions ? "错题复测" : "阅读资料") + " " + new Date().toLocaleDateString("sv-SE"));
 	const [references, include] = useState(true);
-	const [web, setWeb] = useState(false);
+	const [format, setFormat] = useState<"json" | "html" | "zip">("json");
 	const [recall, think] = useState(true);
 	const [materials, attach] = useState<StudyMaterial[]>([]);
 	const [busy, working] = useState(false);
@@ -112,12 +112,19 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 			signal.throwIfAborted();
 			if (source.length !== count) throw new Error(t("题目数量有变化，请重新选择。"));
 			const pack = mobilePack(title, source, materials, references, recall);
-			const filename = packFilename(pack.title).replace(/\.json$/, web ? ".html" : ".json");
-			if (web) {
+			const filename = packFilename(pack.title).replace(/\.json$/, "." + format);
+			if (format !== "json") {
 				const { bytes } = await fromKit("player", signal);
 				signal.throwIfAborted();
 				const shell = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-				downloadFile(filename, offlineDocument(shell, pack), "text/html;charset=utf-8");
+				const html = offlineDocument(shell, pack);
+				if (format === "zip") {
+					const [plugin, { phoneArchive }] = await Promise.all([fromKit("plugin", signal), import("./mobile-archive")]);
+					signal.throwIfAborted();
+					const zip = await phoneArchive(JSON.stringify(pack), html, plugin, english);
+					signal.throwIfAborted();
+					downloadFile(filename, zip, "application/zip");
+				} else downloadFile(filename, html, "text/html;charset=utf-8");
 			} else {
 				downloadFile(filename, JSON.stringify(pack), "application/json");
 			}
@@ -152,10 +159,12 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 			</label>
 			<fieldset className="ds-mobile-format" disabled={busy}>
 				<legend className="sr-only">{t("导出格式")}</legend>
-				<label><input type="radio" name={id} data-testid="mobile-format-json" checked={!web}
-					onChange={() => { setWeb(false); reset(); }} />{t("DSH Go 题单")}</label>
-				<label><input type="radio" name={id} data-testid="mobile-format-html" checked={web}
-					onChange={() => { setWeb(true); reset(); }} />{t("离线网页")}</label>
+				<label><input type="radio" name={id} data-testid="mobile-format-json" checked={format === "json"}
+					onChange={() => { setFormat("json"); reset(); }} />{t("DSH Go 题单")}</label>
+				<label><input type="radio" name={id} data-testid="mobile-format-html" checked={format === "html"}
+					onChange={() => { setFormat("html"); reset(); }} />{t("离线网页")}</label>
+				<label><input type="radio" name={id} data-testid="mobile-format-zip" checked={format === "zip"}
+					onChange={() => { setFormat("zip"); reset(); }} />{t("打包 ZIP")}</label>
 			</fieldset>
 			{hasQuestions && <>
 				<label><input type="checkbox" data-testid="mobile-reference" checked={references} disabled={busy}
@@ -181,9 +190,10 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 				</li>)}</ul>}
 			<div className="ds-mobile-tip">
 				{saved && <p ref={notice} role="status" data-testid="mobile-saved"><strong>{t("已请求保存")} · {saved}</strong></p>}
-				<p>{web ? t("把 HTML 文件传到手机，用浏览器打开即可离线使用。保留原文件，之后可以按复习清单选题。")
+				<p>{format === "zip" ? t("一次带走题单、离线网页、安卓插件和安装说明。手机上只解压外层 ZIP。")
+					: format === "html" ? t("把 HTML 文件传到手机，用浏览器打开即可离线使用。保留原文件，之后可以按复习清单选题。")
 					: t("把 JSON 文件传到手机，在 DSH Go 的「全部功能 → 随身练习」里点「导入题单或资料」。")}</p>
-				<details className="ds-mobile-help" open={!web && !course && !hasQuestions}>
+				<details className="ds-mobile-help" open={format === "json" && !course && !hasQuestions}>
 					<summary data-testid="mobile-help"><ChevronRight size={15} />{t("首次使用？安装插件或自己编题")}</summary>
 					<p>{t("把 .tgz 原样传到安卓手机。在 DSH Go 启动本机引擎，进入「设置 → 插件 → 已安装 → 从本地导入」。按提示重启引擎。")}</p>
 					<button type="button" className="ds-button" data-testid="mobile-plugin" disabled={busy}
@@ -203,7 +213,8 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 			<button type="button" className="ds-button" data-testid="mobile-back" onClick={close}>{t(course ? "关闭" : "返回选题")}</button>
 			<button type="button" className="ds-button primary" data-testid="mobile-save"
 				disabled={busy || !title.trim() || (!hasQuestions && !materials.length)} onClick={save}>
-				<Download size={16} />{t(busy ? "正在准备…" : saved ? "再次保存" : web ? "保存离线网页" : hasQuestions ? "保存题单" : "保存资料")}
+				<Download size={16} />{t(busy ? "正在准备…" : saved ? "再次保存" : format === "zip" ? "保存 ZIP"
+					: format === "html" ? "保存离线网页" : hasQuestions ? "保存题单" : "保存资料")}
 			</button>
 		</footer>
 	</HostDialog>;
