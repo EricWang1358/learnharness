@@ -5,7 +5,8 @@
 // hidden and the isolated picker returns two existing fixture directories.
 const { app, BrowserWindow, dialog, shell, session } = require("electron");
 const { dirname, join, basename } = require("node:path");
-const { existsSync, mkdirSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { createHash } = require("node:crypto");
 const { setTimeout: wait } = require("node:timers/promises");
 const assert = require("node:assert/strict");
 const base = process.env.APPDATA;
@@ -81,6 +82,37 @@ async function verify() {
 	await click("dsh-add-space");
 	await until(() => run('document.querySelector(".ds-path")?.innerText?.includes("高数测试")'), "first folder");
 	report("selected folder");
+	// Chromium download tests alone cannot verify the packaged shell's blob
+	// policy or suggested filenames. Keep both downloads in this fixture.
+	await click("dsh-retest");
+	await until(() => visible("retest-mobile"), "phone export available in an empty workspace");
+	await click("retest-mobile");
+	await until(() => visible("mobile-plugin"), "local mobile tools");
+	for (const tool of ["plugin", "editor"]) {
+		const asset = JSON.parse(readFileSync(join(resources, "server", "standalone", "public", "learnh-phone", tool + ".json"), "utf8"));
+		assert.match(asset.name, tool === "plugin" ? /^dsh-go-learnh-\d+\.\d+\.\d+\.tgz$/u : /^LearnH-editor\.html$/u);
+		const dest = join(base, asset.name);
+		let outcome, filename;
+		const intercept = (event, item, contents) => {
+			if (contents !== page) { event.preventDefault(); outcome = "wrong owner"; return; }
+			filename = item.getFilename();
+			item.setSavePath(dest);
+			item.once("done", (_e, state) => { outcome = state; });
+		};
+		page.session.on("will-download", intercept);
+		try {
+			await click("mobile-" + tool);
+			await until(() => outcome, "desktop download " + tool);
+			assert.equal(outcome, "completed");
+			assert.equal(filename, asset.name);
+			assert.equal(createHash("sha256").update(readFileSync(dest)).digest("hex"), asset.sha256);
+		} finally { page.session.off("will-download", intercept); }
+	}
+	await click("mobile-back");
+	await until(async () => !await visible("retest-mobile-dialog"), "phone export closed");
+	await click("retest-close");
+	await until(async () => !await visible("dsh-retest-dialog"), "retest closed");
+	report("Android plugin and offline editor match bundled bytes");
 	await run('location.href = "/"; void 0');
 	await until(() => run('location.pathname === "/" && !!document.querySelector(\'[data-testid="home-mode-switch"]\')'), "graph accessible");
 	await until(() => run('document.querySelector(".ds-path")?.innerText?.includes("高数测试")'), "selected after navigation");
