@@ -210,7 +210,9 @@ test("packaged classroom · ask the current teacher twice, resume a draft, skip 
 		}
 		assert.equal(fixture.requests.length, 3);
 		assert.match(JSON.stringify(fixture.requests[2]!.messages), /给我一个提示.*提示一.*怎么用这个提示/);
-		assert.doesNotMatch(JSON.stringify(fixture.requests[2]!.messages), /我的未提交草稿|optionOrder|dismissed/);
+		// The teaching instructions discuss dismissed items. Check for the actual
+		// quiz field, including when a JSON grade is embedded in a text block.
+		assert.doesNotMatch(JSON.stringify(fixture.requests[2]!.messages), /我的未提交草稿|optionOrder|"dismissed\\?"\s*:/);
 		const discussed = await record();
 		assert.deepEqual(discussed.messages, original.messages);
 		assert.equal(discussed.turns?.length, 3);
@@ -248,7 +250,7 @@ test("packaged classroom · ask the current teacher twice, resume a draft, skip 
 		assert.equal(grades[1]?.correct, undefined);
 		assert.equal(fixture.requests.length, 4);
 		await post("先聊别的。");
-		assert.match(JSON.stringify(fixture.requests[4]!.messages), /dismissed.*先聊别的/);
+		assert.match(JSON.stringify(fixture.requests[4]!.messages), /"dismissed\\?"\s*:\s*true.*先聊别的/);
 		const { createdFolderId } = await (await api("/api/graph/sources", { action: "create-folder", parentId: null, name: "导数" })).json();
 		await api("/api/graph/sources", { action: "move", kind: "source", id, parentId: createdFolderId });
 		const graph = await (await api("/api/graph?space=" + space.id)).json();
