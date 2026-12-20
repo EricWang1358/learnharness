@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PreferenceDefaultsPanel, displayPreferenceGroup } from "../components/settings/preference-defaults.tsx";
 import { PreferenceReset } from "../components/settings/preference-reset.tsx";
+import { PreferenceChanges, resetPreviews } from "../components/settings/preference-changes.tsx";
 import { LanguageProvider } from "../components/ui-language.tsx";
 import type { AppearanceSettings, UserSettings } from "../src/core/index.ts";
 
@@ -28,7 +29,7 @@ it("resets only the listed display fields, preserving explicit false/null and la
 	assert.deepEqual(appearance, { ...unrelated, ...layout, ...sizes });
 });
 
-it("shows six independent reset groups without exposing user values in either language", () => {
+it("shows six independent reset groups without exposing private values in either language", () => {
 	const record: UserSettings = {
 		version: 1, appearance: { theme: "private-theme", classroom: { usageSummary: "icon" }, expandByDefault: { why: true } },
 		agent: { prompts: { "private-prompt": true }, tools: { explain: true } },
@@ -41,9 +42,40 @@ it("shows six independent reset groups without exposing user values in either la
 		if (language === "en") assert.doesNotMatch(markup, /[\u4e00-\u9fff]/u);
 		const { document } = parseHTML(markup);
 		assert.equal(document.querySelectorAll("button").length, 6);
+		assert.equal(document.querySelectorAll("details").length, 2);
+		assert.equal(document.querySelectorAll("details[open]").length, 0);
+		assert.match(document.querySelector("[data-testid=restore-preview-expanded]")!.textContent!,
+			language === "zh" ? /答案解析.*已启用.*已停用/ : /Why explanations.*Enabled.*Disabled/);
 		const enabled = Array.from(document.querySelectorAll("button:not(:disabled)")).map(el => el.getAttribute("data-testid"));
 		assert.deepEqual(enabled, ["reset-classroom", "reset-expanded"]);
 	}
+});
+
+it("previews only explicit values and distinguishes inherited settings, false and saved defaults", () => {
+	const rows = resetPreviews({
+		theme: "private-theme", fontFamily: "private-font", proseFontSize: 17, questionFontSize: 24,
+		codeLigatures: true, compactSessionList: false, adaptiveQuestions: false, transcriptMaxWidth: 60, sessionNameSerif: false,
+		expandByDefault: { userThinking: false, why: true, agentThinking: true },
+		classroom: { readingLineHeight: 1.75, questionLineHeight: 1.5, choiceSpacing: "roomy", answerFontSize: 21,
+			notesLimitRem: 16, submitShortcut: "mod-enter", usageSummary: "context" },
+	}, { clock: "remaining", readingMic: false, toolbar: "labeled", separator: "newline", clipSeconds: 15 },
+	{ materials: "original", difficulty: "exam", assessment: "challenge", path: "core", emphasis: "diagnose",
+		feedback: "hints", finale: "case", pace: "brisk" });
+	assert.deepEqual(Object.values(rows).map(list => list.length), [5, 7, 8, 2, 5, 3]);
+	assert.deepEqual(rows.voice[0], { label: "自动停止录音", from: "15 s", to: "90 s" });
+	assert.deepEqual(rows.voice.at(-1), { label: "在阅读思路旁显示麦克风", from: "Disabled", to: "Enabled" });
+	assert.deepEqual(rows.size[1], { label: "Question font size", from: "24 px", to: "跟随正文" });
+	assert.ok(rows.layout.some(row => row.label === "Compact session list" && row.from === row.to));
+	assert.ok(rows.teaching.every(row => row.to === "自动"));
+	for (const language of ["en", "zh"] as const) {
+		const markup = renderToStaticMarkup(<LanguageProvider initial={language}>
+			<PreferenceChanges changes={Object.values(rows).flat()} />
+		</LanguageProvider>);
+		assert.doesNotMatch(markup, /private-|(?:undefined|null)\b/);
+		if (language === "en") assert.doesNotMatch(markup, /[\u4e00-\u9fff]/u);
+		if (language === "zh") assert.doesNotMatch(markup, /Enabled|Disabled|font size|Session names|thinking|explanations/);
+	}
+	assert.deepEqual(Object.values(resetPreviews()).flat(), []);
 });
 
 it("keeps values on failure, blocks duplicate writes and forgets undo after another edit", async t => {

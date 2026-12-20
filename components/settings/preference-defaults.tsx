@@ -6,6 +6,7 @@ import { useDictationActive } from "../dictation-state";
 import { useDictationLanguage } from "../dictation-preference";
 import { useUiText } from "../ui-language";
 import { PreferenceReset } from "./preference-reset";
+import { PreferenceChanges, resetPreviews } from "./preference-changes";
 
 const displayGroups = [
 	{ id: "size", name: "对话与题目字号", keys: ["proseFontSize", "questionFontSize"],
@@ -40,7 +41,8 @@ export function PreferenceDefaultsPanel({ record, save }: {
 	const voice = useDictationLanguage();
 	const recording = useDictationActive();
 	const [saving, setSaving] = useState(false);
-	function group<T extends object>(id: string, name: string, description: string, value: T | undefined,
+	const previews = resetPreviews(record.appearance, voice.section?.controls, record.agent?.teaching);
+	function group<T extends object>(id: keyof typeof previews, name: string, description: string, value: T | undefined,
 		apply: (saved?: T) => Promise<boolean>, locked = false) {
 		const label = t(name);
 		return <div className="dsh-card ds-restore-row" key={id} data-testid={"restore-" + id}>
@@ -53,6 +55,10 @@ export function PreferenceDefaultsPanel({ record, save }: {
 					setSaving(true);
 					try { return await apply(next); } finally { setSaving(false); }
 				}} />
+			{previews[id].length > 0 && <details data-testid={"restore-preview-" + id}>
+				<summary>{t("查看恢复内容")} · {previews[id].length}</summary>
+				<PreferenceChanges changes={previews[id]} />
+			</details>}
 		</div>;
 	}
 	return <section className="dsh-panel ds-preferences" data-testid="section-defaults" aria-busy={saving}>

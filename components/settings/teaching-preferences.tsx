@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRight, ArrowUpRight, Undo2 } from "lucide-react";
+import { ArrowUpRight, Undo2 } from "lucide-react";
 import { TEACHING_CHOICES, type AgentSettings, type TeachingPreference, type TeachingPreferences } from "@/src/core";
 import { DshPicker } from "../dsh/picker";
 import { useUiText } from "../ui-language";
 import { PreferenceRow } from "./classroom-preferences";
 import { STUDY_PRESETS, TEACHING_COPY, type ChoiceCopy } from "./teaching-options";
 import { PreferenceReset } from "./preference-reset";
+import { PreferenceChanges } from "./preference-changes";
 
 type StudyPreset = (typeof STUDY_PRESETS)[number];
 
@@ -79,10 +80,7 @@ export function TeachingPreferencesPanel({ agent, save, openMechanics }: {
 				<p className="ds-preferences-description" role="status">{changes.length
 					? t("仅更改下列偏好，保留题册、题型和模型设置。应用后仍可逐项调整。")
 					: t("已符合这个组合，无需更改。")}</p>
-				{changes.length > 0 && <dl>{changes.map(({ label, from, to }) => <div className="dsh-line" key={label}>
-					<dt>{t(label)}</dt>
-					<dd><span>{t(from)}</span><ArrowRight size={13} aria-hidden />{t(to)}</dd>
-				</div>)}</dl>}
+				{changes.length > 0 && <PreferenceChanges changes={changes} />}
 				<div className="dsh-actions">
 					<button type="button" className="dsh-button" data-testid="teaching-preset-close" disabled={saving}
 						onClick={() => setPreview(undefined)}>{t("取消")}</button>

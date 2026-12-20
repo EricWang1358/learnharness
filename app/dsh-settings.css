@@ -88,15 +88,19 @@
 .ds-preferences { container: ds-preferences / inline-size; }
 .ds-study-presets { display: grid; gap: 10px; }
 .ds-study-presets .dsh-button[aria-pressed=true] { border-color: var(--ink); background: var(--selected); }
-.ds-study-presets dl { margin: 10px 0; font: 400 14px/20px var(--ds-font); }
-.ds-study-presets dl > div { justify-content: space-between; gap: 2px 12px; padding-block: 6px; }
-.ds-study-presets dl > div + div { border-top: 1px solid var(--line); }
-.ds-study-presets dd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; }
-.ds-study-presets dd :is(span, svg) { color: var(--quiet); }
+.ds-preference-changes { margin: 10px 0; font: 400 14px/20px var(--ds-font); }
+.ds-preference-changes > div { justify-content: space-between; gap: 2px 12px; padding-block: 6px; }
+.ds-preference-changes > div + div { border-top: 1px solid var(--line); }
+.ds-preference-changes dd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; }
+.ds-preference-changes dd :is(span, svg) { color: var(--quiet); }
 .ds-preferences-description { color: var(--quiet); font: 400 13px/20px var(--ds-font); text-wrap: pretty; }
 .ds-restore-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .ds-restore-row > div { flex: 1 1 220px; }
 .ds-restore-row p { margin-top: 4px; }
+.ds-restore-row details { flex: 1 0 100%; min-width: 0; }
+.ds-restore-row summary { width: fit-content; cursor: pointer; color: var(--quiet); font: 500 13px/20px var(--ds-font); }
+.ds-restore-row summary:hover, .ds-restore-row details[open] summary { color: var(--ink); }
+.ds-restore-row dl { margin-bottom: 0; }
 .ds-reset-action { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .ds-reset-action button { white-space: nowrap; }
 .ds-reset-action small { color: var(--warn); }
@@ -135,6 +139,7 @@
 	font-size: var(--lh-answer-size, var(--lh-prose-size));
 }
 @container ds-preferences (max-width: 405px) {
+	.ds-study-presets > .dsh-line:first-child > span { flex-basis: 100%; }
 	.ds-preference-row { grid-template-columns: minmax(0,1fr); gap: 8px; }
 	.ds-preference-row > div:last-child { justify-content: flex-start; }
 }
