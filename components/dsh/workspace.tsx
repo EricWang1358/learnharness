@@ -13,6 +13,7 @@ import { ACCESS_NAMES, isAccess, movedPath, type AccessLevel, type DshMode, type
 // Keep that cycle out of the first server render. The native window is
 // opened by an explicit user action after hydration.
 const NativeDictation = lazy(() => import("./native-dictation").then(module => ({ default: module.NativeDictation })));
+const RetestDialog = lazy(() => import("./retest").then(module => ({ default: module.RetestDialog })));
 export const isDsh = process.env.LH_RELEASE_PREFIX === "dsh-";
 export type QuestionTarget = { messageId: string; toolCallId: string };
 export type Panel = { course?: string; path?: string; task?: string; focus?: boolean } & (
@@ -30,6 +31,7 @@ type Workspace = {
 	reload: () => Promise<void>; pick: () => Promise<string | undefined>;
 	openFolder: (space: string, at?: string) => void;
 	openNative: () => void;
+	openRetest: (space: string) => void;
 	native?: { space?: string; close: () => void; failed: () => void };
 	permissionCommand: (text: string, course?: string) => boolean;
 	attachReference: (owner: string, append: (path: string) => boolean) => () => void;
@@ -62,6 +64,7 @@ function Desktop({ children }: { children: ReactNode }) {
 	const [state, setState] = useState<WorkspaceView>();
 	const [panel, show] = useState<Panel>();
 	const [library, manage] = useState<string>();
+	const [retest, openRetest] = useState<string>();
 	const [entryRefusal, setEntryRefusal] = useState<EntryRefusal>();
 	const entryVisit = useRef({ pathname, live: false });
 	// A return to the same URL is a different visit. Keep this visit in
@@ -218,10 +221,13 @@ function Desktop({ children }: { children: ReactNode }) {
 		// Do not paint the previous lesson's side conversation while the
 		// navigation effect is still closing its panel.
 		panel: (panel?.tab === "question" || panel?.tab === "create") && panel.course !== current ? undefined : panel,
-		permissionCommand, attachReference, reference,
+		permissionCommand, attachReference, reference, openRetest,
 		native: native && { space: native.space, close: closeNative, failed: nativeFailed },
 	}}>
 		{children}
+		{retest !== undefined && state && <Suspense fallback={null}>
+			<RetestDialog initialSpace={retest} close={() => openRetest(undefined)} />
+		</Suspense>}
 		{access && state && <Permissions {...access} state={state} close={() => setAccess(undefined)} />}
 		{(feedback || loadError || showEntryRecovery) && <div className="ds ds-feedback" role={feedback?.error || loadError || showEntryRecovery ? "alert" : "status"}>
 			{showEntryRecovery ? <>

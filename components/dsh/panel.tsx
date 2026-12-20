@@ -282,6 +282,7 @@ function Mastery() {
 				...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.name, hint: s.root })),
 			]} /><button className="ds-button" onClick={() => reload(n => n + 1)}>{uiText("刷新")}</button>
 		</div>
+		<button className="ds-button" data-testid="dsh-mastery-retest" onClick={() => w.openRetest(w.graphSpace)}>{uiText("错题复测")} <ArrowUpRight size={14} /></button>
 		<input className="ds-query" aria-label={uiText("搜索知识点")} value={query} onChange={e => filter(e.target.value)} placeholder={uiText("搜索知识点或课程")} />
 		<p>{uiText("显示最近的作答与自评把握度。未关联到具体知识点的练习按课程列出。")}</p>
 		{error && <p className="ds-error">{error}</p>}

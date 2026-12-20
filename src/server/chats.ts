@@ -17,6 +17,8 @@ import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
 import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
+import { classroomDesktop, courses } from "./dsh-workspaces.ts";
+import { clearRetests } from "./dsh-retest-store.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -200,6 +202,10 @@ function finishChatRecordDeletion(chatId: string): { jobsRemoved: number; record
 		clearTurnFailure(chatId);
 		clearExtractionError(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
+		if (classroomDesktop()) {
+			try { clearRetests(courses, chatId); }
+			catch (error) { console.warn("[retest] Could not remove the deleted course's retry data", error); }
+		}
 	}
 	return { jobsRemoved, recordRemoved };
 }

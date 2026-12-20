@@ -27,6 +27,8 @@ class AudioGraph {
 	createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
 }
 class Worklet {
+	static current: Worklet;
+	constructor() { Worklet.current = this; }
 	port = {
 		onmessage: (_event: { data: unknown }) => {},
 		postMessage: (message: { type: string }) => {
@@ -132,6 +134,25 @@ test("DraftShell aborts pending send on provider failure and allows an explicit 
 		await submitForm(send()); assert.deepEqual(sent, []); await f.settle(); expectFailure();
 		assert.equal(field().textContent, "typed topic"); assert.deepEqual(sent, []);
 		await submitForm(send()); assert.deepEqual(sent, ["typed topic"]);
+	} finally { await f.close(); }
+});
+
+test("a failed flush request keeps the recovered draft and requires explicit confirmation to send", async () => {
+	const sent: string[] = [];
+	function Draft() { const [text, setText] = useState("typed topic"); return <DraftShell busy={false} text={text} onChange={setText} onSend={() => { sent.push(text); }} />; }
+	const f = await fixture("/chat/new", <Draft />);
+	try {
+		await f.dictate();
+		const send = () => document.querySelector<HTMLButtonElement>('[aria-label="Send"]')!;
+		Worklet.current.port.onmessage({ data: { type: "audio", buffer: new Int16Array([1, 2]) } });
+		Worklet.current.port.postMessage = () => { throw new Error("audio port unavailable"); };
+		await submitForm(send());
+		await f.settle(Response.json({ text: "recovered words" }));
+		assert.equal(field().textContent, "typed topic recovered words");
+		assert.deepEqual(sent, []);
+		assert.ok(document.querySelector('[aria-label^="Dictation failed: Recording may be incomplete"]'));
+		await submitForm(send());
+		assert.deepEqual(sent, ["typed topic recovered words"]);
 	} finally { await f.close(); }
 });
 

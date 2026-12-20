@@ -7,6 +7,7 @@ import { classroomDesktop, courses, CourseError, relativeName, requireCourse, re
 import { browseWorkspace, workspaceFile, workspaceFolder, workspacePreview, writeNote } from "./dsh-files.ts";
 import { activity, changed } from "./dsh-activity.ts";
 import { mastery } from "./dsh-evidence.ts";
+import { retestRequest } from "./dsh-retest.ts";
 import { creatorHistory, creatorRevisions, interludesRunning } from "./dsh-interlude.ts";
 import { importCourses, oldCourses } from "./dsh-legacy-courses.ts";
 import { chooseLane, isAccess, isDshMode, type AssistantModel, type WorkspaceFile, type WorkspaceView } from "../core/dsh-workspace.ts";
@@ -205,6 +206,11 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		return ok();
 	}
 	if (action === "mastery") return respond(mastery(b.space ? checkedString(b.space) : undefined));
+	if (action === "retest-list" || action === "retest-detail" || action === "retest-record") {
+		const data = retestRequest(courses, stores.chatStore, b);
+		if (action === "retest-record") changed();
+		return respond(data);
+	}
 	if (action === "task") return respond(assistantQueue().detail(checkedString(task)));
 	if (action === "resolve") {
 		const next = b.next;

@@ -128,6 +128,38 @@ export type MasteryEntry = { id: string; name: string; sources: string[]; attemp
 	course: string; time: number; correct: boolean | null; confidence?: string; weakEvidence?: true; practice?: keyof typeof PRACTICE_RESULTS;
 }[] };
 
+export type RetestStatus = "pending" | "passed" | "skipped";
+export type RetestOutcome = "independent" | "assisted" | "incorrect" | "skipped";
+export type RetestReason = "incorrect" | "dontKnow" | "surrendered" | "solvedWithHints" | "retest" | "skipped" | "weakEvidence";
+export type RetestAttempt = { time: number; outcome: RetestOutcome; answer?: string };
+export type RetestItem = {
+	id: string;
+	course: string;
+	title: string;
+	messageId: string;
+	time: number | null;
+	preview: string;
+	reason: RetestReason;
+	status: RetestStatus;
+	kind: "quiz" | "explain" | "practice" | "plugin";
+	last?: RetestAttempt;
+};
+export type RetestPage = { items: RetestItem[]; counts: Record<RetestStatus, number>; offset: number; total: number };
+export type RetestDetail = RetestItem & {
+	question: string;
+	context?: string;
+	options?: string[];
+	multiple?: boolean;
+	/** Zero-based positions in options, only when backed by a saved answer key. */
+	correct?: number[];
+	solution?: string;
+	verdict?: string;
+	previous?: string;
+	thinking?: string;
+	missClass?: string;
+	hint?: string;
+};
+
 // A negated pause ("不要暂停讲课", "don't pause the lesson") is
 // permission to keep teaching. Strip only that clause, never "不要做…".
 const continueClass = /(?:不要|不用|不必|无需|别)(?:打断|影响|中断|停止|暂停|停下)(?:我|课堂|课程|上课|教学|讲课|讲解)*|(?:do not|don't) (?:pause|interrupt|stop) (?:me|teaching|(?:the )?(?:lesson|class))/giu;

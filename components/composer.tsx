@@ -189,7 +189,7 @@ export function Composer({
 				act();
 			}}
 		>
-			{clipboard && <LearnerImageStrip clipboard={clipboard} />}
+			{clipboard && <LearnerImageStrip clipboard={clipboard} locked={starting} />}
 			<div className="flex items-end gap-1.5">
 			<PathInput
 				ref={editorRef}

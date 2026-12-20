@@ -40,7 +40,7 @@ export class ClipboardImageDraft {
 	notice = "";
 	private nextId = 0;
 
-	add(files: File[]) {
+	add(files: readonly File[]) {
 		const next = [...this.images];
 		// The existing Next proxy limit also applies to /api/chat's JSON body.
 		// Check encoded size (not just original file size); the final request
@@ -54,7 +54,7 @@ export class ClipboardImageDraft {
 			else { next.push({ id: ++this.nextId, file }); size += encodedSize(file); }
 		}
 		this.images = next;
-		this.notice = [...notices].join(" ");
+		this.notice = [...notices].join("\n");
 	}
 
 	remove(ids: ReadonlySet<number>) {

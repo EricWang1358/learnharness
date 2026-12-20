@@ -184,6 +184,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
 	const workletRef = useRef<AudioWorkletNode | null>(null);
 	const flushRef = useRef<(() => void) | null>(null);
+	const captureFailureRef = useRef<{ error: Error } | undefined>(undefined);
 	const genRef = useRef(0);
 	const waitersRef = useRef<Array<{ resolve: () => void; reject: (error: unknown) => void }>>([]);
 	const appendFailureRef = useRef<{ error: unknown } | null>(null);
@@ -208,6 +209,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		controllerRef.current?.abort(); controllerRef.current = null;
 		sessionRef.current?.cancel(); sessionRef.current = null;
 		flushRef.current?.(); flushRef.current = null;
+		captureFailureRef.current = undefined;
 		stopMic();
 		workletRef.current?.disconnect(); workletRef.current = null;
 		let appended: unknown;
@@ -248,24 +250,27 @@ export function useDictation({ append, destination = "primary", disabled = false
 		const gen = genRef.current;
 		const session = sessionRef.current;
 		const worklet = workletRef.current;
-		stopMic();
 		// A pending permission/setup with no capture graph has no audio to keep.
 		if (!session || !worklet) { cleanup(); return; }
-		// Drain messages already posted by the worklet and its final short frame.
-		// Cancel releases the flush waiter too, but the generation is then stale.
-		const finish = () => {
+		// Windows can suspend the graph when its last input disappears. Keep
+		// it live until the worklet posts its final short frame and acknowledges.
+		const finish = (incomplete = false) => {
+			if (gen !== genRef.current || workletRef.current !== worklet) return;
 			flushRef.current = null;
-			if (gen !== genRef.current) return;
-			worklet.disconnect(); workletRef.current = null;
+			// Even without a tail, finish the provider's buffered recording. Show
+			// the recovered draft but don't let a pending send/reveal continue.
+			if (incomplete) captureFailureRef.current = { error: new Error(uiText("Recording may be incomplete. Review the draft before submitting.")) };
+			workletRef.current = null;
+			stopMic();
+			worklet.disconnect();
 			session.finish();
 		};
 		if (typeof worklet.port.postMessage !== "function") { finish(); return; }
-		const timer = setTimeout(() => {
-			if (gen === genRef.current) cleanup("", { error: new Error("Could not finish audio capture") });
-		}, 1000);
+		const timer = setTimeout(() => finish(true), 1000);
 		flushRef.current = () => { clearTimeout(timer); finish(); };
-		worklet.port.postMessage({ type: "flush" });
-	}, [cleanup, setPhase, stopMic]);
+		try { worklet.port.postMessage({ type: "flush" }); }
+		catch { clearTimeout(timer); finish(true); }
+	}, [cleanup, setPhase, stopMic, uiText]);
 
 	const start = useCallback(async (destination?: DictationDestination) => {
 		if (disabledRef.current || phaseRef.current !== "idle") return;
@@ -305,7 +310,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			if (gen !== genRef.current) { session.cancel(); return; }
 			sessionRef.current = session;
 			void session.result.then(text => {
-				if (gen === genRef.current) cleanup(text);
+				if (gen === genRef.current) cleanup(text, captureFailureRef.current);
 			}, error => {
 				if (gen === genRef.current) cleanup(error instanceof DictationTransportError ? error.transcript : "", { error });
 			});
@@ -324,7 +329,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			if (gen !== genRef.current) { for (const track of stream.getTracks()) track.stop(); return; }
 			streamRef.current = stream;
 			if (dshVoice) for (const track of stream.getTracks()) track.addEventListener?.("ended", () => {
-				if (gen === genRef.current) cleanup("", { error: new Error(uiText("麦克风断开，请重新录音")) });
+				if (gen === genRef.current && phaseRef.current !== "stopping") cleanup("", { error: new Error(uiText("麦克风断开，请重新录音")) });
 			}, { once: true });
 			const { ctx, module } = ensureAudioGraph();
 			await module;
@@ -333,7 +338,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			const worklet = new AudioWorkletNode(ctx, "pcm-capture");
 			workletRef.current = worklet;
 			worklet.port.onmessage = (event) => {
-				if (gen !== genRef.current) return;
+				if (gen !== genRef.current || workletRef.current !== worklet) return;
 				const msg = event.data as { type: string; rms?: number; buffer?: Int16Array | ArrayBuffer };
 				if (msg.type === "flushed") flushRef.current?.();
 				else if (msg.type === "level") levelRef.current = msg.rms ?? 0;

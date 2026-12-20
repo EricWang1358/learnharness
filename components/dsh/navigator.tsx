@@ -3,7 +3,7 @@ import { DshPicker } from "./picker";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Bot, CirclePlus, FolderOpen, FolderPlus, LibraryBig, Network, Search, PanelsTopLeft, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bot, CirclePlus, FolderOpen, FolderPlus, LibraryBig, ListChecks, Network, Search, PanelsTopLeft, X } from "lucide-react";
 import type { ChatListItem, LegacyCourse } from "@/src/core";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -35,6 +35,7 @@ export function WorkspaceNav() {
 		{w.space && <button className="ds-path" title={uiText("打开") + " " + w.space.root} onClick={() => w.openFolder(w.space!.id)}>{w.space.root}</button>}
 		<button className="ds-navitem" data-testid="dsh-library" onClick={() => w.manage("*")}><LibraryBig size={16} /><span className="truncate">{uiText("全局课程")}</span></button>
 		<button className="ds-navitem" data-testid="dsh-graph" onClick={() => router.push("/")}><Network size={16} /><span className="truncate">{uiText("学习图谱")}</span></button>
+		<button className="ds-navitem" data-testid="dsh-retest" disabled={!w.state} onClick={() => w.openRetest(w.state?.active ?? "")}><ListChecks size={16} /><span className="truncate">{uiText("错题复测")}</span></button>
 	</div>;
 }
 

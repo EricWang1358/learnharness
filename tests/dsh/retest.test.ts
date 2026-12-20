@@ -1,0 +1,225 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import test, { type TestContext } from "node:test";
+import type { ChatRecord } from "../../src/core/contracts/chat.ts";
+import type { RetestDetail, RetestItem, RetestPage } from "../../src/core/dsh-workspace.ts";
+import { concludedByDismissalPair } from "../../src/core/native-messages.ts";
+import { clearRetests } from "../../src/server/dsh-retest-store.ts";
+import { retestRequest } from "../../src/server/dsh-retest.ts";
+import { CourseDirectory, CourseError } from "../../src/server/dsh-workspaces.ts";
+import { assistedPractice, cuedCheck, dismissedPractice, incompleteChecks, legacyRecall, pluginCheck } from "../helpers/session-query-fixtures.ts";
+
+function fixture(t: TestContext, ...records: ChatRecord[]) {
+	const root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), "lh-retest-")));
+	t.after(() => {
+		assert.equal(resolve(root, ".."), fs.realpathSync.native(tmpdir()));
+		fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+	});
+	const directory = new CourseDirectory(join(root, "data"));
+	const space = directory.register(root).id;
+	const byId = new Map(records.map(record => [record.id, record]));
+	for (const id of byId.keys()) directory.birth(id, "read-only");
+	const reads: string[] = [];
+	const chats = {
+		listChats: () => [...byId.values()],
+		getChat(id: string) { reads.push(id); return byId.get(id) ?? null; },
+	};
+	const request = (body: Record<string, unknown>) => retestRequest(new CourseDirectory(join(root, "data")), chats, { space, ...body });
+	const list = (args: Record<string, unknown> = {}) => request({ action: "retest-list", ...args }) as RetestPage;
+	const detail = ({ course, id }: RetestItem) => request({ action: "retest-detail", course, id }) as RetestDetail;
+	const save = ({ course, id }: RetestItem, args: Record<string, unknown>) =>
+		request({ action: "retest-record", course, id, ...args }) as RetestItem;
+	return { byId, root, directory, reads, space, list, detail, save };
+}
+
+const status = (code: number) => (e: unknown) => e instanceof CourseError && e.status === code;
+const quizInput = {
+	question: "谁在此处等待？", options: [{ label: "甲" }, { label: "乙" }, { label: "丙" }],
+	correctAnswer: ["甲", "丙"], multiSelect: true, explanation: "参考解密文",
+};
+function quiz(i: number, answer: Record<string, unknown>, input: object = quizInput) {
+	return [
+		{ id: "pose" + i, role: "assistant", timestamp: i * 10, content: [
+			{ type: "text", text: "正文" }, { type: "toolCall", id: "repeated", name: "probe", arguments: input }] },
+		{ id: "answer" + i, role: "toolResult", timestamp: i * 10 + 1, toolName: "probe", toolCallId: "repeated", isError: false,
+			details: { kind: "quiz", questionText: quizInput.question, ...answer } },
+	] as unknown as ChatRecord["messages"];
+}
+function practice(i: number, outcome: string, retest?: boolean) {
+	return [
+		{ id: "problem" + i, role: "assistant", timestamp: i * 10, content: [{ type: "toolCall", id: "p", name: "problem",
+			arguments: { statement: "原题 " + i + "？\nA. 折线\nB. 正弦曲线\n\n请给出理由。", target: [], modelSolution: "图像参考解" } }] },
+		{ id: "opened" + i, role: "toolResult", timestamp: i * 10, toolName: "problem", toolCallId: "p", isError: false },
+		{ id: "end" + i, role: "assistant", timestamp: i * 10 + 1, content: [{ type: "toolCall", id: "c", name: "conclude",
+			arguments: { outcome, verdict: "原判词", retest } }] },
+		{ id: "closed" + i, role: "toolResult", timestamp: i * 10 + 2, toolName: "conclude", toolCallId: "c", isError: false },
+	] as unknown as ChatRecord["messages"];
+}
+
+test("quiz retests use the original shuffled snapshot, exclude clean passes and put explicitly cued passes last", t => {
+	const record = structuredClone(cuedCheck);
+	const answer = record.messages.find(m => m.id === "msg_teach_answer")!;
+	assert.ok(answer.role === "toolResult");
+	answer.details = { ...(answer.details as object), correct: false, weakEvidence: true,
+		answers: [{ index: 1, label: "The rates are independent" }] };
+	record.messages.push(...quiz(1, { correct: true }), ...quiz(2, { correct: true, weakEvidence: true }),
+		...quiz(3, { correct: false, dontKnow: true }), ...quiz(4, { correct: false }), ...quiz(5, { dismissed: true }));
+	const before = JSON.stringify(record);
+	const { list, detail } = fixture(t, record);
+	const page = list();
+	assert.deepEqual(page.counts, { pending: 4, skipped: 1, passed: 0 });
+	assert.deepEqual(page.items.map(i => i.reason), ["incorrect", "incorrect", "dontKnow", "weakEvidence"]);
+	assert.doesNotMatch(JSON.stringify(page), /rates are independent|intermediate units cancel|opaque-fixture|参考解密文/);
+	const checked = detail(page.items[0]!);
+	assert.equal(checked.messageId, "msg_teach_pose");
+	assert.equal(checked.title, record.title);
+	assert.deepEqual(checked.options, ["The rates are independent", "The units convert in sequence"]);
+	assert.deepEqual(checked.correct, [1]);
+	assert.equal(checked.previous, "The rates are independent");
+	assert.match(checked.solution!, /intermediate units cancel/);
+	assert.match(checked.context!, /nonzero/);
+	assert.match(checked.thinking!, /seconds cancel/);
+	assert.doesNotMatch(JSON.stringify(checked), /scratchpad|fixture-signature|synthetic summary/);
+	const skipped = detail(list({ status: "skipped" }).items[0]!);
+	assert.equal(skipped.multiple, true);
+	assert.deepEqual(skipped.options, ["甲", "乙", "丙"]);
+	assert.deepEqual(skipped.correct, [0, 2]);
+	assert.equal(JSON.stringify(record), before);
+});
+
+test("ambiguous, invalid and missing keys stay self-assessed; plain prose, open prompts and incomplete calls never supply a grade", t => {
+	const options = [{ index: 1, label: "丙" }, { index: 2, label: "甲" }, { index: 3, label: "乙" }];
+	const record = { ...legacyRecall, messages: [...legacyRecall.messages,
+		...quiz(1, { dontKnow: true, options, correctIndices: [0] }),
+		...quiz(2, { dontKnow: true, options, correctIndices: [2, 2] }),
+		...quiz(3, { dontKnow: true, options, correctIndices: [1, 2] }),
+		...quiz(4, { dontKnow: true, options }),
+		...quiz(5, { dontKnow: true, options, explanation: "仅保留的说明" }, {}),
+		...quiz(6, { correct: false }).slice(0, 1),
+	] };
+	const { list, detail } = fixture(t, record, incompleteChecks);
+	const page = list();
+	assert.deepEqual(page.counts, { pending: 5, skipped: 1, passed: 0 });
+	const check = (pose: string) => detail(page.items.find(row => row.messageId === pose)!);
+	assert.equal(check("pose1").correct, undefined);
+	assert.equal(check("pose2").correct, undefined);
+	assert.deepEqual(check("pose3").correct, [0, 1]);
+	assert.deepEqual(check("pose4").correct, [0, 1]);
+	assert.equal(check("pose5").correct, undefined);
+	assert.equal(check("pose5").solution, "仅保留的说明");
+	assert.equal(list({ status: "skipped" }).items[0]?.kind, "explain");
+});
+
+test("practice pairs work with the source question; explicit and temporary skips stay separate from incorrect answers", t => {
+	const record = { ...assistedPractice, messages: [...assistedPractice.messages,
+		...practice(1, "surrendered"), ...practice(2, "solved", true), ...practice(3, "solved", false),
+		...practice(4, "movedOn", true), ...practice(5, "surrendered").slice(0, -1)] };
+	const dismissed = { ...dismissedPractice, messages: [...dismissedPractice.messages, ...concludedByDismissalPair("call_problem_skipped")] };
+	const { list, detail } = fixture(t, record, dismissed);
+	const page = list();
+	assert.deepEqual(page.counts, { pending: 3, skipped: 2, passed: 0 });
+	assert.deepEqual(page.items.map(i => i.reason), ["solvedWithHints", "retest", "surrendered"]);
+	assert.doesNotMatch(JSON.stringify(page), /曲线|参考解|原判词|错因/);
+	const first = detail(page.items[0]!);
+	assert.equal(first.messageId, "msg_problem");
+	assert.match(first.previous!, /rate is 3/);
+	assert.match(first.verdict!, /after a cue/);
+	assert.match(first.solution!, /rate is 30/);
+	assert.equal(first.missClass, "cue");
+	assert.equal(first.hint, undefined);
+	const old = detail(page.items[1]!);
+	assert.match(old.question, /A\. 折线\nB\. 正弦曲线/);
+	assert.equal(old.correct, undefined);
+	assert.equal(old.previous, undefined);
+	assert.equal(old.solution, "图像参考解");
+	assert.equal(old.verdict, "原判词");
+	assert.equal(list({ query: "原题 1" }).total, 1);
+});
+
+test("pagination uses question instances across repeated tool IDs, with workspace checks on list, detail and save", t => {
+	const record = { ...cuedCheck, id: "first", messages: Array.from({ length: 38 }, (_, i) => quiz(i, { correct: false })).flat() };
+	const other = { ...record, id: "second" };
+	const { list, detail, save, directory, byId, reads, root } = fixture(t, record);
+	const nextFolder = join(root, "other");
+	fs.mkdirSync(nextFolder);
+	const otherSpace = directory.register(nextFolder).id;
+	directory.birth(other.id, "read-only");
+	byId.set(other.id, other);
+	const first = list();
+	assert.deepEqual(reads, [record.id]);
+	assert.equal(first.total, 38);
+	assert.equal(first.items.length, 30);
+	const second = list({ offset: 30 });
+	assert.equal(second.items.length, 8);
+	assert.equal(new Set([...first.items, ...second.items].map(x => x.id)).size, 38);
+	assert.equal(list({ query: "lesson", space: null }).total, 76);
+	const a = first.items[0]!;
+	const b = list({ space: otherSpace }).items[0]!;
+	assert.notEqual(a.id, b.id);
+	assert.throws(() => detail(b), status(404));
+	assert.throws(() => save(b, { outcome: "independent" }), status(404));
+	assert.throws(() => detail({ ...a, id: b.id }), status(404));
+	assert.throws(() => list({ space: "gone" }), status(409));
+	assert.throws(() => list({ limit: 101 }), status(400));
+	assert.throws(() => list({ status: "oops" }), status(400));
+	assert.throws(() => list({ offset: -1 }), status(400));
+	assert.throws(() => save(a, { outcome: "correct" }), status(400));
+	assert.throws(() => save(a, { outcome: "independent", answer: "A".repeat(32001) }), status(400));
+	save(a, { outcome: "independent" });
+	assert.equal(list({ space: otherSpace }).counts.passed, 0);
+	record.messages = record.messages.slice(0, -2);
+	assert.throws(() => detail(a), status(404));
+	assert.throws(() => save(a, { outcome: "incorrect" }), status(404));
+	assert.equal(list().counts.passed, 0);
+	byId.delete(record.id);
+	assert.throws(() => detail(first.items[1]!), status(404));
+	assert.equal(list().total, 0);
+});
+
+test("retry state survives restart, keeps original answers immutable and cannot regress on stale submits", t => {
+	const record = structuredClone(dismissedPractice);
+	const before = JSON.stringify(record);
+	const { list, detail, save, directory } = fixture(t, record);
+	const row = list({ status: "skipped" }).items[0]!;
+	const submission = { expected: null, outcome: "incorrect", answer: "my new answer" };
+	const result = save(row, submission);
+	assert.equal(result.status, "pending");
+	assert.equal(result.last?.answer, submission.answer);
+	assert.equal(list().items[0]?.last?.answer, undefined);
+	assert.deepEqual(save(row, submission), result);
+	assert.throws(() => save(row, { ...submission, answer: "concurrent answer" }), status(409));
+	assert.doesNotMatch(JSON.stringify(list()), /my new answer/);
+	assert.equal(detail(row).last?.answer, submission.answer);
+	const again = save(row, { expected: result.last!.time, outcome: "skipped" });
+	assert.equal(again.status, "skipped");
+	const assisted = save(row, { expected: again.last!.time, outcome: "assisted" });
+	assert.equal(assisted.status, "pending");
+	const final = { expected: assisted.last!.time, outcome: "independent", answer: "done" };
+	const passed = save(row, final);
+	assert.deepEqual(save(row, final), passed);
+	assert.equal(passed.status, "passed");
+	assert.throws(() => save(row, submission), status(409));
+	assert.throws(() => save(row, { outcome: "incorrect" }), status(409));
+	assert.deepEqual(list().counts, { pending: 0, passed: 1, skipped: 0 });
+	assert.equal(detail(row).last?.answer, "done");
+	assert.equal(JSON.stringify(record), before);
+	clearRetests(directory, record.id);
+	assert.equal(detail(row).last, undefined);
+	assert.deepEqual(list().counts, { pending: 0, passed: 0, skipped: 1 });
+});
+
+test("only learner-dismissed plugin prompts offer a source link and no private payload", t => {
+	const [pose, answer] = pluginCheck.messages;
+	assert.ok(pose && answer?.role === "toolResult" && answer.lhQuestionOccurrence);
+	const occurrence = { ...answer.lhQuestionOccurrence };
+	const create = (reason: string): ChatRecord => ({ ...pluginCheck, id: reason, messages: [pose, { ...answer, details: {
+		kind: "plugin-question-cancelled", questionId: "diagram-question", occurrence, reason,
+	} }] });
+	const { list, detail } = fixture(t, pluginCheck, create("dismissed"), create("incompatible"));
+	const page = list({ status: "skipped" });
+	assert.deepEqual(page.counts, { pending: 0, passed: 0, skipped: 1 });
+	assert.equal(page.items[0]?.kind, "plugin");
+	assert.doesNotMatch(JSON.stringify(detail(page.items[0]!)), /Internal|opaque|unrevealed/);
+});

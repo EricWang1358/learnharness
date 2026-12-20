@@ -3,7 +3,7 @@ import { useUiText } from "./ui-language";
 import { useWorkspace } from "./dsh/workspace";
 import { CourseActions, CourseToolbar } from "./dsh/course-controls";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
@@ -23,6 +23,8 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
+import { useOpeningImages } from "./opening-images";
+import { LearnerImageStrip } from "./learner-image-clipboard";
 import type { TurnUsage } from "@/src/core";
 
 const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
@@ -68,9 +70,14 @@ export function Home({
 	const workspace = useWorkspace();
 	const [setupOpen, setSetupOpen] = useState(false);
 	const topicInputRef = useRef<HTMLDivElement>(null);
+	const [busy, setBusy] = useState(false);
+	const startingRef = useRef<AbortController | null>(null);
+	useLayoutEffect(() => () => startingRef.current?.abort(), []);
+	const { clipboard, notice, overlay, supported } = useOpeningImages(catalog, busy);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
 	const dictation = useDictation({
+		disabled: busy,
 		// Ref-first: the join reads the mirror so the send resuming after
 		// `await finish()` sees the dictated tail.
 		append: (t, separator) => {
@@ -79,8 +86,6 @@ export function Home({
 			setTopic(v);
 		},
 	});
-	const [busy, setBusy] = useState(false);
-	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
 	/* Run end focuses the topic input (owner, 2026-10-01): the hands are on
@@ -123,6 +128,7 @@ export function Home({
 	 * state closure) and run. Applies before the setup/key guards too, so
 	 * an intercepted draft is the complete one. */
 	const start = () => {
+		if (startingRef.current) return;
 		if (!dictation.active) {
 			void begin();
 			return;
@@ -132,7 +138,8 @@ export function Home({
 	};
 	const begin = async () => {
 		const t = topicRef.current.trim();
-		if (!t || startingRef.current) return;
+		const files = clipboard?.capture().files ?? [];
+		if ((!t && !files.length) || startingRef.current) return;
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
 		if (!configured) {
@@ -151,11 +158,12 @@ export function Home({
 			return;
 		}
 		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+		if ((files.length && !supported) || selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
 			openModelPicker();
 			return; // Preserve the draft and never create an orphan session.
 		}
-		startingRef.current = true;
+		const request = new AbortController();
+		startingRef.current = request;
 		setBusy(true);
 		setStartError(false);
 		try {
@@ -169,10 +177,12 @@ export function Home({
 				...(workspace?.state && { workspace: { ...workspace.draft, space: workspace.state.active ?? null } }),
 				...(mode === "practice" ? { kind: "practice" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(catalog?.slots.strong));
+			}, fetch, JSON.stringify(catalog?.slots.strong), files, request.signal);
+			if (request.signal.aborted) return;
 			router.push(target);
 		} catch {
-			startingRef.current = false;
+			if (request.signal.aborted) return;
+			startingRef.current = null;
 			setBusy(false);
 			setStartError(true);
 		}
@@ -257,7 +267,8 @@ export function Home({
 							)
 						)}
 					/>
-					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{uiText(OPENING_PROMPT_FAILURE)}</p>}
+					{notice}
 					<form
 						data-attachment-composer=""
 						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
@@ -266,8 +277,14 @@ export function Home({
 						void start();
 					}}
 				>
+					{clipboard && (clipboard.images.length > 0 || clipboard.notice) && <div className="min-w-0 basis-full" inert={busy}>
+						<LearnerImageStrip clipboard={clipboard} />
+					</div>}
 					<PathInput
 						ref={topicInputRef}
+						readOnly={busy}
+						onPasteImages={clipboard?.onPasteImages}
+						fileInsertion={!busy}
 						value={topic}
 						onValueChange={(value) => {
 							topicRef.current = value;
@@ -291,18 +308,18 @@ export function Home({
 								void start();
 							}
 						}}
-						placeholder={workspace ? mode === "practice" ? uiText("想练习什么？") : uiText("输入课程主题、问题或任务…") :
+						placeholder={clipboard ? mode === "practice" ? uiText("Describe a problem or paste a screenshot…") : uiText("Enter a topic or paste a screenshot…") :
 							mode === "practice" ? uiText("What do you want to practice?") : uiText("What do you want to learn?")}
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>
-					<AttachFilesButton editorRef={topicInputRef} />
+					{!busy && <AttachFilesButton editorRef={topicInputRef} />}
 					{/* No tooltip on the start square — the ↵ glyph is the
 					    affordance (owner, subtlety round 2026-09-25). */}
 					<button
 						type="submit"
 						aria-label={uiText("Start session")}
-						disabled={(!topic.trim() && !dictation.active) || busy}
+						disabled={(!topic.trim() && !dictation.active && !clipboard?.images.length) || busy}
 						className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
 					>
 						{workspace ? <ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
@@ -313,7 +330,7 @@ export function Home({
 					    while the RIGHT keeps the strong-slot control (fix wave: the
 					    pills write /api/settings/models). */}
 					<StatsBar
-						dictationSlot={dictationStrip(<CourseActions />, dictation)}
+						dictationSlot={dictationStrip(<CourseActions />, dictation, busy)}
 						turns={[] as TurnUsage[]}
 						leadingSlot={
 							<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
@@ -322,6 +339,7 @@ export function Home({
 										key={m}
 										type="button"
 										data-testid={`home-mode-${m}`}
+										disabled={busy}
 										onClick={() => setMode(m)}
 										className={
 											"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
@@ -349,7 +367,7 @@ export function Home({
 				</div>
 			)}
 			</div>
-			<SurfaceRegion target={surfaceTarget} />
+			<SurfaceRegion target={surfaceTarget}>{overlay}</SurfaceRegion>
 			</div>
 			{/* Floating host chrome stays outside page-content coverage, after
 			    the region at the same owned-surface rank. The drag mask remains

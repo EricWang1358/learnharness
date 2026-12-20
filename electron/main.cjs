@@ -75,6 +75,7 @@ const path = require("node:path");
 // Mirrors SIDEBAR_AUTOCLOSE in components/sidebar.tsx — keep in sync (the
 // renderer owns the number; this is the IPC widen target).
 const SIDEBAR_AUTOCLOSE = 928;
+let stdoutMirror = "unused";
 
 const dshMain = packagedMetadata.name === "learnharness-dsh-main" && process.platform === "win32";
 const dshDesktop = dshMain || (packagedMetadata.name === "learnharness-dsh" && process.platform === "win32");
@@ -243,17 +244,29 @@ function freePort() {
  *  effect on the next model call — no restart. Real environment variables
  *  still win over the file inside the child (its documented rule). */
 
+function stopMirroring(err) {
+	if (stdoutMirror === "broken") return;
+	stdoutMirror = "broken";
+	if (err?.code !== "EPIPE") appendMainLog(new Date().toISOString(), `stdout failed: ${err?.stack ?? err}`);
+}
+
 function log(line) {
 	const stamp = new Date().toISOString();
-	// The stdout write is guarded (EPIPE hardening, 2026-10-10): a packaged
-	// app launched with a consumer-owned pipe (a launcher that exits, a
-	// piped run) must not die on its next log line when the pipe breaks.
-	// The file below stays the durable channel.
-	try {
-		console.log(`[lh ${stamp}] ${line}`);
-	} catch {
-		/* stdout gone — userData/logs/main.log still carries it */
+	// A launcher may close its pipe long after startup. Async EPIPE must
+	// not reach uncaughtException, which would log to the same pipe again.
+	if (stdoutMirror !== "broken") {
+		try {
+			if (stdoutMirror === "unused") {
+				process.stdout?.on?.("error", stopMirroring);
+				stdoutMirror = "live";
+			}
+			console.log(`[lh ${stamp}] ${line}`);
+		} catch (err) { stopMirroring(err); }
 	}
+	appendMainLog(stamp, line);
+}
+
+function appendMainLog(stamp, line) {
 	// Belt and braces: also append to userData/logs so a misbehaving child
 	// can be diagnosed after the window is gone. Best effort only.
 	try {

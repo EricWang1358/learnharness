@@ -57,7 +57,7 @@ interface Binding {
 	nativeBefore?: ChatRecord;
 	legacyProvisioning?: boolean;
 	practice?: ReturnType<typeof createPracticeLane>;
-	practiceImageInput?: PracticeImageInput;
+	imageInput?: PracticeImageInput;
 }
 
 // Route bundles share one process. An opening or closing session still owns its chat.
@@ -246,7 +246,7 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 		else if (result.receipt || result.steps.length || result.batch.questions.length || result.nativeInputs?.length) {
 			throw new Error("The legacy lesson cannot use an existing DSH conversation");
 		}
-		if (privatePractice) binding.practiceImageInput = desktop?.imageInput ?? result.practiceImageInput;
+		binding.imageInput = desktop?.imageInput ?? (privatePractice ? result.practiceImageInput : undefined);
 		if (desktop && result.suspendedOwnerId) recoverCreator(chatId, result);
 		binding.ready = true;
 	} catch (error) {
@@ -357,7 +357,11 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	let merged: LhMessage[];
 	try {
 		const id = input.type === "text" ? dshTextInputId(input) : undefined;
-		if (practice && isPracticeInput(input)) assertPracticeImageInput(input, binding.practiceImageInput);
+		if (practice && isPracticeInput(input)) assertPracticeImageInput(input, binding.imageInput);
+		// The Strong pin may change between creating a course and its first send.
+		if (!practice && input.type === "text" && input.images?.length && binding.imageInput === "unsupported") {
+			throw new ChatInputError("The selected DSH model does not support images. Choose an image model and resend. Your input has been kept.");
+		}
 		const appended = practice && isPracticeInput(input) ? validatePracticeInput(record, input)
 			: input.type === "steers" ? input.steers : inputAppends(record, input);
 		const appends = appended.map((m, index) => {

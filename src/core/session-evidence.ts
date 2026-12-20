@@ -36,6 +36,7 @@ export interface SessionEvidenceEvent extends SourcePosition {
 	outcome?: string;
 	rung?: string;
 	missClass?: string;
+	retest?: boolean;
 }
 export interface SideEvidenceMessage {
 	threadId: string;
@@ -330,6 +331,7 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 					if (outcome === "dismissed" && m.provider === "synthetic" && m.model === "synthetic-conclude") continue;
 					resultEvents.set(call.resultIndex, { ...position(call.result, call.resultIndex), ...toolMetadata(call), kind: "outcome", pose: active?.pose.position, outcome,
 						...(outcome === "dismissed" ? { dismissed: true } : { text: text(args?.verdict), rung: text(args?.rung), missClass: text(args?.missClass),
+							...(typeof args?.retest === "boolean" ? { retest: args.retest } : {}),
 							revealText: active?.solution ?? text(args?.solutionReveal) }) });
 					active = undefined;
 					continue;

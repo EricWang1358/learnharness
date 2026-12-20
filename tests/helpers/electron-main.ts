@@ -11,7 +11,7 @@ const source = readFileSync(filename, "utf8");
 // stable path exposes these bindings to subsequent assertions in the same VM.
 const entry = Module.wrap(source + `
 Object.assign(globalThis, {
-	main, startServer, createWindow, normalizeAppearance,
+	main, startServer, createWindow, normalizeAppearance, log,
 	setupAutoUpdater, checkForUpdates, reportUpdateStatus, installUpdateNow,
 });
 Object.defineProperties(globalThis, {

@@ -41,18 +41,25 @@ class AudioGraph {
 }
 class Worklet {
 	static current: Worklet;
+	autoFlush = true;
+	flushes = 0;
+	disconnects = 0;
 	constructor() { Worklet.current = this; }
 	port = {
 		onmessage: (_event: { data: unknown }) => {},
 		postMessage: (message: { type: string }) => {
 			if (message.type === "flush") {
-				this.audio(new Int16Array([9]));
-				this.port.onmessage({ data: { type: "flushed" } });
+				this.flushes++;
+				if (this.autoFlush) this.ack();
 			}
 		},
 	};
+	ack() {
+		this.audio(new Int16Array([9]));
+		this.port.onmessage({ data: { type: "flushed" } });
+	}
 	audio(buffer: Int16Array) { this.port.onmessage({ data: { type: "audio", buffer } }); }
-	connect() {} disconnect() {}
+	connect() {} disconnect() { this.disconnects++; }
 }
 
 const globals = globalThis as Record<string, unknown>;
@@ -187,6 +194,91 @@ for (const engine of ["sensevoice", "whisper-turbo", "parakeet", "custom", "open
 		assert.equal(f.state.uploads.length, 1);
 	});
 }
+
+test("stop keeps the mic connected through the final PCM frame and closes the stream once", async () => {
+	const f = await fixture(); await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	const socket = Socket.all[0]!, worklet = Worklet.current;
+	worklet.autoFlush = false;
+	await act(async () => { socket.open(); f.dictation.stop(); f.dictation.stop(); });
+	assert.equal(worklet.flushes, 1);
+	assert.equal(f.state.stops, 0);
+	assert.equal(worklet.disconnects, 0);
+	assert.deepEqual(socket.sent, []);
+	await act(async () => { worklet.ack(); worklet.ack(); });
+	assert.equal(f.state.stops, 1);
+	assert.equal(worklet.disconnects, 1);
+	assert.deepEqual(socket.sent, [new Int16Array([9]), JSON.stringify({ type: "CloseStream" })]);
+	await act(async () => { socket.final("tail"); socket.end(); });
+	assert.deepEqual(f.state.appends, ["tail"]);
+	assert.equal(f.dictation.error, null);
+});
+
+test("missing flush acknowledgement preserves finalized and closing words but blocks pending submit", async t => {
+	const f = await fixture(); await f.mount();
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	await act(async () => { f.dictation.toggle(); });
+	const socket = Socket.all[0]!, worklet = Worklet.current;
+	worklet.autoFlush = false;
+	await act(async () => { socket.open(); socket.final("already finalized"); });
+	let outcome!: Promise<unknown>;
+	await act(async () => { outcome = f.dictation.finish().catch(error => error); });
+	await act(async () => { t.mock.timers.tick(999); });
+	assert.deepEqual(socket.sent, []);
+	await act(async () => { t.mock.timers.tick(1); worklet.ack(); });
+	assert.deepEqual(socket.sent, [JSON.stringify({ type: "CloseStream" })]);
+	assert.equal(f.state.stops, 1);
+	assert.equal(worklet.disconnects, 1);
+	await act(async () => { socket.final("last words"); socket.end(); });
+	assert.match(String(await outcome), /Recording may be incomplete/);
+	assert.deepEqual(f.state.appends, ["already finalized last words"]);
+	assert.match(f.dictation.error!, /Recording may be incomplete/);
+	assert.equal(f.dictation.phase, "idle");
+});
+
+test("a stalled worklet still transcribes buffered SenseVoice audio into the original reading draft", async t => {
+	const f = await fixture(); f.state.record.dictation = { engine: "sensevoice" }; await f.mount();
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const reading: string[] = [];
+	await act(async () => { f.dictation.toggleFor({ id: "reading", append: text => { reading.push(text); } }); });
+	const worklet = Worklet.current;
+	worklet.autoFlush = false;
+	const clip = new Int16Array(16_000 * 30).fill(3);
+	worklet.audio(clip);
+	let outcome!: Promise<unknown>;
+	await act(async () => { outcome = f.dictation.finishFor("reading").catch(error => error); });
+	await act(async () => { t.mock.timers.tick(1000); worklet.ack(); });
+	assert.equal(f.state.uploads.length, 1);
+	assert.equal((f.state.uploads[0]!.init.body as Uint8Array).byteLength, clip.byteLength);
+	await act(async () => { f.state.batch.resolve(Response.json({ text: "阅读思路" })); });
+	assert.match(String(await outcome), /Recording may be incomplete/);
+	assert.deepEqual(reading, ["阅读思路"]);
+	assert.deepEqual(f.state.appends, []);
+	f.state.batch = deferred<Response>();
+	await act(async () => { f.dictation.toggle(); });
+	await act(async () => { f.dictation.stop(); });
+	await act(async () => { f.state.batch.resolve(Response.json({ text: "answer" })); });
+	assert.deepEqual(f.state.appends, ["answer"]);
+	assert.equal(f.dictation.error, null);
+});
+
+test("cancel during flush discards buffered audio, late frames and the fallback timer", async t => {
+	const f = await fixture(); f.state.record.dictation = { engine: "sensevoice" }; await f.mount();
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	await act(async () => { f.dictation.toggleFor({ id: "reading", append: text => { f.state.appends.push(text); } }); });
+	const worklet = Worklet.current;
+	worklet.autoFlush = false;
+	worklet.audio(new Int16Array([3]));
+	let outcome!: Promise<unknown>;
+	await act(async () => { outcome = f.dictation.finishFor("reading").catch(error => error); });
+	await act(async () => { f.dictation.cancel(); worklet.ack(); t.mock.timers.tick(2000); });
+	assert.match(String(await outcome), /AbortError/);
+	assert.equal(f.state.stops, 1);
+	assert.equal(worklet.disconnects, 1);
+	assert.deepEqual(f.state.uploads, []);
+	assert.deepEqual(f.state.appends, []);
+	assert.equal(f.dictation.phase, "idle");
+});
 
 test("cancel during batch transcription aborts the upload and ignores late text", async () => {
 	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" }; await f.mount();

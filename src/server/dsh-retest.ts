@@ -1,0 +1,182 @@
+import type { ChatRecord } from "../core/contracts/chat.ts";
+import type { RetestAttempt, RetestDetail, RetestItem, RetestPage, RetestReason } from "../core/dsh-workspace.ts";
+import { PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
+import { toolQuestionKind } from "../core/pending.ts";
+import { parsePracticeOptions } from "../core/practice-options.ts";
+import { normalizeOptions, resolveCorrect } from "../core/question-core.ts";
+import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
+import { parseExplainInput, parseQuizInput } from "../core/tool-parts.ts";
+import { readRetests, saveRetest, validRetestId } from "./dsh-retest-store.ts";
+import { CourseError, hashText, requireCourse, spaceById, validId, type CourseDirectory } from "./dsh-workspaces.ts";
+
+type Sources = { listChats(): { id: string }[]; getChat(id: string): ChatRecord | null };
+type Occurrence = {
+	id: string;
+	kind: RetestItem["kind"];
+	reason: RetestReason;
+	question: string;
+	pose: SessionEvidenceEvent;
+	result: SessionEvidenceEvent;
+	previousWork?: string;
+};
+
+const text = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
+const partKey = (position: { messageIndex: number; partIndex: number }) => position.messageIndex + ":" + position.partIndex;
+function savedResult(record: ChatRecord, event: SessionEvidenceEvent) {
+	const message = record.messages[event.messageIndex];
+	return message?.role === "toolResult" ? message.details as Record<string, unknown> | undefined : undefined;
+}
+
+function reasonFor(event: SessionEvidenceEvent, kind: RetestItem["kind"], saved?: Record<string, unknown>): RetestReason | undefined {
+	if (event.dismissed || event.outcome === "movedOn") return "skipped";
+	if (event.kind === "outcome") {
+		if (event.outcome === "surrendered" || event.outcome === "solvedWithHints") return event.outcome;
+		if (event.outcome === "solved" && event.retest) return "retest";
+		return;
+	}
+	if (event.dontKnow) return "dontKnow";
+	if (event.correct === false || (kind === "explain" && saved?.correct === false)) return "incorrect";
+	if (kind === "quiz" && saved?.weakEvidence === true) return "weakEvidence";
+}
+
+/** Pair physical tool occurrences rather than node IDs or reusable call IDs.
+ * The evidence projection already excludes failed calls, draft prompts and
+ * the synthetic replay of an explicit skip. */
+function* occurrences(record: ChatRecord): Generator<Occurrence> {
+	if (typeof record.title !== "string" || !Array.isArray(record.messages)) return;
+	const events = projectSessionEvidence(record)?.events ?? [];
+	const poses = new Map<string, { pose: SessionEvidenceEvent; previousWork?: string }>();
+	for (const result of events) {
+		if (result.kind === "question" || result.kind === "problem") {
+			poses.set(partKey(result), { pose: result });
+			continue;
+		}
+		if (!result.pose) continue;
+		const key = partKey(result.pose);
+		const source = poses.get(key);
+		if (!source) continue;
+		if (result.kind === "work") { source.previousWork = result.text; continue; }
+		if (result.kind !== "outcome" && result.kind !== "answer") continue;
+		poses.delete(key);
+		const { pose, previousWork } = source;
+		if (!pose.text || !pose.tool || pose.tool === "ask_user_question") continue;
+		const type = toolQuestionKind(pose.tool);
+		const kind = pose.kind === "problem" ? (pose.tool === PRACTICE_PROBLEM_TOOL ? "practice" : "plugin")
+			: type === "ask" ? "plugin" : type;
+		const reason = reasonFor(result, kind, savedResult(record, result));
+		if (!reason) continue;
+		const id = hashText(JSON.stringify([record.id, record.createdAt, pose.messageId, pose.partIndex, pose.tool, pose.callId,
+			pose.text, pose.options, result.messageId, result.options]));
+		yield { id, kind, reason, question: pose.text, pose, result, previousWork };
+	}
+}
+
+function item(record: ChatRecord, row: Occurrence, last?: RetestAttempt): RetestItem {
+	const stem = parsePracticeOptions(row.question)?.prompt ?? row.question;
+	const short = stem.split(/\n\s*(?:\*\*|__)?(?:参考答案|参考解答|正确答案|答案|解析|answer|solution)(?:\*\*|__)?\s*[：:]/iu, 1)[0]!.trim().replace(/\s+/gu, " ");
+	return {
+		id: row.id, course: record.id, title: record.title, messageId: row.pose.messageId, time: row.result.atMs ?? row.pose.atMs,
+		kind: row.kind, reason: row.reason, preview: short.length > 120 ? short.slice(0, 120) + "…" : short,
+		status: last?.outcome === "independent" ? "passed" :
+			(last ? last.outcome === "skipped" : row.reason === "skipped") ? "skipped" : "pending",
+		...(last && { last }),
+	};
+}
+
+/** A saved quiz key is one-based in the shuffled display order. Never apply
+ * it to the author's order. Without a snapshot (e.g. a skip) the original
+ * validated option values can still provide an unambiguous answer key. */
+function quizFields(input: unknown, saved: Record<string, unknown> | undefined, result: SessionEvidenceEvent) {
+	const quiz = parseQuizInput(input);
+	const authored = normalizeOptions(quiz?.options);
+	const shown = result.options?.map(option => option.label);
+	const options = shown ?? authored.map(option => option.label);
+	const indices = saved?.correctIndices;
+	let correct: number[] | undefined;
+	if (shown && indices !== undefined) {
+		if (Array.isArray(saved?.options) && saved.options.length === shown.length
+			&& saved.options.every((o, i) => o?.index === i + 1)
+			&& Array.isArray(indices) && indices.length && indices.every(i => Number.isInteger(i) && i > 0 && i <= shown.length)
+			&& new Set(indices).size === indices.length) correct = indices.map(i => i - 1).sort((a, b) => a - b);
+	} else if (quiz && options.length === authored.length && new Set(options).size === options.length) {
+		const key = resolveCorrect(quiz.correctAnswer, authored);
+		const labels = authored.map(option => option.label);
+		if (!key.error && key.indices.length && new Set(labels).size === labels.length && options.every(label => labels.includes(label))) {
+			correct = key.indices.map(i => options.indexOf(labels[i - 1]!)).sort((a, b) => a - b);
+		}
+	}
+	return {
+		...(options.length > 0 && { options, multiple: quiz?.multiSelect === true || (correct?.length ?? 0) > 1 }),
+		...(correct && { correct }),
+		solution: result.revealText ?? text(saved?.explanation) ?? text(quiz?.explanation),
+	};
+}
+
+function detail(record: ChatRecord, row: Occurrence, last?: RetestAttempt): RetestDetail {
+	const { pose, result, question, previousWork } = row;
+	if (row.kind === "plugin") return { ...item(record, row, last), question };
+	const message = record.messages[pose.messageIndex];
+	const block = message?.role === "assistant" ? message.content[pose.partIndex] : undefined;
+	const input = block?.type === "toolCall" ? block.arguments : undefined;
+	const saved = savedResult(record, result);
+	const previous = result.choices?.map(option => option.label).join("、") ?? result.text ?? result.otherText;
+	const solution = result.revealText ?? (row.kind === "explain" ? text(saved?.committed) ?? text(parseExplainInput(input)?.correctAnswer)
+		: row.kind === "practice" ? text(input?.modelSolution) : undefined);
+	return {
+		...item(record, row, last), question, context: pose.context, solution,
+		...(row.kind === "quiz" && quizFields(input, saved, result)),
+		previous: result.kind === "outcome" ? previousWork : previous, thinking: result.thinking,
+		verdict: result.kind === "outcome" ? result.text : undefined, missClass: result.missClass,
+	};
+}
+
+function page(directory: CourseDirectory, chats: Sources, visible: Set<string> | undefined, input: Record<string, unknown>): RetestPage {
+	const { status = "pending", offset = 0, limit = 30, query = "" } = input;
+	requireCourse(status === "pending" || status === "passed" || status === "skipped", "复测分类无效。");
+	requireCourse(typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0
+		&& typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 && limit <= 100, "复测页码无效。");
+	requireCourse(typeof query === "string" && query.length <= 500, "复测搜索内容过长。");
+	const search = query.trim().toLowerCase();
+	const counts = { pending: 0, passed: 0, skipped: 0 };
+	const rows: RetestItem[] = [];
+	for (const course of visible ?? new Set(chats.listChats().map(chat => chat.id))) {
+		if (!validId(course)) continue;
+		const record = chats.getChat(course);
+		if (!record || record.id !== course) continue;
+		let attempts: ReturnType<typeof readRetests> | undefined;
+		for (const row of occurrences(record)) {
+			if (search && !record.title.toLowerCase().includes(search) && !row.question.toLowerCase().includes(search)) continue;
+			attempts ??= readRetests(directory, course);
+			const last = attempts[row.id];
+			const value = item(record, row, last && { time: last.time, outcome: last.outcome });
+			counts[value.status]++;
+			if (value.status === status) rows.push(value);
+		}
+	}
+	rows.sort((a, b) => Number(a.reason === "weakEvidence") - Number(b.reason === "weakEvidence")
+		|| (b.last?.time ?? b.time ?? 0) - (a.last?.time ?? a.time ?? 0) || a.id.localeCompare(b.id));
+	return { items: rows.slice(offset, offset + limit), counts, offset, total: rows.length };
+}
+
+export function retestRequest(directory: CourseDirectory, chats: Sources, input: Record<string, unknown>): RetestPage | RetestDetail | RetestItem {
+	const { action, space, course, id } = input;
+	const index = directory.read();
+	let visible: Set<string> | undefined;
+	if (space != null) {
+		requireCourse(typeof space === "string", "工作区编号无效。");
+		spaceById(index, space);
+		visible = new Set(Object.keys(index.courses).filter(key => index.courses[key]?.spaceId === space));
+	}
+	if (action === "retest-list") return page(directory, chats, visible, input);
+	requireCourse(action === "retest-record" || action === "retest-detail", "复测操作无效。");
+	const missing = "原题已删除或不在当前工作区。";
+	requireCourse(validId(course) && validRetestId(id) && (!visible || visible.has(course)), missing, 404);
+	const record = chats.getChat(course);
+	requireCourse(record && record.id === course, missing, 404);
+	for (const row of occurrences(record)) {
+		if (row.id !== id) continue;
+		if (action === "retest-detail") return detail(record, row, readRetests(directory, course)[id]);
+		return item(record, row, saveRetest(directory, course, id, input));
+	}
+	throw new CourseError(missing, 404);
+}

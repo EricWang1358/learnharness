@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ProductDshModelNotice } from "./dsh-product-model";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
@@ -20,6 +20,8 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
+import { useOpeningImages } from "./opening-images";
+import type { LearnerImageClipboard } from "./learner-image-clipboard";
 import { useWorkspace, type Birth } from "./dsh/workspace";
 import { CourseToolbar, CourseActions, DraftIntro } from "./dsh/course-controls";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
@@ -59,7 +61,7 @@ const managedDshBetaFetch: typeof fetch = async (input, init) => {
 };
 
 /**
- * Create, safely hand over the full opening text, then return a short
+ * Create, safely hand over the full opening draft, then return a short
  * /chat/<id> target. Storage/creation failures leave the caller's draft
  * intact. A per-composer starter reuses an already-created session on an
  * unchanged retry. The server stamps settings at birth; no settings PUT.
@@ -72,9 +74,11 @@ export async function startDraftSession(
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
 	workspace?: Birth,
+	files: readonly File[] = [],
+	signal?: AbortSignal,
 ): Promise<string | null> {
 	const t = text.trim();
-	if (!t) return null;
+	if (!t && !files.length) return null;
 	// THE PICKS RIDE THE CREATE (owner round 10): a practice draft seeded
 	// from the pick bar creates its session WITH the graph context — the
 	// same contract as the home screen's practice send (the marker with
@@ -85,6 +89,8 @@ export async function startDraftSession(
 			: { title: t }), ...(workspace && { workspace }) },
 		fetchLike,
 		settingsIdentity,
+		files,
+		signal,
 	);
 }
 
@@ -95,6 +101,8 @@ type DraftShellProps = {
 	text: string;
 	onChange: (v: string) => void;
 	onSend: () => void;
+	clipboard?: LearnerImageClipboard;
+	imageNotice?: ReactNode;
 	startError?: boolean;
 	nativeSettingsRequired?: boolean;
 	onModelSaved?: () => void;
@@ -140,6 +148,8 @@ function DraftSurface({
 	text,
 	onChange,
 	onSend,
+	clipboard,
+	imageNotice,
 	startError = false,
 	nativeSettingsRequired = false,
 	onModelSaved,
@@ -179,7 +189,7 @@ function DraftSurface({
 	// round, owner 2026-10-01): the spoken text is deferred in the run's
 	// buffer — Enter must reach the finish-first send, not be gated out by
 	// an empty textarea. Nothing said → the send no-ops.
-	const canSend = text.trim().length > 0 || !!dictation?.active;
+	const canSend = text.trim().length > 0 || !!dictation?.active || !!clipboard?.images.length;
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): stop the run, let the
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
@@ -251,12 +261,14 @@ function DraftSurface({
 									{uiText("This private beta supports one lesson. Open it from the sidebar. Your draft is still here.")}
 								</p>}
 								{managedDshBeta && !ownedProductDshProfile && nativeSettingsRequired && <p role="alert" data-testid="dsh-native-settings-required" className="pointer-events-auto mb-2 text-sm text-destructive">{DSH_NATIVE_SETTINGS_REQUIRED}</p>}
-								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{uiText(OPENING_PROMPT_FAILURE)}</p>}
+								{imageNotice}
 								{desktopDraft && <p id={statusId} role="status" aria-atomic="true" data-testid="dsh-starting-lesson"
 									className={starting ? "mb-2 text-sm text-muted-foreground" : "sr-only"}>{starting ? uiText("正在创建课程…") : ""}</p>}
 								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
 										busy={busy}
+										clipboard={clipboard}
 										starting={starting}
 										startingStatusId={statusId}
 										value={text}
@@ -274,7 +286,7 @@ function DraftSurface({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={process.env.LH_RELEASE_PREFIX === "dsh-" ? mode === "practice" ? uiText("想练习什么？") : uiText("输入课程主题、问题或任务…") : mode === "practice" ? uiText("What do you want to practice?") : uiText("What do you want to learn?")}
+										placeholder={clipboard ? mode === "practice" ? uiText("Describe a problem or paste a screenshot…") : uiText("Enter a topic or paste a screenshot…") : mode === "practice" ? uiText("What do you want to practice?") : uiText("What do you want to learn?")}
 									/>
 								</div>
 								{dictation && <StatsBar dictationSlot={dictationStrip(<CourseActions />, dictation, starting)} turns={[]} />}
@@ -314,7 +326,8 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 	 * landed via setState and may not have re-rendered yet. The send reads
 	 * the mirror; every write keeps it current. */
 	const textRef = useRef("");
-	const startingRef = useRef(false);
+	const startingRef = useRef<AbortController | null>(null);
+	useLayoutEffect(() => () => startingRef.current?.abort(), []);
 	const applyText = (v: string) => {
 		if (!managedDshBeta && process.env.LH_RELEASE_PREFIX === "dsh-" && startingRef.current) return;
 		textRef.current = v;
@@ -362,13 +375,15 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 	// Save stores the slots and never sends (owner ruling 2026-10-09) —
 	// the learner sends the draft themselves.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured, !managedDshBeta);
+	const { clipboard, notice, overlay, supported } = useOpeningImages(catalog, busy, !managedDshBeta);
 	const workspace = useWorkspace();
 	const [setupOpen, setSetupOpen] = useState(false);
 
 	const send = useCallback(() => {
 		const draft = textRef.current.trim();
-		if (!draft || startingRef.current) return;
-		if (!managedDshBeta && workspace?.permissionCommand(draft)) { applyText(""); return; }
+		const files = clipboard?.capture().files ?? [];
+		if ((!draft && !files.length) || startingRef.current) return;
+		if (!managedDshBeta && !files.length && workspace?.permissionCommand(draft)) { applyText(""); return; }
 		if (!managedDshBeta) {
 			// Stable keeps the existing setup, key and model picker checks.
 			if (!configured || zeroKeys) {
@@ -376,12 +391,13 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 				return;
 			}
 			const strong = catalog?.slots.strong?.model;
-			if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+			if ((files.length && !supported) || selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
 				openModelPicker();
 				return;
 			}
 		}
-		startingRef.current = true;
+		const controller = new AbortController();
+		startingRef.current = controller;
 		setBusy(true);
 		setStartError(null);
 		void startDraftSession(
@@ -389,22 +405,27 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 			practice ? "practice" : undefined, practice ? picksRef.current : undefined,
 			starterRef.current, managedDshBeta ? undefined : JSON.stringify(catalog?.slots.strong),
 			workspace?.state ? { ...workspace.draft, space: workspace.state.active ?? null } : undefined,
+			files, controller.signal,
 		)
 			.then((target) => {
+				if (controller.signal.aborted) return;
 				if (target) router.push(target);
-				else { startingRef.current = false; setBusy(false); }
+				else { startingRef.current = null; setBusy(false); }
 			})
 			.catch((error: unknown) => {
-				startingRef.current = false;
+				if (controller.signal.aborted) return;
+				startingRef.current = null;
 				setBusy(false);
 				setStartError(error instanceof NativeDshSettingsRequired ? "dsh-settings" : error instanceof ExistingDshLesson ? "existing" : "start");
 			});
-	}, [router, configured, zeroKeys, catalog, managedDshBeta, practice, workspace]);
+	}, [router, configured, zeroKeys, catalog, managedDshBeta, practice, workspace, clipboard, supported]);
 
 	return (
 		<>
 			<DraftShell
 				busy={busy}
+				clipboard={clipboard}
+				imageNotice={notice}
 				startError={startError === "start"}
 				nativeSettingsRequired={startError === "dsh-settings"}
 				existingLesson={startError === "existing"}
@@ -419,11 +440,9 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 				onOpenPicker={openPicker}
 				onClearPicks={() => applyPicks([])}
 				overlay={
-					!managedDshBeta &&
-					// THE PICKER (owner round 10b): hosted INSIDE the content
-					// column — absolute inset-0 resolves to the column's relative
-					// container, the same confinement the graph view gives it;
-					// never over the sidebar or the traffic lights.
+					!managedDshBeta && <>
+					{overlay}
+					{/* The picker and image focus share the same content column. */}
 					<ChainTableOverlay
 						open={pickerOpen}
 						loadingTopics={!snapshot}
@@ -445,6 +464,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 							applyPicks(next);
 						}}
 					/>
+					</>
 				}
 				setupCta={
 					!managedDshBeta && (zeroKeys ? (
