@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
+import { PracticeAnswer } from "../components/practice-answer.tsx";
 import { QuestionOptionRow } from "../components/question-option-presentation.tsx";
 import { buildAnswer, normalizeOptions, resolveCorrect, type QuizToolInput, type QuestionData } from "../src/core/question-core.ts";
 
@@ -30,6 +31,43 @@ for (const toolName of ["quiz", "ask_user_question"] as const) {
 		assert.equal(label.querySelector('[data-streamdown="inline-code"]')?.textContent, longCode);
 	});
 }
+
+const program = ["```js", "const retained = 42;", "```"].join("\n");
+const linked = "[A label](https://example.org/docs)";
+const interactive = "button, a[href], [role=button], input, textarea, summary, details, select";
+
+for (const toolName of ["quiz", "ask_user_question"] as const) {
+	test(toolName + " options display code, descriptions and links without nesting controls", () => {
+		const question = {
+			...input, question: "Pick the right expression.\n\n" + program,
+			options: [
+				{ label: program, value: "query", description: program },
+				{ label: linked, value: "next", description: linked },
+				{ label: "- [x] Marked", value: "third", description: linked },
+			],
+		};
+		const html = renderToStaticMarkup(<QuestionDock toolName={toolName} toolCallId="q" input={question}
+			expanded onExpand={() => {}} onSubmit={() => {}} />);
+		const { document } = parseHTML(html);
+		const rows = [...document.querySelectorAll("button[data-kbdrow]")];
+		assert.ok(rows.length >= 3); // A quiz can append its own "I don't know" row.
+		assert.ok(rows.some(row => row.querySelector('[data-testid="md-code"]')?.textContent?.includes("retained")));
+		assert.ok(rows.some(row => row.textContent?.includes("A label")));
+		assert.ok(rows.some(row => row.textContent?.includes("Marked")));
+		for (const row of rows) assert.equal(row.querySelector(interactive)?.outerHTML, undefined);
+		assert.equal(document.querySelectorAll('[data-testid="md-code"] button').length, 1, "only the stem keeps its copy control");
+	});
+}
+
+test("practice has one interactive target per choice, even with an auto-linked address", () => {
+	const { document } = parseHTML(renderToStaticMarkup(
+		<PracticeAnswer statement={"选一项\nA. user@example.org\nB. 未提供"} value="" onChange={() => {}} focusInput={() => {}} />,
+	));
+	const options = [...document.querySelectorAll("button[data-practice-option]")];
+	assert.equal(options.length, 2);
+	assert.ok(options.some(row => row.textContent?.includes("user@example.org")));
+	for (const row of options) assert.equal(row.querySelector(interactive)?.outerHTML, undefined);
+});
 
 test("answered quiz: the same long code label can shrink after submission", () => {
 	const options = normalizeOptions(input.options);

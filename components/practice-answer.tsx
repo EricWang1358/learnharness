@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { parsePracticeOptions, practiceSelection } from "@/src/core";
 import { ToolContentResponse } from "./ai-elements/message";
+import { HostMarkdown } from "./host-markdown";
 import { QC_OPTION_LIST, QuestionOptionRow } from "./question-option-presentation";
 import { useUiText } from "./ui-language";
 import { useChoiceWalk } from "./choice-walk";
@@ -57,7 +58,7 @@ export function PracticeAnswer({ statement, value, onChange, focusInput, retestM
 					focusInput();
 				}}
 			>
-				<ToolContentResponse className="lh-question-text">{label}</ToolContentResponse>
+				<HostMarkdown className="lh-question-text" text={label} passiveLinks />
 			</QuestionOptionRow>)}
 		</div>}
 		{problem?.afterOptions && <div className="mt-3 font-medium">

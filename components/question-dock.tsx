@@ -16,6 +16,7 @@ import { rightPanelOrigin } from "./right-panel-state";
 import { PathInput, pathInputClassName } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
+import { HostMarkdown } from "@/components/host-markdown";
 import { QuestionPreview } from "@/components/question-preview";
 import { cn } from "@/lib/utils";
 import {
@@ -926,7 +927,7 @@ function QuestionDockForm({
 					return (
 						<QuestionOptionRow key={opt.value} multiple={qd.mode === "multi-select"} selected={isSel}
 							highlighted={i === kbdIdx} letter={letter} data-kbdrow={i} onClick={() => toggle(i)}>
-								<ToolContentResponse className="lh-question-text">{opt.label}</ToolContentResponse>
+								<HostMarkdown className="lh-question-text" text={opt.label} passiveLinks />
 								{kind !== "quiz" && opt.description && (
 									// Option subtext renders in Source Sans 3 (owner's mockup);
 									// the "I don't know" copy stays JetBrains Mono. QUIZ options render
@@ -935,9 +936,7 @@ function QuestionDockForm({
 									// records must not leak either. Same MessageResponse path as the
 									// label (owner, 2026-10-12): descriptions are full markdown —
 									// LaTeX included — not plain text.
-									<ToolContentResponse className="lh-question-text block text-muted-foreground">
-										{opt.description}
-									</ToolContentResponse>
+									<HostMarkdown className="lh-question-text block text-muted-foreground" text={opt.description} passiveLinks />
 								)}
 						</QuestionOptionRow>
 					);

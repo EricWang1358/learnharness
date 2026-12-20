@@ -46,12 +46,26 @@ function getComponents() {
 }
 // A selectable option is already a button. Its Markdown may show links,
 // but must never create a second interactive target inside that button.
-let passiveComponents: ReturnType<typeof getComponents> & { a: typeof PassiveMarkdownLink };
+let passiveComponents: ReturnType<typeof getComponents> & {
+	a: typeof PassiveMarkdownLink;
+	input: typeof PassiveTaskMark;
+	details: typeof PassiveSection;
+	summary: typeof PassiveSection;
+};
 function PassiveMarkdownLink({ children, className }: ComponentProps<"a"> & ExtraProps) {
 	return <span className={cn("text-primary underline underline-offset-4", className)}>{children}</span>;
 }
+function PassiveTaskMark({ type, checked }: ComponentProps<"input"> & ExtraProps) {
+	return type === "checkbox" ? <span>{checked ? "☑" : "☐"}</span> : null;
+}
+function PassiveSection({ children }: { children?: React.ReactNode }) {
+	return <span className="block">{children}</span>;
+}
 function getPassiveComponents() {
-	return passiveComponents ??= { ...getComponents(), a: PassiveMarkdownLink };
+	return passiveComponents ??= {
+		...getComponents(), a: PassiveMarkdownLink, input: PassiveTaskMark,
+		details: PassiveSection, summary: PassiveSection,
+	};
 }
 const linkSafety = { enabled: false };
 let plugins: typeof streamdownPlugins;
@@ -64,10 +78,10 @@ function getPlugins() {
  * pipeline, including its presentation-only tool-math recovery. The local
  * profile never changes transcript controls or plugin renderers. A new snapshot
  * retires the old async code/diagram subtree. */
-export function HostMarkdown({ text, passiveLinks = false }: { text: string; passiveLinks?: boolean }) {
+export function HostMarkdown({ text, passiveLinks = false, className }: { text: string; passiveLinks?: boolean; className?: string }) {
 	return (
 		<MarkdownDisplayOnlyContext.Provider value={true}>
-			<ToolContentResponse key={text} mode="static" isAnimating={false} controls={false} components={passiveLinks ? getPassiveComponents() : getComponents()} plugins={getPlugins()} linkSafety={linkSafety}>
+			<ToolContentResponse key={text} className={className} mode="static" isAnimating={false} controls={false} components={passiveLinks ? getPassiveComponents() : getComponents()} plugins={getPlugins()} linkSafety={linkSafety}>
 				{text}
 			</ToolContentResponse>
 		</MarkdownDisplayOnlyContext.Provider>
