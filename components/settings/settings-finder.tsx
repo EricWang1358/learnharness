@@ -6,6 +6,7 @@ import { useUiLanguage, useUiText } from "../ui-language";
 import { searchSettings, type SettingsMatch } from "./settings-search";
 
 const focusable = "button:not(:disabled), input:not(:disabled), [tabindex='0']";
+const preferenceGroup = ".ds-preferences, [data-testid=voice-controls]";
 function isActionGroup(id: string | undefined) {
 	return id === "row-version" || id?.startsWith("restore-") || id?.startsWith("voice-model-") || id?.startsWith("kbd-row-");
 }
@@ -45,16 +46,31 @@ export function useSettingsFinder<K extends string>(
 	}
 	function onKeyDown(event: KeyboardEvent<HTMLElement>) {
 		if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-		// The shell cancels native Tab on capture. Only handle a search landing,
-		// leaving existing controls, key recording and popup navigation alone.
+		// The shell cancels native Tab on capture. Keep traversal within the
+		// preference group and search, leaving rebinding and menus alone.
 		const landing = event.target;
 		if (event.key === "Tab" && !event.metaKey && !event.altKey && !event.ctrlKey &&
-			landing instanceof HTMLElement && landing.tabIndex === -1 && isActionGroup(landing.dataset.testid)) {
-			event.preventDefault();
-			event.stopPropagation();
-			const control = !event.shiftKey && landing.querySelector<HTMLElement>(focusable);
-			(control || input.current)?.focus();
-			return;
+			landing instanceof HTMLElement) {
+			if (landing.tabIndex === -1 && isActionGroup(landing.dataset.testid)) {
+				event.preventDefault();
+				event.stopPropagation();
+				const control = !event.shiftKey && landing.querySelector<HTMLElement>(focusable);
+				(control || input.current)?.focus();
+				return;
+			}
+			const group = landing === input.current && !expanded
+				? event.currentTarget.querySelector(preferenceGroup)
+				: landing.closest(preferenceGroup);
+			if (group) {
+				event.preventDefault();
+				event.stopPropagation();
+				const fields = Array.from(group.querySelectorAll<HTMLElement>(focusable + ", summary"))
+					.filter(el => el.tabIndex >= 0 && el.getClientRects().length && !el.closest("[inert]"));
+				const index = fields.indexOf(landing);
+				const next = index < 0 ? (event.shiftKey ? fields.at(-1) : fields[0]) : fields[index + (event.shiftKey ? -1 : 1)];
+				(next ?? input.current)?.focus();
+				return;
+			}
 		}
 		if (event.defaultPrevented) return;
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {

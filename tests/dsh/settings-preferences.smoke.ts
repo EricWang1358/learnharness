@@ -163,6 +163,10 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		await choose("classroom-submitShortcut", "mod-enter", "appearance");
 		await page.keyboard.press("Tab");
 		await focused("classroom-usageSummary");
+		await page.keyboard.down("Shift");
+		await page.keyboard.press("Tab");
+		await page.keyboard.up("Shift");
+		await focused("classroom-submitShortcut");
 		await find("语音快捷键", "kbd-row-toggle-dictation");
 		await focused("kbd-row-toggle-dictation");
 		await page.keyboard.press("Tab");
