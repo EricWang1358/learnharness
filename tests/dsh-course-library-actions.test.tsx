@@ -29,12 +29,13 @@ function deferredResponse() {
 	return { promise, resolve };
 }
 
-function PresetOpener() {
+function PresetOpener({ id = lesson.key }: { id?: string }) {
 	const w = useWorkspace();
-	return <button data-testid="fixture-opener" onClick={() => w?.manage(lesson.key)}>Choose fixture</button>;
+	return <button data-testid="fixture-opener" onClick={() => w?.manage(id)}>Choose fixture</button>;
 }
 
-async function mount(t: TestContext, language: "en" | "zh", selected: boolean, post: (payload: { action: string }) => Promise<Response>, includeLocal = false) {
+async function mount(t: TestContext, language: "en" | "zh", selected: boolean | string, post: (payload: { action: string }) => Promise<Response>, includeLocal = false,
+	catalog?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
 	const dom = parseHTML('<html><head></head><body><main id="root"></main></body></html>');
 	const globals = {
 		React, window: dom.window, document: dom.document,
@@ -43,6 +44,8 @@ async function mount(t: TestContext, language: "en" | "zh", selected: boolean, p
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
 			const url = String(input);
+			const fixture = catalog?.(url, init);
+			if (fixture) return fixture;
 			if (url === "/api/chats") return Response.json({ chats: includeLocal ? [localLesson] : [] });
 			assert.equal(url, "/api/dsh-workspace", "all workspace requests use synthetic replies");
 			if (init?.method !== "POST") return Response.json({ active: target.id, spaces: [target], approvals: [], tasks: [],
@@ -75,16 +78,24 @@ async function mount(t: TestContext, language: "en" | "zh", selected: boolean, p
 	await act(async () => root.render(
 		<InteractionLayersProvider><AppRouterContext.Provider value={router}>
 			<PathnameContext.Provider value="/chat/new"><ServerEventsProvider connect={connect}><LanguageProvider initial={language}>
-				<WorkspaceProvider><WorkspaceNav /><PresetOpener /><CourseLibrary /></WorkspaceProvider>
+				<WorkspaceProvider><WorkspaceNav /><PresetOpener id={typeof selected === "string" ? selected : undefined} /><CourseLibrary /></WorkspaceProvider>
 			</LanguageProvider></ServerEventsProvider></PathnameContext.Provider>
 		</AppRouterContext.Provider></InteractionLayersProvider>,
 	));
 	const get = <E extends HTMLElement = HTMLElement>(selector: string) => dom.document.querySelector<E>(selector);
 	await act(async () => {
-		const open = get(selected ? '[data-testid="fixture-opener"]' : '[data-testid="dsh-library"]');
+		const open = get(typeof selected === "string" ? '[data-testid="fixture-opener"]' : '[data-testid="dsh-library"]');
 		assert.ok(open);
 		open.click();
 	});
+	if (selected === true) {
+		const legacy = get<HTMLInputElement>(dialog + ' .ds-course input[type="checkbox"]');
+		assert.ok(legacy);
+		await act(async () => {
+			legacy.checked = true;
+			legacy.dispatchEvent(new window.Event("click", { bubbles: true, cancelable: true }));
+		});
+	}
 	return { get, navigation, focused: () => dom.document.activeElement, count: (selector: string) => dom.document.querySelectorAll(selector).length };
 }
 
@@ -262,3 +273,118 @@ for (const kind of ["legacy preview", "current lesson"] as const) {
 		}
 	});
 }
+
+test("a lost legacy import acknowledgement cannot retry the old key as a current lesson", async t => {
+	const refresh = deferredResponse();
+	const requests: unknown[] = [];
+	let committed = false;
+	const importedId = "imported-fixture";
+	const { get, focused } = await mount(t, "en", true, async payload => {
+		requests.push(payload);
+		if (payload.action === "import") {
+			committed = true;
+			throw new TypeError("Synthetic lost acknowledgement after assignment committed");
+		}
+		return Response.json({ error: "Course not found" }, { status: 404 });
+	}, false, (url, init) => {
+		if (url === "/api/chats") return Response.json({ chats: committed ? [{ ...localLesson, id: importedId }] : [] });
+		if (init?.method === "POST" && JSON.parse(String(init.body)).action === "legacy" && committed) return refresh.promise;
+	});
+	const assign = get<HTMLButtonElement>(dialog + ' [data-testid="dsh-bind"]');
+	const status = get(statusSelector);
+	assert.ok(assign && status);
+	await act(async () => { assign.focus(); assign.click(); });
+	const waiting = assign.getAttribute("aria-disabled");
+	await act(async () => { refresh.resolve(Response.json([{ ...lesson, importedId }])); });
+	assert.equal(get('button[aria-label="Open Legacy fixture"]'), null, "authoritative refresh removes the completed legacy row");
+	await act(async () => { assign.click(); });
+	assert.deepEqual(requests, [{ action: "import", keys: [lesson.key], space: target.id }], "never bind or resend the legacy key");
+	assert.equal(waiting, "true", "block retry while the authoritative lists reload");
+	assert.equal(assign.textContent, "Assign selected lessons");
+	assert.equal(focused(), assign);
+	assert.equal(status.textContent, "The selected lessons are no longer available to assign.");
+	assert.ok(get(dialog), "do not silently report success or close the dialog");
+});
+
+test("a stale legacy selection cannot become a same-ID current selection or displace remaining choices", async t => {
+	const another = { ...lesson, key: "another-old-fixture", title: "Another legacy fixture" };
+	const elsewhereId = "elsewhere-imported-fixture";
+	const requests: unknown[] = [];
+	let changed = false;
+	const { get } = await mount(t, "en", localLesson.id, async payload => {
+		requests.push(payload);
+		if (requests.length === 1) {
+			changed = true;
+			return Response.json({ error: "Synthetic assignment unavailable" }, { status: 503 });
+		}
+		return Response.json({});
+	}, false, (url, init) => {
+		if (url === "/api/chats") return Response.json({ chats: changed ? [
+			localLesson,
+			{ ...localLesson, id: lesson.key, title: "Unrelated current lesson" },
+			{ ...localLesson, id: elsewhereId, title: "Imported elsewhere" },
+		] : [localLesson] });
+		if (init?.method === "POST" && JSON.parse(String(init.body)).action === "legacy") {
+			return Response.json([changed ? { ...lesson, importedId: elsewhereId } : lesson, another]);
+		}
+		if (url === "/api/dsh-workspace" && init?.method !== "POST") {
+			return Response.json({ active: target.id, spaces: [target, { ...target, id: "other-space" }], approvals: [], tasks: [],
+				courses: { [elsewhereId]: { spaceId: "other-space" } } });
+		}
+	});
+	const choose = (title: string) => {
+		const input = get<HTMLInputElement>(dialog + ' input[aria-label="Select ' + title + '"]');
+		assert.ok(input);
+		input.checked = true;
+		input.dispatchEvent(new window.Event("click", { bubbles: true, cancelable: true }));
+	};
+	assert.equal(get<HTMLInputElement>(dialog + ' input[aria-label="Select Local fixture"]')?.checked, true, "a current lesson preset stays selected");
+	await act(async () => { choose(lesson.title); });
+	await act(async () => { choose(another.title); });
+	const assign = get<HTMLButtonElement>(dialog + ' [data-testid="dsh-bind"]');
+	assert.ok(assign);
+	assert.equal(assign.textContent, "Assign selected lessons (3)");
+	await act(async () => { assign.click(); });
+	const collision = get<HTMLInputElement>(dialog + ' input[aria-label="Select Unrelated current lesson"]');
+	assert.ok(collision);
+	const wasCollisionPicked = collision.checked;
+	const remainingLabel = assign.textContent;
+	const filter = get<HTMLButtonElement>('button[aria-label^="Filter lessons"]');
+	assert.ok(filter);
+	await act(async () => { filter.click(); });
+	const other = get<HTMLButtonElement>('button[role="menuitemradio"][value="other-space"]');
+	assert.ok(other);
+	await act(async () => { other.click(); });
+	assert.equal(get(dialog + ' input[aria-label="Select Another legacy fixture"]'), null);
+	assert.equal(assign.textContent, remainingLabel, "switching the visible filter keeps valid choices");
+	await act(async () => { assign.click(); });
+	assert.deepEqual(requests, [
+		{ action: "bind", ids: [localLesson.id], space: target.id },
+		{ action: "bind", ids: [localLesson.id], space: target.id },
+		{ action: "import", keys: [another.key], space: target.id },
+	]);
+	assert.equal(wasCollisionPicked, false, "only explicitly picked identities should stay selected");
+	assert.equal(remainingLabel, "Assign selected lessons (2)");
+	assert.equal(get(dialog), null, "valid remaining choices still submit normally");
+});
+
+test("a missing current preset does not turn into a same-ID legacy pick", async t => {
+	const requests: unknown[] = [];
+	const { get } = await mount(t, "en", lesson.key, async payload => {
+		requests.push(payload);
+		return Response.json({});
+	});
+	const assign = get<HTMLButtonElement>(dialog + ' [data-testid="dsh-bind"]');
+	const legacy = get<HTMLInputElement>(dialog + ' input[aria-label="Select Legacy fixture"]');
+	assert.ok(assign && legacy);
+	const initiallyChecked = legacy.checked;
+	await act(async () => { assign.click(); });
+	assert.deepEqual(requests, [], "an absent current preset must not write to the archive");
+	assert.equal(initiallyChecked, false);
+	await act(async () => {
+		legacy.checked = true;
+		legacy.dispatchEvent(new window.Event("click", { bubbles: true, cancelable: true }));
+	});
+	await act(async () => { assign.click(); });
+	assert.deepEqual(requests, [{ action: "import", keys: [lesson.key], space: target.id }]);
+});
