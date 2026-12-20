@@ -31,7 +31,9 @@ function ReloadProbe() {
 	return <button type="button" data-testid="test-overview-reload" onClick={() => void reload()}>Fixture overview reload</button>;
 }
 
-async function mount(t: TestContext, locale: "en" | "zh", responses: Promise<Response>[]) {
+type DirectoryFixture = { output: string; save: (output: string) => Promise<Response> };
+
+async function mount(t: TestContext, locale: "en" | "zh", responses: Promise<Response>[], directory?: DirectoryFixture) {
 	const dom = parseHTML('<!doctype html><html><head></head><body><main id="root"></main></body></html>');
 	const requests: string[] = [];
 	let catalogReads = 0;
@@ -39,17 +41,27 @@ async function mount(t: TestContext, locale: "en" | "zh", responses: Promise<Res
 		React, window: dom.window, document: dom.document,
 		Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
 		Event: dom.window.Event, CustomEvent: dom.window.CustomEvent,
+		getSelection: () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 }),
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
 			assert.equal(String(input), "/api/dsh-workspace", "no live endpoint access");
 			if (init?.method !== "POST") {
 				requests.push("overview");
 				return Response.json({
-					active: null, spaces: [], courses: {}, tasks: [], approvals: [], traces: {},
+					active: directory ? "workspace-fixture" : null,
+					spaces: directory ? [{ id: "workspace-fixture", name: "Fixture directory", root: "/fake-fixture", output: directory.output }] : [],
+					courses: {}, tasks: [], approvals: [], traces: {},
 					flavor: { mode: "learn", autoNotes: false, assistant: model }, permissions: [], defaultPermissions: [],
 				});
 			}
-			assert.deepEqual(JSON.parse(String(init.body)), { action: "models" }, "no mutation or provider calls");
+			const payload = JSON.parse(String(init.body));
+			if (directory && payload.action === "output") {
+				assert.deepEqual(Object.keys(payload).sort(), ["action", "output", "space"]);
+				assert.equal(payload.space, "workspace-fixture");
+				assert.equal(typeof payload.output, "string");
+				return directory.save(payload.output);
+			}
+			assert.deepEqual(payload, { action: "models" }, "no mutation or provider calls");
 			requests.push("catalog");
 			const next = responses[catalogReads++];
 			assert.ok(next, "no unexpected catalog attempt");
@@ -84,7 +96,7 @@ async function mount(t: TestContext, locale: "en" | "zh", responses: Promise<Res
 	const retry = () => get<HTMLButtonElement>("dsh-model-catalog-retry");
 	const roles = () => [...(status()?.parentElement?.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]') ?? [])];
 	const focused = () => dom.document.activeElement;
-	return { get, status, retry, roles, requests, paint, focused };
+	return { dom, get, status, retry, roles, requests, paint, focused };
 }
 
 test("assistant catalog refusal has one persistent status and a keyboard-focusable explicit retry", async t => {
@@ -172,4 +184,51 @@ test("a settled old retry cannot change the catalog or focus after leaving and r
 	assert.match(current.textContent ?? "", /Fresh fixture model/);
 	assert.equal(f.status()?.textContent, "");
 	assert.deepEqual(f.requests.filter(v => v === "catalog"), ["catalog", "catalog", "catalog"]);
+});
+
+test("acknowledging a workspace directory save does not erase newer unsaved text", async t => {
+	const first = Promise.withResolvers<Response>();
+	const saves: string[] = [];
+	const directory: DirectoryFixture = { output: "Original", save: async value => {
+		saves.push(value);
+		if (saves.length === 1) return first.promise;
+		if (saves.length === 2) return refused("Fixture save refused");
+		directory.output = value.replaceAll("\\", "/");
+		return Response.json({ ok: true });
+	} };
+	const f = await mount(t, "zh", [Promise.resolve(ok())], directory);
+	const input = f.dom.document.querySelector<HTMLInputElement>('input[aria-label="工作区笔记目录"]')!;
+	const save = [...input.parentElement!.querySelectorAll("button")].find(button => button.textContent === "保存")!;
+	const setValue = Object.getOwnPropertyDescriptor(f.dom.window.HTMLInputElement.prototype, "value")!.set!;
+	const type = (text: string) => act(async () => {
+		// LinkeDOM does not supply the browser's default input type.
+		if (!input.hasAttribute("type")) input.setAttribute("type", "text");
+		input.focus();
+		setValue.call(input, text);
+		input.dispatchEvent(new f.dom.window.Event("input", { bubbles: true }));
+		input.dispatchEvent(new f.dom.window.Event("keyup", { bubbles: true }));
+	});
+
+	await type("First save");
+	await act(async () => save.click());
+	assert.deepEqual(saves, ["First save"]);
+	const newer = "Newer\\Choice";
+	await type(newer);
+	await act(async () => {
+		directory.output = "First save";
+		first.resolve(Response.json({ ok: true }));
+	});
+	assert.equal(input.value, newer);
+	assert.deepEqual(saves, ["First save"], "acknowledging the first save does not auto-save a later edit");
+
+	await act(async () => save.click());
+	assert.deepEqual(saves, ["First save", newer]);
+	assert.equal(input.value, newer);
+	assert.match(f.dom.document.querySelector('[role="alert"]')?.textContent ?? "", /Fixture save refused/);
+	assert.equal(save.hasAttribute("disabled"), false);
+
+	await act(async () => save.click());
+	assert.deepEqual(saves, ["First save", newer, newer]);
+	assert.equal(input.value, "Newer/Choice", "successful save shows the server's normalized directory");
+	assert.equal(save.hasAttribute("disabled"), true);
 });
