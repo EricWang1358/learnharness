@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, CalendarDays, Check, ListChecks, LoaderCircle, Search, X } from "lucide-react";
-import type { RetestBatch, RetestDetail, RetestItem, RetestPage, RetestReason, RetestStatus } from "@/src/core";
+import { ArrowLeft, ArrowRight, CalendarDays, Check, ListChecks, LoaderCircle, Search, WandSparkles, X } from "lucide-react";
+import type { RetestBatch, RetestDetail, RetestItem, RetestPage, RetestReason, RetestRef, RetestStatus } from "@/src/core";
 import { HostDialog } from "../host-dialog";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { DshPicker } from "./picker";
 import { RetestCard, type RetestDraft } from "./retest-card";
+import { RetestAdvisor, type Suggestion } from "./retest-advisor";
 import { RetestLaunch, RetestPreview } from "./retest-selection";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
@@ -17,12 +18,14 @@ const reasons = {
 } satisfies Record<RetestReason, string>;
 const limit = 30;
 
-export function RetestDialog({ initialSpace, close }: { initialSpace: string; close: () => void }) {
+export function RetestDialog({ initialSpace, initialGoal, close }: { initialSpace: string; initialGoal?: string; close: () => void }) {
 	const t = useUiText();
 	const w = useWorkspace()!;
 	const [space, setSpace] = useState(initialSpace);
 	const [locked, setLocked] = useState(false);
 	const [offline, setOffline] = useState(false);
+	const [asking, setAsking] = useState(initialGoal !== undefined);
+	const [goal, setGoal] = useState(initialGoal ?? "");
 	// While the first problem is loading, focus the heading. Otherwise
 	// the host picks the only mounted text field and answers become searches.
 	const heading = useRef<HTMLHeadingElement>(null);
@@ -33,6 +36,8 @@ export function RetestDialog({ initialSpace, close }: { initialSpace: string; cl
 	}} frame={<div className="ds ds-retest" data-testid="dsh-retest-dialog" />} backdropProps={{ className: "ds-shade" }}>
 		<header>
 			<ListChecks size={20} /><h2 ref={heading} tabIndex={-1}>{t("错题复测")}</h2>
+			{!offline && <button type="button" className="ds-button ds-retest-ask" data-testid="retest-ask" aria-expanded={asking}
+				disabled={locked} onClick={() => setAsking(!asking)}><WandSparkles size={15} />{t(asking ? "收起选题建议" : "AI 帮我选")}</button>}
 			<button type="button" className="ds-link ds-retest-offline" data-testid="retest-offline" aria-pressed={offline}
 				disabled={locked} onClick={() => setOffline(!offline)}>{offline && <ArrowLeft size={14} />}{t(offline ? "返回选题" : "离线自测")}</button>
 			<DshPicker variant="compact" label={t("复测工作区")} disabled={locked} value={space} onChange={setSpace} options={[
@@ -41,13 +46,16 @@ export function RetestDialog({ initialSpace, close }: { initialSpace: string; cl
 			]} />
 			<button type="button" className="ds-icon" data-testid="retest-close" aria-label={t("关闭")} disabled={locked} onClick={close}><X size={18} /></button>
 		</header>
-		<Board key={space} space={space || undefined} close={close} locked={locked} setLocked={setLocked} offline={offline} />
+		<Board key={space} space={space || undefined} close={close} locked={locked} setLocked={setLocked} offline={offline}
+			asking={asking} goal={goal} setGoal={setGoal} />
 	</HostDialog>;
 }
 
 type Controls = { space?: string; close: () => void; locked: boolean; setLocked: (locked: boolean) => void };
 
-function Board({ space, close, locked, setLocked, offline }: Controls & { offline: boolean }) {
+function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal }: Controls & {
+	offline: boolean; asking: boolean; goal: string; setGoal: (value: string) => void;
+}) {
 	const t = useUiText();
 	const language = useUiLanguage();
 	const [status, select] = useState<RetestStatus>("pending");
@@ -58,6 +66,7 @@ function Board({ space, close, locked, setLocked, offline }: Controls & { offlin
 	const [to, setTo] = useState("");
 	const [selection, pick] = useState(() => new Set<string>());
 	const [order, arrange] = useState<RetestBatch["order"]>("list");
+	const [plan, setPlan] = useState<Suggestion>();
 	const toggle = (id: string) => pick(previous => {
 		const changed = new Set(previous);
 		if (changed.has(id)) changed.delete(id); else changed.add(id);
@@ -66,17 +75,24 @@ function Board({ space, close, locked, setLocked, offline }: Controls & { offlin
 	const [page, setPage] = useState<RetestPage>();
 	const [error, fail] = useState("");
 	const [refresh, reload] = useState(0);
-	const [current, open] = useState<RetestItem>();
+	const [current, open] = useState<RetestRef & { title?: string }>();
 	const [focusAnswer, requestFocus] = useState(1);
 	const [drafts] = useState(() => new Map<string, RetestDraft>());
 	const refreshList = useCallback(() => { setPage(undefined); reload(n => n + 1); }, []);
 	const move = (position = 0, tab = status, searching = false) => {
 		// Pagination retains checked rows. A new filter defines a new set,
 		// so a hidden question can never be sent by accident.
-		if (searching || tab !== status) pick(new Set());
+		if (searching || tab !== status) { pick(new Set()); setPlan(undefined); }
 		select(tab); paginate(position); open(undefined); requestFocus(n => searching ? 0 : n + 1); setPage(undefined); fail("");
 	};
 	const choose = (item: RetestItem) => { requestFocus(n => n + 1); open(item); };
+	const suggest = (result?: Suggestion) => {
+		setPlan(result);
+		if (result?.items.length) {
+			pick(new Set(result.items.map(item => item.id)));
+			open(result.items[0]);
+		}
+	};
 	useEffect(() => {
 		let alive = true;
 		const timer = window.setTimeout(() => {
@@ -104,6 +120,13 @@ function Board({ space, close, locked, setLocked, offline }: Controls & { offlin
 	const next = items.slice(index + 1).find(item => item.id !== current?.id);
 	const more = !!page && offset + items.length < page.total;
 	const after = next ?? (!more ? items.find(item => item.id !== current?.id) : undefined);
+	const title = current?.title ?? items[index]?.title ?? t("推荐原题");
+	const empty = <div className="ds-retest-empty" role="status">
+		{!page && !error ? <LoaderCircle className="animate-spin" size={22} /> : <>
+			<ListChecks size={32} /><h3>{t(error ? "题单暂时无法读取" : filtered ? "试试其他关键词或日期" : status === "pending" ? "暂时没有待复测的题" : "这一栏暂时没有题目。")}</h3>
+			{!filtered && status === "pending" && !error && <p>{t("答错、不会或借助提示完成的题会出现在这里。跳过的题单独存放。")}</p>}
+		</>}
+	</div>;
 	return <div className="ds-retest-layout">
 		<aside>
 			<div className="ds-retest-tabs" role="group" aria-label={t("复测状态")}>
@@ -160,27 +183,26 @@ function Board({ space, close, locked, setLocked, offline }: Controls & { offlin
 				<button className="ds-icon" aria-label={t("下一页")} disabled={!more || locked} onClick={() => move(offset + limit)}><ArrowRight size={16} /></button>
 			</div>}
 		</aside>
-		{!offline && current ? <section className="ds-retest-main">
-			<header><span title={current.title}>{current.title}</span></header>
-			<Detail key={current.id} item={current} space={space} close={close} drafts={drafts} saved={refreshList}
-				locked={locked} setLocked={setLocked} focusAnswer={0} preview={{ selected: selection.has(current.id), toggle: () => toggle(current.id) }} />
-			<RetestLaunch space={space} items={selected} order={order} arrange={arrange} clear={() => pick(new Set())}
-				close={close} locked={locked} setLocked={setLocked} />
+		{!offline ? <section className="ds-retest-main">
+			{asking && <RetestAdvisor filters={{ space, status, query, from, to }} selectable={selectable}
+				goal={goal} setGoal={setGoal} plan={plan} suggest={suggest} locked={locked} setLocked={setLocked}
+				selection={selection} toggle={toggle} current={current?.id} preview={open} refresh={refreshList} />}
+			{current ? <>
+				<header><span title={title}>{title}</span></header>
+				<Detail key={current.id} item={current} space={space} close={close} drafts={drafts} saved={refreshList}
+					locked={locked} setLocked={setLocked} focusAnswer={0} preview={{ selected: selection.has(current.id), toggle: () => toggle(current.id) }} />
+				<RetestLaunch space={space} items={selected} order={order} arrange={arrange} clear={() => pick(new Set())}
+					close={close} locked={locked} setLocked={setLocked} confirm={!!plan?.items.length} />
+			</> : empty}
 		</section> : current ? <Detail key={current.id} item={current} space={space} close={close} drafts={drafts}
 			locked={locked} setLocked={setLocked} saved={refreshList} focusAnswer={focusAnswer}
-			next={after || more ? () => after ? choose(after) : move(offset + limit) : undefined} />
-			: <div className="ds-retest-empty" role="status">
-				{!page && !error ? <LoaderCircle className="animate-spin" size={22} /> : <>
-					<ListChecks size={32} /><h3>{t(error ? "题单暂时无法读取" : filtered ? "试试其他关键词或日期" : status === "pending" ? "暂时没有待复测的题" : "这一栏暂时没有题目。")}</h3>
-					{!filtered && status === "pending" && !error && <p>{t("答错、不会或借助提示完成的题会出现在这里。跳过的题单独存放。")}</p>}
-				</>}
-			</div>}
+			next={after || more ? () => after ? choose(after) : move(offset + limit) : undefined} /> : empty}
 	</div>;
 }
 
 type DetailProps = Controls & {
 	preview?: { selected: boolean; toggle: () => void };
-	item: RetestItem; drafts: Map<string, RetestDraft>; saved: () => void; next?: () => void; focusAnswer: number;
+	item: RetestRef; drafts: Map<string, RetestDraft>; saved: () => void; next?: () => void; focusAnswer: number;
 };
 function Detail({ item, space, drafts, saved, preview, ...controls }: DetailProps) {
 	const t = useUiText();

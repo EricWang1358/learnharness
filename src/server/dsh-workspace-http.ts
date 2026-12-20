@@ -7,7 +7,8 @@ import { classroomDesktop, courses, CourseError, relativeName, requireCourse, re
 import { browseWorkspace, workspaceFile, workspaceFolder, workspacePreview, writeNote } from "./dsh-files.ts";
 import { activity, changed } from "./dsh-activity.ts";
 import { mastery } from "./dsh-evidence.ts";
-import { retestRequest } from "./dsh-retest.ts";
+import { retestCandidates, retestRequest } from "./dsh-retest.ts";
+import { suggestRetest } from "./dsh-retest-order.ts";
 import { creatorHistory, creatorRevisions, interludesRunning } from "./dsh-interlude.ts";
 import { importCourses, oldCourses } from "./dsh-legacy-courses.ts";
 import { chooseLane, isAccess, isDshMode, type AssistantModel, type WorkspaceFile, type WorkspaceView } from "../core/dsh-workspace.ts";
@@ -209,6 +210,17 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		return ok();
 	}
 	if (action === "mastery") return respond(mastery(b.space ? checkedString(b.space) : undefined));
+	if (action === "retest-suggest") {
+		const candidates = retestCandidates(courses, stores.chatStore, b);
+		// Don't silently widen the scope if evidence changed in another window.
+		const expected = b.expected;
+		requireCourse(Array.isArray(expected) && expected.length === candidates.length &&
+			candidates.every(({ id, course }, i) => expected[i]?.id === id && expected[i]?.course === course),
+		"题单已变化，请刷新后再选题。", 409);
+		const plan = await suggestRetest(candidates, typeof b.goal === "string" ? b.goal : "", req.signal, b.language === "en" ? "en" : "zh");
+		const chosen = new Set(plan.items.map(item => item.id));
+		return respond({ scope: plan.scope, items: candidates.filter(item => chosen.has(item.id)) });
+	}
 	if (action === "retest-list" || action === "retest-detail" || action === "retest-record") {
 		const data = retestRequest(courses, stores.chatStore, b);
 		if (action === "retest-record") changed();

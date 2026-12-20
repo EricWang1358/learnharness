@@ -35,7 +35,7 @@ export function ModeChoice({ value, onChange, compact = false }: { value: DshMod
 	})}</div>;
 }
 
-export function DraftIntro({ practice }: { practice: boolean }) {
+export function DraftIntro({ practice, onReview, busy }: { practice: boolean; onReview?: () => void; busy?: boolean }) {
 	const uiText = useUiText();
 	const w = useWorkspace();
 	const mode = w?.draft.mode ?? w?.state?.flavor.mode ?? "learn";
@@ -44,6 +44,8 @@ export function DraftIntro({ practice }: { practice: boolean }) {
 		<Icon size={30} strokeWidth={1.6} />
 		<h2>{practice ? uiText("开始一组练习") : mode === "create" ? uiText("今天想做点什么？") : mode === "smart" ? uiText("想学什么，或一起做点什么？") : uiText("今天想学什么？")}</h2>
 		<p>{practice ? uiText("可以从图谱挑选知识点，也可以直接发来一道题。") : uiText(descriptions[mode])}</p>
+		{practice && onReview && <button type="button" className="ds-button" data-testid="practice-retest-ask"
+			disabled={busy} onClick={onReview}><WandSparkles size={16} />{uiText("从错题里抽")}</button>}
 		{w?.state && !w.space && <button className="ds-button" onClick={() => void w.pick()}><FolderOpen size={16} />{uiText("选择工作区")}</button>}
 	</div>;
 }

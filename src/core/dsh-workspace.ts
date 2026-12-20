@@ -146,6 +146,8 @@ export type RetestItem = {
 	last?: RetestAttempt;
 };
 export type RetestRef = Pick<RetestItem, "course" | "id">;
+export type RetestCandidate = Pick<RetestItem, "id" | "course" | "kind" | "preview" | "time"> & { format?: string };
+export type RetestProposal = { scope: string; items: RetestRef[] };
 export type RetestBatch = { order: "list" | "ai"; items: RetestRef[] };
 export type RetestPage = { items: RetestItem[]; selectable: RetestRef[]; counts: Record<RetestStatus, number>; offset: number; total: number };
 export type RetestDetail = RetestItem & {

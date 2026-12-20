@@ -124,14 +124,14 @@ test("a persisted independent result passes the correct original once and never 
 
 test("a hint, scheduled retest, empty work, mismatched original, or failed conclusion cannot produce a pass", t => {
 	const { directory, chats, record, progress } = setup(t);
-	for (const mutation of ["no work", "wrong statement", "failed tool", "hint", "retest", "assisted"]) {
+	for (const mutation of ["no work", "wrong statement", "failed tool", "attention", "hint", "retest", "assisted"]) {
 		const attempt = structuredClone(record);
 		Object.assign(args(attempt, 5), { outcome: mutation === "assisted" ? "solvedWithHints" : "solved",
-			rung: mutation === "hint" ? "R2" : null, retest: mutation === "retest" });
+			rung: mutation === "hint" ? "R2" : mutation === "attention" ? "R0" : null, retest: mutation === "retest" });
 		if (mutation === "no work") attempt.messages.splice(2, 3);
 		if (mutation === "wrong statement") Object.assign(args(attempt, 0), { statement: "not the original" });
 		if (mutation === "failed tool") Object.assign(attempt.messages[6]!, { isError: true });
 		recordRetestOutcome(directory, chats, attempt, 2);
-		assert.equal(progress()?.outcome, ["hint", "retest", "assisted"].includes(mutation) ? "assisted" : undefined, mutation);
+		assert.equal(progress()?.outcome, ["attention", "hint", "retest", "assisted"].includes(mutation) ? "assisted" : undefined, mutation);
 	}
 });

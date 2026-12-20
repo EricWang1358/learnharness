@@ -91,7 +91,7 @@ export function recordRetestOutcome(directory: CourseDirectory, chats: Sources, 
 	switch (result.outcome) {
 		case "solved":
 			if (!answer?.trim()) return;
-			outcome = result.retest || (result.rung && result.rung !== "R0") ? "assisted" : "independent";
+			outcome = result.retest || result.rung ? "assisted" : "independent";
 			break;
 		case "solvedWithHints": outcome = "assisted"; break;
 		case "surrendered": outcome = "incorrect"; break;

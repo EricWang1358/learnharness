@@ -31,7 +31,7 @@ type Workspace = {
 	reload: () => Promise<void>; pick: () => Promise<string | undefined>;
 	openFolder: (space: string, at?: string) => void;
 	openNative: () => void;
-	openRetest: (space: string) => void;
+	openRetest: (space: string, goal?: string) => void;
 	native?: { space?: string; close: () => void; failed: () => void };
 	permissionCommand: (text: string, course?: string) => boolean;
 	attachReference: (owner: string, append: (path: string) => boolean) => () => void;
@@ -45,9 +45,9 @@ type Workspace = {
 const Context = createContext<Workspace | null>(null);
 export const useWorkspace = () => useContext(Context);
 export const errorText = (e: unknown) => e instanceof Error ? e.message : "工作区暂不可用";
-export async function workspaceRequest<T>(payload?: Payload): Promise<T> {
+export async function workspaceRequest<T>(payload?: Payload, signal?: AbortSignal): Promise<T> {
 	const res = await fetch("/api/dsh-workspace", {
-		cache: "no-store", signal: AbortSignal.timeout(30000),
+		cache: "no-store", signal: signal ?? AbortSignal.timeout(30000),
 		...(payload && { method: "POST", headers: { "Content-Type": "application/json", "X-LH-Workspace": "1" }, body: JSON.stringify(payload) }),
 	});
 	const data = await res.json();
@@ -64,7 +64,7 @@ function Desktop({ children }: { children: ReactNode }) {
 	const [state, setState] = useState<WorkspaceView>();
 	const [panel, show] = useState<Panel>();
 	const [library, manage] = useState<string>();
-	const [retest, openRetest] = useState<string>();
+	const [retest, setRetest] = useState<{ space: string; goal?: string }>();
 	const [entryRefusal, setEntryRefusal] = useState<EntryRefusal>();
 	const entryVisit = useRef({ pathname, live: false });
 	// A return to the same URL is a different visit. Keep this visit in
@@ -221,12 +221,12 @@ function Desktop({ children }: { children: ReactNode }) {
 		// Do not paint the previous lesson's side conversation while the
 		// navigation effect is still closing its panel.
 		panel: (panel?.tab === "question" || panel?.tab === "create") && panel.course !== current ? undefined : panel,
-		permissionCommand, attachReference, reference, openRetest,
+		permissionCommand, attachReference, reference, openRetest: (space, goal) => setRetest({ space, goal }),
 		native: native && { space: native.space, close: closeNative, failed: nativeFailed },
 	}}>
 		{children}
 		{retest !== undefined && state && <Suspense fallback={null}>
-			<RetestDialog initialSpace={retest} close={() => openRetest(undefined)} />
+			<RetestDialog initialSpace={retest.space} initialGoal={retest.goal} close={() => setRetest(undefined)} />
 		</Suspense>}
 		{access && state && <Permissions {...access} state={state} close={() => setAccess(undefined)} />}
 		{(feedback || loadError || showEntryRecovery) && <div className="ds ds-feedback" role={feedback?.error || loadError || showEntryRecovery ? "alert" : "status"}>

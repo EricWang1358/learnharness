@@ -102,6 +102,7 @@ type DraftShellProps = {
 	text: string;
 	onChange: (v: string) => void;
 	onSend: () => void;
+	onReview?: () => void;
 	clipboard?: LearnerImageClipboard;
 	imageNotice?: ReactNode;
 	startError?: boolean;
@@ -149,6 +150,7 @@ function DraftSurface({
 	text,
 	onChange,
 	onSend,
+	onReview,
 	clipboard,
 	imageNotice,
 	startError = false,
@@ -195,15 +197,16 @@ function DraftSurface({
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
 	 * re-render cannot eat the dictated tail. */
-	const handleSend = () => {
+	const afterDictation = (action: () => void) => {
 		if (starting) return;
 		if (dictation?.active) {
 			// Failed transcription stays visible in the dictation bar, with the draft intact.
-			void dictation.finish().then(onSend, () => {});
+			void dictation.finish().then(action, () => {});
 			return;
 		}
-		onSend();
+		action();
 	};
+	const handleSend = () => afterDictation(onSend);
 	/* Run end focuses the composer (owner, 2026-10-01): the hands are on
 	 * the keyboard from the stop — falling edge of `active` only. */
 	const composerInputRef = useRef<HTMLDivElement>(null);
@@ -216,7 +219,8 @@ function DraftSurface({
 			if (isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
 	}, [dictation?.active, controller]);
-	const intro = process.env.LH_RELEASE_PREFIX === "dsh-" ? <DraftIntro practice={mode === "practice"} /> : (
+	const intro = process.env.LH_RELEASE_PREFIX === "dsh-" ? <DraftIntro practice={mode === "practice"}
+		onReview={onReview && (() => afterDictation(onReview))} busy={starting} /> : (
 		<ConversationEmptyState
 			title={mode === "practice" ? uiText("New practice session") : uiText("New session")}
 			description={mode === "practice"
@@ -437,6 +441,9 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 				text={text}
 				onChange={applyText}
 				onSend={send}
+				onReview={practice && workspace?.state ? () => {
+					if (!startingRef.current) workspace.openRetest(workspace.state?.active ?? "", textRef.current.trim());
+				} : undefined}
 				mode={practice ? "practice" : "teach"}
 				picks={managedDshBeta ? [] : picks}
 				onOpenPicker={openPicker}

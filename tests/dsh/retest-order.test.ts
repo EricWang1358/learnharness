@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import type { TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
 import type { RetestDetail, RetestPage } from "../../src/core/dsh-workspace.ts";
-import { orderRetest } from "../../src/server/dsh-retest-order.ts";
+import { orderRetest, suggestRetest } from "../../src/server/dsh-retest-order.ts";
 import { CourseDirectory, CourseError } from "../../src/server/dsh-workspaces.ts";
 import { assistedPractice } from "../helpers/session-query-fixtures.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
@@ -110,6 +110,86 @@ test("AI ordering times out without waiting for a stuck model", { timeout: 2_000
 	t.mock.method(AbortSignal, "timeout", () => deadline.signal);
 	await assert.rejects(orderRetest(two, active, teacher(async () => {
 		deadline.abort();
+		return new Promise(() => {});
+	})), status(504));
+});
+
+test("natural language picks cover every page, send only local dates and previews, and keep list order", async t => {
+	t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 20, 0, 2) });
+	const items = Array.from({ length: 42 }, (_, i) => item(i));
+	items[0] = { ...item(0, "中等题 D:\\private\\book.md"), time: new Date(2026, 11, 19, 23, 59).getTime() };
+	const candidates = items.map((it, i) => i === 0 ? { ...it, format: "简答题" } : it);
+	const scope = "只有两道符合条件的简答题。";
+	let calls = 0;
+	const proposal = await suggestRetest(candidates, "  选三道中等简答题 /Users/private/notes.txt  ", active, "zh", teacher(async input => {
+		calls++;
+		assert.equal(input.model, selection);
+		assert.match(input.instructions, /Simplified Chinese/);
+		assert.doesNotMatch(JSON.stringify(input), /private/);
+		assert.equal(input.turns.length, 1);
+		const payload = JSON.parse(input.turns[0]!.text);
+		assert.deepEqual(Object.keys(payload).sort(), ["candidates", "goal", "today"]);
+		assert.equal(payload.goal, "选三道中等简答题…");
+		assert.equal(payload.today, "2026-12-20");
+		assert.equal(payload.candidates.length, 42);
+		assert.deepEqual(payload.candidates[0], { id: 1, kind: "practice", preview: "中等题 …", format: "简答题", date: "2026-12-19" });
+		assert.deepEqual(payload.candidates[41], { id: 42, kind: "practice", preview: "同一段题干", date: null });
+		return { text: JSON.stringify({ scope, ids: [42, 1] }), outcome: "done" };
+	}));
+	assert.equal(calls, 1);
+	assert.deepEqual(proposal, { scope, items: [0, 41].map(i => ({ course: items[i]!.course, id: items[i]!.id })) });
+});
+
+test("single candidates still need a semantic match; an empty selection is a valid proposal", async () => {
+	const none = { scope: "No matching programming questions.", ids: [] };
+	const proposal = await suggestRetest([item(1)], "Programming", active, "en", teacher(async input => {
+		assert.match(input.instructions, /in English/);
+		return { text: JSON.stringify(none), outcome: "done" };
+	}));
+	assert.deepEqual(proposal, { scope: none.scope, items: [] });
+});
+
+test("invalid goals, empty ranges and oversized requests never start generation or truncate candidates", async () => {
+	let lookups = 0;
+	const unused = async () => { lookups++; throw new Error("private"); };
+	assert.deepEqual(await suggestRetest([], "概念题", active, "zh", unused), { scope: "当前范围内没有可选的题目。", items: [] });
+	for (const invalid of ["", "  ", "x".repeat(501)]) {
+		await assert.rejects(suggestRetest(two, invalid, active, "zh", unused), status(400));
+	}
+	const many = Array.from({ length: 800 }, (_, i) => item(i, "题".repeat(120)));
+	await assert.rejects(suggestRetest(many, "all", active, "en", unused), status(413));
+	assert.equal(lookups, 0);
+	let calls = 0;
+	await assert.rejects(suggestRetest(many.slice(0, 42), "all", active, "en", async () => ({
+		selection, contextWindow: 4096, generate: async () => { calls++; throw new Error("private"); },
+	})), status(413));
+	assert.equal(calls, 0);
+});
+
+test("invalid IDs, extra content and unsafe scope text are never returned by the suggestion endpoint", async () => {
+	const invalid = [null, [], { scope: "private" }, { ids: [] }, { scope: "private", ids: [1], question: "new" },
+		...[[0], [1, 1], [-1], [1.5], [1, "2"], [3], [1, 2, 3], "1", null].map(ids => ({ ids, scope: "private" })),
+		...["", "  ", 9, {}, "a".repeat(201), "line\nbreak", "**markdown**", "```json", "\u202e", "# Title", "正确答案是 B",
+			"Answer: B", "<img src=x>", "[link](https://example.org)", "file:///private/a.pdf"].map(scope => ({ ids: [1], scope }))];
+	for (const response of invalid) {
+		await assert.rejects(suggestRetest(two, "test", active, "zh", teacher(async () => ({
+			outcome: "done", text: JSON.stringify(response),
+		}))), status(502));
+	}
+});
+
+test("suggestions cancel or time out safely without exposing model errors", { timeout: 2_000 }, async t => {
+	await assert.rejects(suggestRetest(two, "test", active, "zh", teacher(() => { throw new CourseError("private"); })), status(502));
+	await assert.rejects(suggestRetest(two, "test", AbortSignal.abort(), "zh", async () => { throw new Error("private"); }), status(409));
+	const controller = new AbortController();
+	await assert.rejects(suggestRetest(two, "test", controller.signal, "zh", teacher(async () => {
+		controller.abort();
+		return { outcome: "done", text: '{"ids":[1],"scope":"Cancelled"}' };
+	})), status(409));
+	const timer = new AbortController();
+	t.mock.method(AbortSignal, "timeout", () => timer.signal);
+	await assert.rejects(suggestRetest(two, "test", active, "en", teacher(async () => {
+		timer.abort();
 		return new Promise(() => {});
 	})), status(504));
 });

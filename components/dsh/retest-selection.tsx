@@ -34,9 +34,9 @@ export function RetestPreview({ detail, selected, toggle, locked }: {
 	</div>;
 }
 
-export function RetestLaunch({ space, items, order, arrange, clear, locked, setLocked, close }: {
+export function RetestLaunch({ space, items, order, arrange, clear, locked, setLocked, close, confirm }: {
 	order: RetestBatch["order"]; arrange: (order: RetestBatch["order"]) => void;
-	space?: string; items: RetestRef[]; clear: () => void; locked: boolean;
+	space?: string; items: RetestRef[]; clear: () => void; locked: boolean; confirm: boolean;
 	setLocked: (state: boolean) => void; close: () => void;
 }) {
 	const t = useUiText();
@@ -44,6 +44,7 @@ export function RetestLaunch({ space, items, order, arrange, clear, locked, setL
 	const router = useRouter();
 	const [starter] = useState(() => new SessionStarter());
 	const running = useRef<AbortController | null>(null);
+	const [starting, setStarting] = useState(false);
 	const [error, fail] = useState("");
 	const { catalog, zeroKeys } = useModelSetup(false);
 	const model = catalog?.slots.strong?.model;
@@ -55,6 +56,7 @@ export function RetestLaunch({ space, items, order, arrange, clear, locked, setL
 		if (locked || running.current || blocked || !items.length) return;
 		const controller = new AbortController();
 		running.current = controller;
+		setStarting(true);
 		fail("");
 		setLocked(true);
 		try {
@@ -71,7 +73,7 @@ export function RetestLaunch({ space, items, order, arrange, clear, locked, setL
 		} catch (e) {
 			if (!controller.signal.aborted) fail(errorText(e));
 		} finally {
-			if (running.current === controller) { running.current = null; setLocked(false); }
+			if (running.current === controller) { running.current = null; setStarting(false); setLocked(false); }
 		}
 	}
 	return <footer className="ds-retest-launch">
@@ -91,10 +93,10 @@ export function RetestLaunch({ space, items, order, arrange, clear, locked, setL
 			className="ds-retest-order" value={order} disabled={locked}
 			options={[{ value: "list", label: t("列表顺序") }, { value: "ai", label: t("AI 排序") }]}
 			onChange={value => { arrange(value === "ai" ? "ai" : "list"); fail(""); }} />
-		{locked && sorting ? <button type="button" className="ds-button" onClick={() => running.current?.abort()}>
+		{starting && sorting ? <button type="button" className="ds-button" onClick={() => running.current?.abort()}>
 			<LoaderCircle className="animate-spin" size={15} />{t("取消排序")}
 		</button> :
 			<button type="button" className="ds-button primary" data-testid="retest-start" disabled={locked || !items.length || blocked}
-				onClick={() => void start()}>{t("开始练习")}{locked ? <LoaderCircle className="animate-spin" size={15} /> : <ArrowRight size={15} />}</button>}
+				onClick={() => void start()}>{t(confirm ? "确认并开练" : "开始练习")}{starting ? <LoaderCircle className="animate-spin" size={15} /> : <ArrowRight size={15} />}</button>}
 	</footer>;
 }
