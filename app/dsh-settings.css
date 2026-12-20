@@ -86,6 +86,13 @@
 .ds-voice-options label { min-width: 0; }
 .dsh-frame [data-testid=voice-controls] > p { color: var(--quiet); font: 400 13px/20px var(--ds-font); }
 .ds-preferences { container: ds-preferences / inline-size; }
+.ds-study-presets { display: grid; gap: 10px; }
+.ds-study-presets .dsh-button[aria-pressed=true] { border-color: var(--ink); background: var(--selected); }
+.ds-study-presets dl { margin: 10px 0; font: 400 14px/20px var(--ds-font); }
+.ds-study-presets dl > div { justify-content: space-between; gap: 2px 12px; padding-block: 6px; }
+.ds-study-presets dl > div + div { border-top: 1px solid var(--line); }
+.ds-study-presets dd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; }
+.ds-study-presets dd :is(span, svg) { color: var(--quiet); }
 .ds-preferences-description { color: var(--quiet); font: 400 13px/20px var(--ds-font); text-wrap: pretty; }
 .ds-restore-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .ds-restore-row > div { flex: 1 1 220px; }

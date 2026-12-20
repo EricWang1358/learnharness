@@ -93,8 +93,9 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		await click("settings-nav-classroom");
 		const sizes = await page.$eval(selector("classroom-preview"), el => {
 			const rows = el.querySelectorAll('[data-testid="classroom-preview-options"] > div');
-			const size = (s: string) => getComputedStyle(el.querySelector(s)!).fontSize;
-			return [size("p.lh-prose"), size(".lh-question-text"), size('[data-testid="classroom-preview-answer"]'),
+			const fonts = ["p.lh-prose", ".lh-question-text", '[data-testid="classroom-preview-answer"]']
+				.map(s => getComputedStyle(el.querySelector(s)!).fontSize);
+			return [...fonts,
 				rows[0]!.getBoundingClientRect().bottom <= rows[1]!.getBoundingClientRect().top];
 		});
 		assert.deepEqual(sizes, ["18px", "26px", "18px", true]);
@@ -114,6 +115,16 @@ test("desktop settings search, delayed pages, reset and undo keep an open practi
 		await choose("classroom-submitShortcut", "mod-enter", "appearance");
 		await find("综合题", "teaching-finale");
 		await choose("teaching-finale", "offer", "agent");
+		await find("考前冲刺", "teaching-presets");
+		await click("teaching-preset-exam");
+		await page.waitForSelector(selector("teaching-preset-preview"));
+		assert.deepEqual((await settings()).agent.teaching, { finale: "offer" });
+		await write("agent", () => click("teaching-preset-apply"));
+		await page.waitForSelector(selector("teaching-preset-undo"));
+		assert.equal((await settings()).agent.teaching.difficulty, "exam");
+		await write("agent", () => click("teaching-preset-undo"));
+		await page.waitForSelector(selector("teaching-preset-undo"), { hidden: true });
+		assert.deepEqual((await settings()).agent.teaching, { finale: "offer" });
 		await find("重置字号", "restore-size");
 		await focused("restore-size");
 		await page.keyboard.press("Enter");

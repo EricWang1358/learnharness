@@ -1,6 +1,20 @@
 import type { TeachingPreference, TeachingPreferences } from "@/src/core";
 
 export type ChoiceCopy = readonly [label: string, hint: string];
+/** Shortcuts only. The stored settings still contain individual choices.
+ * A supplied exercise bank must never be switched to variations by a preset. */
+export const STUDY_PRESETS = [
+	{ id: "exam", name: "考前冲刺", choices: {
+		assessment: "challenge", path: "core", pace: "brisk", finale: "case", difficulty: "exam", emphasis: "mixed",
+	} },
+	{ id: "gaps", name: "查漏补缺", choices: {
+		assessment: "quick", path: "core", finale: "recap", emphasis: "diagnose", feedback: "reasoning",
+	} },
+	{ id: "basics", name: "打好基础", choices: {
+		assessment: "quick", pace: "guided", finale: "offer", difficulty: "foundation", emphasis: "apply", feedback: "hints",
+	} },
+] as const satisfies readonly { id: string; name: string; choices: Omit<TeachingPreferences, "materials"> }[];
+
 type PreferenceCopy = {
 	[K in TeachingPreference]: {
 		label: string;

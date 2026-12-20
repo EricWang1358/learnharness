@@ -1,5 +1,5 @@
 import { localize, type UiLanguage } from "../ui-messages";
-import { TEACHING_COPY } from "./teaching-options";
+import { STUDY_PRESETS, TEACHING_COPY } from "./teaching-options";
 
 type Link = readonly [label: string, target: string, keywords?: string];
 const pageKeywords: Record<string, string> = {
@@ -56,14 +56,17 @@ const destinations: Record<string, readonly Link[]> = {
 		["Context", "group-context", "上下文压缩 整理上下文 压缩阈值 compaction token threshold"],
 		["System prompts", "group-prompts", "系统提示词 自定义 prompt override"],
 	],
-	teaching: Object.entries(TEACHING_COPY).map(([key, copy]) => [
-		copy.label, "teaching-" + key,
-		[key, ...Object.values(copy.choices).flatMap(([label, hint]) => [label, hint, localize(label, "en"), localize(hint, "en")]),
-			key === "assessment" ? "动态摸底 跳过摸底 诊断 难度自适应 placement" : "",
-			key === "finale" ? "综合题 期末大题 多小问 场景题 收尾 结课题 capstone final exam" : "",
-			key === "materials" ? "题库 材料 原卷 原题 试题 改编 变体 variant" : "",
-		].join(" "),
-	] as const),
+	teaching: [
+		["常用组合", "teaching-presets", ["学习预设 期末复习", ...STUDY_PRESETS.flatMap(p => [p.name, localize(p.name, "en")])].join(" ")],
+		...Object.entries(TEACHING_COPY).map(([key, copy]) => [
+			copy.label, "teaching-" + key,
+			[key, ...Object.values(copy.choices).flatMap(([label, hint]) => [label, hint, localize(label, "en"), localize(hint, "en")]),
+				key === "assessment" ? "动态摸底 跳过摸底 诊断 难度自适应 placement" : "",
+				key === "finale" ? "综合题 期末大题 多小问 场景题 收尾 结课题 capstone final exam" : "",
+				key === "materials" ? "题库 材料 原卷 原题 试题 改编 变体 variant" : "",
+			].join(" "),
+		] as const),
+	],
 	classroom: [
 		["正文行距", "classroom-readingLineHeight", "对话行距 正文行高 聊天行距 line spacing"],
 		["题目行距", "classroom-questionLineHeight", "题干行距 选项行高 题目行高 question line spacing"],

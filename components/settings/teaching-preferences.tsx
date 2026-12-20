@@ -1,13 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Undo2 } from "lucide-react";
 import { TEACHING_CHOICES, type AgentSettings, type TeachingPreference, type TeachingPreferences } from "@/src/core";
 import { DshPicker } from "../dsh/picker";
 import { useUiText } from "../ui-language";
 import { PreferenceRow } from "./classroom-preferences";
-import { TEACHING_COPY, type ChoiceCopy } from "./teaching-options";
+import { STUDY_PRESETS, TEACHING_COPY, type ChoiceCopy } from "./teaching-options";
 import { PreferenceReset } from "./preference-reset";
+
+type StudyPreset = (typeof STUDY_PRESETS)[number];
 
 export function TeachingPreferencesPanel({ agent, save, openMechanics }: {
 	agent?: AgentSettings;
@@ -17,11 +19,26 @@ export function TeachingPreferencesPanel({ agent, save, openMechanics }: {
 	const t = useUiText();
 	const [saving, setSaving] = useState(false);
 	const prefs = agent?.teaching ?? {};
-	async function update(teaching: TeachingPreferences = {}) {
+	const [preview, setPreview] = useState<StudyPreset>();
+	const [undo, setUndo] = useState<{ name: string; before: TeachingPreferences; after: TeachingPreferences }>();
+	const canUndo = undo && (Object.keys(TEACHING_COPY) as TeachingPreference[]).every(key => prefs[key] === undo.after[key]);
+	const changes = preview ? Object.entries(preview.choices).flatMap(([field, next]) => {
+		const key = field as TeachingPreference;
+		const current = prefs[key];
+		const { label, choices } = TEACHING_COPY[key];
+		const names: Record<string, ChoiceCopy> = choices;
+		return current === next ? [] : [{ label, from: current ? names[current]![0] : "自动", to: names[next]![0] }];
+	}) : [];
+	async function update(teaching: TeachingPreferences = {}, applied?: StudyPreset) {
 		if (saving) return false;
 		setSaving(true);
 		try {
-			return await save({ ...agent, teaching: Object.keys(teaching).length ? teaching : undefined });
+			const ok = await save({ ...agent, teaching: Object.keys(teaching).length ? teaching : undefined });
+			if (ok) {
+				setPreview(undefined);
+				setUndo(applied ? { name: applied.name, before: prefs, after: teaching } : undefined);
+			}
+			return ok;
 		} finally { setSaving(false); }
 	}
 	function row(key: TeachingPreference) {
@@ -51,6 +68,35 @@ export function TeachingPreferencesPanel({ agent, save, openMechanics }: {
 				value={agent?.teaching} change={update} />
 		</div>
 		<p className="ds-preferences-description">{t("用于带学和练习，下一轮起生效。主讲优先遵循你当次的要求。")}</p>
+		<div className="ds-study-presets" data-testid="teaching-presets" role="group" aria-label={t("常用组合")}>
+			<div className="dsh-line">
+				<span className="ds-preferences-description">{t("常用组合")}</span>
+				{STUDY_PRESETS.map(p => <button type="button" key={p.id} data-testid={"teaching-preset-" + p.id}
+					className="dsh-button" disabled={saving} aria-pressed={preview === p}
+					onClick={() => setPreview(preview === p ? undefined : p)}>{t(p.name)}</button>)}
+			</div>
+			{preview ? <div className="dsh-card" data-testid="teaching-preset-preview">
+				<p className="ds-preferences-description" role="status">{changes.length
+					? t("仅更改下列偏好，保留题册、题型和模型设置。应用后仍可逐项调整。")
+					: t("已符合这个组合，无需更改。")}</p>
+				{changes.length > 0 && <dl>{changes.map(({ label, from, to }) => <div className="dsh-line" key={label}>
+					<dt>{t(label)}</dt>
+					<dd><span>{t(from)}</span><ArrowRight size={13} aria-hidden />{t(to)}</dd>
+				</div>)}</dl>}
+				<div className="dsh-actions">
+					<button type="button" className="dsh-button" data-testid="teaching-preset-close" disabled={saving}
+						onClick={() => setPreview(undefined)}>{t("取消")}</button>
+					{changes.length > 0 && <button type="button" className="dsh-primary" data-testid="teaching-preset-apply"
+						disabled={saving} onClick={() => void update({ ...prefs, ...preview.choices }, preview)}>{t("应用组合")}</button>}
+				</div>
+			</div> : canUndo && <div className="dsh-line">
+				<span className="ds-preferences-description" role="status">{t("已应用")} · {t(undo.name)}</span>
+				<button type="button" className="ds-preference-link" data-testid="teaching-preset-undo" disabled={saving}
+					onClick={() => void update(undo.before)}>
+					<Undo2 size={14} aria-hidden />{t("撤销应用")}
+				</button>
+			</div>}
+		</div>
 		<div className="dsh-card">
 			<strong>{t("开课与讲解")}</strong>
 			{row("assessment")}

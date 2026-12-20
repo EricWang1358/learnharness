@@ -3,11 +3,11 @@ import { it } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
-import { TEACHING_CHOICES, type AgentSettings } from "../src/core/index.ts";
+import { TEACHING_CHOICES, parseTeachingPreferences, type AgentSettings } from "../src/core/index.ts";
 import { LanguageProvider } from "../components/ui-language.tsx";
 import { localize } from "../components/ui-messages.ts";
 import { TeachingPreferencesPanel } from "../components/settings/teaching-preferences.tsx";
-import { TEACHING_COPY } from "../components/settings/teaching-options.ts";
+import { STUDY_PRESETS, TEACHING_COPY } from "../components/settings/teaching-options.ts";
 
 (globalThis as Record<string, unknown>).React = React;
 function panel(language: "zh" | "en", agent?: AgentSettings) {
@@ -44,4 +44,17 @@ it("describes the selected preferences and the rule for preserving original exer
 	assert.match(markup, /保留原题时，出题偏好只用于新编题/);
 	assert.match(markup, /结课前询问是否要做一道带多个小问的综合场景题/);
 	assert.equal(find("reset").disabled, false);
+});
+
+it("study presets start unselected and offer only recognized independent choices without changing source questions", () => {
+	for (const { id, name, choices } of STUDY_PRESETS) {
+		assert.equal("materials" in choices, false);
+		assert.deepEqual(parseTeachingPreferences(choices), choices);
+		for (const lang of ["zh", "en"] as const) {
+			const { find } = panel(lang, { teaching: { materials: "original" } });
+			assert.equal(find("preset-" + id).textContent, localize(name, lang));
+			assert.equal(find("preset-" + id).getAttribute("aria-pressed"), "false");
+			assert.equal(find("preset-apply"), null);
+		}
+	}
 });
