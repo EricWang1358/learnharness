@@ -177,17 +177,17 @@ function NoteCard({ tasks, showCourse }: { tasks: AssistantInfo[]; showCourse: b
 	</div>;
 }
 
-const taskDrafts = new Map<string, string>();
+const taskDrafts = new Map<string, { text: string }>();
 function Delegate({ course }: { course: string }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
 	const prefs = w.state?.courses[course];
 	const [kind, select] = useState<AssistantKind | "auto">("auto");
-	const [request, set] = useState(taskDrafts.get(course) ?? "");
+	const [request, set] = useState(taskDrafts.get(course)?.text ?? "");
 	const [busy, wait] = useState(false);
 	const input = useRef<HTMLTextAreaElement>(null);
 	useEffect(() => { if (w.panel?.focus) input.current?.focus(); }, [w.panel]);
-	const change = (s: string) => { set(s); if (s) taskDrafts.set(course, s); else taskDrafts.delete(course); };
+	const change = (s: string) => { set(s); if (s) taskDrafts.set(course, { text: s }); else taskDrafts.delete(course); };
 	const wrapUp = async () => {
 		if (busy) return;
 		wait(true);
@@ -205,11 +205,13 @@ function Delegate({ course }: { course: string }) {
 		const type = preset ?? (kind === "auto" ? assistantIntent(text) ?? "work" : kind);
 		if (busy || (!text && type === "work")) return;
 		const handout = type === "notes" && requestsHandout(text);
+		const submitted = taskDrafts.get(course);
 		wait(true);
 		const result = await w.act({ action: "delegate", course, kind: type, handout, request: text ||
 			(type === "notes" ? "整理本课已讲知识点、例题与错因，持续更新这份课堂笔记。" : "根据本课错题和难点整理一份复习讲义。") });
 		wait(false);
-		if (result) change("");
+		// The panel can reopen with a newer draft while this request is pending.
+		if (result && taskDrafts.get(course) === submitted) change("");
 	};
 	if (!prefs?.spaceId) return <button className="ds-button" onClick={() => w.manage(course)}>{uiText("先把课程归入工作区")}</button>;
 	return <div className="ds-delegate">
@@ -219,7 +221,7 @@ function Delegate({ course }: { course: string }) {
 			onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
 		<div className="ds-row"><DshPicker label={uiText("助教任务类型")} value={kind} onChange={v => select(v as AssistantKind | "auto")}
 			options={[{ value: "auto", label: uiText("按要求判断") }, ...Object.entries(kinds).map(([value, label]) => ({ value, label: uiText(label) }))]} />
-			<VoiceDraftButton disabled={busy} onText={s => change(joinDictation(taskDrafts.get(course) ?? "", s))} />
+			<VoiceDraftButton disabled={busy} onText={s => change(joinDictation(taskDrafts.get(course)?.text ?? "", s))} />
 			<button type="button" className="ds-button primary" data-testid="dsh-task-send" aria-label={uiText("派发任务")} title={uiText("派发任务 · Ctrl + Enter")}
 				disabled={busy || (!request.trim() && (kind === "auto" || kind === "work"))} onClick={() => void send()}><ArrowUp size={16} />{uiText("派发")}</button>
 		</div>
