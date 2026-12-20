@@ -1,5 +1,5 @@
 // Offline artifacts only. No release, install or registry publish.
-import { build } from 'esbuild'
+import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -8,6 +8,14 @@ import { fileURLToPath } from 'node:url'
 import { sample } from '../integrations/dsh-go-learnh/lib/sample.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
+// Like scripts/dsh-markdown-preview, reuse the exact compiler already
+// reviewed for this app. No second installation or runtime dependency.
+const fromApp = createRequire(join(root, 'package.json'))
+const compiler = fromApp('esbuild')
+if (process.env.ESBUILD_BINARY_PATH || compiler.version !== '0.28.2' ||
+  fromApp('./package-lock.json').packages['node_modules/esbuild']?.version !== compiler.version) {
+  throw new Error('Run npm ci in the repository root and use its locked esbuild binary')
+}
 const plugin = join(root, 'integrations', 'dsh-go-learnh')
 const editor = join(plugin, 'editor')
 const destination = resolve(root, process.argv[2] || 'dist/learnh-phone')
@@ -16,7 +24,7 @@ const source = async name => (await readFile(join(editor, name), 'utf8')).replac
 const npm = process.env.npm_execpath
 if (!npm) throw new Error('Run with npm run desktop:dsh:phone')
 await mkdir(destination, { recursive: true })
-const { outputFiles } = await build({
+const { outputFiles } = await compiler.build({
   entryPoints: [join(editor, 'main.js')], bundle: true, write: false, format: 'iife',
   legalComments: 'inline', minify: true, charset: 'utf8', target: 'es2023', platform: 'browser',
 })
