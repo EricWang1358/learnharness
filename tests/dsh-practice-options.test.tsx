@@ -7,6 +7,7 @@ import { isPracticeFillBlank, parsePracticeOptions, practiceSelection } from "..
 const prefix = process.env.LH_RELEASE_PREFIX;
 process.env.LH_RELEASE_PREFIX = "dsh-";
 const { PracticeDock } = await import("../components/practice-dock.tsx");
+const { ConcludeCard } = await import("../components/practice-cards.tsx");
 const { mountPluginChrome } = await import("./helpers/plugin-chrome.tsx");
 if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
 else process.env.LH_RELEASE_PREFIX = prefix;
@@ -132,4 +133,46 @@ test("DSH option clicks edit the native field, restore focus and wait for explic
 	await show("程序输出为________。");
 	assert.equal(host.querySelector("[data-practice-option]"), null);
 	assert.equal(field().getAttribute("aria-placeholder"), "Type your answer…");
+});
+
+
+test("reopening Practice Details retries a failed topic read and reuses the successful names", async t => {
+	let reads = 0;
+	const f = await mountPluginChrome({ activate() {} }, null, { fetch: async (url, init) => {
+		assert.equal(String(url), "/api/graph");
+		assert.equal(init?.method ?? "GET", "GET");
+		reads++;
+		if (reads === 1) return Response.json({ error: "synthetic unavailable graph" }, { status: 503 });
+		if (reads === 2) throw new Error("synthetic disconnected graph");
+		return Response.json({ nodes: [{ id: "n_practice_fixture", name: "Recursion" }] });
+	} });
+	t.after(f.close);
+	const part = {
+		type: "tool-conclude", state: "output-available", toolCallId: "conclusion", input: { outcome: "solved" },
+		problemInput: { mode: "recall", target: ["n_practice_fixture"] },
+	} as const;
+	await f.render(<><ConcludeCard part={part} /><ConcludeCard part={{ ...part, toolCallId: "another-conclusion" }} /></>);
+	const controls = f.document.querySelectorAll<HTMLElement>('[data-testid="metadata-toggle"]');
+	assert.equal(controls.length, 2);
+	const [first, second] = [...controls];
+	const box = () => f.document.querySelector('[data-testid="metadata-box"]');
+	assert.equal(reads, 0, "topic names are lazy");
+	for (let attempt = 1; attempt <= 2; attempt++) {
+		first!.focus();
+		await f.click(first!);
+		assert.match(box()?.textContent ?? "", /n_practice_fixture/, "failed lookup preserves the raw topic id");
+		assert.equal(reads, attempt, "only an explicit open attempts a lookup");
+		await f.click(first!);
+		assert.equal(box(), null);
+		assert.ok(f.document.activeElement === first, "closing does not move keyboard focus");
+		assert.equal(reads, attempt, "closing does not start a retry");
+	}
+	await f.click(first!);
+	assert.equal(reads, 3);
+	assert.match(box()?.textContent ?? "", /Recursion/);
+	assert.doesNotMatch(box()?.textContent ?? "", /n_practice_fixture/);
+	await f.click(first!);
+	await f.click(second!);
+	assert.match(box()?.textContent ?? "", /Recursion/);
+	assert.equal(reads, 3, "a successful map remains shared across cards");
 });
