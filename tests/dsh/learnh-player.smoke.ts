@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
@@ -11,9 +13,13 @@ test("portable practice: one offline document, mixed answers, private return and
 	timeout: 90_000, skip: process.env.LH_DSH_BROWSER_TEST !== "1" && "Requires Chrome and npm run desktop:dsh:phone",
 }, async t => {
 	const { default: puppeteer } = await import("puppeteer-core");
+	const output = await mkdtemp(resolve(tmpdir(), "learnh-review-"));
+	t.after(() => rm(output, { recursive: true, maxRetries: 4, force: true }));
 	const browser = await puppeteer.launch({ channel: "chrome", pipe: true, headless: true });
 	t.after(() => browser.close());
 	const page = await browser.newPage();
+	const cdp = await page.createCDPSession();
+	await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: output });
 	page.setDefaultTimeout(7000);
 	const root = dirname(resolve(process.env.LH_LEARNH_EDITOR ?? "dist/learnh-phone/LearnH-editor.html"));
 	const file = resolve(root, "Agent-Lab.zh-CN.json");
@@ -119,6 +125,13 @@ test("portable practice: one offline document, mixed answers, private return and
 	assert.doesNotMatch(summary, /这段理由|自评答案/);
 	const digest = createHash("sha256").update(JSON.stringify(pack)).digest("hex");
 	assert.deepEqual(readReview(summary, digest, pack.questions.length), expected);
+	await viewport(320, 568);
+	await capture("list");
+	await click("#review-save");
+	const listFile = resolve(output, "LearnH-review.txt");
+	for (let i = 0; i < 60 && !await readFile(listFile).catch(() => null); i++) await delay(75);
+	assert.equal(await readFile(listFile, "utf8"), summary);
+	await viewport(390);
 	await click("#sheet .close");
 	await click("#choose-questions");
 	await click(".pick-scopes button:nth-child(3)");
@@ -165,5 +178,38 @@ test("portable practice: one offline document, mixed answers, private return and
 	await click("#sheet .bottom .primary");
 	assert.match(await page.$eval("main .reading", el => el.textContent!), /<object>文章<\/object>/);
 	assert.equal(await page.$("main object, #answer, #switch button + button"), null);
+	// Reopen the same page with no prior answers. A pasted or saved list
+	// only seeds the selection. A mismatch must leave the current draft alone.
+	await page.reload();
+	await page.locator("#answer").fill("未提交的草稿");
+	await click("#switch button:last-child");
+	await click("#review-open");
+	await page.locator("#review-text").fill(summary.replace(digest, "0".repeat(64)));
+	await click("#review-check");
+	await page.waitForFunction(() => document.querySelector("#sheet [role=alert]")?.textContent?.includes("顺序不一致"));
+	await (await page.$("#review-file"))!.toElement("input").then(input => input.uploadFile(listFile));
+	await page.waitForSelector("#review-check:enabled");
+	await click("#review-check");
+	assert.equal(await page.$$eval(".pick-list input:checked", els => els.length), 2);
+	await viewport(360, 720);
+	await capture("resume");
+	await click("#begin-pick");
+	assert.equal(await page.$eval("#sheet-title", el => el.textContent), "切换练习范围？");
+	await click("#sheet .close");
+	await click("#switch button:first-child");
+	assert.equal(await answer(), "未提交的草稿");
+	await click("#switch button:last-child");
+	await click("#review-open");
+	await page.locator("#review-text").fill("LearnH-1 " + digest + " HNR" + "P".repeat(12));
+	await click("#review-check");
+	await click(".pick-scopes button:last-child");
+	assert.equal(await page.$$eval(".pick-list input:checked", els => els.length), 3);
+	await click(".pick-scopes button:nth-child(2)");
+	assert.equal(await page.$$eval(".pick-list input:checked", els => els.length), 1);
+	await click("#begin-pick");
+	await click("#sheet .bottom .primary");
+	assert.match(await page.$eval("main .meta", el => el.textContent!), /1 \/ 1/);
+	await click("#switch button:last-child");
+	assert.equal(await page.$$eval("ol.records button:enabled", els => els.length), 0);
 	assert.deepEqual(external, []);
 });

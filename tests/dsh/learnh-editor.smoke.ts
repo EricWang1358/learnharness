@@ -142,6 +142,17 @@ test("LearnH single-file editor works offline in real Chrome and round-trips a s
 	await click("#actions button:nth-child(2)");
 	await page.waitForSelector("#actions button.primary:enabled");
 	await capture("review");
+	const listFile = resolve(root, "LearnH-review.txt");
+	const listPicker = await (await page.$("#review-file"))!.toElement("input");
+	await writeFile(listFile, review + "\n" + review);
+	await listPicker.uploadFile(listFile);
+	await page.waitForFunction(() => document.querySelector("#dialogbody [role=alert]")?.textContent?.includes("完整清单"));
+	assert.equal(await page.$("#actions button.primary:enabled"), null);
+	await writeFile(listFile, review);
+	await listPicker.uploadFile(listFile);
+	await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("#reviewText")?.value.startsWith("LearnH-1 "));
+	await click("#actions button:nth-child(2)");
+	await page.waitForSelector("#actions button.primary:enabled");
 	await click("#actions button.primary");
 	const retry = resolve(root, "LearnH-复习原题-复测.json");
 	for (let i = 0; i < 80; i++) {

@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { FileJson, Smartphone, X } from "lucide-react";
+import { FileJson, FileText, Smartphone, X } from "lucide-react";
 import {
 	STUDY_PACK_LIMITS as LIMITS, StudyPackError, type RetestQuestion, type RetestRef,
 } from "@/src/core";
 import { readPortableFile } from "../../integrations/dsh-go-learnh/editor/portable.js";
+import { readReviewFile } from "../../integrations/dsh-go-learnh/editor/review-file.js";
 import { HostDialog } from "../host-dialog";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { matchPhoneReview, phoneReview, type ReviewMatch } from "./mobile-pack";
@@ -21,16 +22,36 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 	const id = useId();
 	const heading = useRef<HTMLHeadingElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
+	const reviewFile = useRef<HTMLInputElement>(null);
 	const pending = useRef<AbortController | null>(null);
 	const [file, setFile] = useState<File>();
 	const [text, paste] = useState("");
 	const [busy, working] = useState(false);
+	const [reading, setReading] = useState(false);
 	const [error, fail] = useState("");
 	const [preview, show] = useState<Preview>();
 	const [unanswered, include] = useState(false);
 	useEffect(() => () => pending.current?.abort(), []);
 	const selected = preview?.matches.filter(row => unanswered || !row.remaining) ?? [];
 	const left = preview?.matches.filter(row => row.remaining).length ?? 0;
+
+	async function loadList(source: File) {
+		if (pending.current) return;
+		const controller = new AbortController();
+		pending.current = controller;
+		setReading(true);
+		paste("");
+		fail("");
+		try {
+			const marker = await readReviewFile(source);
+			if (!controller.signal.aborted) paste(marker);
+		} catch (e) {
+			if (!controller.signal.aborted) fail(t(errorText(e)));
+		} finally {
+			pending.current = null;
+			if (!controller.signal.aborted) setReading(false);
+		}
+	}
 
 	async function match() {
 		if (!file || pending.current) return;
@@ -102,11 +123,22 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 					<FileJson size={15} />{t("选择题单")}</button>
 				{file && <small>{file.name}</small>}
 			</div>
-			<label className="ds-mobile-title">{t("粘贴手机复习清单")}
-				<textarea spellCheck={false} data-testid="mobile-marker" rows={4} value={text} disabled={busy}
+			<div className="ds-mobile-files">
+				<label htmlFor={id + "-list"}>{t("粘贴手机复习清单")}</label>
+				<input type="file" accept=".txt" hidden data-testid="mobile-list-file" ref={reviewFile}
+					onChange={e => {
+						const source = e.target.files?.[0];
+						e.target.value = "";
+						if (source) void loadList(source);
+					}} />
+				<button type="button" className="ds-button" disabled={busy || reading} onClick={() => reviewFile.current?.click()}>
+					<FileText size={15} />{t("读取 TXT 清单")}</button>
+			</div>
+			<div className="ds-mobile-title">
+				<textarea id={id + "-list"} spellCheck={false} data-testid="mobile-marker" rows={4} value={text} disabled={busy || reading}
 					placeholder={t("在手机的「查看练习记录」中点「复制复习清单」，将整段文字粘贴到这里。")}
 					onChange={e => { paste(e.target.value); fail(""); }} maxLength={12000} />
-			</label>
+			</div>
 			{error && <p role="alert" className="ds-error">{error}</p>}
 		</div>}
 		<footer>
@@ -118,7 +150,7 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 					{t("确认选中 {count} 题").replace("{count}", String(selected.length))}
 				</button>
 			</> : <button type="button" className="ds-button primary" data-testid="mobile-match"
-				disabled={busy || !file || !text.trim()} onClick={() => void match()}>{t(busy ? "正在匹配…" : "匹配原题")}</button>}
+				disabled={busy || reading || !file || !text.trim()} onClick={() => void match()}>{t(busy ? "正在匹配…" : "匹配原题")}</button>}
 		</footer>
 	</HostDialog>;
 }

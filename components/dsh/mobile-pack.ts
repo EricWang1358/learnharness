@@ -2,6 +2,7 @@ import {
 	STUDY_PACK_FORMAT, STUDY_PACK_VERSION, normalizeStudyPack, practicePreview, readStudyReview, StudyPackError,
 	type RetestQuestion, type RetestRef, type StudyMaterial, type StudyPack, type StudyQuestion,
 } from "@/src/core";
+import { reviewLine } from "../../integrations/dsh-go-learnh/editor/review-file.js";
 import { retestProblem } from "./retest-problem";
 
 /** Only question content crosses the device boundary. A prose solution is
@@ -40,9 +41,7 @@ export async function phoneReview(pack: StudyPack, text: string): Promise<PhoneS
 	if (!crypto.subtle) throw new Error("当前环境无法核对题单，请在桌面应用里打开。");
 	const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(pack))));
 	const digest = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
-	if (text.length > 12_000 || text.split(/\r?\n/).filter(line => line.trimStart().startsWith("LearnH-1 ")).length !== 1)
-		throw new Error("请粘贴一份完整清单，保留最后的 LearnH-1 匹配码。");
-	const result = readStudyReview(text, digest, pack.questions.length);
+	const result = readStudyReview(reviewLine(text), digest, pack.questions.length);
 	if (!result.every((s): s is PhoneStatus => !!s && (s === "passed" || Object.hasOwn(states, s))))
 		throw new Error("请粘贴一份完整清单，保留最后的 LearnH-1 匹配码。");
 	return result;

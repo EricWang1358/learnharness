@@ -2,6 +2,7 @@ import { byId, button, closeSheet, el, icon, notify, render, sheet, small } from
 import { normalizePack, letter, LIMITS, PackError, readPack, readingPages } from '../lib/pack.js'
 import { advance, assess, counts, current, fresh, reference, startOver, startRound, submit } from '../lib/practice.js'
 import { chooseQuestions } from './selection.js'
+import { revisit, saveList } from './revisit.js'
 import { locate, QUERY_LENGTH } from '../lib/locate.js'
 import { reviewMarker } from '../lib/review.js'
 import { stripLabel } from '../editor/label.js'
@@ -41,7 +42,7 @@ function load(value, initial = false) {
   document.title = pack.title + ' · LearnH'
   byId('title').textContent = pack.title
   document.querySelector('.privacy').textContent = pack.questions.length
-    ? '作答只留在当前页面。关闭前可在「记录」复制复习清单。'
+    ? '作答只留在当前页面。关闭前可在「记录」保存复习清单。'
     : '资料仅在此页打开。关闭后请重新选择原文件。'
   move(pack.questions.length ? 'question' : 'reading', !initial)
 }
@@ -279,8 +280,11 @@ function history(stats) {
     return
   }
   const review = button('复制复习清单', () => showReview(review), 'link', 'copy')
-  main.append(el('section', 'stack', spread(el('h3', '', '逐题回看'), review),
-    small('关闭页面会清空作答。清单只包含题单标识和各题状态，可以带回电脑筛题。')))
+  const recall = button('从清单选题', () => revisit(pack, digest, labels, restart), 'link')
+  recall.id = 'review-open'
+  main.append(el('section', 'stack', row(review, recall),
+    small('关闭页面会清空作答。保存清单后，下次打开同一份题单就能按清单挑题。清单不含答案和草稿。'),
+    el('h3', '', '逐题回看')))
   const list = el('ol', 'records')
   for (const [i, r] of progress.results.entries()) {
     const q = pack.questions[i]
@@ -320,9 +324,14 @@ async function showReview(btn) {
       copy.textContent = '请手动复制上方文字'
     }
   }, 'primary')
-  const guide = id ? '回到电脑，在「错题复测 → 从手机选题」或离线制题页打开原题单，粘贴完整清单（含末尾匹配码）。' :
+  const guide = id ? '下次打开原题单，在「记录 → 从清单选题」中粘贴或读取 TXT。电脑上的「错题复测 → 从手机选题」和离线制题页也能使用。' :
     '当前浏览器无法生成题单匹配码。你仍可复制题号，手动找回要复测的题。'
-  sheet('复习清单', el('section', 'stack', small(guide), field), foot(button('完成', closeSheet), copy))
+  const save = button('保存 TXT', () => {
+    saveList(field.value)
+    save.textContent = '请检查下载'
+  })
+  save.id = 'review-save'
+  sheet('复习清单', el('section', 'stack', small(guide), field), foot(button('完成', closeSheet), save, copy))
 }
 function showReading() {
   const select = el('select')

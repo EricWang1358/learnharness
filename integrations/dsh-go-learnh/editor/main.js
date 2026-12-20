@@ -1,5 +1,7 @@
 import { FORMAT, VERSION, LIMITS, PackError, byteLength, letter, normalizePack, optionText, readingPages } from '../lib/pack.js'
 import { readPortableFile } from './portable.js'
+import { reviewLine } from './review-file.js'
+import { reviewPicker } from './review-field.js'
 import { sample } from '../lib/sample.js'
 import { readReview, subset } from '../lib/review.js'
 import { parseBatch, stripLabel } from './import.js'
@@ -435,7 +437,7 @@ function review() {
   input.id = 'reviewText'
   input.setAttribute('aria-label', '粘贴复习清单')
   input.placeholder = '在这里粘贴完整清单，包含最后一行 LearnH-1…'
-  input.maxLength = 8000
+  input.maxLength = 12000
   const info = el('div')
   const status = el('p', 'error')
   status.setAttribute('role', 'alert')
@@ -469,7 +471,7 @@ function review() {
       const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
       if (input.value !== snapshot) return
       const digest = Array.from(hash, b => b.toString(16).padStart(2, '0')).join('')
-      records = readReview(snapshot, digest, original.questions.length)
+      records = readReview(reviewLine(snapshot), digest, original.questions.length)
       selected.clear()
       info.append(heading('已核对「' + original.title + '」'))
       for (const [key, label] of Object.entries(labels)) {
@@ -495,8 +497,8 @@ function review() {
     create.textContent = '另存复测题单'
   }
   dialog('按手机复习清单筛题', [
-    para('先打开当时传到手机的题单。在 LearnH 随身练习里点「查看练习记录」，再点「复制复习清单」。'),
-    input, status, info,
+    para('请先打开当时的题单。粘贴「查看练习记录」里复制的清单，或读取离线练习页保存的 TXT。'),
+    input, ...reviewPicker(input, status, inspect, quiet), status, info,
   ], [btn('取消', close), inspect, create])
   input.focus()
 }

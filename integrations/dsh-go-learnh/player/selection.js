@@ -2,14 +2,16 @@ import { FILTER_LIMIT, PICK_PAGE, changeSelection, orderSelection, selectQuestio
 import { questionParts } from '../lib/heading.js'
 import { button, el, sheet, small } from './presentation.js'
 
-export function chooseQuestions(pack, progress, labels, begin) {
+export function chooseQuestions(pack, progress, labels, begin, fromList = false) {
   const prompt = el('input')
   prompt.maxLength = FILTER_LIMIT
   prompt.type = 'search'
   prompt.placeholder = '题干关键词，或题号 #1,3-5'
   prompt.setAttribute('aria-label', '按题干或题单序号查找')
   const scopes = el('div', 'pick-scopes')
-  const note = small('更改筛选会全选匹配题。按题单顺序练，提交后只更新本题记录。')
+  const note = small(fromList
+    ? '下方显示清单中的状态，已排除独立完成的题。筛选仅用于挑题，不会导入成绩。'
+    : '更改筛选会全选匹配题。按题单顺序练，提交后只更新本题记录。')
   const status = small('')
   status.setAttribute('role', 'status')
   const all = button('全选', () => { changeSelection(pick, 'pickAll'); display() }, 'link')
@@ -23,7 +25,8 @@ export function chooseQuestions(pack, progress, labels, begin) {
     if (pick?.selected.size) begin(orderSelection(pick), pick.scope === 'review')
   }, 'primary')
   start.id = 'begin-pick'
-  let pick, scope = 'all'
+  const hasRetry = progress.results.some(r => r && r.outcome !== 'passed')
+  let pick, scope = fromList ? (hasRetry ? 'review' : 'remaining') : 'all'
 
   function update() {
     const n = pick?.selected.size ?? 0
@@ -66,6 +69,10 @@ export function chooseQuestions(pack, progress, labels, begin) {
   function filter() {
     try {
       pick = selectQuestions(pack, progress, prompt.value, scope)
+      if (fromList && scope === 'all') {
+        pick.matches = pick.matches.filter(i => progress.results[i]?.outcome !== 'passed')
+        pick.selected = new Set(pick.matches)
+      }
       prompt.removeAttribute('aria-invalid')
     } catch (error) {
       pick = null
@@ -76,7 +83,9 @@ export function chooseQuestions(pack, progress, labels, begin) {
   }
   prompt.oninput = e => { if (!e.isComposing) filter() }
   prompt.oncompositionend = filter
-  for (const [key, label] of Object.entries({ all: '全部', remaining: '未作答', review: '待复测' })) {
+  const filters = fromList ? { review: '待复测', remaining: '未作答', all: '两者' } :
+    { all: '全部', remaining: '未作答', review: '待复测' }
+  for (const [key, label] of Object.entries(filters)) {
     const b = button(label, () => {
       if (key === scope) return
       scope = key
@@ -87,6 +96,6 @@ export function chooseQuestions(pack, progress, labels, begin) {
     scopes.append(b)
   }
   filter()
-  sheet('挑题练习', el('div', 'pick-body', scopes, prompt, note, list),
+  sheet(fromList ? '按清单挑题' : '挑题练习', el('div', 'pick-body', scopes, prompt, note, list),
     el('div', 'pick-foot', paging, el('div', 'spread', status, all, none), start))
 }

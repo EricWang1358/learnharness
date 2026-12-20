@@ -378,7 +378,19 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 				await contains(phone("return-dialog") + " [role=alert]", "顺序不一致");
 				assert.equal(await page.$(phone("pick")), null);
 			}
-			await pasteMarker("我的复习清单\n" + marker);
+			if (apply) {
+				const list = resolve(downloads, "LearnH-review.txt");
+				const input = await (await page.$(phone("list-file")))!.toElement("input");
+				await pasteMarker(marker);
+				await writeFile(list, marker + "\n" + marker);
+				await input.uploadFile(list);
+				await contains(phone("return-dialog") + " [role=alert]", "完整清单");
+				assert.equal(await page.$(phone("match") + ":enabled"), null);
+				await writeFile(list, "我的复习清单\n" + marker);
+				await input.uploadFile(list);
+				await page.waitForSelector(phone("match") + ":enabled");
+				assert.equal(await page.$eval(phone("marker"), el => (el as HTMLTextAreaElement).value), marker.split(/\r?\n/).at(-1));
+			} else await pasteMarker("我的复习清单\n" + marker);
 			if (!apply) await capture("phone-form");
 			await click(phone("match"));
 			await contains(phone("pick"), "2 题");

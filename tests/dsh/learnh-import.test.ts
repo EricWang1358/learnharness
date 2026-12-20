@@ -1,7 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseBatch, stripLabel } from "../../integrations/dsh-go-learnh/editor/import.js";
+import { readReviewFile, reviewLine } from "../../integrations/dsh-go-learnh/editor/review-file.js";
 import { FORMAT, VERSION, normalizePack } from "../../integrations/dsh-go-learnh/lib/pack.js";
+
+test("review TXT reads one final code, discards notes and refuses malformed or ambiguous files", async () => {
+	const code = "LearnH-1 " + "4".repeat(64) + " SRHUPN";
+	const file = (text: string) => new File([text], "复习清单.TXT");
+	assert.equal(await readReviewFile(file("\ufeff无关的私密笔记\r\n" + code + "\r\n")), code);
+	assert.equal(reviewLine("作答清单\r" + code + " "), code);
+	for (const bad of [code + "\r\n" + code, code + "\nfooter", code + "R".repeat(195), code + "Z",
+		"前缀" + code, "x".repeat(12000) + "\n" + code]) {
+		assert.throws(() => reviewLine(bad), /完整清单/);
+	}
+	await assert.rejects(readReviewFile(new File([code], "probe.html")), /12 KiB/);
+	await assert.rejects(readReviewFile(new File([new Uint8Array([255, 0]), "\n" + code], "bad.txt")), /UTF-8/);
+	const large = file("字".repeat(4097));
+	large.arrayBuffer = () => { throw new Error("Do not read oversized text"); };
+	await assert.rejects(readReviewFile(large), /12 KiB/);
+});
 
 test("editor recognizes explicit original keys while preserving paragraphs, examples and source explanations", () => {
 	const questions = parseBatch([
