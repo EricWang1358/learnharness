@@ -12,7 +12,8 @@ import { useUiText } from "./ui-language";
 export function openingImageModel(catalog?: Pick<ModelCatalogHttpResponse, "models" | "slots">) {
 	const pin = catalog?.slots.strong?.model;
 	const model = pin && catalog?.models.find(row => row.provider === pin.provider && row.id === pin.id);
-	return { name: pin?.id, supported: model?.input.includes("image") };
+	// Older catalogs may list a valid text model without input metadata.
+	return { name: pin?.id, supported: Array.isArray(model?.input) ? model.input.includes("image") : undefined };
 }
 
 /** Both source surfaces retain the pasted files until navigation succeeds.

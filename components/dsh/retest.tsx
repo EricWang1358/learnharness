@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ListChecks, LoaderCircle, Search, WandSparkles, X } from "lucide-react";
-import type { RetestBatch, RetestDetail, RetestItem, RetestPage, RetestReason, RetestRef, RetestStatus } from "@/src/core";
+import type { RetestBatch, RetestDetail, RetestPage, RetestReason, RetestRef, RetestStatus } from "@/src/core";
 import { HostDialog } from "../host-dialog";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { DshPicker } from "./picker";
@@ -76,16 +76,22 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 	const [error, fail] = useState("");
 	const [refresh, reload] = useState(0);
 	const [current, open] = useState<RetestRef & { title?: string }>();
+	const pane = useRef<HTMLDivElement>(null);
 	const [focusAnswer, requestFocus] = useState(1);
 	const [drafts] = useState(() => new Map<string, RetestDraft>());
-	const refreshList = useCallback(() => { setPage(undefined); reload(n => n + 1); }, []);
+	const refreshList = useCallback(() => { setPage(undefined); setPlan(undefined); reload(n => n + 1); }, []);
 	const move = (position = 0, tab = status, searching = false) => {
 		// Pagination retains checked rows. A new filter defines a new set,
 		// so a hidden question can never be sent by accident.
 		if (searching || tab !== status) { pick(new Set()); setPlan(undefined); }
 		select(tab); paginate(position); open(undefined); requestFocus(n => searching ? 0 : n + 1); setPage(undefined); fail("");
 	};
-	const choose = (item: RetestItem) => { requestFocus(n => n + 1); open(item); };
+	const choose = (item: RetestRef) => {
+		requestFocus(n => n + 1);
+		open(item);
+		// On narrow screens the suggestions and preview share one scroller.
+		if (pane.current?.clientHeight) pane.current.querySelector("header")?.scrollIntoView({ block: "start" });
+	};
 	const suggest = (result?: Suggestion) => {
 		setPlan(result);
 		if (result?.items.length) {
@@ -104,6 +110,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 				}
 				fail("");
 				setPage(result);
+				pick(previous => previous.size ? new Set(result.selectable.filter(item => previous.has(item.id)).map(item => item.id)) : previous);
 				// Keep the comparison visible even after a pass removes the
 				// current item from this filter. Never advance on a save.
 				open(previous => previous ?? result.items[0]);
@@ -184,16 +191,18 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 			</div>}
 		</aside>
 		{!offline ? <section className="ds-retest-main">
-			{asking && <RetestAdvisor filters={{ space, status, query, from, to }} selectable={selectable}
-				goal={goal} setGoal={setGoal} plan={plan} suggest={suggest} locked={locked} setLocked={setLocked}
-				selection={selection} toggle={toggle} current={current?.id} preview={open} refresh={refreshList} />}
-			{current ? <>
-				<header><span title={title}>{title}</span></header>
-				<Detail key={current.id} item={current} space={space} close={close} drafts={drafts} saved={refreshList}
-					locked={locked} setLocked={setLocked} focusAnswer={0} preview={{ selected: selection.has(current.id), toggle: () => toggle(current.id) }} />
-				<RetestLaunch space={space} items={selected} order={order} arrange={arrange} clear={() => pick(new Set())}
-					close={close} locked={locked} setLocked={setLocked} confirm={!!plan?.items.length} />
-			</> : empty}
+			<div className="ds-retest-body" ref={pane}>
+				{asking && <RetestAdvisor key={JSON.stringify([status, query, from, to])} filters={{ space, status, query, from, to }} selectable={selectable}
+					goal={goal} setGoal={setGoal} plan={plan} suggest={suggest} locked={locked} setLocked={setLocked}
+					selection={selection} toggle={toggle} current={current?.id} preview={choose} refresh={refreshList} />}
+				{current ? <>
+					<header><span title={title}>{title}</span></header>
+					<Detail key={current.id} item={current} space={space} close={close} drafts={drafts} saved={refreshList}
+						locked={locked} setLocked={setLocked} focusAnswer={0} preview={{ selected: selection.has(current.id), toggle: () => toggle(current.id) }} />
+				</> : empty}
+			</div>
+			{current && <RetestLaunch space={space} items={selected} order={order} arrange={arrange} clear={() => pick(new Set())}
+				close={close} locked={locked} setLocked={setLocked} confirm={!!plan?.items.length} />}
 		</section> : current ? <Detail key={current.id} item={current} space={space} close={close} drafts={drafts}
 			locked={locked} setLocked={setLocked} saved={refreshList} focusAnswer={focusAnswer}
 			next={after || more ? () => after ? choose(after) : move(offset + limit) : undefined} /> : empty}

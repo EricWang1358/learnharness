@@ -197,6 +197,21 @@ test("DSH suggests mistakes only on request, lets the learner edit before starti
 		assert.deepEqual(await page.$$eval(proposed + " button", els => els.map(el => el.textContent)),
 			[0, 2, 30].map(i => items[i]!.preview));
 		await capture("recommended");
+		// Expanding dates and recommendations must never push confirmation
+		// behind the bottom of the dialog, even in a short, narrow window.
+		await page.setViewport({ width: 350, height: 667 });
+		await click(control("dates"));
+		await page.waitForSelector(control("from"), { visible: true });
+		for (const name of ["order", "start"]) {
+			assert.ok(await page.$eval(control(name), el => {
+				const r = el.getBoundingClientRect();
+				const frame = el.closest(".ds-retest")!.getBoundingClientRect();
+				return r.bottom <= frame.bottom && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+			}), name + " should remain completely visible");
+		}
+		await capture("compact");
+		await click(control("dates"));
+		await page.setViewport({ width: 1500, height: 960 });
 		await click(proposed + " > div:last-child button");
 		await contains(control("preview"), "如何决定下一次重试的时间");
 		await selected(3);

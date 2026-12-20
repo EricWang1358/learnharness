@@ -1172,6 +1172,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"AI 返回的题序不完整或有重复，请重试或改用列表顺序。": "AI sorting omitted or repeated questions. Retry or use list order.",
 		"已取消 AI 排序。": "AI sorting cancelled.",
 		"从错题里抽": "Pick from mistakes",
+		"想练错题？先输入或口述要求，再点「从错题里抽」。": "Type or dictate your review goal, then select “Pick from mistakes”.",
 		"AI 帮我选": "Ask AI to pick",
 		"收起选题建议": "Hide suggestions",
 		"这次想复习什么？": "What would you like to review?",

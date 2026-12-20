@@ -141,6 +141,40 @@ test("DraftShell aborts pending send on provider failure and allows an explicit 
 	} finally { await f.close(); }
 });
 
+test("DSH practice review waits for the final spoken words without submitting the draft", async t => {
+	const prefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => {
+		if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = prefix;
+	});
+	const goals: string[] = [];
+	function Draft() {
+		const [text, setText] = useState("优先练");
+		const mirror = React.useRef(text);
+		return <DraftShell mode="practice" busy={false} text={text} onChange={value => {
+			mirror.current = value; setText(value);
+		}} onReview={() => goals.push(mirror.current)} onSend={() => assert.fail("unexpected send")} />;
+	}
+	const f = await fixture("/chat/new", <Draft />, lesson, "none");
+	try {
+		const review = () => document.querySelector<HTMLButtonElement>('[data-testid="practice-retest-ask"]')!;
+		await f.dictate();
+		await f.click(review());
+		assert.deepEqual(goals, []);
+		await f.settle();
+		assert.deepEqual(goals, []);
+		assert.equal(field().textContent, "优先练");
+		await f.dictate();
+		await f.click(review());
+		assert.deepEqual(goals, []);
+		await f.settle(Response.json({ text: "工具调用" }));
+		assert.deepEqual(goals, ["优先练工具调用"]);
+		assert.equal(field().textContent, "优先练工具调用");
+		assert.equal(f.posts(), 0);
+	} finally { await f.close(); }
+});
+
 test("a failed flush request keeps the recovered draft and requires explicit confirmation to send", async () => {
 	const sent: string[] = [];
 	function Draft() { const [text, setText] = useState("typed topic"); return <DraftShell busy={false} text={text} onChange={setText} onSend={() => { sent.push(text); }} />; }

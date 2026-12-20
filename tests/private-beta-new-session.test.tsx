@@ -330,7 +330,9 @@ for (const language of ["en", "zh"] as const) test("stable DSH New Session freez
 	assert.equal(send.getAttribute("aria-disabled"), null);
 	assert.ok(f.query('[data-testid="attach-files"]'));
 	assert.equal(editor.textContent, submitted);
-	assert.match(f.query('[role="alert"]')?.textContent ?? "", /Your message is still here/);
+	assert.equal(f.query('[role="alert"]')?.textContent, language === "en"
+		? "Couldn’t open the session. Your message is still here. Try sending again."
+		: "课程未能打开，草稿已保留，请重新发送。");
 	assert.equal(readOpeningPromptEntry(created), undefined);
 
 	await f.type(retry);
