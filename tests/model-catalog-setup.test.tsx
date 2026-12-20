@@ -11,6 +11,7 @@ import { AgentSection } from "../components/settings/agent-section.tsx";
 import { providerKeyLabel, classifyKeys } from "../components/settings/keys-section.tsx";
 import { checkAntigravityStatus, refreshRemoteModelCatalog, useModelCatalog } from "../components/model-catalog.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
+import { confirmOpeningImageSlot } from "../components/opening-images.tsx";
 import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, strongKeyless, openModelPicker } from "../components/setup-cta.tsx";
 import { StatsBar } from "../components/stats-bar.tsx";
 import { sessionModelSnapshot } from "../src/core/settings-resolution.ts";
@@ -511,6 +512,50 @@ test("initial setup exposes no advanced controls and preserves all saved retenti
 	assert.equal(writes[0]?.cheap?.cacheRetention, "short");
 	assert.equal(writes[0]?.vision?.cacheRetention, "none");
 	assert.equal(writes[0]?.strong?.model?.id, b.id);
+});
+
+test("a screenshot joins an ongoing catalog refresh only for the same connected image model", async () => {
+	installFetch();
+	await render(<Reader />);
+	const before = catalog();
+	const expected = before.slots.strong!.model;
+	const signal = new AbortController().signal;
+	await answer(0, before);
+	await act(async () => notifySettingsSaved("keys"));
+	assert.equal(snapshot.catalog, undefined, "the picker must hide invalidated entries");
+	const waiting = confirmOpeningImageSlot(expected, signal);
+	assert.equal(requests.length, 2);
+	await answer(1, before);
+	assert.deepEqual(await waiting, before.slots.strong);
+	assert.equal(await confirmOpeningImageSlot(undefined, signal), undefined, "no previously verified route");
+	const replaced = catalog();
+	replaced.slots.strong = { model: { provider: b.provider, id: b.id } };
+	for (const next of [replaced, { ...before, models: [{ ...a, input: ["text" as const] }] }, catalog(false), null]) {
+		await act(async () => notifySettingsSaved("keys"));
+		const pending = confirmOpeningImageSlot(expected, signal);
+		await answer(requests.length - 1, next);
+		assert.equal(await pending, undefined, "never send to a changed, text-only, missing or failed route");
+	}
+	assert.equal(requests.length, 6, "no extra fetches");
+});
+
+test("aborting a screenshot or superseding the catalog prevents a late send", async () => {
+	installFetch();
+	await render(<Reader />);
+	const before = catalog();
+	const expected = before.slots.strong!.model;
+	await answer(0, before);
+	await act(async () => notifySettingsSaved("keys"));
+	const page = new AbortController();
+	const abandoned = confirmOpeningImageSlot(expected, page.signal);
+	page.abort();
+	assert.equal(await abandoned, undefined);
+	const old = confirmOpeningImageSlot(expected, new AbortController().signal);
+	await act(async () => notifySettingsSaved("keys"));
+	await answer(2, before);
+	await answer(1, before);
+	assert.equal(await old, undefined);
+	assert.deepEqual(snapshot.catalog, before, "the new reader still has its own result");
 });
 
 test("OpenCode's saved shared credential names both Pi providers without changing addable-provider semantics", () => {

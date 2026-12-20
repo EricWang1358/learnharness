@@ -380,11 +380,11 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 	// Save stores the slots and never sends (owner ruling 2026-10-09) —
 	// the learner sends the draft themselves.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured, !managedDshBeta);
-	const { clipboard, notice, overlay, supported } = useOpeningImages(catalog, busy, !managedDshBeta);
+	const { clipboard, notice, overlay, imageSlot } = useOpeningImages(catalog, busy, !managedDshBeta);
 	const workspace = useWorkspace();
 	const [setupOpen, setSetupOpen] = useState(false);
 
-	const send = useCallback(() => {
+	const send = useCallback(async () => {
 		const draft = textRef.current.trim();
 		const files = clipboard?.capture().files ?? [];
 		if ((!draft && !files.length) || startingRef.current) return;
@@ -396,7 +396,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 				return;
 			}
 			const strong = catalog?.slots.strong?.model;
-			if ((files.length && !supported) || selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+			if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
 				openModelPicker();
 				return;
 			}
@@ -405,26 +405,33 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 		startingRef.current = controller;
 		setBusy(true);
 		setStartError(null);
-		void startDraftSession(
-			draft, managedDshBeta ? managedDshBetaFetch : fetch,
-			practice ? "practice" : undefined, practice ? picksRef.current : undefined,
-			starterRef.current, managedDshBeta ? undefined : JSON.stringify(catalog?.slots.strong),
-			workspace?.state ? { ...workspace.draft, space: workspace.state.active ?? null } : undefined,
-			files, controller.signal,
-			uiText(practice ? "Practice from a screenshot" : "Learn from a screenshot"),
-		)
-			.then((target) => {
-				if (controller.signal.aborted) return;
-				if (target) router.push(target);
-				else { startingRef.current = null; setBusy(false); }
-			})
-			.catch((error: unknown) => {
-				if (controller.signal.aborted) return;
+		try {
+			const slot = files.length ? await imageSlot(controller.signal) : catalog?.slots.strong;
+			if (controller.signal.aborted) return;
+			if (files.length && !slot) {
 				startingRef.current = null;
 				setBusy(false);
-				setStartError(error instanceof NativeDshSettingsRequired ? "dsh-settings" : error instanceof ExistingDshLesson ? "existing" : "start");
-			});
-	}, [router, configured, zeroKeys, catalog, managedDshBeta, practice, workspace, clipboard, supported, uiText]);
+				openModelPicker();
+				return;
+			}
+			const target = await startDraftSession(
+				draft, managedDshBeta ? managedDshBetaFetch : fetch,
+				practice ? "practice" : undefined, practice ? picksRef.current : undefined,
+				starterRef.current, managedDshBeta ? undefined : JSON.stringify(slot),
+				workspace?.state ? { ...workspace.draft, space: workspace.state.active ?? null } : undefined,
+				files, controller.signal,
+				uiText(practice ? "Practice from a screenshot" : "Learn from a screenshot"),
+			);
+			if (controller.signal.aborted) return;
+			if (target) router.push(target);
+			else { startingRef.current = null; setBusy(false); }
+		} catch (error) {
+			if (controller.signal.aborted) return;
+			startingRef.current = null;
+			setBusy(false);
+			setStartError(error instanceof NativeDshSettingsRequired ? "dsh-settings" : error instanceof ExistingDshLesson ? "existing" : "start");
+		}
+	}, [router, configured, zeroKeys, catalog, managedDshBeta, practice, workspace, clipboard, imageSlot, uiText]);
 
 	return (
 		<>

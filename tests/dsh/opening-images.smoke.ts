@@ -41,6 +41,8 @@ test("DSH screenshot opening preserves the draft through a model switch and send
 		const page = await browser.newPage();
 		page.setDefaultTimeout(20_000);
 		const created: unknown[] = [];
+		let holdReads = false;
+		const held: (() => void)[] = [];
 		const sent: { type: string; text: string; images?: { mimeType: string; data: string }[] }[] = [];
 		await page.setRequestInterception(true);
 		page.on("request", request => {
@@ -50,7 +52,9 @@ test("DSH screenshot opening preserves the draft through a model switch and send
 				if (url.pathname === "/api/chats") created.push(JSON.parse(request.postData()!));
 				if (url.pathname === "/api/chat") sent.push(JSON.parse(request.postData()!).input);
 			}
-			void request.continue({ headers: { ...request.headers(), ...headers } });
+			const resume = () => void request.continue({ headers: { ...request.headers(), ...headers } });
+			if (holdReads && request.method() === "GET" && url.pathname === "/api/models") held.push(resume);
+			else resume();
 		});
 		const capture = async (name: string) => {
 			if (process.env.LH_DSH_SCREENSHOTS) await page.screenshot({
@@ -120,8 +124,25 @@ test("DSH screenshot opening preserves the draft through a model switch and send
 			assert.equal(await page.$eval(editor, element => element.textContent), text);
 			assert.equal(await page.$eval(strip + " img", image => image.getAttribute("alt")), "题目.png");
 			await capture(label + "-draft");
+			// A second signal from the embedded DSH runtime can invalidate
+			// the just-saved slot right as the learner presses Enter.
+			if (label !== "teach") {
+				await page.waitForNetworkIdle({ idleTime: 350, concurrency: 2 });
+				holdReads = true;
+				await page.evaluate(() => window.dispatchEvent(new CustomEvent("lh:settings-saved", { detail: { section: "keys" } })));
+				await page.waitForSelector(warning);
+			}
 			await page.focus(editor);
 			await page.keyboard.press("Enter");
+			if (holdReads) {
+				await page.keyboard.press("Enter");
+				assert.equal(await page.$('[data-testid="model-menu"]'), null, "a pending check must not steal focus");
+				assert.equal(created.length, index);
+				assert.equal(sent.length, index);
+				assert.ok(held.length);
+				holdReads = false;
+				for (const resume of held.splice(0)) resume();
+			}
 			await page.waitForFunction(() => /^\/chat\/(?!new$)[\w-]+$/.test(location.pathname));
 			if (label === "teach") await page.waitForFunction(() => document.body.innerText.includes("已读取截图中的算式"));
 			else await page.waitForSelector('[data-testid="practice-thinking-field"]', { visible: true });

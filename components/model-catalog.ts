@@ -98,6 +98,27 @@ export async function refreshRemoteModelCatalog() {
 
 const disabledCatalog = { catalog: undefined, failed: false };
 
+/** Join the current read during an explicit send. A connection change can
+ * invalidate the catalog just after the picker saved a new Strong slot.
+ * Never retry the send or start a second fetch. */
+export function catalogForSend(signal: AbortSignal): Promise<ModelCatalogHttpResponse | undefined> {
+	if (signal.aborted || catalogError) return Promise.resolve(undefined);
+	const read = catalogInflight;
+	if (!read) return Promise.resolve(catalogCache);
+	const generation = catalogGeneration;
+	return new Promise(resolve => {
+		const stop = () => finish(undefined);
+		const finish = (value: ModelCatalogHttpResponse | undefined) => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", stop);
+			resolve(value);
+		};
+		const timer = setTimeout(stop, 3000);
+		signal.addEventListener("abort", stop, { once: true });
+		void read.then(() => finish(generation === catalogGeneration && !catalogError ? catalogCache : undefined), stop);
+	});
+}
+
 export function useModelCatalog(enabled = true): { catalog: ModelCatalogHttpResponse | undefined; failed: boolean; refresh: () => void } {
 	const [snapshot, setSnapshot] = useState(() => enabled ? { catalog: catalogCache, failed: catalogError } : disabledCatalog);
 	useEffect(() => {

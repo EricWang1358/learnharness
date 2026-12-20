@@ -77,7 +77,7 @@ export function Home({
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef<AbortController | null>(null);
 	useLayoutEffect(() => () => startingRef.current?.abort(), []);
-	const { clipboard, notice, overlay, supported } = useOpeningImages(catalog, busy);
+	const { clipboard, notice, overlay, imageSlot } = useOpeningImages(catalog, busy);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
 	const dictation = useDictation({
@@ -162,7 +162,7 @@ export function Home({
 			return;
 		}
 		const strong = catalog?.slots.strong?.model;
-		if ((files.length && !supported) || selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
 			openModelPicker();
 			return; // Preserve the draft and never create an orphan session.
 		}
@@ -171,6 +171,14 @@ export function Home({
 		setBusy(true);
 		setStartError(false);
 		try {
+			const slot = files.length ? await imageSlot(request.signal) : catalog?.slots.strong;
+			if (request.signal.aborted) return;
+			if (files.length && !slot) {
+				startingRef.current = null;
+				setBusy(false);
+				openModelPicker();
+				return;
+			}
 			// The map context (owner, 2026-10-04): picks in EITHER mode ride
 			// the CREATION as graphContext — the server writes a
 			// graph-context marker as message[0] (a separate custom message
@@ -182,7 +190,7 @@ export function Home({
 				...(workspace?.state && { workspace: { ...workspace.draft, space: workspace.state.active ?? null } }),
 				...(mode === "practice" ? { kind: "practice" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(catalog?.slots.strong), files, request.signal);
+			}, fetch, JSON.stringify(slot), files, request.signal);
 			if (request.signal.aborted) return;
 			router.push(target);
 		} catch {
