@@ -10,27 +10,44 @@ export type AssistantCatalog = NonNullable<DshPanel["subagent"]> & { models: Mod
 type Props = { value: AssistantCatalog; update: (data: AssistantCatalog) => void };
 const key = (model?: AssistantModel) => model ? JSON.stringify([model.provider, model.model]) : "";
 const route = ({ provider, model }: AssistantModel) => ({ provider, model });
+const limitsDraft = (limits: NonNullable<AssistantCatalog["limits"]>, revision: number) =>
+	({ revision, depth: String(limits.maxDepth), cap: String(limits.maxActiveSubagents) });
 
 function Limits({ value, update }: Props) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
-	const [depth, editDepth] = useState(String(value.limits!.maxDepth));
-	const [cap, editCap] = useState(String(value.limits!.maxActiveSubagents));
+	const revision = value.limitsRevision!;
+	const [draft, setDraft] = useState(() => limitsDraft(value.limits!, revision));
+	// A new revision without a local acknowledgement resets the form, as the
+	// old keyed remount did. A local acknowledgement advances the draft below.
+	if (draft.revision !== revision) setDraft(limitsDraft(value.limits!, revision));
+	const { depth, cap } = draft;
+	const edit = (field: "depth" | "cap", text: string) => setDraft(previous => ({ ...previous, [field]: text }));
 	const [busy, wait] = useState(false);
 	const valid = /^\d+$/.test(depth) && /^\d+$/.test(cap) && Number.isSafeInteger(+depth) && Number.isSafeInteger(+cap) && +cap >= 1;
 	const changed = +depth !== value.limits!.maxDepth || +cap !== value.limits!.maxActiveSubagents;
 	const save = async () => {
 		if (!valid || busy || !changed) return;
 		wait(true);
-		const next = await w.act<AssistantCatalog>({ action:"assistant-limits", revision:value.limitsRevision,
+		const next = await w.act<AssistantCatalog>({ action:"assistant-limits", revision,
 			maxDepth:+depth, maxActiveSubagents:+cap }, uiText("已更新 DSH 子代理运行限制"));
-		if (next) update(next);
+		if (next) {
+			if (next.limits && next.limitsRevision !== undefined) {
+				const accepted = limitsDraft(next.limits, next.limitsRevision);
+				setDraft(latest => latest.revision !== revision ? latest : {
+					revision: accepted.revision,
+					depth: latest.depth === depth ? accepted.depth : latest.depth,
+					cap: latest.cap === cap ? accepted.cap : latest.cap,
+				});
+			}
+			update(next);
+		}
 		wait(false);
 	};
 	return <div className="ds-group" data-testid="dsh-delegation-limits">
 		<strong>{uiText("运行限制")}</strong>
-		<label className="ds-row">{uiText("委派深度")}<input type="number" min={0} step={1} value={depth} onChange={e => editDepth(e.target.value)} /></label>
-		<label className="ds-row">{uiText("每课并发上限")}<input type="number" min={1} step={1} value={cap} onChange={e => editCap(e.target.value)} /></label>
+		<label className="ds-row">{uiText("委派深度")}<input type="number" min={0} step={1} value={depth} onChange={e => edit("depth", e.target.value)} /></label>
+		<label className="ds-row">{uiText("每课并发上限")}<input type="number" min={1} step={1} value={cap} onChange={e => edit("cap", e.target.value)} /></label>
 		<p>{!valid ? uiText("请填写整数，深度至少为 0，并发上限至少为 1。") : +depth === 0 ? uiText("深度为 0 时不能启动新助教。")
 			: uiText("助教占用一层委派深度。超出并发上限的任务排队等候，调低上限不会中断正在运行的任务。")}</p>
 		<button className="ds-button" disabled={busy || !valid || !changed} onClick={() => void save()}>{uiText("保存运行限制")}</button>
@@ -83,6 +100,6 @@ export function SubagentSettings({ value, update }: Props) {
 		<summary>{uiText("DSH 子代理设置")}</summary>
 		<p>{uiText("这些设置会应用于学习版内的 DSH 会话。当前助教的角色分工保留在上方。")}</p>
 		{value.routesRevision !== undefined && <Routes key={"routes-" + value.routesRevision} value={value} update={update} />}
-		{value.limits && value.limitsRevision !== undefined && <Limits key={"limits-" + value.limitsRevision} value={value} update={update} />}
+		{value.limits && value.limitsRevision !== undefined && <Limits value={value} update={update} />}
 	</details>;
 }
