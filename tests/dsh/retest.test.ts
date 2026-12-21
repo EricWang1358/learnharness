@@ -263,7 +263,16 @@ test("selection spans all pages of a keyword intersection in list order without 
 	assert.deepEqual(first.counts, { pending: 42, skipped: 1, passed: 0 });
 	assert.equal(first.items.length, 30);
 	assert.equal(second.items.length, 12);
-	const expected = [...first.items, ...second.items].map(({ course, id }) => ({ course, id }));
+	const full = list({ ...filter, limit: 100 });
+	const beyond = list({ ...filter, offset: 90 });
+	assert.deepEqual([...first.items, ...second.items], full.items);
+	assert.deepEqual(list({ ...filter, offset: 40, limit: 1 }).items, full.items.slice(40, 41));
+	assert.equal(beyond.offset, 90);
+	assert.deepEqual(beyond.items, []);
+	assert.deepEqual(beyond.selectable, full.selectable);
+	assert.deepEqual(beyond.counts, full.counts);
+	assert.doesNotMatch(JSON.stringify(full), /deferredPreview|图像参考解|原判词/);
+	const expected = full.items.map(({ course, id }) => ({ course, id }));
 	assert.deepEqual(first.selectable, expected);
 	assert.deepEqual(second.selectable, expected);
 	assert.equal(new Set(first.selectable.map(x => x.id)).size, 42);
@@ -282,6 +291,22 @@ test("selection spans all pages of a keyword intersection in list order without 
 	assert.deepEqual(candidates({ ...filter, status: "passed" }), pool.slice(0, 1));
 	assert.deepEqual(candidates(filter), pool.slice(1));
 	assert.equal(list({ ...filter, status: "skipped" }).selectable.length, 1);
+});
+
+test("paginated retest previews keep desktop word banks and Unicode truncation consistent with details and suggestions", t => {
+	const beforeEmoji = "X".repeat(119);
+	const source = { ...assistedPractice, messages: [
+		...practice(1, "surrendered", false, beforeEmoji + "😀tail"),
+		...practice(2, "surrendered", false, "请填写：____\n词库：甲、乙"),
+	] };
+	const { list, detail, candidates } = fixture(t, source);
+	const page = list();
+	const previews = page.items.map(({ preview }) => preview);
+	assert.equal(previews.length, 2);
+	assert.equal(previews[page.items.findIndex(row => row.messageId === "problem1")], beforeEmoji + "…");
+	assert.equal(previews[page.items.findIndex(row => row.messageId === "problem2")], "请填写：____");
+	assert.deepEqual(page.items.map(row => detail(row).preview), previews);
+	assert.deepEqual(candidates().map(row => row.preview), previews);
 });
 
 test("AI candidates use only source previews and known formats, never prior attempts, solutions or client input", t => {
