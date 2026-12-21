@@ -154,3 +154,127 @@ test("source links preserve the question anchor and a variation excludes prior a
 	assert.equal(variantDraft(sample, "换个条件", undefined, true), "换个条件\n\n" + sample.question);
 	assert.match(variantDraft({ ...sample, question: "哪一项成立？" }, "换个条件", undefined, true), /A、5/);
 });
+
+function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
+
+for (const ownsFocus of [true, false]) test(`Retest Clear dates ${ownsFocus ? "keeps keyboard focus in the calendar controls" : "leaves another owner alone"} through a failed reload`, async () => {
+	const React = await import("react");
+	const { act, createElement: e } = React;
+	const { parseHTML } = await import("linkedom");
+	const { installModalDom } = await import("./modal-dom.ts");
+	const dom = parseHTML('<html><body><main></main></body></html>');
+	const doc = dom.document;
+	Object.defineProperty(doc, "oninput", { value: null, configurable: true });
+	Object.defineProperty(doc, "compatMode", { value: "CSS1Compat", configurable: true });
+	Object.assign(dom.window, { getSelection: () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 }) });
+	const empty = { items: [], selectable: [], counts: { pending: 0, passed: 0, skipped: 0 }, total: 0, offset: 0 };
+	const held = deferred<Response>(), started = deferred<void>();
+	const requests: Record<string, unknown>[] = [];
+	let workspaceReads = 0;
+	const globals = { React, window: dom.window, document: doc, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
+		Event: dom.window.Event, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true,
+		fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+			assert.equal(String(input), "/api/dsh-workspace", "only synthetic workspace/list reads");
+			if ((init?.method ?? "GET") === "GET") {
+				workspaceReads++;
+				return Response.json({ active: "fixture-space", spaces: [{ id: "fixture-space", name: "Synthetic", root: "/fixture", output: "notes" }],
+					courses: {}, flavor: { mode: "learn", autoNotes: false }, permissions: [], tasks: [], approvals: [], traces: {}, creator: {}, interludeRunning: [] });
+			}
+			assert.equal(init?.method, "POST");
+			const body = JSON.parse(String(init?.body));
+			assert.equal(body.action, "retest-list", "transport is POST but fixture allows read action only");
+			requests.push(body);
+			if (requests.length === 3) { started.resolve(); return held.promise; }
+			return Response.json(empty);
+		} };
+	const savedGlobals = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, globals);
+	const restore = installModalDom(dom);
+	const { createRoot } = await import("react-dom/client");
+	const { InteractionLayersProvider } = await import("../components/interaction-layers.tsx");
+	const { ServerEventsProvider } = await import("../components/server-events.tsx");
+	const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
+	const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
+	const { LanguageProvider } = await import("../components/ui-language.tsx");
+	// WorkspaceProvider selects the desktop implementation at module load.
+	const previousPrefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	const { WorkspaceProvider, useWorkspace } = await import("../components/dsh/workspace.tsx").finally(() => {
+		if (previousPrefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = previousPrefix;
+	});
+	const { RetestDialog } = await import("../components/dsh/retest.tsx");
+	const router = { bfcacheId: "only-calendar-qa", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, replace() {}, async prefetch() {},
+		push() { assert.fail("calendar-only QA must not navigate"); } };
+	function Dialog() {
+		return useWorkspace()?.state ? e(RetestDialog, { initialSpace: "fixture-space", close: () => assert.fail("not closing the dialog") }) : null;
+	}
+	const root = createRoot(doc.querySelector("main")!);
+	const find = <T extends HTMLElement = HTMLElement>(selector: string) => doc.querySelector<T>(selector)!;
+	const click = (node: HTMLElement) => act(async () => { node.click(); });
+	const tick = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 15)); });
+	try {
+		await act(async () => root.render(e(InteractionLayersProvider, {
+			children: e(AppRouterContext.Provider, { value: router },
+				e(PathnameContext.Provider, { value: "/chat/new" },
+					e(ServerEventsProvider, { connect: () => ({ close() {}, onOpen() {}, onEvent() {} }),
+						children: e(LanguageProvider, { initial: "en",
+							children: e(WorkspaceProvider, { children: e(Dialog) }),
+						}),
+					}))),
+		})));
+		await tick();
+		const calendar = find<HTMLButtonElement>('[data-testid="retest-dates"]');
+		assert.equal(calendar.getAttribute("aria-label"), "Filter by answer date");
+		assert.equal(calendar.disabled, false);
+		await click(calendar);
+		assert.equal(calendar.getAttribute("aria-expanded"), "true");
+		const from = find<HTMLInputElement>('[data-testid="retest-from"]');
+		const to = find<HTMLInputElement>('[data-testid="retest-to"]');
+		from.focus();
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(from, "2026-12-20");
+			from.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		await tick();
+		assert.equal(to.getAttribute("min"), "2026-12-20");
+		assert.equal(calendar.getAttribute("data-active"), "true");
+		const clear = [...doc.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === "Clear dates")!;
+		assert(clear);
+		const search = find<HTMLInputElement>('.ds-retest-search input');
+		const before = ownsFocus ? clear : search;
+		before.focus();
+		assert.equal(doc.activeElement, before);
+		await click(clear);
+		await act(async () => { await started.promise; });
+		const handoff = doc.activeElement;
+		assert.equal(clear.isConnected, false);
+		assert.equal(calendar.isConnected, true);
+		assert.equal(calendar.getAttribute("aria-expanded"), "true");
+		assert.equal(calendar.getAttribute("data-active"), "false");
+		assert.equal(from.value, "");
+		assert.equal(to.hasAttribute("min"), false);
+		assert.match(find('.ds-retest-list [role="status"]').textContent ?? "", /Loading/);
+		await act(async () => held.resolve(Response.json({ error: "Fixture list unavailable." }, { status: 503 })));
+		assert.equal(find('.ds-retest-list [role="alert"]').textContent, "Fixture list unavailable.");
+		assert.equal(workspaceReads, 1);
+		assert.deepEqual(requests, ["", "2026-12-20", ""].map(from => ({
+			action: "retest-list", space: "fixture-space", status: "pending", query: "", from, to: "", offset: 0, limit: 30,
+		})));
+		const expected = ownsFocus ? calendar : search;
+		assert.equal(handoff === expected && doc.activeElement === expected, true,
+			"the disappearing owned Clear must transfer to the connected Calendar, without moving other focus on completion");
+	} finally {
+		held.resolve(Response.json(empty));
+		try {
+			await act(async () => root.unmount());
+			await new Promise(resolve => setTimeout(resolve, 5));
+		} finally {
+			restore();
+			for (const [key, descriptor] of savedGlobals) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	}
+});
