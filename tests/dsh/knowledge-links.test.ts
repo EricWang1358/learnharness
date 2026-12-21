@@ -35,13 +35,17 @@ async function preview(g: StudyGraph, links = [pair]) {
 
 test("scope is local by default and only explicit graph linking in this turn widens it", () => {
 	for (const prompt of ["把工作区里的知识点串起来", "找出可以连一连的子图", "把全局变量与局部变量这两个节点用虚线连起来",
-		"只用本工作区，不要查全局图谱，串联知识点", "Connect the disconnected graph nodes"]) {
+		"只用本工作区，不要查全局图谱，串联知识点", "Connect the disconnected graph nodes",
+		"串联本工作区里跟全局锁相关的知识点", "Connect nodes about global attention", "能帮我串联这些知识点吗？"]) {
 		assert.equal(studyLinkScope(prompt), "workspace", prompt);
 	}
-	for (const prompt of ["帮我串联全局图谱里不同的连通分量", "用所有工作区的知识点画虚线", "Connect global knowledge graph nodes"]) {
+	for (const prompt of ["帮我串联全局图谱里不同的连通分量", "用所有工作区的知识点画虚线", "Connect global knowledge graph nodes",
+		"帮我把全局的知识图谱里的节点串起来", "请给全局图谱的子图补几条虚线"]) {
 		assert.equal(studyLinkScope(prompt), "global", prompt);
 	}
-	for (const prompt of ["全局知识点关联了哪些文件？", "考考我", "图谱里有几个连通分量", "不要串联知识点", "继续"]) {
+	for (const prompt of ["全局知识点关联了哪些文件？", "考考我", "图谱里有几个连通分量", "不要串联知识点", "继续",
+		"全局图谱里虚线是什么意思？", "不要把全局图谱的两个节点连起来", "图谱里已经连接了哪些节点？",
+		"解释一下图谱中如何连接两个节点", "What does a dashed link mean between two nodes?", "帮我画虚线边框"]) {
 		assert.equal(studyLinkScope(prompt), undefined, prompt);
 	}
 });

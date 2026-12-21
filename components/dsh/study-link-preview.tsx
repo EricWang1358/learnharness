@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckIcon, NetworkIcon, Undo2Icon } from "lucide-react";
 import type { KnowledgeLinkProposal } from "@/src/core";
 import { useUiText } from "@/components/ui-language";
@@ -13,10 +13,14 @@ export function StudyLinkPreview({ course, proposal }: { course: string; proposa
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const [undone, setUndone] = useState(false);
+	const statusRequest = useRef<AbortController | null>(null);
+	const writing = useRef(false);
 	const batch = proposal.id;
 	useEffect(() => {
-		const controller = new AbortController();
 		const refresh = () => {
+			if (writing.current) return;
+			statusRequest.current?.abort();
+			const controller = statusRequest.current = new AbortController();
 			void workspaceRequest<{ saved: boolean }>({ action: "study-links", course, batch, operation: "status" }, controller.signal)
 				.then(result => {
 					if (controller.signal.aborted) return;
@@ -26,10 +30,15 @@ export function StudyLinkPreview({ course, proposal }: { course: string; proposa
 		};
 		refresh();
 		window.addEventListener("focus", refresh);
-		return () => { window.removeEventListener("focus", refresh); controller.abort(); };
+		return () => { window.removeEventListener("focus", refresh); statusRequest.current?.abort(); };
 	}, [course, batch]);
 
 	async function update() {
+		// A status read started on window focus can return after a save or undo.
+		// Never let it switch the button back to the previous operation.
+		if (writing.current) return;
+		writing.current = true;
+		statusRequest.current?.abort();
 		setBusy(true);
 		setError("");
 		const operation = saved === undefined ? "status" : saved ? "undo" : "save";
@@ -38,7 +47,7 @@ export function StudyLinkPreview({ course, proposal }: { course: string; proposa
 			setSaved(result.saved);
 			setUndone(operation === "undo");
 		} catch (e) { setError(errorText(e)); }
-		finally { setBusy(false); }
+		finally { writing.current = false; setBusy(false); }
 	}
 	return <section data-testid="study-links-preview" className="my-3 max-w-2xl overflow-hidden rounded-xl border bg-card text-sm">
 		<div className="flex flex-wrap items-center gap-2 px-4 py-3">

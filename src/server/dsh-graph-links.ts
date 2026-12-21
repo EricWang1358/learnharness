@@ -19,11 +19,17 @@ export const STUDY_LINK_PROMPT =
  * prior global requests nor a model-authored message can widen it. */
 export function studyLinkScope(text: string): LinkScope | undefined {
 	const request = text.normalize("NFKC").toLowerCase();
-	const graph = /知识点|考点|知识图|图谱|子图|节点|结点|连通分量|知识网络|这张图|这些点|虚线|knowledge (graph|map)|subgraph|components?|nodes?|topics?|dashed links?/.test(request);
-	const link = /串[联连]|联系起来|关联起来|连(?:接|线|起来|一下|一连|起)|连通(?!分量)|串起来|串一下|串起|虚线|打通|桥接|\b(?:connect|bridge|link|reconnect)\b|dashed links?/.test(request);
-	if (!graph || !link || /(?:别|不要|无需|不用|禁止|不需要)\s*(?:自动)?(?:串联|连接|连线|串起来|画虚线)|\b(?:do not|don't|never) (?:connect|link|bridge)\b/.test(request)) return;
-	const global = /全局(?!变量|函数|参数|常量|作用域|状态)|跨(?:所有)?工作[区空]|所有工作区|\bglobal(?:ly)?\b(?! variable| state| scope)|all workspaces|across workspaces/.test(request);
-	const local = /(?:不|别|无需|排除|除去|避免)[^，。！？\n]{0,10}(?:全局|跨工作|所有工作区)|(?:只|仅)(?:限|看|用|在|处理)?(?:当前|本)工作区|(?:not|no|without) (?:the )?global/.test(request);
+	const graph = /知识点|考点|知识图|图谱|子图|节点|结点|连通分量|知识网络|这张图|这些点|\b(?:knowledge (?:graph|map)|subgraphs?|components?|nodes?|topics?)\b/.test(request);
+	const link = /串[联连]|联系起来|关联起来|连(?:接|线|起来|一下|一连|起)|连通(?!分量)|串一下|串起|(?:画|加|补|建|生成|建议|推荐|新增)[^,。!?\n]{0,10}虚线|打通|桥接|\b(?:connect|bridge|link|reconnect)\b|(?:add|draw|propose|suggest) (?:some )?dashed links?/.test(request);
+	if (!graph || !link) return;
+	// Asking about the meaning or status of existing links is not consent
+	// to propose changes. Keep requests like “能帮我串联知识点吗” actionable.
+	if (/(?:别|不要|不想|无需|不用|禁止|不需要)[^,。!?\n]{0,24}(?:串[联连起]|连(?:接|线|起来|一连)|画虚线|加虚线)|\b(?:do not|don't|never) (?:\w+ ){0,3}(?:connect|link|bridge|draw|add)\b/.test(request)) return;
+	if (/(?:什么是|解释一下|讲讲|为什么|如何|怎么)[^,。!?\n]{0,24}(?:串联|连接|连线|串起来|画虚线)|(?:串联|连接|连线)(?:了|过)?(?:哪些|什么|了吗|没有|了没)|\b(?:how (?:do|can) i|what does|explain how to)\b/.test(request)) return;
+	// “全局锁” or “global attention” can be the topic being studied.
+	// Widen only when the qualifier names the graph or the requested scope.
+	const global = /全局的?(?:知识|图谱|考点|子图|节点|结点|连通分量|课程|范围|里|中|串联|连接|$|[,。!?\s])|跨(?:所有)?工作(?:区|空间)|所有工作区|\b(?:global (?:knowledge |study )?(?:graph|map|topics?|nodes?|subgraphs?)|all workspaces|across workspaces)\b/.test(request);
+	const local = /(?:不(?!同)|别|无需|排除|除去|避免)[^,。!?\n]{0,16}(?:全局|跨工作|所有工作区)|(?:只|仅)(?:限|看|用|在|处理)?(?:当前|本)工作区|(?:not|no|without) (?:the )?(?:global|all workspaces)|(?:this|current) workspace only/.test(request);
 	return global && !local ? "global" : "workspace";
 }
 
