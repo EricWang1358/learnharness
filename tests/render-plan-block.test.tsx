@@ -472,7 +472,7 @@ it("Plan popup pans the unchanged scene and keeps current status links and drag 
 		assert.equal(scene().outerHTML, svg);
 		assert.equal(links, before, "viewport-only updates do not recalculate scene links");
 		await fire(first, "click", 121);
-		assert.deepEqual(followLog, []);
+		assert.equal(followLog.length, 0);
 		await fire(first, "click", 121, 0);
 		assert.deepEqual(followLog, ["old:#old-a"]);
 
