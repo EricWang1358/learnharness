@@ -253,6 +253,15 @@ describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW 
 		assert.equal(calls.length, 1, "no automatic busy polling or repost for plugin answers");
 	});
 
+	it("one manual practice review never starts a 409 polling or repost loop", async () => {
+		const calls = installFetch({ chatPOST: () => new Response("busy", { status: 409 }) });
+		const m = model({ pollMs: 1, waitMaxMs: 50 });
+		const response = await m.postInputEvent({ type: "resume-grading", afterId: "answer",
+			occurrence: { messageId: "assistant", contentIndex: 0, toolCallId: "call", toolName: "problem" } });
+		assert.equal(response.status, 409);
+		assert.equal(calls.length, 1);
+	});
+
 	it("waits out the turn, then re-POSTs the SAME event body (identity retry)", async () => {
 		const event: ChatInput = { type: "text", text: "my question while the wake turn ran" };
 		const calls = installFetch({
@@ -423,6 +432,23 @@ describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW 
 // ─── send: optimistic appends + wire consumption ────────────────────────────
 
 describe("send (one input event, verbatim consumption)", () => {
+	it("a refused practice send keeps the draft and adopts only confirmed work without another POST", async () => {
+		for (const saved of [false, true]) {
+			const answer = { ...newThinkingMessage("problem", "draft"), dshInput: true as const };
+			const calls: string[] = [];
+			const m = model({ fetch: async url => {
+				calls.push(String(url));
+				if (url === "/api/chat") throw new Error("No acknowledgment");
+				return Response.json({ messages: saved ? [answer] : [], turnInFlight: false });
+			} });
+			const accepted = await m.send({ type: "thinking", problemCallId: "problem", text: "draft" }, () => assert.fail("draft cleared"));
+			assert.equal(accepted, false);
+			assert.equal(m.status, "error");
+			assert.deepEqual(m.getState().nativeMessages, saved ? [answer] : []);
+			assert.deepEqual(calls, ["/api/chat", "/api/chats/chat_x"]);
+		}
+	});
+
 	it("optimistically appends the text, POSTs {chatId, input}, consumes to [DONE]", async () => {
 		const posts: string[] = [];
 		globalThis.fetch = dietFetch({

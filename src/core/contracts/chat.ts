@@ -229,8 +229,9 @@ export interface TurnUsage {
  *  request or the go-ahead). */
 export const HANDOFF_TEXT =
 	"Next: plan the shortest path from my demonstrated understanding to my goal. " +
-	"Reason from my actual answers. Skip what I have shown, focus on the gaps and check uncertain prerequisites in context. " +
-	"Call plan_init to present the plan for my approval. A single focused repair can be the whole plan. " +
+	"Reason from my actual answers. Skip what I have shown. Fold checks and any final application into the skill they test. " +
+	"If work remains, call plan_init for my approval. A single focused repair can be the whole plan. " +
+	"If the goal is met with no further task requested, skip plan_init. Respect any request to finish on mastery. " +
 	"The tool already displays the map. Omit the diagram and node list from your reply.";
 
 // ─── Practice sessions (owner, 2026-10-04) — marker + ack texts ──────────────

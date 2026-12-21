@@ -30,7 +30,7 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import { NativeWorkspaceLayer, WorkspaceProvider, useWorkspace, isDsh } from "./dsh/workspace";
 import { WorkspaceNav, WorkspaceFooter, CourseLibrary } from "./dsh/navigator";
 import { WorkspacePanel } from "./dsh/panel";
-import { RetestMobile } from "./dsh/retest-mobile";
+import { MobileBeta, RetestMobile } from "./dsh/retest-mobile";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
@@ -1269,7 +1269,7 @@ function SessionsSidebar() {
 						{w?.state && <button type="button" data-testid="ctx-to-phone" aria-haspopup="dialog"
 							onClick={() => { setMobileId(ctxChatId); setCtxChatId(null); }}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent">
-							{uiText("带到手机")}…
+							{uiText("带到手机")}…<MobileBeta />
 						</button>}
 						<button
 							type="button"

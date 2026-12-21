@@ -23,7 +23,7 @@ export class QuizReview {
 				this.used = true;
 				return invalidInputResult(tool.name, [
 					cue + " Rewrite this item once. Keep the same learning target and role. " +
-					"Use parallel claims, each wrong one based on a specific common mistake. Three credible options suffice. " +
+					"Use only credible alternatives, each wrong one based on a specific common mistake. " +
 					"Move reasons to explanation, then recheck the key. Return the revised tool call without discussing the draft.",
 				]);
 			},

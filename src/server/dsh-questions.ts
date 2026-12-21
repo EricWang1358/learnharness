@@ -4,6 +4,7 @@ import type { Answer, CompletedTool, LessonCall, LessonResponse, LessonResult, Q
 import type { TurnUsage } from "../core/contracts.ts";
 import { isNeutralTailMarker, questionCallsOf, type LhMessage } from "../core/native-messages.ts";
 import { ToolCallIdUniquifier, collectToolCallIds } from "./pi/call-ids.ts";
+import { resolveCaseMaterial } from "./dsh-case.ts";
 
 type Assistant = LhMessage & AssistantMessage;
 
@@ -61,6 +62,7 @@ export function dshUsage(usage: LessonResponse["usage"]) {
 /** Apply deterministic aliases after joining tool results in original block order. */
 export function stepMessages(owner: LessonResponse, tools: CompletedTool[], history: readonly LhMessage[], questions: Question[] = []) {
 	const raw = dshResponse(owner, [...tools, ...questions]);
+	resolveCaseMaterial(raw, history);
 	const byId = new Map(tools.map(tool => [tool.callId, tool]));
 	const ordered = raw.content.map(block => block.type === "toolCall" ? byId.get(block.id) : undefined);
 	const ids = new ToolCallIdUniquifier(collectToolCallIds(history));

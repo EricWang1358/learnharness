@@ -3,7 +3,7 @@
 import { useUiText } from "./ui-language";
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef } from "./session-view-readers";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, LoaderCircleIcon, RefreshCwIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget, type DraftAppender } from "@/components/dictation";
@@ -13,11 +13,11 @@ import { useOptionalInteractionLayers, type InteractionLayersController } from "
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
 import { PracticeAnswer, isPracticeFillBlank } from "./practice-answer";
+import { CaseMaterial } from "./case-material";
 import { STACKED_AREA_PAD } from "./question-layout";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
-import type { LhMessage, PluginSubmissionOccurrence } from "@/src/core";
 
 /**
  * The practice dock (practice sessions, owner design 2026-10-04): an
@@ -38,17 +38,20 @@ import type { LhMessage, PluginSubmissionOccurrence } from "@/src/core";
  * confirm dialog then the silent route) — claimed by the page, not here.
  */
 
+export type PracticeGrading =
+	| { state: "grading" }
+	| { state: "submitted" | "interrupted"; includesImages: boolean; resume?: () => void };
+
 export interface PracticeDockProps {
 	retestProgress?: string;
 	viewReader?: ViewReaderRef<string>;
 	/** The active problem's tool-call id (submissions target it). */
 	problemCallId: string;
 	draftKey?: string;
-	/** A previous submission was recorded, but the problem is still open. */
-	recorded?: boolean;
+	grading?: PracticeGrading;
 	/** The pose's arguments — only the statement is the learner's (the
 	 *  mode badge would edge toward announcing the target; dropped). */
-	input: { statement: string; retestMultiple?: boolean };
+	input: { statement: string; retestMultiple?: boolean; caseMaterial?: string };
 	/** Collapse state, owned by the DockOverlay. */
 	expanded: boolean;
 	onExpand: () => void;
@@ -76,19 +79,6 @@ export interface PracticeDockProps {
 
 const dshPractice = process.env.LH_RELEASE_PREFIX === "dsh-";
 
-/** Tool call ids may be reused. Only consider confirmed input after the
- * current pose, never an optimistic draft or a submission on an older one. */
-export function hasRecordedPracticeInput(messages: readonly LhMessage[], pose: PluginSubmissionOccurrence) {
-	const start = messages.findLastIndex(message => message.id === pose.messageId);
-	if (start < 0) return false;
-	for (let i = start + 1; i < messages.length; i++) {
-		const m = messages[i]!;
-		if (m.role === "custom" && m.customType === "practice-thinking" &&
-			(m.details as { problemCallId?: unknown } | null)?.problemCallId === pose.toolCallId) return true;
-	}
-	return false;
-}
-
 // A new exercise replaces the composer and grading replaces the answer
 // field. Restore only abandoned focus, never a newer editor or selection.
 export function resumePracticeInput(field: HTMLElement | null, controller: InteractionLayersController | null) {
@@ -100,7 +90,7 @@ export function resumePracticeInput(field: HTMLElement | null, controller: Inter
 	field.focus({ preventScroll: true });
 }
 
-export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false, retestProgress }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, draftKey, grading, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false, retestProgress }: PracticeDockProps) {
 	const uiText = useUiText();
 	const label = retestProgress ? uiText("错题复测") + " · " + retestProgress : dshPractice ? uiText("练习题") : uiText("Problem");
 	const controller = useOptionalInteractionLayers();
@@ -108,13 +98,14 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, in
 	const rootRef = useRef<HTMLElement>(null);
 	const inputRef = useRef<HTMLDivElement>(null);
 	const nativeDsh = dshPractice && !customInput;
+	const gradingNow = grading?.state === "grading";
 	const focusInput = () => {
 		const field = inputRef.current;
 		if (field && isInteractionScopeEligible(field, controller)) field.focus({ preventScroll: true });
 	};
 	useLayoutEffect(() => {
 		if (nativeDsh && expanded) resumePracticeInput(inputRef.current, controller);
-	}, [nativeDsh, expanded, problemCallId, draftKey, controller]);
+	}, [nativeDsh, expanded, problemCallId, draftKey, controller, gradingNow]);
 	const [nativeThinking, setNativeThinking] = useState("");
 	const storageKey = nativeDsh && draftKey ? "lh.dsh.practice." + draftKey : undefined;
 	useLayoutEffect(() => {
@@ -163,7 +154,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, in
 
 	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, thinking]);
 	const submit = () => {
-		if (compactionRunning || preparing) return;
+		if (compactionRunning || preparing || gradingNow) return;
 		const prepare = customInput?.prepare ?? onPrepareSubmission;
 		if (prepare) {
 			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput && !clipboard.images.length)) return;
@@ -211,6 +202,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, in
 		<div ref={element => { rootRef.current = element; }} data-testid="practice-dock" data-problem={problemCallId}>
 			{!expanded && bar}
 			<div hidden={!expanded}>
+			{!customInput && <CaseMaterial key={problemCallId} input={input} />}
 			{/* The agent's half: the 'Problem' eyebrow (mirroring the quiz
 			    cards' label row — owner round, 2026-10-05) + the statement,
 			    markdown + LaTeX rendered, capped by the measured column
@@ -238,10 +230,27 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, in
 				data-dock-answer={nativeDsh ? "" : undefined}
 				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 			>
-				<div className="flex flex-wrap items-baseline justify-between gap-x-2 px-2.5 pt-2 text-xs font-medium text-muted-foreground">
+				<div className="flex flex-wrap items-center justify-between gap-x-2 px-2.5 pt-2 text-xs font-medium text-muted-foreground">
 					<span className="uppercase tracking-wide">{fillBlank ? uiText("你的答案") : uiText("YOUR THINKING")}</span>
-					{nativeDsh && recorded && <span role="status" data-testid="practice-recorded"
-						title={uiText("主讲记录本题结果后，会显示“下一题”。")}>{uiText("已提交，仍可补充")}</span>}
+					{nativeDsh && grading && (grading.state === "grading" ? (
+						<span role="status" data-testid="practice-grading" className="inline-flex items-center gap-1">
+							<LoaderCircleIcon aria-hidden className="size-3 motion-safe:animate-spin" />{uiText("正在批改…")}
+						</span>
+					) : (
+						<div className="flex flex-wrap items-center gap-x-2">
+							<span role="status" data-testid="practice-recorded"
+								title={uiText("主讲记录本题结果后，会显示“下一题”。")}>
+								{grading.state === "submitted" ? uiText("已提交，仍可补充") : uiText("批改未完成，作答已保存")}
+							</span>
+							<button type="button" data-testid="practice-resume-grading" disabled={!grading.resume || preparing || compactionRunning}
+								className="inline-flex min-h-6 items-center gap-1 rounded px-1 text-primary hover:bg-primary/10 disabled:opacity-50"
+								title={uiText("请主讲检查上次作答并记录结果，不提交当前草稿。")}
+								onClick={() => { focusInput(); grading.resume?.(); }}>
+								<RefreshCwIcon aria-hidden className="size-3" />
+								{grading.includesImages ? uiText("继续批改（含图片）") : uiText("继续批改")}
+							</button>
+						</div>
+					))}
 				</div>
 				<LearnerImageStrip clipboard={clipboard} />
 				<PathInput
@@ -283,7 +292,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, recorded, in
 					<Button
 						type="button"
 						data-testid="practice-send"
-						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length)) || compactionRunning || preparing}
+						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length)) || compactionRunning || preparing || gradingNow}
 						onClick={() => submit()}
 						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 					>

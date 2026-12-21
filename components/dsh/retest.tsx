@@ -9,7 +9,7 @@ import { DshPicker } from "./picker";
 import { RetestCard, type RetestDraft } from "./retest-card";
 import { RetestAdvisor, type Suggestion } from "./retest-advisor";
 import { RetestLaunch, RetestPreview } from "./retest-selection";
-import { MobileExport } from "./retest-mobile";
+import { MobileBeta, MobileExport } from "./retest-mobile";
 import { RetestMobileReturn } from "./retest-mobile-return";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
@@ -167,7 +167,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 					{t("全选搜索结果")} ({selectable.length})
 				</label>}
 				{!offline && <button type="button" className="ds-link" data-testid="retest-phone-return"
-					disabled={locked || !selectable.length} onClick={() => setReturning(true)}>{t("从手机选题")}</button>}
+					disabled={locked || !selectable.length} onClick={() => setReturning(true)}>{t("从手机选题")}<MobileBeta /></button>}
 				{(from || to) && <button type="button" className="ds-link" disabled={locked} onClick={() => {
 					setFrom(""); setTo(""); move(0, status, true);
 				}}>{t("清除日期")}</button>}

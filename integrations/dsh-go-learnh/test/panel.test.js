@@ -125,6 +125,16 @@ test('Cordis registration only depends on dshGo and does not initialize disk on 
   assert.deepEqual(readdirSync(path), [])
 })
 
+test('the phone library labels the optional beta and explains manual transfer before import', t => {
+  for (const locale of ['zh-CN', 'en']) {
+    const a = harness(t, home(t), { locale })
+    assert.match(a.text(), /Beta/)
+    assert.match(a.text(), locale === 'en' ? /Optional feature.*does not sync automatically/ : /可选.*不会自动同步/)
+    assert.ok(a.find('pickFile'))
+    assert.equal(a.calls.length, 0)
+  }
+})
+
 test('native picker previews a range, rejects stale actions, resumes only selected questions and retains other results', t => {
   const root = home(t)
   let a = harness(t, root, { teacher: true })

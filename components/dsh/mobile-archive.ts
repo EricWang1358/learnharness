@@ -36,7 +36,8 @@ async function encode(bytes: Uint8Array<ArrayBuffer>, compress: boolean) {
 
 function instructions(plugin: string, english: boolean) {
 	const lines = english ? [
-		"LearnH · Take your study pack with you", "",
+		"LearnH · Study on your phone (optional beta)", "",
+		"Progress does not sync automatically. Keep the original pack to use a review list on your computer.",
 		"Keep this folder private. The pack may include solutions and study materials.",
 		"Open LearnH.html in your browser to study offline. Before closing, save a review list from Records.", "",
 		"Android · DSH Go 2.2.0 or 2.1.2",
@@ -47,7 +48,8 @@ function instructions(plugin: string, english: boolean) {
 		"If a file is missing from Recent, open the file picker menu, choose Downloads and open the extracted folder. List view shows file names more clearly.",
 		"Only request an AI explanation if you want to send the current question and your answer to your model.",
 	] : [
-		"LearnH 随身练习", "",
+		"LearnH 随身练习（Beta 测试版 · 可选）", "",
+		"练习进度不会自动同步。请保留原题单，回到电脑后可按手机复习清单选题。",
 		"文件可能包含答案和资料，请只发给自己的设备。解开外层 ZIP 即可。",
 		"想马上练习，用浏览器打开 LearnH.html。关闭前可在「记录」保存复习清单。", "",
 		"想自动续练或请 AI 讲解，可使用安卓 DSH Go 2.2.0 或 2.1.2。",

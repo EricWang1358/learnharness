@@ -5,7 +5,8 @@ import { join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { ChatRecord } from "../../src/core/contracts/chat.ts";
 import type { RetestDetail, RetestPage } from "../../src/core/dsh-workspace.ts";
-import { createPracticeLane } from "../../src/server/dsh-practice.ts";
+import { activeProblemOccurrenceOf } from "../../src/core/native-messages.ts";
+import { createPracticeLane, validatePracticeInput } from "../../src/server/dsh-practice.ts";
 import { originalProblem, prepareRetestBatch, recordRetestOutcome, retestTurn } from "../../src/server/dsh-retest-practice.ts";
 import { readRetests } from "../../src/server/dsh-retest-store.ts";
 import { retestRequest } from "../../src/server/dsh-retest.ts";
@@ -120,6 +121,46 @@ test("a persisted independent result passes the correct original once and never 
 	recordRetestOutcome(directory, chats, record, 5);
 	assert.deepEqual(progress(), saved);
 	assert.equal(JSON.stringify(first), original);
+});
+
+test("a request to resume grading never grants permission to skip or surrender the current problem", async t => {
+	const { record } = setup(t);
+	record.messages.splice(5);
+	Object.assign(record.messages[0]!, { api: "dsh" });
+	Object.assign(record.messages[4]!, { dshInput: true });
+	const occurrence = activeProblemOccurrenceOf(record.messages)!;
+	const [request] = validatePracticeInput(record, { type: "resume-grading", occurrence, afterId: record.messages[4]!.id });
+	const lane = createPracticeLane(() => [], () => false);
+	const finish = lane.tools.find(tool => tool.name === "conclude")!;
+	lane.begin([...record.messages, request!], () => true, { instructions: "review" });
+	for (const outcome of ["movedOn", "surrendered"]) {
+		assert.ok((await finish.execute(outcome, { outcome })).isError);
+	}
+	const success = await finish.execute("verified", { outcome: "solvedWithHints", endsSet: true });
+	assert.ok(!success.isError);
+	assert.equal(success.details.practiceArgs.endsSet, undefined, "only the real review count can close a batch");
+	lane.end();
+});
+
+test("resuming grading keeps the original position, answer and hint history", t => {
+	const { directory, chats, record, progress } = setup(t);
+	const conclusion = record.messages.splice(5);
+	Object.assign(record.messages[0]!, { api: "dsh" });
+	Object.assign(record.messages[4]!, { dshInput: true });
+	const occurrence = activeProblemOccurrenceOf(record.messages)!;
+	const request = { type: "resume-grading", occurrence, afterId: record.messages[4]!.id } as const;
+	const review = retestTurn(directory, chats, record, request)!;
+	assert.equal(review.statement, undefined);
+	assert.match(review.instructions, /review 1\/2/);
+	const [marker] = validatePracticeInput(record, request);
+	record.messages.push({ ...marker!, dshInput: true });
+	recordRetestOutcome(directory, chats, record, 5);
+	assert.equal(progress(), undefined);
+	record.messages.push(...conclusion);
+	recordRetestOutcome(directory, chats, record, 6);
+	assert.equal(progress()?.outcome, "assisted");
+	assert.match(progress()!.answer!, /the composite rate is 30/);
+	assert.match(retestTurn(directory, chats, record, { type: "next" })!.statement!, /Another problem/);
 });
 
 test("a hint, scheduled retest, empty work, mismatched original, or failed conclusion cannot produce a pass", t => {

@@ -8,7 +8,7 @@ import {
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { readPluginProblemSnapshot, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { readPluginQuestionAnswer, readPluginQuestionCancellation, readPluginQuestionMessageAnnotation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
-import { displayedOptionLetter, normalizeOptions, normalizeQuizType, type OptionOrder } from "./question-core.ts";
+import { caseMaterialOf, displayedOptionLetter, normalizeOptions, normalizeQuizType, questionContext, type OptionOrder } from "./question-core.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 
 type SourcePosition = { messageId: string; messageIndex: number; partIndex: number; atMs: number | null };
@@ -37,6 +37,7 @@ export interface SessionEvidenceEvent extends SourcePosition {
 	rung?: string;
 	missClass?: string;
 	retest?: boolean;
+	endsSet?: true;
 }
 export interface SideEvidenceMessage {
 	threadId: string;
@@ -226,7 +227,7 @@ function questionEvidence(call: CallOccurrence): { pose: SessionEvidenceEvent; a
 	const question = input?.question ?? text(saved?.questionText);
 	if (!question) return;
 	const options = input && "options" in input && input.options?.length ? normalizeOptions(input.options).map(option => ({ label: option.label })) : undefined;
-	const pose: SessionEvidenceEvent = { ...call.position, ...toolMetadata(call), kind: "question", text: question, context: text(input?.details),
+	const pose: SessionEvidenceEvent = { ...call.position, ...toolMetadata(call), kind: "question", text: question, context: questionContext(input, text(input?.details)),
 		nodeId: text(args?.nodeId), questionType: normalizeQuizType(input && "type" in input ? input.type : saved?.questionType), options };
 	if (!result || resultIndex === undefined || !saved) return { pose };
 	const answer: SessionEvidenceEvent = { ...position(result, resultIndex), ...toolMetadata(call), kind: "answer", pose: call.position };
@@ -332,6 +333,7 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 					resultEvents.set(call.resultIndex, { ...position(call.result, call.resultIndex), ...toolMetadata(call), kind: "outcome", pose: active?.pose.position, outcome,
 						...(outcome === "dismissed" ? { dismissed: true } : { text: text(args?.verdict), rung: text(args?.rung), missClass: text(args?.missClass),
 							...(typeof args?.retest === "boolean" ? { retest: args.retest } : {}),
+							...(args?.endsSet === true ? { endsSet: true as const } : {}),
 							revealText: active?.solution ?? text(args?.solutionReveal) }) });
 					active = undefined;
 					continue;
@@ -342,7 +344,8 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 				const statement = text(input?.statement);
 				if (!statement) continue;
 				active = { pose: call, solution: text(input?.modelSolution), plugin };
-				events.push({ ...call.position, ...toolMetadata(call), kind: "problem", text: statement });
+				const material = !plugin && caseMaterialOf(input);
+				events.push({ ...call.position, ...toolMetadata(call), kind: "problem", text: statement, ...(material && { context: material }) });
 			}
 		} else if (m.role === "toolResult") {
 			const row = resultEvents.get(index);

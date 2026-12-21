@@ -80,8 +80,8 @@ ${textOnly ? "        modelOverrides:\n          deepseek-v4.1-flash:\n         
 	const { stores: { chatStore, settingsStore } } = await import("../../src/server/stores.ts");
 	const { isTurnRunning } = await import("../../src/server/turn-liveness.ts");
 	const { piModels } = await import("../../src/agent/models.ts");
-	const { activeProblemOccurrenceOf } = await import("../../src/core/native-messages.ts");
-	const { assertPracticeImageInput, createPracticeLane } = await import("../../src/server/dsh-practice.ts");
+	const { activeProblemOccurrenceOf, practiceSubmissionOf } = await import("../../src/core/native-messages.ts");
+	const { assertPracticeImageInput, createPracticeLane, practicePrompt, validatePracticeInput } = await import("../../src/server/dsh-practice.ts");
 	const { startClassroom } = await import("../../src/server/dsh-classroom.ts");
 
 	let piAttempts = 0;
@@ -151,6 +151,17 @@ ${textOnly ? "        modelOverrides:\n          deepseek-v4.1-flash:\n         
 		assert.equal(normalized.toString("ascii", 8, 12), "WEBP");
 		assert.equal(activeProblemOccurrenceOf(record(pin).messages)?.toolCallId, occurrence.toolCallId);
 		assert.equal(piAttempts, 0);
+
+		// A manual review references saved work. No second identical picture
+		// on disk or wire after feedback, but restore the input on interruption.
+		const original = record(pin);
+		const saved = practiceSubmissionOf(original.messages, occurrence)!;
+		const resume = { type: "resume-grading", occurrence, afterId: saved.afterId } as const;
+		const marker = { ...validatePracticeInput(original, resume)[0]!, dshInput: true as const };
+		assert.equal(practicePrompt(original, resume, marker).images, undefined);
+		assert.doesNotMatch(JSON.stringify(marker), /"images"/);
+		const interrupted = { ...original, messages: original.messages.slice(0, original.messages.indexOf(saved.answer) + 1) };
+		assert.deepEqual(practicePrompt(interrupted, resume, marker).images, [image]);
 	});
 
 	await t.test("missing and unknown conversation choices never adopt an available cheap or vision role", async () => {
@@ -182,7 +193,9 @@ ${textOnly ? "        modelOverrides:\n          deepseek-v4.1-flash:\n         
 		const before = await bytes(pin);
 		assert.ok(visualSubmission, "the existing thinking dock remains active");
 		const photo: TurnInput = { type: "text", text: "A new image submission.", images: [image] };
-		for (const input of [visualSubmission, photo]) {
+		const occurrence = visualSubmission.occurrence!;
+		const resume = { type: "resume-grading", occurrence, afterId: practiceSubmissionOf(record(pin).messages, occurrence)!.afterId } as const;
+		for (const input of [visualSubmission, photo, resume]) {
 			const refused = await post(pin, input);
 			assert.equal(refused.status, 400);
 			assert.match((await refused.json() as { error: string }).error, /does not support images/);

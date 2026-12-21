@@ -54,14 +54,28 @@ export function noteEvent(before: readonly LhMessage[], inputs: readonly LhMessa
 	if (replies.some(teaching) && !before.some(teaching)) return "opening";
 }
 
-/** A practice conclusion usually ends a single problem. Count only paired
- * outcomes that actually record "unsolved", never a skip or tool echo. */
-export function practiceNoteEvent(record: ChatRecord, offset: number) {
+/** A grade ends one problem. A review ends at its actual batch boundary,
+ * never at a guessed count. A normal set can finish with its last grade,
+ * or later when the learner explicitly wraps up between problems. */
+export function practiceNoteEvent(record: ChatRecord, offset: number, batchSize?: number) {
 	const events = projectSessionEvidence(record)?.events;
 	if (!events) return;
-	if (events.some(e => e.messageIndex >= offset && e.kind === "outcome" && e.pose && e.outcome === "surrendered")) return "mistake";
-	const first = events.find(e => e.kind === "problem" || (e.kind === "tutor_text" && e.text?.trim()));
-	if (first && first.messageIndex >= offset) return "opening";
+	const last = events.findLast(e => e.kind === "outcome" && e.pose && !e.dismissed);
+	if (!last?.pose || !last.outcome || !["solved", "solvedWithHints", "surrendered", "movedOn"].includes(last.outcome)) return;
+	if (last.messageIndex >= offset) {
+		if (batchSize !== undefined) {
+			const problems = events.filter(e => e.kind === "problem");
+			const final = problems.at(-1);
+			if (problems.length === batchSize && final?.messageIndex === last.pose.messageIndex && final.partIndex === last.pose.partIndex) return "closing";
+		} else if (last.endsSet) return "closing";
+		if (last.outcome === "surrendered" || last.outcome === "solvedWithHints" ||
+			(last.outcome === "solved" && last.rung)) return "mistake";
+	}
+	if (batchSize !== undefined || last.endsSet || !ended(record.messages.slice(offset))) return;
+	// No re-billing for a summary of a summary, or for a request made
+	// while there is a new unanswered problem on screen.
+	if (!events.some(e => e.kind === "problem" && e.messageIndex > last.messageIndex) &&
+		!ended(record.messages.slice(last.messageIndex + 1, offset))) return "closing";
 }
 
 export const noteInstructions = {

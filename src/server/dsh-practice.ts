@@ -1,4 +1,5 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { Type } from "typebox";
 import { classroomDesktop } from "./dsh-workspaces.ts";
 import { DSH_GRAPH_TOOL } from "./dsh-graph.ts";
 import { ASSISTANT_STATUS_TOOL } from "./dsh-delegate.ts";
@@ -8,9 +9,12 @@ import type { ChatRecord } from "../core/contracts.ts";
 import { stripModelValueDebris } from "../core/value-debris.ts";
 import type { CompletedTool, LessonPrompt, LessonResult, PracticeImageInput } from "../core/contracts/dsh-classroom.ts";
 import { ChatInputError, assertNativeSubmissionTarget, inputAppends, type TurnInput } from "../core/input-events.ts";
-import { activeProblemOf, pendingProblemDismissalOf, type LhMessage } from "../core/native-messages.ts";
+import { activeProblemOf, activeProblemOccurrenceOf, newMessageId, pendingProblemDismissalOf, practiceSubmissionOf, type LhMessage } from "../core/native-messages.ts";
+import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { dshOwned, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import type { RetestTurn } from "./dsh-retest-practice.ts";
+import { previousMaterial, withCaseMaterial } from "./dsh-case.ts";
+import { markLessonComplete } from "./dsh-note-events.ts";
 
 export const PREVIOUS_PRACTICE_READ_ONLY = "This previous practice session is read-only. Start a new practice session to continue.";
 
@@ -25,39 +29,72 @@ export function previousPracticeReadOnly(record: ChatRecord) {
 	return privatePracticeRequired(record) && !supportsDshCourse(record, true);
 }
 
-export type PracticeInput = Extract<TurnInput, { type: "text" | "thinking" | "next" }>;
+export type PracticeInput = Extract<TurnInput, { type: "text" | "thinking" | "next" | "resume-grading" }>;
 
 export function isPracticeInput(input: TurnInput): input is PracticeInput {
-	return input.type === "text" || input.type === "thinking" || input.type === "next";
+	return input.type === "text" || input.type === "thinking" || input.type === "next" || input.type === "resume-grading";
+}
+
+/** Check before opening a model and again against the current record
+ * after opening. An older tab cannot grade another answer or card. */
+function gradingTarget(record: ChatRecord, input: Extract<PracticeInput, { type: "resume-grading" }>) {
+	const pose = activeProblemOccurrenceOf(record.messages);
+	const saved = pose && samePluginQuestionOccurrence(pose, input.occurrence) && practiceSubmissionOf(record.messages, pose);
+	if (!saved || saved.afterId !== input.afterId) throw new ChatInputError("The practice submission has changed. Check the latest question.");
+	return saved;
 }
 
 export function validatePracticeInput(record: ChatRecord, input: PracticeInput) {
 	if (record.kind !== "practice") throw new ChatInputError("Expected a practice session");
+	if (input.type === "resume-grading") {
+		const { answer } = gradingTarget(record, input);
+		return [{
+			id: newMessageId(), role: "custom", customType: "practice-grade", display: false, timestamp: Date.now(),
+			content: "[Practice] The learner requested a review of their last saved submission to this problem. This is not a new answer or a request to end.",
+			details: { problemCallId: input.occurrence.toolCallId, answerId: answer.id },
+		} satisfies LhMessage];
+	}
 	assertNativeSubmissionTarget(record.messages, input);
 	return inputAppends(record, input);
 }
 
-export function assertPracticeImageInput(input: PracticeInput, capability: PracticeImageInput | undefined) {
-	if (input.type === "next" || !input.images?.length || capability === "supported") return;
+export function assertPracticeImageInput(input: PracticeInput, capability: PracticeImageInput | undefined, record?: ChatRecord) {
+	if (input.type === "next" || capability === "supported") return;
+	if (input.type === "resume-grading") {
+		if (!record) throw new ChatInputError("A saved practice submission is required.");
+		if (!gradingTarget(record, input).images?.length) return;
+	} else if (!input.images?.length) return;
 	const reason = capability === "unsupported" ? "The selected DSH practice model does not support images."
 		: "Image support could not be verified for the selected DSH practice model.";
 	throw new ChatInputError(reason + " Your input has been kept.");
 }
 
 export function isPracticeMarker(message: LhMessage | undefined): boolean {
-	return message?.role === "custom" && (message.customType === "practice-thinking" || message.customType === "practice-next");
+	return message?.role === "custom" && (message.customType === "practice-thinking" || message.customType === "practice-grade" || message.customType === "practice-next");
 }
 
 /** Original native card inputs, projected as learner content, not tool calls. */
 export function practicePrompt(record: ChatRecord, input: PracticeInput, tail: LhMessage | undefined): LessonPrompt {
 	const text = input.type === "text" ? input.text : isPracticeMarker(tail) && tail?.role === "custom" ? tail.content : undefined;
 	if (typeof text !== "string" || !tail?.dshInput) throw new Error("Missing practice input receipt");
+	if (input.type === "resume-grading") {
+		const saved = gradingTarget(record, input);
+		// With no completed reply the previous turn may never have reached
+		// DSH. Reattach only that saved work, without duplicating it on disk.
+		const replay = saved.delivered ? "" : "\n\n" + saved.answer.content;
+		return {
+			text: text + replay + "\n\n[Practice] No result was recorded. Recheck the saved submission against the actual givens, including valid objections to the key. If correct, call conclude now and wait for success before closing. Use solvedWithHints after help, solved for independent success. This review is never a skip. For a hint request, unfinished work or a retry keep the card open. Do not pose a new problem.",
+			images: saved.delivered ? undefined : saved.images, inputId: tail.id,
+		};
+	}
 	// Some models announce the verdict in prose and leave the card open.
 	// Append only to this new model input. The saved answer, tool definitions,
 	// system prompt and prior messages retain their exact cacheable prefix.
 	const reminder = input.type === "thinking"
-		? "\n\n[Practice] For a correct answer (even one letter or a fill-in) or an explicit request to end, call conclude before giving closing feedback. Wait for success, then pause. Otherwise keep the problem open."
-		: "";
+		? "\n\n[Practice] Verify against the stated constraints. For a correct answer (even one letter or a fill-in) or an explicit request to end, call conclude before closing feedback. Only its success records a result and unlocks Next. For hints or unfinished work keep the card open. No new problem or later answers this turn."
+		: input.type === "next" && previousMaterial(record.messages)
+			? "\n\n[Practice] If continuing a linked case, reuse caseMaterial via @previous and pose only the next part. Otherwise omit caseMaterial."
+			: "";
 	const dismissal = pendingProblemDismissalOf(record.messages) ? "[Session state] The learner dismissed the previous practice problem.\n\n" : "";
 	return {
 		text: dismissal + text + reminder,
@@ -100,12 +137,23 @@ function desktopTargets(statement: string, targets: unknown[], graphNodes: Pract
 /** No native caret, plugin job, shell, or resumed receipt can authorize a practice tool. */
 export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () => boolean) {
 	const gate = { problemActive: false };
-	let active: { current(): boolean; terminalAction: boolean; retest?: RetestTurn } | undefined;
-	const problem = problemTool(gate, graphNodes, graphEnabled
-		? (statement, targets) => desktopTargets(statement, targets, graphNodes, graphEnabled) : undefined);
+	let active: { current(): boolean; terminalAction: boolean; retest?: RetestTurn; messages: readonly LhMessage[] } | undefined;
+	const problem = withCaseMaterial(problemTool(gate, graphNodes, graphEnabled
+		? (statement, targets) => desktopTargets(statement, targets, graphNodes, graphEnabled) : undefined), () => active?.messages ?? []);
 	problem.description += " DSH renders clickable choices. Put each labeled option (A. …, B. …) on its own line in the original order, then a blank line before any instructions. Do not assume the learner lacks buttons.";
 	if (graphEnabled) problem.description += " Use target only for a clear match to a known node ID or unique exact name. Otherwise omit it. Never invent nodes.";
-	const tools = [problem, concludeTool(gate)].map((tool): AgentTool<any> => ({
+	const finish = concludeTool(gate);
+	// A teacher-authored set has no fixed length. Record its boundary with
+	// the grade, without making a second model call. A selected review batch
+	// has an authoritative length of its own.
+	const conclude = graphEnabled ? {
+		...finish,
+		parameters: { ...finish.parameters, properties: {
+			...finish.parameters.properties,
+			endsSet: Type.Optional(Type.Boolean({ description: "True only when this grade ends the entire requested set, including its last linked part. Omit between problems." })),
+		} },
+	} : finish;
+	const tools = [problem, conclude].map((tool): AgentTool<any> => ({
 		...tool,
 		async execute(callId, input, signal) {
 			if (!active?.current() || signal?.aborted) return invalidInputResult(tool.name, ["there is no active practice turn"]);
@@ -114,11 +162,22 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 				return invalidInputResult(tool.name, ["only the learner can dismiss a problem"]);
 			}
 			const turn = active;
+			const tail = turn.messages.at(-1);
+			if (tool.name === "conclude" && tail?.role === "custom" && tail.customType === "practice-grade" &&
+				(input.outcome === "movedOn" || input.outcome === "surrendered")) {
+				return invalidInputResult(tool.name, ["Resuming grading does not authorize skipping or surrender. Only record a supported success. Otherwise explain what is missing and leave the card open."]);
+			}
+			if (tool.name === "conclude" && turn.retest && input.endsSet !== undefined) {
+				input = { ...input };
+				delete input.endsSet;
+			}
 			if (tool.name === "problem" && turn.retest) {
 				if (!turn.retest.statement) return invalidInputResult(tool.name, ["No new review problem is available this turn. Answer the learner, then stop."]);
 				// The model supplies its reasoning and solution. The exact text and
 				// option order on the card are owned by the selected original.
 				input = { ...input, statement: turn.retest.statement, target: undefined, retestMultiple: turn.retest.multiple };
+				// The original already includes its own context, exclusively.
+				delete input.caseMaterial;
 			}
 			turn.terminalAction = true;
 			try {
@@ -140,7 +199,7 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 		tools,
 		begin(messages: readonly LhMessage[], current: () => boolean, retest?: RetestTurn) {
 			gate.problemActive = activeProblemOf(messages) !== null;
-			active = { current, terminalAction: false, retest };
+			active = { current, terminalAction: false, retest, messages };
 		},
 		end() { active = undefined; },
 	};
@@ -148,7 +207,7 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 
 export function practiceToolResults(tools: CompletedTool[]): CompletedTool[] {
 	return tools.map(tool => {
-		if (classroomDesktop() && ["delegate_to_assistant", "rename_course", DSH_GRAPH_TOOL, ASSISTANT_STATUS_TOOL].includes(tool.name)) return tool;
+		if (classroomDesktop() && ["delegate_to_assistant", "rename_course", DSH_GRAPH_TOOL, ASSISTANT_STATUS_TOOL, markLessonComplete.name].includes(tool.name)) return tool;
 		const args = (tool.details as { practiceArgs?: unknown } | null)?.practiceArgs;
 		if ((tool.name !== "problem" && tool.name !== "conclude") || !args || typeof args !== "object" || Array.isArray(args)) {
 			throw new Error("Unrecognized practice tool receipt");

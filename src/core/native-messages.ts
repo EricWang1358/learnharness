@@ -81,6 +81,7 @@ export interface LhMarkerMessage {
 		| "subagent-abort"
 		| "plan-block"
 		| "practice-thinking"
+		| "practice-grade"
 		| "plugin-problem-submission"
 		| "practice-next"
 		| "problem-dismissed"
@@ -391,6 +392,35 @@ export function newThinkingMessage(problemCallId: string, text: string, images?:
 		details: { problemCallId, text, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) },
 		timestamp: Date.now(),
 	};
+}
+
+/** Read the confirmed work on this exact DSH pose. A request to finish
+ * grading has its own receipt, never a second submission. A tutor reply
+ * can be a hint, correction or discussion; its wording is not a grade. */
+export function practiceSubmissionOf(messages: readonly LhMessage[], pose: PluginSubmissionOccurrence) {
+	if (pose.toolName !== PRACTICE_PROBLEM_TOOL) return;
+	const start = messages.findLastIndex(m => m.id === pose.messageId);
+	const owner = messages[start];
+	if (owner?.role !== "assistant" || owner.api !== "dsh") return;
+	let afterId: string | undefined;
+	let feedback = false;
+	let delivered = false;
+	for (let i = messages.length - 1; i > start; i--) {
+		const m = messages[i]!;
+		if (m.role === "assistant" && m.api === "dsh" && m.stopReason === "stop" &&
+			m.content.some(part => part.type === "text" && part.text.trim())) {
+			delivered = true; // A prior reply keeps the work in context even if a later recovery failed.
+			if (!afterId) feedback = true;
+		}
+		if (!m.dshInput) continue;
+		if (m.role !== "custom") return;
+		const details = m.details as { problemCallId?: unknown; images?: ImageContent[] } | null;
+		if (details?.problemCallId !== pose.toolCallId) return;
+		afterId ??= m.id;
+		if (m.customType === "practice-grade") continue;
+		if (m.customType === "practice-thinking") return { answer: m, images: details.images, afterId, feedback, delivered };
+		return;
+	}
 }
 
 /** The learner's explicit move-on signal (owner round 16): appended by
@@ -1042,7 +1072,7 @@ export function nativeInputCause(message: AgentMessage, history: readonly AgentM
 	if (message.role === "system" || message.role === "assistant") return "neutral";
 	if (message.role === "custom") {
 		if (["probe-handoff", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
-		if (["practice-thinking", "plugin-problem-submission", "practice-next"].includes(message.customType)) return "learner";
+		if (["practice-thinking", "practice-grade", "plugin-problem-submission", "practice-next"].includes(message.customType)) return "learner";
 		return ["graph-context", "plan-block", "problem-dismissed", "compaction", "side-question", "side-question-told"].includes(message.customType) ? "neutral" : "unrecognizable";
 	}
 	if (message.role === "toolResult") {

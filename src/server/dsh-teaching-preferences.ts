@@ -39,7 +39,7 @@ const guidance: { [K in TeachingPreference]: Record<NonNullable<TeachingPreferen
 	finale: {
 		recap: "At the natural end, recap concrete gains and any gaps briefly. Skip an extra final test unless requested.",
 		offer: "Before closing, offer an optional integrated scenario with linked subquestions. Wait for consent and respect a decline.",
-		case: "At the natural end, favor an integrated scenario using prior material. Keep shared facts together and assess linked decisions separately.",
+		case: "At the natural end, give the requested integrated scenario unless declined. Reuse earlier material. Assess linked decisions one card at a time, adapting to each response.",
 	},
 };
 

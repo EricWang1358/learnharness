@@ -710,7 +710,7 @@ export class SessionModel {
 		let response = await post();
 		// A private 409 can be a stale question. Never poll unrelated jobs
 		// or resubmit a learner's answer. Inference retries belong to DSH.
-		if (response.status !== 409 || this.managedDshBeta || input.type === "save-markdown" ||
+		if (response.status !== 409 || this.managedDshBeta || input.type === "save-markdown" || input.type === "resume-grading" ||
 			input.type === "plugin-question-answer" || input.type === "plugin-problem-submission" ||
 			this.waitMaxMs <= 0 || signal?.aborted) return response;
 
@@ -1170,7 +1170,7 @@ export class SessionModel {
 				// guidance, so show their error text without JSON syntax.
 				let message = (await res.text()) || `The send failed (${res.status}).`;
 				if (this.managedDshBeta || message.includes('"DSH_PROVIDER"') || message.includes('"DSH_SESSION"') ||
-					((input.type === "retry" || input.type === "retry-question") && res.status === 400)) {
+					((input.type === "retry" || input.type === "retry-question" || input.type === "resume-grading") && res.status === 400)) {
 					try {
 						const refusal = JSON.parse(message) as { error?: unknown } | null;
 						if (typeof refusal?.error === "string" && refusal.error.length > 0) message = refusal.error;
@@ -1221,7 +1221,7 @@ export class SessionModel {
 			// existing setup recovery. A newer send/reattach ALWAYS owns errors
 			// and status instead, even if that request has since been stopped.
 			// Ordinary text and answer teardown behavior stays unchanged.
-			if (input.type === "answer") {
+			if (input.type === "answer" || (input.type === "thinking" && !accepted)) {
 				const ids = new Set(optimistic.map(m => m.id));
 				this.mutate(() => {
 					this.tail = this.tail.filter(m => !ids.has(m.id));
@@ -1230,7 +1230,7 @@ export class SessionModel {
 			}
 			this.setError((err as Error).message);
 			this.setStatus("error");
-			if (imageBearing && !accepted && this.latestRequest === controller) {
+			if ((imageBearing || input.type === "thinking" || input.type === "resume-grading") && !accepted && this.latestRequest === controller) {
 				// Refusal and lost acknowledgment both reconcile read-only. Canonical
 				// truth is not an acceptance notification and never clears drafts.
 				await this.readRecord({ allowInFlight: true, isCurrent: () => this.latestRequest === controller && (this.consumeAbort === controller || detachedOpening) }).catch(() => {});

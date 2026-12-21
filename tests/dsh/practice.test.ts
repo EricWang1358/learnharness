@@ -17,6 +17,7 @@ test("Tauri practice uses the original routes and a separate DSH session without
 	let shutdown: (() => Promise<void>) | undefined;
 	let native: { close(): Promise<void> } | undefined;
 	const inFlight = Promise.withResolvers<void>();
+	const gradingInFlight = Promise.withResolvers<void>();
 	const { home, requests, env, auth } = await tutorFixture(t, attempt => {
 		if (attempt === 1) return { name: "problem", input: { ...problem, target: ["Unknown proposition"] } };
 		if (attempt === 2) return { name: "problem", input: problem };
@@ -27,6 +28,11 @@ test("Tauri practice uses the original routes and a separate DSH session without
 		if (attempt === 7) return { name: "problem", input: { ...problem, statement: "Compute 4 + 0." } };
 		if (attempt === 8) return { name: "problem", input: { ...problem, statement: "Compute 6 + 0." } };
 		if (attempt === 9) { inFlight.resolve(); return; }
+		if (attempt === 11) return "How could we use the additive identity here?";
+		if (attempt === 12) return "Correct. Ready for the next one!";
+		if (attempt === 13) { gradingInFlight.resolve(); return; }
+		if (attempt === 14) return { name: "conclude", input: conclude };
+		if (attempt === 15) return "You used the additive identity.";
 		return "Let's work on integer arithmetic.";
 	}, async () => {
 		await shutdown?.();
@@ -64,7 +70,7 @@ test("Tauri practice uses the original routes and a separate DSH session without
 	const { startClassroom } = await import("../../src/server/dsh-classroom.ts");
 	const { handleChatInput } = await import("../../src/server/chat-handler.ts");
 	const { stores: { chatStore, graphStore, settingsStore } } = await import("../../src/server/stores.ts");
-	const { activeProblemOf, activeProblemOccurrenceOf, modelSolutionForConclude } = await import("../../src/core/native-messages.ts");
+	const { activeProblemOf, activeProblemOccurrenceOf, modelSolutionForConclude, practiceSubmissionOf } = await import("../../src/core/native-messages.ts");
 	const { projectView } = await import("../../src/core/view.ts");
 	const { ProblemCard, ConcludeCard } = await import("../../components/practice-cards.tsx");
 	const { InteractionLayersProvider } = await import("../../components/interaction-layers.tsx");
@@ -143,6 +149,8 @@ test("Tauri practice uses the original routes and a separate DSH session without
 		assert.doesNotMatch(card, /additive identity is zero/i);
 		assert.ok(!parts.some(part => part.type === "tool-conclude"));
 		assert.equal((await post(id, { type: "next" })).status, 400);
+		const occurrence = activeProblemOccurrenceOf(posed)!;
+		assert.equal((await post(id, { type: "resume-grading", occurrence, afterId: posed.at(-1)!.id })).status, 400);
 		assert.equal((await post(id, { type: "thinking", problemCallId: "wrong-card", text: "stale answer" })).status, 400);
 		assert.equal(requests.length, 2);
 		assert.deepEqual(record(id).messages, posed);
@@ -188,6 +196,7 @@ test("Tauri practice uses the original routes and a separate DSH session without
 		const hint = await turn(id, attempt(hintText));
 		assert.match(hint, /What does adding zero do/);
 		assert.equal(requests.length, 3, "a prose hint never triggers an automatic grading request");
+		assert.equal(practiceSubmissionOf(record(id).messages, occurrence)?.feedback, true);
 		assert.equal(activeProblemOf(record(id).messages)?.toolCallId, callId);
 		assert.match(JSON.stringify(requests[2]?.messages), /I'm unsure how to start/);
 		assert.ok(!projectView(record(id).messages).flatMap(message => message.parts).some(part => part.type === "tool-conclude"));
@@ -316,6 +325,59 @@ test("Tauri practice uses the original routes and a separate DSH session without
 		assert.equal(requests.length, 10, "same original text request is not billed twice");
 	});
 
+	await t.test("manual grading resumes saved work on the exact question, never promotes prose or duplicates the answer", async () => {
+		const occurrence = activeProblemOccurrenceOf(record(id).messages)!;
+		const work = () => practiceSubmissionOf(record(id).messages, occurrence)!;
+		const resume = () => ({ type: "resume-grading", occurrence, afterId: work().afterId } as const);
+		const first = resume();
+		assert.equal(work().feedback, false, "the cancelled turn has a saved answer but no reply");
+		assert.equal((await post(id, { ...first, occurrence: { ...occurrence, messageId: "stale" } })).status, 400);
+		assert.equal(requests.length, 10);
+		await turn(id, first);
+		assert.equal(work().feedback, true);
+		assert.match(JSON.stringify(requests[10]?.messages.at(-1)), /Try this later/);
+		assert.equal((await post(id, first)).status, 400, "replaying the request after a hint must not bill another turn");
+		const stale = resume();
+		const text = "Adding zero leaves it unchanged, so it is 6.";
+		await turn(id, { type: "thinking", problemCallId: occurrence.toolCallId, occurrence, text });
+		assert.equal((await post(id, stale)).status, 400, "a prior answer cannot request a review of a newer answer");
+		assert.deepEqual(activeProblemOccurrenceOf(record(id).messages), occurrence);
+		assert.equal(work().feedback, true, "a verbal 'correct' is feedback, not a recorded outcome");
+		assert.equal((await post(id, { type: "next" })).status, 400);
+		assert.equal(requests.length, 12, "neither hint nor verbal verdict triggers automatic grading");
+
+		const retry = resume();
+		assert.equal((await post(id, retry)).status, 200);
+		await gradingInFlight.promise;
+		assert.equal((await post(id, retry)).status, 400, "a second click cannot bill another turn");
+		const sse = await fetchStream(id);
+		assert.equal((await abort(request("/api/activity/abort", { kind: "turn", id }))).status, 200);
+		await sse.text();
+		assert.equal(work().feedback, false, "a previous hint must not mask an interrupted retry");
+		assert.equal(requests.length, 13);
+		const prompt = JSON.stringify(requests[12]?.messages.at(-1));
+		assert.match(prompt, /call conclude/);
+		assert.doesNotMatch(prompt, /Adding zero leaves/, "a received reply needs only a short review instruction");
+
+		await shutdownDshRuntime();
+		await savedMessages(id);
+		const last = resume();
+		await turn(id, last);
+		assert.doesNotMatch(JSON.stringify(requests[13]?.messages.at(-1)), /Adding zero leaves/, "a retry after a delivered answer needs no duplicate work");
+		const graded = record(id);
+		assert.equal(activeProblemOf(graded.messages), null);
+		assert.equal((await post(id, last)).status, 400);
+		const current = graded.messages.slice(graded.messages.findIndex(m => m.id === occurrence.messageId));
+		assert.equal(current.filter(m => m.role === "custom" && m.customType === "practice-thinking").length, 2);
+		assert.equal(current.filter(m => m.role === "toolResult" && m.toolName === "conclude").length, 1);
+		assert.equal(requests.length, 15);
+		const lastInput = graded.messages.findLastIndex(m => m.dshInput);
+		await shutdownDshRuntime();
+		chatStore.saveMessages(id, graded.messages.slice(0, lastInput + 1));
+		assert.deepEqual(await savedMessages(id), graded.messages);
+		assert.equal(requests.length, 15, "reconciling a saved grading receipt must not regenerate it");
+	});
+
 	await t.test("private profile refuses rather than loading any local app-root overlay", async () => {
 		await shutdownDshRuntime();
 		const first = await newSession(true);
@@ -325,7 +387,7 @@ test("Tauri practice uses the original routes and a separate DSH session without
 		try { assert.equal((await post(first, { type: "next" })).status, 503); }
 		finally { await rm(overlay); }
 		assert.deepEqual(record(first), before);
-		assert.equal(requests.length, 10);
+		assert.equal(requests.length, 15);
 	});
 
 	await t.test("a redirected shared provider profile or multi-link credential file is refused without a model call", async () => {
@@ -349,6 +411,6 @@ test("Tauri practice uses the original routes and a separate DSH session without
 		try { assert.equal((await post(first, { type: "next" })).status, 503); }
 		finally { await unlink(alias); }
 		assert.deepEqual(record(first), original);
-		assert.equal(requests.length, 10);
+		assert.equal(requests.length, 15);
 	});
 });

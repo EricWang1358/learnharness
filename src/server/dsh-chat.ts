@@ -22,6 +22,7 @@ import { graphToolsEnabled, resolveQuizMechanics } from "../core/settings-resolu
 import type { startClassroom } from "./dsh-classroom.ts";
 import { dshCourseHistoryKind, dshOwned, dshTextInputId, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import { dshResponse, lessonUsage, questionStep, reconcileBatch, stepMessages } from "./dsh-questions.ts";
+import { withCaseMaterial } from "./dsh-case.ts";
 import { createTurnStream } from "./pi/ui-stream.ts";
 import { DshLiveReply } from "./dsh-live-reply.ts";
 import type { AssistantQueue } from "./dsh-assistants.ts";
@@ -31,7 +32,7 @@ import { LESSON_END_PROMPT, markLessonComplete, noteEvent, practiceNoteEvent } f
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { teachingPreferenceSection } from "./dsh-teaching-preferences.ts";
-import { evidenceForTeacher, probeFollowup } from "./dsh-evidence.ts";
+import { checkFollowup, evidenceForTeacher, probeFollowup } from "./dsh-evidence.ts";
 import { DSH_GRAPH_PROMPT, dshGraphTool } from "./dsh-graph.ts";
 import { pickerGraph } from "./graph.ts";
 import { recoverCreator } from "./dsh-interlude.ts";
@@ -111,6 +112,12 @@ export function peerCheckpoint(chatId: string, view: string) {
 	if (before && !hasUnresolvedQuestion(before.messages)) return before;
 }
 
+// Keep this next to the tool-routing instructions. Names of graded tools
+// change at handoff, but references to a shared passage survive it.
+const CASE_GUIDANCE = " For a linked case put the shared facts, data or code in caseMaterial on the first card. " +
+	"On each later card of that case set caseMaterial to @previous. Ask and grade just the current part, then adapt to the response. " +
+	"Keep future answers out of the material and feedback. Omit the field for standalone problems.";
+
 function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const settings = effectiveSettings();
 	const { agent } = settings;
@@ -122,14 +129,16 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 		renameCourseTool(chatId, stores.chatStore, () => binding.turnTitle ?? binding.nativeBefore?.title),
 		...(graphAccess ? [dshGraphTool(() => graphToolsEnabled(effectiveSettings()), () => pickerGraph())] : []),
 	] : [];
-	const canCloseLesson = !binding.practice && desktop?.workspace.mode === "learn";
+	const canCloseLesson = desktop?.workspace.mode === "learn";
 	if (canCloseLesson) desktopTools.push(markLessonComplete);
 	const workspace = desktop?.workspace;
 	const studyPreferences = teachingPreferenceSection(agent.teaching, binding.practice ? "practice" : teacher ? "teacher" : "prober", workspace);
 	const canMakeDemo = workspace?.mode === "create" && workspace.role !== "assistant" && workspace.cwd &&
 		(workspace.permission === "workspace-write" || workspace.permission === "danger-full-access");
 	const desktopPrompt = [canMakeDemo ? CREATOR_DELEGATION_PROMPT : DELEGATION_PROMPT, RENAME_PROMPT,
-		canCloseLesson && LESSON_END_PROMPT, graphAccess && DSH_GRAPH_PROMPT].filter(Boolean).join(" ");
+		canCloseLesson && (binding.practice
+			? "Use conclude with endsSet=true on the last result of a requested set. A normal pause, hint or follow-up is not the end. Only if the learner ends the whole set between problems, call mark_lesson_complete once. Never delegate automatic notes."
+			: LESSON_END_PROMPT), graphAccess && DSH_GRAPH_PROMPT].filter(Boolean).join(" ");
 	function coursePrompt(kind: AgentKind) {
 		const prompt = composeInstructions(kind, agent.prompts);
 		// The shared coverage paragraph names the two legacy Pi tools.
@@ -139,8 +148,8 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 		...(desktop ? { workspace: desktop.workspace } : { practice: true as const }),
 		sessionId: chatId, instructions: !desktop ? coursePrompt("practice")
 			: desktop.workspace.mode === "create"
-				? "For practice, use problem for one interactive exercise. Call conclude only when solved or the learner asks to end it, then wait. Never conclude during a separate task. " + desktopPrompt
-				: coursePrompt("practice") + "\n\n" + desktopPrompt,
+				? "For practice, use problem for one interactive exercise. Call conclude only when solved or the learner asks to end it, then wait. Never conclude during a separate task. " + desktopPrompt + CASE_GUIDANCE
+				: coursePrompt("practice") + "\n\n" + desktopPrompt + CASE_GUIDANCE,
 		...(studyPreferences && { studyPreferences }),
 		model: binding.model, tools: [...binding.practice.tools, ...desktopTools],
 	};
@@ -149,14 +158,16 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const mechanics = resolveQuizMechanics(agent.tools, !!desktop);
 	const choice = teacher ? teachQuizToolFor(ctx) : probeQuizTool;
 	const free = teacher ? teachExplainToolFor(ctx) : probeExplainTool;
-	const questions = mechanics === "auto" ? [choice, free] : [mechanics === "free" ? free : choice];
+	const formats = mechanics === "auto" ? [choice, free] : [mechanics === "free" ? free : choice];
+	const questions = formats.map(tool => withCaseMaterial(tool, () => stores.chatStore.getChat(chatId)?.messages ?? []));
 	const questionNames = questions.map(q => q.name).join(" or ");
-	const formatHint = mechanics === "auto"
-		? ` For graded work choose ${choice.name} for close alternatives or ${free.name} for independent work such as tracing, correcting, constructing or justifying. ` +
-			`After recognizing a solution, favor ${free.name} to test whether the learner can produce it independently. ` +
-			`For linked decisions, favor a single ${free.name} card with shared evidence and credit each part. Avoid bundling answers so one giveaway settles the case. ` +
-			"Reserve ask_user_question for preferences."
-		: "";
+	const formatHint = (mechanics === "auto"
+		? ` Choose ${choice.name} to discriminate between plausible alternatives or ${free.name} for independent work. ` +
+			`If seeing the choices would solve the task, use ${free.name}. Vary the demand when it reveals new evidence.`
+		: "") + (desktop
+		? ` For any scored task, including placement and final challenges, call ${questionNames}. Never put a test in ask_user_question or chat prose. ` +
+			"Reserve ask_user_question for ungraded preferences. Wait for the answer before choosing the next task." + CASE_GUIDANCE
+		: "");
 	const tools = teacher
 		? [...questions, ...Object.values(planTools({ ...ctx, onPlanSaved: tree => binding.showPlan?.(tree) }))]
 		: [...questions, ...Object.values(probeDoneTool({
@@ -360,7 +371,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	let retest: RetestTurn | undefined;
 	try {
 		const id = input.type === "text" ? dshTextInputId(input) : undefined;
-		if (practice && isPracticeInput(input)) assertPracticeImageInput(input, binding.imageInput);
+		if (practice && isPracticeInput(input)) assertPracticeImageInput(input, binding.imageInput, record);
 		// The Strong pin may change between creating a course and its first send.
 		if (!practice && input.type === "text" && input.images?.length && binding.imageInput === "unsupported") {
 			throw new ChatInputError("The selected DSH model does not support images. Choose an image model and resend. Your input has been kept.");
@@ -461,9 +472,13 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			let evidence = "";
 			try { evidence = evidenceForTeacher({ ...record, messages: merged }, prompt.text); }
 			catch { /* An unreadable graph must not block a lesson. */ }
-			const placement = !practice && activeBinding.desktop.workspace.mode === "learn" && input.type === "answer" &&
-				!hasProbeDone(merged) ? probeFollowup(merged.at(-1)) : undefined;
-			prompt.graphContext = [prompt.graphContext, evidence, reports?.text, placement, retest?.instructions].filter(Boolean).join("\n") || undefined;
+			let followup: string | undefined;
+			if (!practice && activeBinding.desktop.workspace.mode === "learn" && input.type === "answer") {
+				followup = hasProbeDone(merged)
+					? checkFollowup(merged.at(-1), pendingQuestionOf(record.messages)?.input)
+					: probeFollowup(merged.at(-1));
+			}
+			prompt.graphContext = [prompt.graphContext, evidence, reports?.text, followup, retest?.instructions].filter(Boolean).join("\n") || undefined;
 		}
 		practice?.begin(merged, () => !cancelled && claim?.isCurrent() === true, retest);
 		const result = input.type === "answer"
@@ -533,7 +548,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 				!m.isError && (m.details as { kind?: string } | undefined)?.kind === "notes");
 			try {
 				const event = !startedNotes && (practice
-					? practiceNoteEvent({ ...record, messages: [...merged, ...replies] }, merged.length)
+					? practiceNoteEvent({ ...record, messages: [...merged, ...replies] }, merged.length, courses.read().courses[chatId]?.retestBatch?.items.length)
 					: noteEvent(record.messages, merged.slice(record.messages.length), replies));
 				if (event) activeBinding.desktop.tasks.advance(chatId, event);
 			}

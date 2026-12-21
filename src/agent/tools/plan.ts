@@ -69,7 +69,7 @@ export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> 
 				"Write or REWRITE this session's plan map — the dependency graph the learner follows live in the plan window. " +
 				"Present the map after probing when there is work left. Call again to replace the old tree when the evidence changes. " +
 				"A mermaid graph block (any direction): one node per line (`slug[Short Title]` — slugs are permanent lowercase ids: a-z, 0-9, hyphens/underscores), " +
-				"Use `-->` only for real prerequisites. Map the smallest remaining path to the learner's goal. Omit demonstrated skills. Keep verification inside the skill it tests. A single node is valid. " +
+				"Use `-->` only for real prerequisites. Map the smallest remaining path to the learner's goal. Omit demonstrated skills. Keep verification inside the skill it tests. A single node is valid. Skip this tool if nothing remains. " +
 				"Every check you fire names the node it assesses via `nodeId`; where the lesson stands derives from those tags.",
 			parameters: planInitInput,
 			execute: serverExecute("plan_init", planInitInput, async ({ mermaid }) => {

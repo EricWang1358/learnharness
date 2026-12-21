@@ -73,6 +73,8 @@ export type ChatInput =
 	 *  whether it claims an answer is read from the text. One
 	 *  problem may carry many submissions; each is its own turn. */
 	| { type: "thinking"; problemCallId: string; text: string; images?: ImageContent[]; occurrence?: PluginSubmissionOccurrence }
+	/** Ask the DSH tutor to review the last saved work, never the editor draft. */
+	| { type: "resume-grading"; occurrence: PluginSubmissionOccurrence; afterId: string }
 	/** The practice move-on signal (owner round 16): the learner's
 	 *  explicit go-ahead during the between-problems pause — the Next
 	 *  chip or Enter on an empty composer. Practice sessions only, and
@@ -273,6 +275,9 @@ export function parseChatInput(input: unknown): ChatInput {
 				throw new ChatInputError("retry-question input requires an exact question occurrence");
 			}
 			return { type: "retry-question", messageId: i.messageId, contentIndex: i.contentIndex, toolCallId: i.toolCallId };
+		case "resume-grading":
+			if (typeof i.afterId !== "string" || !i.afterId) throw new ChatInputError("A saved practice submission is required.");
+			return { type: "resume-grading", occurrence: parsePluginQuestionOccurrence(i.occurrence), afterId: i.afterId };
 		case "thinking": {
 			if (typeof i.problemCallId !== "string" || i.problemCallId.length === 0) {
 				throw new ChatInputError("thinking input requires problemCallId");
@@ -332,6 +337,8 @@ export function inputAppends(
 			return [];
 		case "retry-question":
 			return questionRecoveryAppends(record.messages, input);
+		case "resume-grading":
+			throw new ChatInputError("Grading recovery requires a DSH practice session.");
 		case "thinking": {
 			const active = activeProblemOf(record.messages);
 			if (!active || active.toolCallId !== input.problemCallId) {

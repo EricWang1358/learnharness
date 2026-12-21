@@ -3,6 +3,7 @@
 import { useUiText } from "./ui-language";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { CaseMaterial } from "./case-material";
 import type { ArtifactPartProps } from "@/src/core";
 
 /**
@@ -79,6 +80,7 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 	const statement = typeof input.statement === "string" ? input.statement : "";
 	return (
 		<div data-testid="problem-card" className="lh-card-enter my-1 rounded-xl border bg-card p-4">
+			<CaseMaterial input={input} history />
 			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? uiText("练习题") : uiText("Problem")}</div>
 			<div className="lh-prose text-[15px]">
 				<ToolContentResponse className="lh-question-text">{statement}</ToolContentResponse>

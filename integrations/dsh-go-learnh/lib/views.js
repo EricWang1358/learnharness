@@ -103,7 +103,8 @@ export function render({ s, caps, deck, shelf, teacher, command }) {
       ]),
       unreadable > 0 && note(t('有题单无法读取，原文件已保留。', 'Some packs could not be read. Files kept.'), 'warn'),
       stack([
-        section(t('从电脑带到手机', 'Bring a pack from your computer')),
+        section(t('从电脑带到手机 · Beta', 'Bring a pack from your computer · Beta')),
+        small(t('此功能可选。练习进度不会自动同步到电脑。', 'Optional feature. Progress does not sync automatically to your computer.')),
         small(files
           ? t('支持 LearnH 题单（.json）、Markdown 和 TXT，每份最多 1 MiB。所选文件会发到当前 DSH 主机。仅在手机上使用时，请先确认连接的是本机。', 'LearnH JSON packs, Markdown or TXT, up to 1 MiB each. Files go to the connected DSH host. For phone-only use, select the local host first.')
           : t('当前连接不支持选文件。请在新版 DSH-go 本机引擎中打开。', 'Use a recent DSH-go local engine to enable file selection.')),

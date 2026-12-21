@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ConfidenceReadout } from "@/components/confidence-rail";
 import { AnsweredOptionRow, ANSWERED_OPTION_LIST } from "@/components/question-option-presentation";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { CaseMaterial } from "./case-material";
 import { SubmittedImages } from "./submitted-images";
 import { ThinkingBlock } from "@/components/thinking-block";
 import { useDisclosure } from "@/components/disclosure-store";
@@ -129,6 +130,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	if (answer.dismissed) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+				<CaseMaterial input={input} history />
 				<span className="lh-question-text font-medium">{answer.questionText}</span> {uiText("— skipped")}
 			</div>
 		);
@@ -168,6 +170,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			data-testid="answered-card"
 			data-question-layout={columns ? "columns" : "stacked"}
 		>
+			<CaseMaterial input={input} history />
 			{/* Two columns (Adapt question layout): question left; options,
 			    confidence and the answer right, centered; everything else full
 			    width below. Stacked, the wrappers are display: contents — the

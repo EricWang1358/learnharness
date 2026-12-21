@@ -57,7 +57,7 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	const { runningTurn, turnFailure } = await import("../../src/server/turn-runs.ts");
 	const { stores: { chatStore, settingsStore } } = await import("../../src/server/stores.ts");
 	const { pendingQuestionOf } = await import("../../src/core/native-messages.ts");
-	const { probeFollowup } = await import("../../src/server/dsh-evidence.ts");
+	const { checkFollowup, probeFollowup } = await import("../../src/server/dsh-evidence.ts");
 	await import("../../src/server/chat-handler.ts");
 	const classroom = startClassroom({ node: process.execPath, entry: resolve(import.meta.dirname, "../../runtime/dsh/worker.ts"),
 		cwd: home, env: { ...env, LH_DSH_DESKTOP_PROVIDERS: "1" } });
@@ -102,6 +102,16 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	assert.equal(cue({ dismissed: true }), undefined);
 	assert.equal(cue({ confidence: 100 }), undefined);
 	assert.equal(cue({ correct: true, confidence: 1 }), cue({ correct: true, confidence: 100 }));
+	assert.match(cue({ correct: true, confidence: 100 })!, /新条件验证/);
+	assert.match(cue({ correct: true, thinking: "Each request needs its own id." })!, /核对选择背后的推理/);
+	const check = (details: typeof choice.details) => checkFollowup({ ...choice, toolName: "quiz", details });
+	assert.equal(check({ questionType: "predict", correct: false }), undefined);
+	const free = { ...choice, toolName: "explain", details: { text: "I would scope the key by tenant." } };
+	assert.match(checkFollowup(free, { type: "check" })!, /核对推理/);
+	assert.equal(checkFollowup(free, { type: "predict" }), undefined);
+	assert.equal(check({ questionType: "check", dismissed: true }), undefined);
+	assert.match(check({ questionType: "check", correct: false })!, /就地补/);
+	assert.match(check({ questionType: "check", correct: true, weakEvidence: true })!, /暗示/);
 	assert.match(cue({ correct: false })!, /区分失误与误解/);
 	assert.match(cue({ weakEvidence: true, correct: true })!, /核实/);
 	assert.match(cue({ dontKnow: true })!, /关键前提/);
@@ -130,13 +140,17 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	assert.match(handoff, /Verify cross-tenant keys/);
 	assert.match(handoff, /shortest path/);
 	assert.match(handoff, /Keep verification inside the skill it tests/);
-	assert.match(handoff, /favor a single explain card with shared evidence/);
+	assert.match(handoff, /If the goal is met with no further task requested, skip plan_init/);
+	assert.match(handoff, /call quiz or explain/);
+	assert.match(handoff, /caseMaterial to @previous/);
+	assert.doesNotMatch(handoff, /favor a single explain card with shared evidence/);
 	assert.doesNotMatch(handoff, /5–15 nodes|plan the full teaching arc/);
 	assert.deepEqual(lesson.record().tree?.nodes.map(n => n.id), ["scope"]);
 	await lesson.send({ type: "text", text: "Yes." });
 	await lesson.answer("explain", "Pair the shop id and order id.");
 	await lesson.answer("quiz", "no");
 	const teaching = requests[9]!.messages.slice(requests[5]!.messages.length);
+	assert.match(JSON.stringify(teaching), /跳过已证明的步骤/);
 	assert.doesNotMatch(JSON.stringify(teaching), /\[课程摸底\]/);
 	const ends = () => lesson.record().messages.filter(m => m.role === "toolResult" && m.toolName === "mark_lesson_complete");
 	assert.equal(ends().length, 0);
@@ -148,7 +162,9 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 		const course = await open();
 		await course.send({ type: "text", text: "Start." });
 		assert.deepEqual(formats(requests.length - 1), explain === undefined ? ["probe", "recall"] : [explain ? "recall" : "probe"]);
-		assert.equal(JSON.stringify(requests.at(-1)!.messages).includes("favor a single recall card"), explain === undefined);
+		const guidance = JSON.stringify(requests.at(-1)!.messages);
+		assert.equal(guidance.includes("Choose probe to discriminate"), explain === undefined);
+		assert.match(guidance, /Never put a test in ask_user_question/);
 		assert.doesNotMatch(JSON.stringify(requests.at(-1)!.messages), /Study preferences,/);
 		await course.release();
 	}
@@ -166,7 +182,7 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	assert.deepEqual(changed.messages.slice(0, before.messages.length), before.messages);
 	assert.deepEqual(changed.tools, before.tools);
 	assert.match(delta, /Raise difficulty after success/);
-	assert.doesNotMatch(delta, /Find the decision that matters|favor a single recall card/);
+	assert.doesNotMatch(delta, /Find the decision that matters|Choose probe to discriminate/);
 	await edited.release();
 	settingsStore.writeSettings({ version: 1 });
 	const reset = await open(normal.id);
@@ -175,6 +191,6 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	assert.deepEqual(reverted.messages.slice(0, changed.messages.length), changed.messages);
 	const resetDelta = JSON.stringify(reverted.messages.slice(changed.messages.length));
 	assert.match(resetDelta, /DSH Learn study preferences no longer apply/);
-	assert.doesNotMatch(resetDelta, /Raise difficulty after success|favor a single recall card/);
+	assert.doesNotMatch(resetDelta, /Raise difficulty after success|Choose probe to discriminate/);
 	await reset.release();
 });

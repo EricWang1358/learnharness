@@ -2,7 +2,7 @@
   "name": "dsh-go-learnh",
   "version": "0.1.1",
   "private": true,
-  "description": "LearnH · 导入电脑题单和资料，离线练习、复测，按需请 DSH 讲解。",
+  "description": "LearnH 随身练习（Beta 测试版 · 可选）。导入电脑题单和资料，离线练习、复测，按需请 DSH 讲解。",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "lib/index.js",

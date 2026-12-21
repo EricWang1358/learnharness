@@ -408,7 +408,7 @@ test("long note batches keep early answers, the final mistake and visible teachi
 	assert.equal(lessonExcerpt(record, undefined, 0), "");
 });
 
-test("practice notes use only the first problem and a new, paired unresolved outcome", () => {
+test("practice notes wait for a paired assisted or unresolved grade, or a completed set", () => {
 	const record = graded();
 	record.kind = "practice";
 	const call = (name: string, args: object, isError = false) => ([
@@ -417,13 +417,35 @@ test("practice notes use only the first problem and a new, paired unresolved out
 	] as unknown as ChatRecord["messages"]);
 	const problem = call("problem", { statement:"计算", modelSolution:"hidden" });
 	record.messages = problem;
-	assert.equal(practiceNoteEvent(record, 0), "opening");
+	assert.equal(practiceNoteEvent(record, 0), undefined);
 	for (const outcome of ["solved","solvedWithHints","movedOn","dismissed","surrendered"]) {
 		record.messages = [...problem,...call("conclude", { outcome })];
-		assert.equal(practiceNoteEvent(record, 2), outcome === "surrendered" ? "mistake" : undefined);
+		assert.equal(practiceNoteEvent(record, 2), ["solvedWithHints", "surrendered"].includes(outcome) ? "mistake" : undefined);
+		assert.equal(practiceNoteEvent(record, 2, 1), outcome === "dismissed" ? undefined : "closing");
 		assert.equal(practiceNoteEvent(record, 4), undefined);
+		assert.equal(practiceNoteEvent(record, 4, 1), undefined);
 		assert.doesNotMatch(lessonExcerpt(record), /hidden/);
 	}
+	record.messages = [...problem, ...call("conclude", { outcome: "solved", rung: "R1" })];
+	assert.equal(practiceNoteEvent(record, 2), "mistake");
+	assert.match(lessonExcerpt(record), /提示后完成/);
+	assert.doesNotMatch(lessonExcerpt(record), /独立完成/);
+	record.messages = [...problem, ...call("conclude", { outcome: "solved", retest: true })];
+	assert.equal(practiceNoteEvent(record, 2), undefined, "scheduling a future retest alone is not a hint");
+	record.messages = [...problem, ...call("conclude", { outcome: "solved", endsSet: true })];
+	assert.equal(practiceNoteEvent(record, 2), "closing");
+	assert.equal(practiceNoteEvent(record, 2, 2), undefined, "an early declaration cannot shorten a selected review set");
+	const end = call("mark_lesson_complete", {});
+	Object.assign(end[1]!, { details: { ok: true } });
+	record.messages.push(...end);
+	assert.equal(practiceNoteEvent(record, 4), undefined);
+	record.messages = [...problem, ...call("conclude", { outcome: "solved" }), ...end];
+	assert.equal(practiceNoteEvent(record, 4), "closing");
+	assert.equal(practiceNoteEvent(record, 4, 2), undefined);
+	record.messages.push(...end);
+	assert.equal(practiceNoteEvent(record, 6), undefined, "no second summary of the same grade");
+	record.messages = [...problem, ...call("conclude", { outcome: "solved" }, true), ...end];
+	assert.equal(practiceNoteEvent(record, 2), undefined);
 	record.messages = [...problem,...call("conclude", { outcome:"surrendered" }, true)];
 	assert.equal(practiceNoteEvent(record, 2), undefined);
 	record.messages = call("conclude", { outcome:"surrendered" });

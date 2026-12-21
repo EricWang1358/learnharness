@@ -15,12 +15,18 @@ import { mobilePack, packFilename } from "./mobile-pack";
 import { readMobileTool, type MobileTool } from "./mobile-tools";
 import { errorText, workspaceRequest } from "./workspace";
 
+export function MobileBeta({ full = false }: { full?: boolean }) {
+	const t = useUiText();
+	const label = t("Beta 测试版 · 可选");
+	return <span className="ds-mobile-beta" title={full ? undefined : label}>{full ? label : "Beta"}</span>;
+}
+
 export function MobileExport({ space, items, locked }: { space?: string; items: RetestRef[]; locked: boolean }) {
 	const t = useUiText();
 	const [open, setOpen] = useState(false);
 	return <>
 		<button type="button" className="ds-link" data-testid="retest-mobile" disabled={locked}
-			aria-haspopup="dialog" onClick={() => setOpen(true)}><Smartphone size={14} />{t("带到手机")}</button>
+			aria-haspopup="dialog" onClick={() => setOpen(true)}><Smartphone size={14} />{t("带到手机")}<MobileBeta /></button>
 		{open && <RetestMobile space={space} items={items} close={() => setOpen(false)} />}
 	</>;
 }
@@ -145,7 +151,7 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 		onClose={() => { pending.current?.abort(); close(); return "closed"; }}
 		frame={<div className="ds ds-mobile-export" data-testid="retest-mobile-dialog" />} backdropProps={{ className: "ds-shade" }}>
 		<header>
-			<Smartphone size={20} /><h2 ref={heading} id={id} tabIndex={-1}>{t("带到手机")}</h2>
+			<Smartphone size={20} /><h2 ref={heading} id={id} tabIndex={-1}>{t("带到手机")}<MobileBeta full /></h2>
 			<button type="button" className="ds-icon" aria-label={t("关闭")} onClick={close}><X size={17} /></button>
 		</header>
 		<div className="ds-mobile-content">
@@ -193,6 +199,7 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 				<p>{format === "zip" ? t("一次带走题单、离线网页、安卓插件和安装说明。手机上只解压外层 ZIP。")
 					: format === "html" ? t("把 HTML 文件传到手机，用浏览器打开即可离线使用。保留原文件，之后可以按复习清单选题。")
 					: t("把 JSON 文件传到手机，在 DSH Go 的「全部功能 → 随身练习」里点「导入题单或资料」。")}</p>
+				{hasQuestions && <small>{t("练习进度不会自动同步。请保留原题单，回到电脑后可按手机复习清单选题。")}</small>}
 				<details className="ds-mobile-help" open={format === "json" && !course && !hasQuestions}>
 					<summary data-testid="mobile-help"><ChevronRight size={15} />{t("首次使用？安装插件或自己编题")}</summary>
 					<p>{t("把 .tgz 原样传到安卓手机。在 DSH Go 启动本机引擎，进入「设置 → 插件 → 已安装 → 从本地导入」。按提示重启引擎。")}</p>

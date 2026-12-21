@@ -177,8 +177,10 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		const session = '[data-session-id="' + course + '"]';
 		await page.waitForSelector(session, { visible: true });
 		await page.click(session, { button: "right" });
+		await contains("[data-testid=ctx-to-phone]", "Beta");
 		await click("[data-testid=ctx-to-phone]");
 		await page.waitForSelector(mobileInput("question"));
+		await contains(mobile + " h2", "Beta 测试版 · 可选");
 		assert.equal(await page.$$eval(mobileInput("question"), all => all.length), 42);
 		await click(mobileInput("select"));
 		await contains(mobileInput("course"), "已选 42 题");
@@ -254,8 +256,11 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		// first launching a chat or mutating any study records.
 		const note = resolve(folder, "复习提纲.md");
 		await writeFile(note, "章节一\n\n工具调用的重试策略");
+		await contains(control("mobile"), "Beta");
+		await contains(control("phone-return"), "Beta");
 		await click(control("mobile"));
 		await page.waitForSelector(mobile, { visible: true });
+		await contains(mobile, "练习进度不会自动同步");
 		await page.locator(mobileInput("title")).fill("Agent 复习");
 		await (await page.$(mobile + ' input[type="file"]'))!.toElement("input").then(input => input.uploadFile(note));
 		await contains(mobile, "复习提纲");
@@ -285,6 +290,7 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		await contains(mobileInput("save"), "保存 ZIP");
 		await page.setViewport({ width: 414, height: 680 });
 		await capture("phone-zip");
+		assert.ok(await page.$eval(mobile + " header", el => el.scrollWidth <= el.clientWidth));
 		assert.equal(await page.$eval(mobile + " fieldset.ds-mobile-format", el => el.scrollWidth <= el.clientWidth), true);
 		await click(mobileInput("save"));
 		const archiveName = "LearnH-Agent-复习.zip";
@@ -388,6 +394,8 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		for (const apply of [false, true]) {
 			await click(control("phone-return"));
 			await page.waitForSelector(phone("return-dialog"), { visible: true });
+			await contains(phone("return-dialog") + " h2", "Beta 测试版 · 可选");
+			await contains(phone("return-dialog"), "不会改写复测记录");
 			const original = apply ? resolve(downloads, htmlName) : target;
 			await (await page.$(phone("original")))!.toElement("input").then(input => input.uploadFile(original));
 			if (!apply) {

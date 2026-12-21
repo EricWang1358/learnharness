@@ -425,6 +425,7 @@ export async function handleChatInput(
 		return handleDshChat(current, input, sideContext, view)
 			?? Response.json({ error: "DSH practice is unavailable" }, { status: 503 });
 	}
+	if (input.type === "resume-grading") return Response.json({ error: "Grading recovery requires a DSH practice session." }, { status: 409 });
 	const blocked = before && tauriDshCourseRefusal(before);
 	if (blocked) return blocked;
 	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);

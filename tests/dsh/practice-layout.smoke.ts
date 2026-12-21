@@ -26,6 +26,7 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 }, async t => {
 	let turn = 0;
 	let requestedExplanation = false;
+	let verbalVerdict = false;
 	let variant: typeof variants[number] | undefined;
 	const fixture = await tutorFixture(t, n => {
 		if (!fixture.requests[n - 1]!.tools?.some(x => x.function.name === "problem")) return "C 语言练习";
@@ -39,6 +40,10 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 		if (turn === 4 && !requestedExplanation) {
 			requestedExplanation = true;
 			return "请补充计算过程。";
+		}
+		if (turn === 4 && !verbalVerdict) {
+			verbalVerdict = true;
+			return "正确，你已经答对了。";
 		}
 		switch (++turn) {
 			case 1: return { name: "problem", input: { mode: "recall", statement: choice, modelSolution: "i = 4" } };
@@ -65,11 +70,16 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 		page.setDefaultTimeout(16_000);
 		const inputs: string[] = [];
 		await page.setRequestInterception(true);
-		page.on("request", request => {
+		let holdGrading: Promise<void> | undefined;
+		page.on("request", async request => {
 			if (new URL(request.url()).origin !== base) return void request.abort();
 			if (request.url() === base + "/api/chat" && request.method() === "POST") {
 				const { input } = JSON.parse(request.postData()!);
 				if (input.type === "thinking" || input.type === "next") inputs.push(input.text ?? input.type);
+				if (input.type === "resume-grading") {
+					inputs.push(input.type);
+					await holdGrading;
+				}
 			}
 			void request.continue({ headers: { ...request.headers(), ...headers } });
 		});
@@ -90,6 +100,7 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 		for (const [uiLanguage, proseFontSize, questionFontSize] of [["zh", 20, 32], ["en", 48, undefined]] as const) {
 			turn = 0;
 			requestedExplanation = false;
+			verbalVerdict = false;
 			inputs.length = 0;
 			await api("/api/settings/general", { uiLanguage }, "PUT");
 			await api("/api/settings/appearance", { proseFontSize, questionFontSize }, "PUT");
@@ -214,8 +225,27 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 			await checkDock();
 			await page.keyboard.type("8 / 3 = 2");
 			await page.keyboard.press("Enter");
-			await page.waitForSelector(next, { visible: true });
+			await page.waitForFunction(() => document.body.innerText.includes("正确，你已经答对了。"));
+			const resume = '[data-testid="practice-resume-grading"]';
+			await page.waitForSelector(resume, { visible: true });
+			assert.equal(await page.$(next), null, "a verbal verdict does not release the card");
 			assert.deepEqual(inputs, ["C", "next", "2", "8 / 3 = 2"]);
+			await checkDock();
+			const gate = Promise.withResolvers<void>();
+			holdGrading = gate.promise;
+			try {
+				await page.click(resume);
+				await page.waitForSelector('[data-testid="practice-grading"]', { visible: true });
+				assert.equal(await page.$(resume), null);
+				await page.keyboard.press("Enter");
+				await checkDock();
+			} finally {
+				gate.resolve();
+				holdGrading = undefined;
+			}
+			await page.waitForSelector(next, { visible: true });
+			assert.deepEqual(inputs, ["C", "next", "2", "8 / 3 = 2", "resume-grading"]);
+			assert.equal(await page.$eval(editor, el => document.activeElement === el && el.textContent === ""), true);
 			assert.equal(await page.$(recorded), null);
 			assert.equal((await page.$$('[data-testid="problem-card"]')).length, 2);
 		}

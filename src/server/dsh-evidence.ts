@@ -1,5 +1,5 @@
 import type { ChatRecord, GraphNode } from "../core/contracts.ts";
-import type { QuestionAnswerData } from "../core/question-core.ts";
+import { normalizeQuizType, type QuestionAnswerData } from "../core/question-core.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { weakQuizEvidence } from "../core/quiz-quality.ts";
 import { courseAnswerId, PRACTICE_RESULTS, type MasteryEntry } from "../core/dsh-workspace.ts";
@@ -21,13 +21,30 @@ export function probeFollowup(result: LhMessage | undefined) {
 	const next = answer.dontKnow
 		? "定位还能独立完成的关键前提，用相邻情境核实起点。"
 		: result.toolName === "recall"
-			? "按预先承诺的标准核对原答。参考答案在提交后才显示，只有作答前实际给出的提示才算辅助。推理成立就加难，薄弱处换情境复核。"
+			? "按预先承诺的标准核对原答。先按题设独立验算再下结论，接受等价解，出题失误不算学生的错。参考答案在提交后才显示，只有事前的提示才算辅助。"
 			: answer.weakEvidence
 				? "选项可能泄题，保持原判，再用无法照抄的情境核实。"
 				: answer.correct
-					? "若推理成立就加难，让学生实际完成目标中最难的未验证环节。自评不能证明掌握。"
+					? (answer.thinking?.trim()
+						? "核对选择背后的推理。理由成立就跳过已证明的能力。"
+						: "只有选项命中，不能靠自评认定掌握。若独立完成能力会改变路径，用新条件验证。")
 					: "先用同等难度的独立情境区分失误与误解，只在有依据时下探前提。";
-	return "[课程摸底] " + next + " 若只是尚未考到，先考再决定是否要教。已达目标可收尾。尊重学生的范围和停止要求。";
+	return "[课程摸底] " + next + " 在目标内优先挑战最难的未验证环节，别在引言泄题。只追问会改变起点的内容。已达目标按约定收尾，尊重跳过要求。";
+}
+
+/** A post-check cue belongs on the current answer, never in a per-turn
+ * rewrite of instructions. A prediction is motivation, not a failed check. */
+export function checkFollowup(result: LhMessage | undefined, question?: unknown) {
+	if (result?.role !== "toolResult" || result.isError || !["quiz", "explain"].includes(result.toolName)) return;
+	const answer = result.details as QuestionAnswerData | undefined;
+	// Free responses need not carry a role snapshot. Prefer the original
+	// card, including when an older client did not label the response.
+	const type = question ? normalizeQuizType((question as { type?: unknown }).type) : answer?.questionType;
+	if (!answer || answer.dismissed || type !== "check") return;
+	if (answer.dontKnow || answer.correct === false) return "[课堂] 就地补最先卡住的一步，再换条件验证。仅有独立的前置缺口才扩展路径。";
+	if (answer.weakEvidence) return "[课堂] 这次选择可能受选项暗示。保留原判，在后续应用中验证推理。";
+	if (result.toolName === "quiz" && answer.correct !== true) return;
+	return "[课堂] 按题设核对推理，接受等价解。跳过已证明的步骤，合并能一起解决的缺口。综合题有后续小问才继续，达标则按约定收尾。";
 }
 
 /** No score is inferred from exposure. Only an actual submitted grade or

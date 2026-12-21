@@ -286,6 +286,7 @@ export const probeQuizInputSchema = quizInputBase;
 export const quizDisplayInputSchema = Type.Object({
 	...quizInputBase.properties,
 	type: Type.Optional(Type.String()),
+	caseMaterial: Type.Optional(Type.String()),
 });
 
 // ─── the explain tool (free-recall quizzing, owner 2026-09-27) ─────────────
@@ -344,7 +345,23 @@ export const explainInputObject = Type.Object({
 export const explainDisplayInputSchema = Type.Object({
 	...explainInputBase.properties,
 	type: Type.Optional(Type.String()),
+	caseMaterial: Type.Optional(Type.String()),
 });
+
+/** The DSH log can use a short reference. Only the resolved learner-facing
+ * passage belongs on a card, in a side question or in a review export. */
+export const PREVIOUS_CASE_MATERIAL = "@previous";
+
+export function caseMaterialOf(input: unknown): string | undefined {
+	const value = (input as { caseMaterial?: unknown } | null)?.caseMaterial;
+	if (typeof value !== "string" || !value.trim() || value.trim() === PREVIOUS_CASE_MATERIAL) return;
+	return value;
+}
+
+export function questionContext(input: unknown, details?: string): string | undefined {
+	const material = caseMaterialOf(input);
+	return material && details ? material + "\n\n" + details : material ?? details;
+}
 
 /** The explain authoring contract: the commitment must exist. Empty
  *  result = an explain the dock can arm and the model can grade against. */
@@ -389,9 +406,9 @@ export const askInputSchema = Type.Object({
 // graded, but duplicate values break the dock's value keying) runs at the
 // call boundary in execute (askOptionProblems, above).
 
-export type QuizToolInput = Static<typeof quizInputObject>;
+export type QuizToolInput = Static<typeof quizInputObject> & { caseMaterial?: string };
 export type AskToolInput = Static<typeof askInputSchema>;
-export type ExplainToolInput = Static<typeof explainInputObject>;
+export type ExplainToolInput = Static<typeof explainInputObject> & { caseMaterial?: string };
 export type ProbeExplainToolInput = Static<typeof explainInputBase>;
 
 

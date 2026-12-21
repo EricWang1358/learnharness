@@ -15,6 +15,8 @@ test("phone ZIP preserves the plugin, Unicode study content and localized offlin
 		assert.equal(files.get("LearnH.json")!.toString(), json);
 		assert.equal(files.get("LearnH.html")!.toString(), html);
 		assert.ok(files.get("01-Start.txt")!.includes(name));
+		assert.ok(files.get("01-Start.txt")!.includes(english ? "optional beta" : "Beta 测试版 · 可选"));
+		assert.ok(files.get("01-Start.txt")!.includes(english ? "does not sync automatically" : "不会自动同步"));
 		assert.ok(files.get("01-Start.txt")!.includes(english ? "local engine" : "从本地导入"));
 		assert.ok(files.get("01-Start.txt")!.includes(english ? "Downloads" : "下载"));
 		assert.ok(files.get("01-Start.txt")!.includes("2.2.0"));

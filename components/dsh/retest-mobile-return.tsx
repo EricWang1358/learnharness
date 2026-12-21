@@ -10,6 +10,7 @@ import { readReviewFile } from "../../integrations/dsh-go-learnh/editor/review-f
 import { HostDialog } from "../host-dialog";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { matchPhoneReview, phoneReview, type ReviewMatch } from "./mobile-pack";
+import { MobileBeta } from "./retest-mobile";
 import { errorText, workspaceRequest } from "./workspace";
 
 type Preview = { title: string; matches: ReviewMatch[]; missing: number };
@@ -95,7 +96,7 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 		frame={<div className="ds ds-mobile-export ds-mobile-return" data-testid="mobile-return-dialog" />}
 		backdropProps={{ className: "ds-shade" }}>
 		<header>
-			<Smartphone size={20} /><h2 ref={heading} id={id} tabIndex={-1}>{t("按手机清单选题")}</h2>
+			<Smartphone size={20} /><h2 ref={heading} id={id} tabIndex={-1}>{t("按手机清单选题")}<MobileBeta full /></h2>
 			<button type="button" className="ds-icon" aria-label={t("关闭")} onClick={close}><X size={17} /></button>
 		</header>
 		{preview ? <div className="ds-mobile-content" data-testid="mobile-preview">
@@ -114,7 +115,7 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 		</div> : <div className="ds-mobile-content">
 			<div>
 				<p>{t("选择当时传到手机的 JSON 题单或离线 HTML。")}</p>
-				<small>{t("仅在当前筛选范围内匹配，文件和清单留在本机。")}</small>
+				<small>{t("仅在当前筛选范围内选题，不会改写复测记录。文件和清单留在本机。")}</small>
 			</div>
 			<div className="ds-mobile-files">
 				<input hidden type="file" ref={picker} accept=".json,.html" data-testid="mobile-original"

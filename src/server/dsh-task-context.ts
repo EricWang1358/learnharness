@@ -3,6 +3,7 @@ import { PRACTICE_RESULTS, type AssistantKind, type AssistantUsage } from "../co
 import type { LessonResponse } from "../core/contracts/dsh-classroom.ts";
 import { projectSessionEvidence } from "../core/session-evidence.ts";
 import { weakQuizEvidence } from "../core/quiz-quality.ts";
+import { caseMaterialOf } from "../core/question-core.ts";
 
 /** Explicitly select visible text, asked questions and actual grades only.
  * Do not serialize model reasoning, tool payloads, attachments or hidden keys. */
@@ -10,6 +11,7 @@ export function lessonExcerpt(record: ChatRecord, since?: string, limit = 32000)
 	const from = since ? record.messages.findIndex(m => m.id === since) + 1 : 0;
 	const prompts = new Map<string, { question: string; tool: string; input: unknown }>();
 	const items: string[] = [];
+	let lastMaterial: string | undefined;
 	// A practice tool's acknowledgement is not a grade. Use the same
 	// paired, committed evidence as the mastery panel, without revealText.
 	const practice = new Map<number, string>();
@@ -18,7 +20,8 @@ export function lessonExcerpt(record: ChatRecord, since?: string, limit = 32000)
 			if (!event.pose || event.dismissed || event.messageIndex < from) continue;
 			if (event.kind === "work" && event.text) practice.set(event.messageIndex, "练习作答 " + event.text);
 			if (event.kind === "outcome" && event.outcome && Object.hasOwn(PRACTICE_RESULTS, event.outcome)) {
-				const outcome = PRACTICE_RESULTS[event.outcome as keyof typeof PRACTICE_RESULTS];
+				const outcome = event.outcome === "solved" && event.rung
+					? PRACTICE_RESULTS.solvedWithHints : PRACTICE_RESULTS[event.outcome as keyof typeof PRACTICE_RESULTS];
 				practice.set(event.messageIndex, "练习结果 " + outcome + (event.text ? "　" + event.text : ""));
 			}
 		}
@@ -32,7 +35,12 @@ export function lessonExcerpt(record: ChatRecord, since?: string, limit = 32000)
 					const question = input.question ?? input.problem ?? input.statement;
 					if (typeof question === "string") {
 						if (part.name !== "problem") prompts.set(part.id, { question, tool: part.name, input });
-						if (i >= from) items.push("题目 " + question);
+						if (i >= from) {
+							const material = caseMaterialOf(input);
+							if (material && material !== lastMaterial) items.push("共用材料 " + material);
+							lastMaterial = material;
+							items.push("题目 " + question);
+						}
 					}
 				}
 			}

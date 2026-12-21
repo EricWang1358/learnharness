@@ -27,10 +27,17 @@ export function quizCue(input: Quiz): string | undefined {
 	const options = normalizeOptions(input.options);
 	const { indices, error } = resolveCorrect(input.correctAnswer, options);
 	if (error || !indices.length || indices.length === options.length) return;
+	// Distinct machine values can still give a correct and an incorrect
+	// answer identical visible text. Preserve case, punctuation and code.
+	const correct = new Set(indices);
+	const visible = options.map(o => o.label.trim().normalize("NFC"));
+	const keys = new Set(visible.filter((_, i) => correct.has(i + 1)));
+	if (visible.some((label, i) => !correct.has(i + 1) && keys.has(label))) {
+		return "A keyed choice and a distractor have identical text. Make the decisive difference visible.";
+	}
 	// Ignore the contents of inline notation without exempting an entire
 	// prose item just because one choice mentions `grep` or a variable.
 	const labels = options.map(o => o.label.replace(/`[^`\n]+`|\$[^$\n]+\$/gu, " • "));
-	const correct = new Set(indices);
 	const isolatesKey = (test: (label: string) => boolean) =>
 		labels.every((label, i) => test(label) === correct.has(i + 1));
 

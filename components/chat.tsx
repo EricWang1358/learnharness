@@ -112,9 +112,9 @@ import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
-import { PracticeDock, hasRecordedPracticeInput, resumePracticeInput } from "@/components/practice-dock";
+import { PracticeDock, resumePracticeInput, type PracticeGrading } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
-import { PRACTICE_PROBLEM_TOOL, practiceProblemForCall } from "@/src/core";
+import { PRACTICE_PROBLEM_TOOL, practiceProblemForCall, practiceSubmissionOf } from "@/src/core";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
@@ -1508,6 +1508,18 @@ export function Chat({
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
 	const pendingThinkingTarget = thinkingTarget();
 	const pendingThinkingInput = !!pendingThinkingTarget && !!pluginManager?.hasPendingSubmissionInput(pendingThinkingTarget);
+	const savedWork = dockedProblem && practiceSubmissionOf(canonicalMessages, dockedProblem);
+	const grading = (localStream || turnInFlight) && dockedProblem && (savedWork || nativeMessages.some(m =>
+		m.role === "custom" && m.customType === "practice-thinking" && !m.dshInput &&
+		(m.details as { problemCallId?: string } | null)?.problemCallId === dockedProblem.toolCallId));
+	const practiceGrading: PracticeGrading | undefined = grading ? { state: "grading" } : dockedProblem && savedWork ? {
+		state: savedWork.feedback ? "submitted" : "interrupted",
+		includesImages: !!savedWork.images?.length,
+		resume: busy || dictation.active ? undefined : () => {
+			if (busyRef.current || submissionRunner.occupied || compacting) return;
+			void send({ type: "resume-grading", occurrence: dockedProblem, afterId: savedWork.afterId });
+		},
+	} : undefined;
 
 	/* THE PRACTICE PAUSE (owner round 16): between problems — practice
 	 * kind, nothing active, nothing in flight, and at least one problem
@@ -2505,7 +2517,7 @@ export function Chat({
 					workingRef={workingRef}
 					practice={activeProblem}
 					retestProgress={retestTotal ? retestPosition + " / " + retestTotal : undefined}
-					practiceRecorded={!!dockedProblem && !busy && hasRecordedPracticeInput(canonicalMessages, dockedProblem)}
+					practiceGrading={practiceGrading}
 					pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
 						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
 						available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
@@ -2843,7 +2855,7 @@ export function DockOverlay({
 	initialQuestionDraft,
 	onSaveQuestionDraft,
 	workingRef,
-	practice, practiceRecorded, retestProgress, pluginPractice,
+	practice, practiceGrading, retestProgress, pluginPractice,
 	compactionRunning,
 	onSubmitThinking,
 	requiresReveal,
@@ -2907,7 +2919,7 @@ export function DockOverlay({
 	 *  {toolCallId, input} — dock ownership exactly like a pending
 	 *  question (the composer is replaced); null in teaching sessions. */
 	practice: { toolCallId: string; input: unknown } | null;
-	practiceRecorded?: boolean;
+	practiceGrading?: PracticeGrading;
 	retestProgress?: string;
 	pluginPractice?: Omit<PluginProblemDockProps, "expanded" | "onExpand">;
 	/** (commit, text) — the practice dock's two submit lanes. */
@@ -3493,7 +3505,7 @@ export function DockOverlay({
 									retestProgress={retestProgress}
 									viewReader={practiceViewReader}
 									problemCallId={practice.toolCallId}
-									recorded={practiceRecorded}
+									grading={practiceGrading}
 									draftKey={practiceDraftKey ? chatId + "/" + practiceDraftKey : undefined}
 									input={practice.input as { statement: string }}
 									expanded={expanded}

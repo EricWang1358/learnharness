@@ -17,6 +17,15 @@ const item = (choices: string[], key = 1, question = "哪种判断有证据支�
 	options: choices.map((label, i) => ({ label, value: "key-" + i })), correctAnswer: "key-" + key,
 });
 
+test("duplicate displayed answers with different keys are weak evidence, even for short code and math", () => {
+	const same = item(["x++", "++x", " ++x "]);
+	assert.match(quizCue(same)!, /identical text/);
+	assert.equal(weakQuizEvidence("probe", same, { correct: false }), true);
+	assert.equal(quizCue(item(["x++", "++x", "++X"])), undefined);
+	assert.equal(quizCue(item(["A + B", "A - B", "A / B"])), undefined);
+	assert.match(quizCue(item(["café", "cafe\u0301", "tea"]))!, /identical text/);
+});
+
 test("a long bilingual answer remains detectable in every position, including saved encoded options", () => {
 	const draft = item(labels);
 	const original = structuredClone(draft);

@@ -18,9 +18,11 @@ import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { HostMarkdown } from "@/components/host-markdown";
 import { QuestionPreview } from "@/components/question-preview";
+import { CaseMaterial } from "./case-material";
 import { cn } from "@/lib/utils";
 import {
 	buildAnswer,
+	questionContext,
 	toClientQuestion,
 	normalizeQuizType,
 	CONFIDENCE_STOPS,
@@ -456,7 +458,7 @@ function QuestionDockForm({
 			// view (never collapsed) and the answered card tucks the explanation.
 			questionType: kind === "quiz" ? normalizeQuizType((input as { type?: unknown }).type) : undefined,
 			question: input.question,
-			context: input.details,
+			context: questionContext(input, input.details),
 			mode,
 			options: ordered,
 			optionOrder,
@@ -911,9 +913,9 @@ function QuestionDockForm({
 			<div className={QC_QUESTION}>
 				<ToolContentResponse className="lh-question-text">{qd.question}</ToolContentResponse>
 			</div>
-			{qd.context && (
+			{input.details && (
 				<div className={QC_CONTEXT}>
-					<ToolContentResponse className="lh-question-text">{qd.context}</ToolContentResponse>
+					<ToolContentResponse className="lh-question-text">{input.details}</ToolContentResponse>
 				</div>
 			)}
 		</div>
@@ -1026,6 +1028,7 @@ function QuestionDockForm({
 
 	return (
 		<div ref={rootRef} data-testid="question-dock" data-question-layout={columns ? "columns" : "stacked"} className="relative">
+			<CaseMaterial key={toolCallId} input={input} />
 			{/* ONE subtree for both arrangements (identity is what keeps focus,
 			    the Other caret, scroll positions and an active drag across a
 			    layout switch): only classes and attributes change.
