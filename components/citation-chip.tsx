@@ -84,7 +84,15 @@ export function CitationChip({ citation, variant, contentEditable, source }: Cit
 					aria-label={citation.comment ? "Edit citation comment" : "Add comment to citation"}
 					className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
 					onPointerDown={(event) => event.preventDefault()}
-					onClick={() => { if (source) actions?.editComment?.(citation, source); }}
+					onClick={(event) => {
+						const input = event.currentTarget.closest("[data-file-path-input]");
+						const popup = controller?.getTopLayerFor(event.currentTarget);
+						// Outside dismissal may have refused to drop an over-limit draft.
+						// Don't replace that same input's citation editor with this chip.
+						if (input && popup?.kind === "popup" && input.contains(popup.anchorRef?.current ?? null) &&
+							popup.rootRef.current?.querySelector("[data-citation-comment-over-limit]")) return;
+						if (source) actions?.editComment?.(citation, source);
+					}}
 				>
 					<Pencil aria-hidden="true" className="size-3" />
 				</button>

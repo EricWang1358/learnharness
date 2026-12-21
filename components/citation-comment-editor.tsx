@@ -69,7 +69,7 @@ export function CitationCommentEditor({ initial, onDraftChange, onSave, onCancel
 				}}
 			/>
 			{tooLong ? (
-				<p role="status" className="text-xs text-destructive">Comments can contain up to 8,000 characters.</p>
+				<p data-citation-comment-over-limit="" role="status" className="text-xs text-destructive">Comments can contain up to 8,000 characters.</p>
 			) : null}
 			<div className="flex justify-end gap-2">
 				<Button type="button" size="xs" variant="outline" onPointerDown={(event) => event.preventDefault()} onClick={onCancel}>Cancel</Button>
