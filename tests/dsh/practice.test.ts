@@ -244,6 +244,7 @@ test("Tauri practice uses the original routes and a separate DSH session without
 			const content = JSON.stringify(tail);
 			assert.ok(content.includes(JSON.stringify(text + "\n\n[Practice]").slice(1, -1)) && content.includes("call conclude"),
 				"reminder follows the submitted text");
+			assert.match(content, /solvedWithHints.*final answer is not a skip/i);
 		}
 		assert.ok(!JSON.stringify(record(id).messages).includes("[Practice]"), "recovery and UI keep the exact learner text");
 	});

@@ -52,17 +52,31 @@ test("linked practice and lesson parts survive changing formats, a narrow viewpo
 	await api("/api/settings/models", { strong: slot, cheap: slot }, "PUT");
 	await api("/api/settings/appearance", { proseFontSize: 18, questionFontSize: 22 }, "PUT");
 	const { default: puppeteer } = await import("puppeteer-core");
-	const browser = await puppeteer.launch({ channel: "chrome", headless: true, defaultViewport: { width: 1360, height: 920 } });
+	const browser = await puppeteer.launch({
+		channel: "chrome", headless: true, defaultViewport: { width: 1360, height: 920 },
+		// Match Electron's scroll affordance and the space it reserves on Windows.
+		ignoreDefaultArgs: ["--hide-scrollbars"],
+	});
 	try {
 		const page = await browser.newPage();
 		page.setDefaultTimeout(16_000);
 		await page.setRequestInterception(true);
 		page.on("request", request => {
 			if (new URL(request.url()).origin !== base) return void request.abort();
+			if (request.url() === base + "/api/chat" && request.method() === "POST") {
+				t.diagnostic("Input " + JSON.parse(request.postData()!).input.type);
+			}
 			void request.continue({ headers: { ...request.headers(), ...headers } });
 		});
+		const stable = async () => {
+			await page.waitForSelector('[data-testid="dsh-access"]');
+			await page.evaluate(() => document.fonts.ready.then(() => {}));
+			await page.waitForFunction(() => document.getAnimations()
+				.every(a => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Infinity));
+		};
 		const capture = async (name: string) => {
 			if (!process.env.LH_DSH_SCREENSHOTS) return;
+			await stable();
 			await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, "case-" + name + ".png") as `${string}.png` });
 		};
 		const start = async (isPractice: boolean) => {
@@ -81,22 +95,26 @@ test("linked practice and lesson parts survive changing formats, a narrow viewpo
 				const root = document.querySelector(sel);
 				return root?.textContent?.includes(text) && root.querySelector("[data-case-material]")?.textContent?.includes("credit(order)");
 			}, {}, dock, expected);
-			await page.waitForFunction(() => document.querySelector("[data-dock-viewport]")?.getAnimations({ subtree: true })
-				.every(a => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Infinity));
+			await stable();
 			const shape = await page.$eval(dock, el => {
 				const shared = el.querySelector("[data-case-material]")!;
+				const material = shared.querySelector("[id]")!;
 				const body = el.querySelector("[data-dock-scroll-area]")!;
+				const stem = body.querySelector(".lh-question-text")!.getBoundingClientRect();
+				const box = body.getBoundingClientRect();
 				return { clear: shared.getBoundingClientRect().bottom <= body.getBoundingClientRect().top + 1,
+					completeStem: stem.top >= box.top - 1 && stem.bottom <= box.bottom + 1,
+					fitsDesktop: innerWidth < 1000 || material.scrollHeight <= material.clientHeight + 1,
 					copies: el.textContent!.split("同一条支付通知").length - 1,
 					privateText: /@previous|只在批改后展示|唯一键与同一事务/.test(el.textContent!),
 					horizontalOverflow: el.scrollWidth > el.clientWidth + 1 };
 			});
-			assert.deepEqual(shape, { clear: true, copies: 1, privateText: false, horizontalOverflow: false });
+			assert.deepEqual(shape, { clear: true, completeStem: true, fitsDesktop: true, copies: 1, privateText: false, horizontalOverflow: false });
 		};
 		await start(true);
 		await check(practiceDock, trace);
 		await capture("practice");
-		await page.click('[data-practice-option="A"]');
+		await page.locator('[data-practice-option="A"]').click();
 		const toggle = practiceDock + " [data-case-material] button";
 		await page.focus(toggle);
 		await page.keyboard.press("Enter");
@@ -104,20 +122,39 @@ test("linked practice and lesson parts survive changing formats, a narrow viewpo
 		assert.equal(practice, 1);
 		const field = '[data-testid="practice-thinking-field"] [contenteditable="true"]';
 		assert.equal(await page.$eval(field, el => el.textContent), "A");
-		await page.click('[data-testid="practice-send"]');
+		await page.locator('[data-testid="practice-send"]').click();
 		const next = '[data-testid="next-problem-button"]';
-		await page.waitForSelector(next, { visible: true });
-		await page.click(next);
+		const advance = async () => {
+			await page.waitForSelector(next + ":enabled", { visible: true });
+			await stable();
+			const hit = await page.$eval(next, el => {
+				const rect = el.getBoundingClientRect();
+				return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+			});
+			assert.ok(hit, "Next must be reachable after the card's height animation");
+			await page.locator(next).click();
+		};
+		await advance();
 		await page.setViewport({ width: 680, height: 700 });
 		await check(practiceDock, repair);
 		await capture("practice-narrow");
+		const scroll = await page.$eval(practiceDock, el => {
+			const material = el.querySelector<HTMLElement>("[data-case-material] [id]")!;
+			const question = el.querySelector<HTMLElement>("[data-dock-scroll-area]")!;
+			const top = question.getBoundingClientRect().top;
+			material.scrollTop = material.scrollHeight;
+			question.scrollTop = question.scrollHeight;
+			return { scrolled: material.scrollTop > 0, steady: Math.abs(question.getBoundingClientRect().top - top) < 1,
+				reachable: [material, question].every(panel => panel.scrollHeight <= panel.clientHeight + panel.scrollTop + 1) };
+		});
+		assert.deepEqual(scroll, { scrolled: true, steady: true, reachable: true });
+		await capture("practice-narrow-code");
 		await page.reload();
 		await check(practiceDock, repair);
 		await page.click(field);
 		await page.keyboard.type("transaction");
 		await page.keyboard.press("Enter");
-		await page.waitForSelector(next, { visible: true });
-		await page.click(next);
+		await advance();
 		await page.waitForFunction(sel => document.querySelector(sel)?.textContent?.includes("独立题"), {}, practiceDock);
 		assert.equal(await page.$(practiceDock + " [data-case-material]"), null);
 		const lastPractice = fixture.requests.findLast(req => req.tools?.some(tool => tool.function.name === "problem"))!;
@@ -130,7 +167,7 @@ test("linked practice and lesson parts survive changing formats, a narrow viewpo
 		const options = await page.$$(lessonDock + ' [role="radio"]');
 		const labels = await Promise.all(options.map(button => button.evaluate(el => el.textContent)));
 		await options[labels.findIndex(label => label?.includes("一次"))]!.click();
-		await page.click(lessonDock + ' button[type="submit"]');
+		await page.locator(lessonDock + ' button[type="submit"]').click();
 		await check(lessonDock, repair);
 		await page.goto("about:blank");
 		await restart();
@@ -138,5 +175,10 @@ test("linked practice and lesson parts survive changing formats, a narrow viewpo
 		await check(lessonDock, repair);
 		assert.equal(teaching, 2, "restoring the card must not call the model");
 		await capture("teaching-recovered");
+	} catch (error) {
+		t.diagnostic("Provider calls: practice=" + practice + ", teaching=" + teaching);
+		const [page] = (await browser.pages()).filter(p => p.url().startsWith(base));
+		if (page && process.env.LH_DSH_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, "failure.png") as `${string}.png` });
+		throw error;
 	} finally { await browser.close(); }
 });

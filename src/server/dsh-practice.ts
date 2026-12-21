@@ -91,7 +91,7 @@ export function practicePrompt(record: ChatRecord, input: PracticeInput, tail: L
 	// Append only to this new model input. The saved answer, tool definitions,
 	// system prompt and prior messages retain their exact cacheable prefix.
 	const reminder = input.type === "thinking"
-		? "\n\n[Practice] Verify against the stated constraints. For a correct answer (even one letter or a fill-in) or an explicit request to end, call conclude before closing feedback. Only its success records a result and unlocks Next. For hints or unfinished work keep the card open. No new problem or later answers this turn."
+		? "\n\n[Practice] Verify the actual answer, even a letter or fill-in. If correct, call conclude (solved, or solvedWithHints after help) before feedback, even when asked to wrap up. A final answer is not a skip. Conclude unfinished work only if explicitly abandoned. Keep hints and retries open. No new problem this turn."
 		: input.type === "next" && previousMaterial(record.messages)
 			? "\n\n[Practice] If continuing a linked case, reuse caseMaterial via @previous and pose only the next part. Otherwise omit caseMaterial."
 			: "";
@@ -150,7 +150,11 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 		...finish,
 		parameters: { ...finish.parameters, properties: {
 			...finish.parameters.properties,
-			endsSet: Type.Optional(Type.Boolean({ description: "True only when this grade ends the entire requested set, including its last linked part. Omit between problems." })),
+			outcome: {
+				...finish.parameters.properties.outcome,
+				description: "Grade this part independently of ending the set. Correct: solved without help, solvedWithHints after help. movedOn only for an explicit skip without a solution, surrendered if given up unresolved. Never emit dismissed.",
+			},
+			endsSet: Type.Optional(Type.Boolean({ description: "True if this is the final grade of the whole requested set. A correct final answer is still solved or solvedWithHints. Omit between problems." })),
 		} },
 	} : finish;
 	const tools = [problem, conclude].map((tool): AgentTool<any> => ({

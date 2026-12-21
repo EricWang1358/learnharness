@@ -28,7 +28,11 @@ export function CaseMaterial({ input, history = false }: { input: unknown; histo
 			{uiText("共用材料")}
 			<ChevronDownIcon aria-hidden className={open ? "ml-auto size-4 rotate-180" : "ml-auto size-4"} />
 		</button>
-		<div id={region} hidden={!open} className="max-h-[24dvh] overflow-auto px-4 pb-3">
+		{/* On short screens leave room for the prompt, editor and toolbar.
+		    On taller screens show more of the source before it needs to scroll.
+		    Avoid --dock-max-h here: it is measured *after* this sibling. */}
+		<div id={region} hidden={!open} className="overflow-auto px-4 pb-3"
+			style={{ maxHeight: history ? "40dvh" : "clamp(5rem, 90dvh - 32rem, 40dvh)", scrollbarColor: "var(--color-muted-foreground) transparent" }}>
 			{open && <ToolContentResponse className="lh-question-text">{material}</ToolContentResponse>}
 		</div>
 	</div>;

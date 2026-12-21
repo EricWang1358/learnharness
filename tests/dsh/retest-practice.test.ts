@@ -132,6 +132,8 @@ test("a request to resume grading never grants permission to skip or surrender t
 	const [request] = validatePracticeInput(record, { type: "resume-grading", occurrence, afterId: record.messages[4]!.id });
 	const lane = createPracticeLane(() => [], () => false);
 	const finish = lane.tools.find(tool => tool.name === "conclude")!;
+	assert.match(finish.parameters.properties.outcome.description, /movedOn only for an explicit skip/);
+	assert.match(finish.parameters.properties.endsSet.description, /correct final answer is still solved/);
 	lane.begin([...record.messages, request!], () => true, { instructions: "review" });
 	for (const outcome of ["movedOn", "surrendered"]) {
 		assert.ok((await finish.execute(outcome, { outcome })).isError);
