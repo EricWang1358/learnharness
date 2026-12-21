@@ -3,6 +3,7 @@
 export type UiLanguage = "zh" | "en";
 const messages: Record<UiLanguage, Record<string, string>> = {
 	"zh": {
+		"Could not refresh extraction coverage. Showing the last loaded counts.": "无法刷新提取覆盖情况，当前显示上次读取的统计。",
 		"Practice from a screenshot": "截图练习",
 		"Learn from a screenshot": "截图学习",
 		"Coding questions": "编程题",
