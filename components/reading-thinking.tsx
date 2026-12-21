@@ -51,6 +51,7 @@ export function ReadingThinkingField({
 	dictation?: Dictation;
 }) {
 	const uiText = useUiText();
+	const fieldLabel = uiText("Thinking while reading");
 	const controller = useOptionalInteractionLayers();
 	const [draft, setDraft] = useState(value);
 	// Appends may arrive back-to-back before React commits. Like Chat's
@@ -78,7 +79,7 @@ export function ReadingThinkingField({
 			className="pointer-events-auto relative mb-2 rounded-2xl border bg-card/60 px-3 py-2 transition-colors focus-within:border-primary/50"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-x-2 pb-1 text-xs font-medium text-muted-foreground">
-				<span className="uppercase tracking-wide">{uiText("Thinking while reading")}</span>
+				<span className="uppercase tracking-wide">{fieldLabel}</span>
 				{active && <div className="mr-8 flex items-center gap-2">
 					<DictationStatus phase={dictation.phase} clock={dictation.clock} cancelId="reading-dictation-cancel"
 						onCancel={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.cancel(); }} />
@@ -86,6 +87,7 @@ export function ReadingThinkingField({
 			</div>
 			<PathInput
 				ref={inputRef}
+				aria-label={fieldLabel}
 				value={draft}
 				onValueChange={applyDraft}
 				/* py-0.5 (owner round, 2026-10-07): the scrollbar fix. Source
