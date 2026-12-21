@@ -34,7 +34,15 @@ test("packaged practice notes follow committed grades, explicit wrap-up and the 
 		const delta = request.messages.findLast(m => (m as { role: string }).role === "user" && JSON.stringify(m).includes("本课记录："));
 		assert.ok(delta);
 		updates.push(JSON.stringify(delta));
-		return "## 练习复盘 " + updates.length + "\n\n本次订正记录";
+		const checkpoint = updates.length;
+		const appendix = "## 练习复盘 " + checkpoint + "\n\n本次订正记录";
+		if (checkpoint === 1) return "[[进展]]\n提示后完成乘法。\n[[追加]]\n" + appendix + "\n\n下一题待完成。";
+		if (checkpoint === 2) {
+			const found = /\[(\d+)\] 下一题待完成。/.exec(updates[1]!);
+			assert.ok(found, "reopened session must see the dated statement from the previous checkpoint");
+			return "[[进展]]\n五个六未解决。\n[[修订 " + found[1] + "]]\n尝试了五个六，仍需巩固。\n[[追加]]\n" + appendix;
+		}
+		return "[[进展]]\n整理至复盘 " + checkpoint + "。\n[[追加]]\n" + appendix;
 	});
 	const { api, workspace, restart, select } = await desktopFixture(t, fixture);
 	const folder = resolve(fixture.home, "数学练习");
@@ -81,6 +89,12 @@ test("packaged practice notes follow committed grades, explicit wrap-up and the 
 				assert.match(jobs[0]!.file!, /课堂笔记\.md$/);
 				const file = await readFile(resolve(folder, jobs[0]!.file!), "utf8");
 				assert.deepEqual([...file.matchAll(/## 练习复盘 (\d+)/g)].map(m => Number(m[1])), sections);
+				assert.equal(file.match(/最新进展 · /g)?.length, 1);
+				assert.doesNotMatch(file, /\[\[(?:修订|进展|追加)/);
+				if (sections.includes(2)) {
+					assert.doesNotMatch(file, /下一题待完成|提示后完成乘法/);
+					assert.match(file, /练习复盘 1[\s\S]*尝试了五个六[\s\S]*练习复盘 2/);
+				}
 				return;
 			}
 			await wait(150);

@@ -14,7 +14,8 @@ import { AssistantQueue } from "../../src/server/dsh-assistants.ts";
 import { assistantStatusTool } from "../../src/server/dsh-delegate.ts";
 import { noteEvent, practiceNoteEvent } from "../../src/server/dsh-note-events.ts";
 import { latestLessonTurnEnded } from "../../src/core/native-messages.ts";
-import { appendNote, buildNote, lessonExcerpt, managedSection, noteChange, taskUsage } from "../../src/server/dsh-task-context.ts";
+import { appendNote, buildNote, lessonExcerpt, managedSection, noteChange, taskUsage, updateNote } from "../../src/server/dsh-task-context.ts";
+import { reviewNote } from "../../src/server/dsh-note-revision.ts";
 import { collectEvidence, planTopics, teachingAttempts } from "../../src/server/dsh-evidence.ts";
 
 function fixture(t: TestContext) {
@@ -268,6 +269,97 @@ test("automatic notes resume only a verified same-course receipt, append deltas 
 	assert.equal(prompts.length, 6);
 });
 
+test("one note turn reconciles earlier progress tables, diagnoses a mistake and appends the actual follow-up", () => {
+	const original = [
+		"### 本课目标与当前进度", "", "| 项目 | 当前进度 |", "|---|---:|", "| 已完成 | 3 题 |",
+		"", "- 出题工具暂未启动。", "", "### 已学概念", "", "当前上下文窗口的大小由模型决定。",
+		"", "~~~text", "尚未作答", "[[删除 1]]", "~~~", "", "原理。".repeat(13000),
+		"", "### 本轮学习进度更新", "", "| 项目 | 当前进度 |", "|---|---:|", "| 已完成 | 5 题 |",
+	].join("\r\n");
+	const prior = reviewNote(original);
+	assert.deepEqual([...prior.targets.keys()], [1,3,7,20,22]);
+	assert.match(prior.review, /^\[1\][\s\S]*3 题[\s\S]*5 题/);
+	assert.doesNotMatch(prior.review, /窗口|尚未作答|原理/);
+	const reply = [
+		"[[进展]]", "已练 5 题，最后一题提示后完成。",
+		"[[修订 1]]", "### 课程目标", "[[删除 3]]", "[[删除 7]]", "[[删除 20]]", "[[删除 22]]",
+		"[[追加]]", "### 验证停机条件", "之前只看最终回复。模拟连续请求，检查第五次调用后是否停机。",
+	].join("\n");
+	const result = updateNote(prior, reply, true, new Date(2026, 11, 21, 9, 4)).text;
+	assert.match(result, /^> \*\*最新进展 · 2026-12-21 09:04\*\* 已练 5 题/);
+	assert.match(result, /课程目标[\s\S]*当前上下文窗口[\s\S]*~~~text\n尚未作答\n\[\[删除 1\]\]\n~~~[\s\S]*验证停机条件/);
+	assert.doesNotMatch(result, /当前进度|学习进度更新|出题工具|\[\[修订|\[\[追加|3 题/);
+	assert.equal(result.match(/原理。/gu)?.length, 13000);
+	const later = updateNote(reviewNote(result), "[[进展]] 复测独立通过。\n[[追加]]\n### 复测\n能区分终止与成功。", false, new Date(2026, 11, 22, 11, 20)).text;
+	assert.equal(later.match(/最新进展/gu)?.length, 1);
+	assert.match(later, /2026-12-22 11:20[\s\S]*第五次[\s\S]*能区分终止/);
+	assert.doesNotMatch(later, /2026-12-21|已练 5 题/);
+	assert.doesNotMatch(noteChange(result, later)!, /最新进展|2026/);
+	assert.equal(updateNote(reviewNote(later), "<!-- no-change -->", true).text, later);
+	const saved = buildNote("我的手记\r\n", later, "课程");
+	assert.ok(saved.startsWith("我的手记\r\n"));
+	assert.doesNotMatch(saved, /(?<!\r)\n/);
+});
+
+test("a long plan leaves room for the latest progress and only indexed lines can be changed", () => {
+	const old = [
+		"### 当前题目：第 5 题", "", "原题中的条件。", "", "**后续路线**：", "1. 讨论边界。",
+		"2. " + "例子。".repeat(5000), "", "---", "", "永远保留的结论。", "", "### 课程进度", "已完成 25 题。",
+	].join("\n");
+	const review = reviewNote(old);
+	assert.ok(review.review.length <= 12000);
+	assert.match(review.review, /当前题目[\s\S]*后续路线[\s\S]*讨论边界[\s\S]*已完成 25 题/);
+	assert.doesNotMatch(review.review, /例子|永远保留/);
+	const next = updateNote(review, [
+		"[[进展]]", "已完成 25 题。", "[[修订 1]]", "### 第 5 题", "[[删除 5]]", "[[删除 6]]",
+		"[[删除 7]]", "[[删除 11]]", "[[删除 13]]", "[[删除 14]]", "[[删除 0]]", "[[追加]]", "小结。",
+	].join("\n"), true).text;
+	assert.equal(next.match(/已完成 25 题/g)?.length, 1);
+	assert.equal(next.match(/例子。/g)?.length, 5000);
+	assert.match(next, /### 第 5 题[\s\S]*原题中的条件[\s\S]*永远保留的结论[\s\S]*小结/);
+	assert.doesNotMatch(next, /当前题目|后续路线|讨论边界|课程进度|\[\[/);
+});
+
+test("a resumed note session corrects the old tense in place in one call and retains the actual example", async t => {
+	const { dir, math } = fixture(t);
+	const record = graded();
+	const turns: {session: string; text: string; inputId: string}[] = [];
+	const deps = {
+		courses: dir, read: () => record, model: async () => ({ provider: "fixture", model: "offline" }),
+		runtime: () => ({
+			open: async (spec: { instructions: string }, resume: boolean) => {
+				assert.match(spec.instructions, /更新全文时态[\s\S]*具体题设[\s\S]*\[\[修订/);
+				return resume ? { receipt: { inputId: turns.at(-1)?.inputId } } : {};
+			},
+			release: async () => {},
+			prompt: async (session: string, input: { text: string; inputId: string }) => {
+				turns.push({ session, ...input });
+				if (turns.length === 1) return { text: "[[进展]] 尚未结课。\n[[追加]]\n### 切线\n\n代入前先求导。\n\n待验证斜率的求法。" };
+				const target = /\[(\d+)\] 待验证斜率的求法。/.exec(input.text);
+				assert.ok(target);
+				return { text: "[[进展]] 已完成验证。\n[[修订 " + target[1] + "]]\n当时把函数值当斜率，重算后已纠正。\n[[追加]]\n### 结课小结\n在 x = 2 处用 2x 得到 4。" };
+			},
+		}),
+	} as unknown as ConstructorParameters<typeof AssistantQueue>[0];
+	const q = new AssistantQueue(deps);
+	t.after(() => q.pause());
+	dir.edit(state => { state.courses.class1!.notes = true; });
+	q.advance("class1", "mistake");
+	await settled(() => q.list()[0]?.status === "completed");
+	const file = join(math, q.list()[0]!.file!);
+	fs.appendFileSync(file, "\n我的批注保留在这里。\n");
+	record.messages.push({ id: "follow", role: "user", content: "我先求导得 2x，再代入 2 得 4。", timestamp: Date.now() });
+	q.advance("class1", "closing");
+	await settled(() => q.list().filter(job => job.status === "completed").length === 2);
+	assert.equal(turns.length, 2);
+	assert.equal(turns[0]!.session, turns[1]!.session);
+	assert.match(turns[1]!.text, /结课整理[\s\S]*待验证斜率[\s\S]*我先求导/);
+	assert.doesNotMatch(turns[1]!.text, /我的批注|代入前先求导|切点斜率|上次的助教段落/);
+	const saved = fs.readFileSync(file, "utf8");
+	assert.match(saved, /已完成验证[\s\S]*代入前先求导[\s\S]*重算后已纠正[\s\S]*结课小结[\s\S]*我的批注/);
+	assert.doesNotMatch(saved, /待验证斜率|尚未结课|\[\[修订/);
+});
+
 test("historical note summaries and tokens come only from receipts and do not rewrite the journal", async t => {
 	const { dir } = fixture(t);
 	const folder = join(dir.folder, "tasks");
@@ -407,6 +499,51 @@ test("long note batches keep early answers, the final mistake and visible teachi
 	assert.match(lessonExcerpt(record, "grade6"), /解法7/);
 	assert.ok(lessonExcerpt(record, undefined, 160).length <= 160);
 	assert.equal(lessonExcerpt(record, undefined, 0), "");
+});
+
+test("a failed or dismissed teaching question is not a learning event and an answered one appears just once", () => {
+	const record = graded();
+	const exchange = (id: string, question: string, result?: object) => [
+		{ role: "assistant", id, content: [{ type: "toolCall", id: "same", name: "quiz",
+			arguments: { question, caseMaterial: "材料" + id, correctAnswer: "secret" } }] },
+		...(result ? [{ role: "toolResult", id: "r" + id, toolCallId: "same", toolName: "quiz", ...result }] : []),
+	];
+	record.messages = [
+		...exchange("1", "失败的题", { isError: true }),
+		...exchange("2", "跳过的题", { details: { dismissed: true } }),
+		...exchange("3", "求导", { details: { correct: true, text: "2x" } }),
+		...exchange("4", "下一问"),
+	] as ChatRecord["messages"];
+	const text = lessonExcerpt(record);
+	assert.doesNotMatch(text, /失败|跳过|材料[12]|secret/);
+	assert.match(text, /材料3[\s\S]*求导　2x　正确[\s\S]*材料4[\s\S]*下一问/);
+	assert.equal(text.match(/求导/g)?.length, 1);
+	assert.match(lessonExcerpt(record, "3"), /材料3[\s\S]*求导　2x　正确/);
+});
+
+test("a grade spanning the note cursor carries only the paired practice problem, material and submitted work", () => {
+	const record = graded();
+	record.kind = "practice";
+	const issue = (n: number, statement: string, isError = false) => [
+		{ id: "problem"+n, role: "assistant", content: [{ type: "toolCall", name: "problem", id: "reused",
+			arguments: { statement, caseMaterial: "表格"+n, modelSolution: "private" } }] },
+		{ id: "ack"+n, role: "toolResult", toolName: "problem", toolCallId: "reused", isError },
+	];
+	record.messages = [
+		...issue(1,"旧题"), ...issue(2,"出题失败",true), ...issue(3,"求合计"),
+		{ id: "work", role: "custom", customType: "practice-thinking", details: { problemCallId: "reused", text: "我只算已付款订单" } },
+		{ id: "grade", role: "assistant", content: [{ type: "toolCall", name: "conclude", id: "outcome",
+			arguments: { outcome: "solvedWithHints", verdict: "正确筛选", solutionReveal: "never emit" } }] },
+		{ id: "graded", role: "toolResult", toolName: "conclude", toolCallId: "outcome", isError: false },
+		...issue(4, "未答题"),
+	] as unknown as ChatRecord["messages"];
+	for (const cursor of [undefined, "ack3", "work"]) {
+		const context = lessonExcerpt(record, cursor);
+		assert.match(context, /表格3[\s\S]*求合计[\s\S]*我只算已付款订单[\s\S]*提示后完成[\s\S]*正确筛选/);
+		assert.equal(context.match(/求合计/g)?.length, 1);
+		assert.doesNotMatch(context, /private|never emit|未答题|出题失败|旧题|表格[124]/);
+	}
+	assert.equal(lessonExcerpt(record,"graded"), "");
 });
 
 test("practice notes wait for a paired assisted or unresolved grade, or a completed set", () => {
