@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useId, useRef, useState } from "react";
+import { memo, useContext, useId, useRef, useState } from "react";
 import { CircleAlert, CircleCheck, ListTree, RotateCw, ScanText, X } from "lucide-react";
 import { IMAGE_RECOGNITION_MAX_PAGES } from "@/lib/notes-import-limits";
 import { diagnosticDisplayId } from "@/src/core";
@@ -135,13 +135,43 @@ function FileQueue({ work, cancelWaiting }: { work: ImportWork; cancelWaiting: F
 	);
 }
 
+// A settlement replaces only its report. Reuse prior file controls without
+// hiding collapsed rows or changing their keyboard and find-in-page surface.
+const ReportFileRow = memo(function ReportFileRow({ report, retry, reviewScan }: {
+	report: ImportReport;
+	retry: Feedback["retry"];
+	reviewScan: (report: ImportReport) => void;
+}) {
+	const t = useUiText();
+	const openTopics = useContext(OpenImportTopics);
+	return (
+		<div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+			<span className="min-w-0 flex-1 basis-40 text-muted-foreground [overflow-wrap:anywhere]">{report.filePath}</span>
+			{report.retryable && <button type="button" data-testid="retry-import" onClick={() => retry(report)}
+				aria-label={t("Retry") + " · " + report.filePath}
+				className="flex shrink-0 items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 font-medium hover:bg-accent">
+				<RotateCw className="size-3.5" aria-hidden />{t("Retry")}
+			</button>}
+			{openTopics && report.filePath && (report.result?.ok || report.result?.outcome === "partial") &&
+				<button type="button" data-testid="view-import-topics" onClick={() => openTopics(report.filePath!)}
+					aria-label={t("View topics") + " · " + report.filePath}
+					className="flex shrink-0 items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 font-medium hover:bg-accent">
+					<ListTree className="size-3.5" aria-hidden />{t("View topics")}
+				</button>}
+			{report.recognition && <button type="button" data-testid="review-image-import" onClick={() => reviewScan(report)}
+				className="flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 font-medium hover:bg-accent">
+				<ScanText className="size-3.5" aria-hidden />{t("Recognize images")}
+			</button>}
+		</div>
+	);
+});
+
 // Group by what the user needs to act on. Keep the exact File approval
 // separate even if two picks have the same path and the same failure.
 export function DshImportFeedback({ reports, dismiss, recognize, retry, work, cancelWaiting }: Feedback) {
 	const t = useUiText();
 	const settings = useSettingsDialog();
 	const [target, setTarget] = useState<ImportReport>();
-	const openTopics = useContext(OpenImportTopics);
 	const cancel = useRef<HTMLButtonElement>(null);
 	const title = useId(), detail = useId();
 	if (!reports.length && !work) return null;
@@ -162,26 +192,6 @@ export function DshImportFeedback({ reports, dismiss, recognize, retry, work, ca
 		].filter(Boolean).join("\n"));
 	const copyText = ["DSH Learn · " + t("File extraction"), ...diagnostics].join("\n\n");
 	const confirmation = target && reports.includes(target) ? target.recognition : undefined;
-	const fileRow = (report: ImportReport, i: number) => (
-		<div key={i} className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
-			<span className="min-w-0 flex-1 basis-40 text-muted-foreground [overflow-wrap:anywhere]">{report.filePath}</span>
-			{report.retryable && <button type="button" data-testid="retry-import" onClick={() => retry(report)}
-				aria-label={t("Retry") + " · " + report.filePath}
-				className="flex shrink-0 items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 font-medium hover:bg-accent">
-				<RotateCw className="size-3.5" aria-hidden />{t("Retry")}
-			</button>}
-			{openTopics && report.filePath && (report.result?.ok || report.result?.outcome === "partial") &&
-				<button type="button" data-testid="view-import-topics" onClick={() => openTopics(report.filePath!)}
-					aria-label={t("View topics") + " · " + report.filePath}
-					className="flex shrink-0 items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 font-medium hover:bg-accent">
-					<ListTree className="size-3.5" aria-hidden />{t("View topics")}
-				</button>}
-			{report.recognition && <button type="button" data-testid="review-image-import" onClick={() => setTarget(report)}
-				className="flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 font-medium hover:bg-accent">
-				<ScanText className="size-3.5" aria-hidden />{t("Recognize images")}
-			</button>}
-		</div>
-	);
 	return (
 		<section data-testid="notes-import-feedback" aria-label={t("File extraction")}
 			className="ds ds-import-feedback w-[24rem] max-w-full overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-(--ds-line) bg-(--ds-surface) shadow-lg">
@@ -213,9 +223,9 @@ export function DshImportFeedback({ reports, dismiss, recognize, retry, work, ca
 							{info.capability && <div className="mt-1 font-medium">{info.capability}</div>}
 							{info.settings && <button type="button" className="mt-1.5 font-medium underline underline-offset-4 hover:text-muted-foreground"
 								onClick={() => settings.open(info.settings)}>{info.settings === "keys" ? t("Model settings") : t("Model assignments")}</button>}
-							{items.length === 1 ? first.filePath && fileRow(first, 0) : <details className="mt-1.5">
+							{items.length === 1 ? first.filePath && <ReportFileRow report={first} retry={retry} reviewScan={setTarget} /> : <details className="mt-1.5">
 								<summary className="cursor-pointer text-muted-foreground">{t("Files")} · {items.length}</summary>
-								{items.map(fileRow)}
+								{items.map((report, i) => <ReportFileRow key={i} report={report} retry={retry} reviewScan={setTarget} />)}
 							</details>}
 						</div>
 					</div>;

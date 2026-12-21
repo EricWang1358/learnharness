@@ -146,6 +146,61 @@ test("one failed file can be retried without the picker, and its topics are limi
 	await f.click(query("dismiss-import-feedback")!);
 });
 
+test("settling another import preserves focused file controls and retry uses the current page and exact file", async t => {
+	const old = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => { if (old === undefined) delete process.env.LH_RELEASE_PREFIX; else process.env.LH_RELEASE_PREFIX = old; });
+	let current!: ReturnType<typeof useNotesImport>;
+	const starts: string[] = [], requested: string[] = [];
+	const waiting = new Map<string, (receipt: Response) => void>();
+	const a = pdf("same-name-a"), b = pdf("same-name-b"), c = pdf("unrelated", "另一个.pdf");
+	function Feedback({ page }: { page: string }) {
+		current = useNotesImport({ onStart() { starts.push(page); } });
+		return <LanguageProvider initial="zh"><NotesImportFeedback state={current} /></LanguageProvider>;
+	}
+	const f = await mountPluginChrome({ activate() {} }, <Feedback page="old" />, { fetch: async (url, init) => {
+		assert.equal(url, "/api/graph/import");
+		const file = (init!.body as FormData).get("files") as File;
+		const data = await file.text();
+		requested.push(data);
+		return new Promise(resolve => waiting.set(data, resolve));
+	} });
+	t.after(f.close);
+	const settle = (data: string, file: File, ok: boolean) => act(async () => {
+		const resolve = waiting.get(data)!;
+		waiting.delete(data);
+		const row = { requestIndex: 0, filePath: file.name };
+		resolve(Response.json({ results: [ok
+			? { ...row, outcome: "completed", ok: true, stats: { nodes: 2 } }
+			: { ...row, outcome: "failed", ok: false, error: "Stopped", retryable: true }] }));
+	});
+	const buttons = () => [...f.document.querySelectorAll<HTMLButtonElement>('[data-testid="retry-import"]')];
+	await act(async () => current.onImportFiles([a, b, c] as unknown as FileList));
+	await settle("same-name-a", a, false);
+	assert.equal(buttons().length, 1);
+	assert.equal(buttons()[0]!.closest("details"), null);
+	await settle("same-name-b", b, false);
+	const second = buttons()[1]!;
+	const group = second.closest("details")!;
+	assert.ok(group);
+	group.setAttribute("open", "");
+	await act(async () => second.focus());
+	await f.render(<Feedback page="current" />);
+	await settle("unrelated", c, true);
+	assert.equal(f.document.activeElement, second);
+	assert.equal(buttons()[1], second);
+	assert.equal(group.getAttribute("open"), "");
+	await f.click(second);
+	assert.deepEqual(requested, ["same-name-a", "same-name-b", "unrelated", "same-name-b"]);
+	assert.deepEqual(starts, ["old", "current"]);
+	assert.equal(buttons().length, 1);
+	assert.equal(buttons()[0]!.closest("details"), null);
+	await f.click(second);
+	assert.equal(requested.length, 4, "detached stale control did not start another request");
+	await settle("same-name-b", b, true);
+	await f.click(f.document.querySelector<HTMLElement>('[data-testid="dismiss-import-feedback"]')!);
+});
+
 test("the existing import menu browses files once and copies only topic fields into a draft", async t => {
 	let reads = 0;
 	const drafts: unknown[] = [];
