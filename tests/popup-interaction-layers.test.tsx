@@ -413,3 +413,32 @@ test("ordinary credential mutations keep drafts and signal only acknowledged sav
 		assert.equal(signals, 3);
 	} finally { unsubscribe(); globalThis.fetch = originalFetch; }
 }));
+
+test("graph folder filter clears checked and mixed states without moving focus out", async () => withDom(async (controller, render) => {
+	const organization = { version: 1 as const, folders: [
+		{ id: "root", name: "Parent", parentId: null, createdAt: "fixture" },
+		{ id: "child", name: "Child", parentId: "root", createdAt: "fixture" },
+	], placements: {} };
+	const listed = new Set(["root", "child"]);
+	function Filter() {
+		const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(["child"]));
+		return <GraphFolderFilterControl organization={organization} listed={listed} selected={selected} onChange={setSelected} />;
+	}
+	const input = (id: string) => document.querySelector<HTMLInputElement>('[data-testid="graph-folder-option-' + id + '"] input')!;
+	await render(<Filter />);
+	const trigger = document.querySelector<HTMLButtonElement>('[data-testid="graph-folder-filter"]')!;
+	await act(async () => trigger.focus());
+	await key(controller(), trigger, "ArrowDown");
+	assert.equal(input("root").checked, false);
+	assert.equal(input("root").indeterminate, true);
+	assert.equal(input("child").checked, true);
+	await click('[data-testid="graph-folder-filter-clear"]');
+	assert.equal(document.activeElement, input("root"));
+	assert.equal(input("root").checked, false);
+	assert.equal(input("root").indeterminate, false);
+	assert.equal(input("child").checked, false);
+	assert.equal(input("child").indeterminate, false);
+	assert.equal(input("root").getAttribute("aria-label"), "Show folder Parent");
+	await key(controller(), input("root"), "ArrowDown");
+	assert.equal(document.activeElement, input("child"));
+}));

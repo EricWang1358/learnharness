@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
  */
 
 const STORAGE_KEY = "lh.graph.folder-filter.v1";
+const uncheckedFolder = { checked: false, indeterminate: false };
 
 export function useGraphFolderSelection(organization: SourceOrganization | undefined) {
 	const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
@@ -97,7 +98,8 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 		.filter((f) => f.parentId === parentId && listed.has(f.id))
 		.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id));
 	const renderLevel = (parentId: string | null, depth: number): ReactNode => childrenOf(parentId).map((folder) => {
-		const check = graphFolderCheck(organization, selected, folder.id, listed);
+		// With no selection, descendants cannot make an unchecked row mixed.
+		const check = selected.size === 0 ? uncheckedFolder : graphFolderCheck(organization, selected, folder.id, listed);
 		return (
 			<div key={folder.id}>
 				<label data-testid={`graph-folder-option-${folder.id}`} className="flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 hover:bg-accent has-[:focus-visible]:bg-accent"
