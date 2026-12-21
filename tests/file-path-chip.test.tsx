@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { FilePathChip, PathText } from "../components/file-path-chip.tsx";
+import { CitationActionsContext } from "../components/citation-chip.tsx";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 import { quoteFilePath } from "../src/core/file-paths.ts";
 import { serializeCitation } from "../src/core/citations.ts";
 
@@ -121,4 +123,50 @@ describe("PathText citations", () => {
 		assert.doesNotMatch(document.body.textContent!, /lh-citation:/);
 		assert.match(document.body.textContent!, /^why .*\?$/);
 	});
+});
+
+it("keeps a recorded quote open across redraws but uses the latest text and source callback", async () => {
+	const ref = (messageId: string, text: string) => serializeCitation({
+		version: 1, chatId: "fixture-chat", messageId, text, start: 0, end: text.length, prefix: "", suffix: "",
+	});
+	const recorded = "Recorded: " + quoteFilePath("/fixture/outline.txt") + " " + ref("old", "Earlier excerpt");
+	const updated = "Updated: " + quoteFilePath("/fixture/summary.txt") + " " + ref("new", "Current excerpt");
+	const opened: string[] = [];
+	const render = (text: string, revision: number) => <CitationActionsContext.Provider value={{
+		openSource: (citation) => { opened.push(`${revision}:${citation.messageId}`); },
+	}}>
+		<output>{revision}</output><div id="recorded-quote"><PathText text={text} /></div>
+	</CitationActionsContext.Provider>;
+	const fixture = await mountPluginChrome({} as Parameters<typeof mountPluginChrome>[0], render(recorded, 0), {
+		prepareDom() {
+			const original = Object.getOwnPropertyDescriptor(globalThis, "React");
+			Object.defineProperty(globalThis, "React", { value: React, configurable: true, writable: true });
+			return () => {
+				if (original) Object.defineProperty(globalThis, "React", original);
+				else Reflect.deleteProperty(globalThis, "React");
+			};
+		},
+		fetch: async () => { assert.fail("rendering recorded text must not make a request"); },
+	});
+	try {
+		const passage = () => fixture.document.querySelector("#recorded-quote")!;
+		const chip = () => passage().querySelector<HTMLButtonElement>('[data-testid="citation-chip"] button')!;
+		assert.equal(passage().querySelector('[role="img"]')?.getAttribute("aria-label"), "/fixture/outline.txt");
+		await fixture.render(render(updated, 1));
+		assert.equal(passage().querySelector('[role="img"]')?.getAttribute("aria-label"), "/fixture/summary.txt");
+		assert.equal(chip().getAttribute("title"), "Current excerpt");
+		const liveChip = chip();
+		await fixture.click(liveChip);
+		assert.equal(liveChip.getAttribute("aria-expanded"), "true");
+		await fixture.render(render(updated, 2));
+		assert.equal(chip(), liveChip);
+		assert.equal(liveChip.getAttribute("aria-expanded"), "true");
+		assert.equal(fixture.document.querySelector('[data-testid="citation-quote-card"] blockquote')?.textContent, "Current excerpt");
+		const go = fixture.document.querySelector<HTMLButtonElement>('[data-testid="citation-quote-card"] button')!;
+		await fixture.click(go);
+		assert.deepEqual(opened, ["2:new"]);
+		assert.equal(liveChip.getAttribute("aria-expanded"), "false");
+	} finally {
+		await fixture.close();
+	}
 });
