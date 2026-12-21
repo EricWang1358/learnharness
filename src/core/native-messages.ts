@@ -540,6 +540,16 @@ export function practiceProblemForCall(messages: readonly LhMessage[], occurrenc
 	return pluginProblem ? { input: pluginProblem.input, pluginProblem } : null;
 }
 
+function practiceProblemAt(messages: readonly LhMessage[], ownerIndex: number, occurrence: PluginSubmissionOccurrence,
+	batchFor: (ownerIndex: number) => readonly LhMessage[]): { input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
+	const owner = messages[ownerIndex];
+	const call = owner?.role === "assistant" && owner.id === occurrence.messageId ? owner.content[occurrence.contentIndex] : undefined;
+	if (call?.type !== "toolCall" || call.id !== occurrence.toolCallId || call.name !== occurrence.toolName) return null;
+	if (call.name === PRACTICE_PROBLEM_TOOL) return { input: call.arguments };
+	const pluginProblem = pluginProblemForCall(batchFor(ownerIndex), occurrence);
+	return pluginProblem ? { input: pluginProblem.input, pluginProblem } : null;
+}
+
 /** The conclusion reveals the solution committed by the newest clean pose
  * BEFORE this physical conclude call, never a later pose in the same batch.
  * Legacy conclude-only solutionReveal fallback remains owned by the card. */
@@ -605,12 +615,59 @@ export function activeProblemOccurrenceOf(messages: readonly LhMessage[]): Plugi
 	return activeProblemCallOf(messages)?.occurrence ?? null;
 }
 
-function activeProblemCallOf(messages: readonly LhMessage[], includeBlocked = false): { occurrence: PluginSubmissionOccurrence; input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
+/** The course list needs only a boolean; optimize its scan of saved history. */
+export function hasActiveProblemForCourseList(messages: readonly LhMessage[]): boolean {
+	return activeProblemCallOf(messages, false, true) !== null;
+}
+
+function adaptiveAssistantOwner(messages: readonly LhMessage[]): (id: string) => number {
+	let firstAssistant: Map<string, number> | undefined;
+	let inspectedOwners = 0;
+	return (id: string) => {
+		if (firstAssistant) return firstAssistant.get(id) ?? -1;
+		// Keep cheap lookups cheap. Build the first-owner index only after
+		// repeated lookups have already walked the equivalent of several
+		// whole histories, rather than basing it on course size alone.
+		if (inspectedOwners > 4 * messages.length) {
+			firstAssistant = new Map();
+			for (let i = 0; i < messages.length; i++) {
+				const message = messages[i]!;
+				if (message.role === "assistant" && !firstAssistant.has(message.id)) firstAssistant.set(message.id, i);
+			}
+			return firstAssistant.get(id) ?? -1;
+		}
+		const index = messages.findIndex(message => message.id === id && message.role === "assistant");
+		inspectedOwners += index < 0 ? messages.length : index + 1;
+		return index;
+	};
+}
+
+function assistantBatchReader(messages: readonly LhMessage[]) {
+	// Each physical result batch is disjoint. Cache per selected owner so
+	// several tool calls or repeated legacy IDs cannot copy the same batch.
+	const byOwner = new Map<number, readonly LhMessage[]>();
+	return (ownerIndex: number) => {
+		const cached = byOwner.get(ownerIndex);
+		if (cached) return cached;
+		let end = ownerIndex + 1;
+		while (end < messages.length && messages[end]!.role !== "assistant") end++;
+		const batch = messages.slice(ownerIndex, end);
+		byOwner.set(ownerIndex, batch);
+		return batch;
+	};
+}
+
+function activeProblemCallOf(messages: readonly LhMessage[], includeBlocked = false, courseList = false): { occurrence: PluginSubmissionOccurrence; input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
 	// HONEST ACTIVATION (owner ruling, 2026-10-05 — the BKT incident):
 	// calls count only through their RESULTS — a problem activates on its
 	// clean ack, a conclude frees on its clean ack; errored and dangling
 	// calls are skipped ("either it goes through or it doesn't").
 	const cleanCallIds = cleanToolCallIds(messages);
+	// Short histories keep their direct lookup path. A long history still
+	// builds an index only after spending several history walks on lookups.
+	const indexed = courseList && messages.length >= 384
+		? { owner: adaptiveAssistantOwner(messages), batch: assistantBatchReader(messages) }
+		: undefined;
 	for (let mi = messages.length - 1; mi >= 0; mi--) {
 		const m = messages[mi]!;
 		const role = (m as { role?: string }).role;
@@ -629,7 +686,8 @@ function activeProblemCallOf(messages: readonly LhMessage[], includeBlocked = fa
 					continue; // errored/dangling conclude: the free never happened
 				}
 				const occurrence = { messageId: m.id, contentIndex: bi, toolCallId: block.id, toolName: block.name };
-				const problem = practiceProblemForCall(messages, occurrence);
+				const problem = indexed ? practiceProblemAt(messages, indexed.owner(m.id), occurrence, indexed.batch)
+					: practiceProblemForCall(messages, occurrence);
 				if (problem && cleanCallIds.has(block.id)) return !includeBlocked && nativePoseBlocked(m, messages.slice(mi + 1)) ? null : { occurrence, ...problem };
 				// errored/dangling pose — it did not go through; keep scanning
 			}

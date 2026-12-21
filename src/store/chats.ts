@@ -17,7 +17,7 @@ import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSn
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { LhMessage } from "../core/native-messages.ts";
-import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
+import { activeProblemOf, danglingQuestionOf, hasActiveProblemForCourseList } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
@@ -183,7 +183,8 @@ async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortS
 	}
 }
 
-function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[], onlyIds?: ReadonlySet<string>): ChatSummary[] {
+function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[], onlyIds?: ReadonlySet<string>,
+	pendingProblem = (messages: readonly LhMessage[]) => activeProblemOf(messages) !== null): ChatSummary[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
 		return fs
@@ -224,7 +225,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						// Practice: a posed problem with no conclude (the sidebar's
 						// "Problem waiting"); false on teaching sessions, which
 						// have no problem tool.
-						pendingProblem: activeProblemOf(projected) !== null,
+						pendingProblem: pendingProblem(projected),
 					};
 				} catch (err) {
 					console.error(`[chat ${id}] summary read or projection failed:`, err);
@@ -236,6 +237,11 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 	} catch {
 		return [];
 	}
+}
+
+/** Summary path for the ordinary session picker transport only. */
+export function listChatPickerSummaries(projectMessages: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[] {
+	return listChats(projectMessages, undefined, hasActiveProblemForCourseList);
 }
 
 /** Persist the full native message list (the record IS the agent state —

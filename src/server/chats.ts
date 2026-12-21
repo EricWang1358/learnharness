@@ -33,7 +33,7 @@ import { clearRetests } from "./dsh-retest-store.ts";
  */
 
 export const { createChat, getChat } = stores.chatStore;
-export const listChats = () => stores.chatStore.listChats(record => projectNativePoseMessages(record));
+export const listChats = () => stores.listChatPickerSummaries(record => projectNativePoseMessages(record));
 export { titleFromPrompt };
 export type { ChatDeleteMode, ChatDeletionStats } from "../core/graph-deletion.ts";
 

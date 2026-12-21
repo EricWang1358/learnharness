@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Type } from "typebox";
-import { activeProblemOf, activeProblemOccurrenceOf, modelSolutionForConclude, pendingProblemDismissalOf, needsContinuation, type LhMessage } from "../src/core/native-messages.ts";
+import { activeProblemOf, activeProblemOccurrenceOf, hasActiveProblemForCourseList, modelSolutionForConclude, pendingProblemDismissalOf, needsContinuation, type LhMessage } from "../src/core/native-messages.ts";
 import { preparePluginProblemType, pluginProblemForCall } from "../src/core/plugin-problems.ts";
 
 const definition = preparePluginProblemType({ id: "code", label: "Coding problem", contractVersion: 1,
@@ -57,4 +57,53 @@ test("pose details cannot bind to another call occurrence or an old repeated cal
   assert.equal(pluginProblemForCall(messages, { ...occurrence, toolName: "other" }), null);
   const newer = { id: "new-assistant", role: "assistant", content: [{ type: "toolCall", id: "call-p", name: "coding_problem", arguments: input }] } as unknown as LhMessage;
   assert.equal(pluginProblemForCall([...messages, newer], { ...occurrence, messageId: "new-assistant" }), null);
+});
+
+test("active problem lookups retain first-assistant ownership for repeated legacy message ids", () => {
+  const [owner, ack] = pose();
+  const shadow = { ...owner, content: [{ type: "toolCall", id: "other-call", name: "coding_problem", arguments: input }] } as LhMessage;
+  // Recent unrelated calls force the indexed path before the scan reaches
+  // the repeated ID; the short fixtures exercise the direct lookup path.
+  const recent = Array.from({ length: 20 }, (_, i) => [
+    { role: "assistant", id: `recent-${i}`, content: [{ type: "toolCall", id: `read-${i}`, name: "read_file", arguments: {} }] },
+    { role: "toolResult", id: `result-${i}`, toolCallId: `read-${i}`, toolName: "read_file", isError: false, content: [] },
+  ]).flat() as unknown as LhMessage[];
+  const filler = Array.from({ length: 390 }, (_, i) =>
+    ({ role: "user", id: `text-${i}`, content: "ordinary transcript", timestamp: i })) as LhMessage[];
+  for (const tail of [[], [...filler, ...recent]]) {
+    assert.equal(activeProblemOf([shadow, owner!, ack!, ...tail]), null);
+    assert.equal(hasActiveProblemForCourseList([shadow, owner!, ack!, ...tail]), false);
+    assert.equal(activeProblemOf([owner!, ack!, shadow, ...tail])?.pluginProblem?.problemId, "p-one");
+    assert.equal(hasActiveProblemForCourseList([owner!, ack!, shadow, ...tail]), true);
+  }
+});
+
+
+test("indexed picker keeps one physical result batch for mixes of tools and legacy records", () => {
+  const [owner, ack] = pose();
+  const source = pose("later");
+  const first = { ...owner, content: [
+    { type: "text", text: "mixed" },
+    { type: "toolCall", id: "call-p", name: "coding_problem", arguments: input },
+    { type: "toolCall", id: "unrelated", name: "read_file", arguments: {} },
+  ] } as LhMessage;
+  const unrelated = { role: "toolResult", id: "noise", toolCallId: "unrelated", toolName: "read_file", content: [], isError: false } as unknown as LhMessage;
+  const wrongName = { ...ack, id: "wrong-name", toolName: "different" } as LhMessage;
+  const damaged = { ...ack, details: { pluginProblem: { protocolVersion: 0 } } } as LhMessage;
+  const filler = Array.from({ length: 390 }, (_, i) =>
+    ({ role: "user", id: `body-${i}`, content: "ordinary transcript", timestamp: i })) as LhMessage[];
+  const recent = Array.from({ length: 20 }, (_, i) => [
+    { role: "assistant", id: `assistant-${i}`, content: [{ type: "toolCall", id: `tool-${i}`, name: "read_file", arguments: {} }] },
+    { role: "toolResult", id: `read-result-${i}`, toolCallId: `tool-${i}`, toolName: "read_file", isError: false, content: [] },
+  ]).flat() as unknown as LhMessage[];
+  const cases: [LhMessage[], boolean][] = [
+    [[first, unrelated, wrongName, ack!, ...filler, ...recent], true],
+    [[first, unrelated, source[0]!, ack!, ...filler, ...recent], false],
+    [[first, damaged, ...filler, ...recent], false],
+    [[...filler, ...recent, first, unrelated, wrongName, ack!], true],
+  ];
+  for (const [messages, expected] of cases) {
+    assert.equal(activeProblemOf(messages) !== null, expected);
+    assert.equal(hasActiveProblemForCourseList(messages), expected);
+  }
 });

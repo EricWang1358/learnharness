@@ -96,11 +96,16 @@ function* occurrences(record: ChatRecord): Generator<Occurrence> {
 	}
 }
 
-function item(record: ChatRecord, row: Occurrence, last?: RetestAttempt, parsed = parsePracticeOptions(row.question)): RetestItem {
-	const stem = parsed?.kind === "bank" ? parsed.prompt.replace(/\n[ \t]*(?:备选(?:词语?|项|答案)?|候选(?:词语?|项)?|词库|选项|word bank|options|choices)[：:]$/iu, "") : parsed?.prompt ?? row.question;
+function retestPreview(question: string, parsed = parsePracticeOptions(question)): string {
+	const stem = parsed?.kind === "bank" ? parsed.prompt.replace(/\n[ \t]*(?:备选(?:词语?|项|答案)?|候选(?:词语?|项)?|词库|选项|word bank|options|choices)[：:]$/iu, "") : parsed?.prompt ?? question;
+	return practicePreview(stem);
+}
+
+function item(record: ChatRecord, row: Occurrence, last?: RetestAttempt, parsed?: ReturnType<typeof parsePracticeOptions>,
+	deferPreview = false): RetestItem {
 	return {
 		id: row.id, course: record.id, title: record.title, messageId: row.pose.messageId, time: row.result.atMs ?? row.pose.atMs,
-		kind: row.kind, reason: row.reason, preview: practicePreview(stem),
+		kind: row.kind, reason: row.reason, preview: deferPreview ? "" : retestPreview(row.question, parsed),
 		status: last?.outcome === "independent" ? "passed" :
 			(last ? last.outcome === "skipped" : row.reason === "skipped") ? "skipped" : "pending",
 		...(last && { last }),
@@ -233,7 +238,9 @@ function filteredRetests(directory: CourseDirectory, chats: Sources, input: Reco
 	const until = dateBoundary(input.to, true);
 	requireCourse(from === undefined || until === undefined || from < until, "开始日期不能晚于结束日期。");
 	const counts = { pending: 0, passed: 0, skipped: 0 };
-	const rows: (RetestItem & { format?: string })[] = [];
+	// The raw question is internal to the paginated path and is stripped
+	// before returning a page. Suggestions never defer a preview.
+	const rows: (RetestItem & { format?: string; deferredPreview?: string })[] = [];
 	for (const course of scope.courses(chats)) {
 		const record = chats.getChat(course);
 		if (!record || record.id !== course || typeof record.title !== "string") continue;
@@ -247,16 +254,18 @@ function filteredRetests(directory: CourseDirectory, chats: Sources, input: Reco
 			const question = remaining.length ? row.question.toLowerCase() : "";
 			const missingTerms = remaining.filter(term => !question.includes(term));
 			if (missingTerms.some(term => !/^(?:单选|多选|简答|填空)题?$/.test(term))) continue;
-			const parsed = parsePracticeOptions(row.question);
+			const deferPreview = !includeFormat && !missingTerms.length;
+			const parsed = deferPreview ? null : parsePracticeOptions(row.question);
 			let format = missingTerms.length ? questionType(record, row, parsed) : "";
 			if (!missingTerms.every(term => format.includes(term))) continue;
 			attempts ??= readRetests(directory, course);
 			const last = attempts[row.id];
-			const value = item(record, row, last && { time: last.time, outcome: last.outcome }, parsed);
+			const value = item(record, row, last && { time: last.time, outcome: last.outcome }, parsed, deferPreview);
 			counts[value.status]++;
 			if (value.status !== status) continue;
 			if (includeFormat) format ||= questionType(record, row, parsed);
-			rows.push(includeFormat && format ? { ...value, format } : value);
+			rows.push(deferPreview ? { ...value, deferredPreview: row.question }
+				: includeFormat && format ? { ...value, format } : value);
 		}
 	}
 	rows.sort((a, b) => Number(a.reason === "weakEvidence") - Number(b.reason === "weakEvidence")
@@ -270,7 +279,9 @@ function page(directory: CourseDirectory, chats: Sources, input: Record<string, 
 		&& typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 && limit <= 100, "复测页码无效。");
 	const { rows, counts } = filteredRetests(directory, chats, input);
 	const selectable = rows.filter(row => row.kind !== "plugin").map(({ id, course }) => ({ id, course }));
-	return { items: rows.slice(offset, offset + limit), selectable, counts, offset, total: rows.length };
+	const items = rows.slice(offset, offset + limit).map(({ deferredPreview, ...row }) =>
+		deferredPreview === undefined ? row : { ...row, preview: retestPreview(deferredPreview) });
+	return { items, selectable, counts, offset, total: rows.length };
 }
 
 /** Regenerate the entire filtered selection from local records. Never trust

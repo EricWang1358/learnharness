@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { DshClarification, DshReply } from "@/src/core";
 import { useServerEvent, useServerResync } from "./server-events";
 import { VoiceDraftButton } from "./dictation";
@@ -10,6 +10,7 @@ export function DshQuestionSlot({ chatId, children }: { chatId: string; children
 	const uiText = useUiText();
 	const url = "/api/dsh-clarification?chatId=" + encodeURIComponent(chatId);
 	const [card, setCard] = useState<DshClarification | null>(null);
+	const settled = useRef<string | undefined>(undefined);
 	const [offline, setOffline] = useState(false);
 	const [revision, setRevision] = useState(0);
 	const invalidate = () => setRevision(n => n + 1);
@@ -24,7 +25,11 @@ export function DshQuestionSlot({ chatId, children }: { chatId: string; children
 				if (!res.ok) throw Error();
 				const next: DshClarification | null = await res.json();
 				if (controller.signal.aborted) return;
-				setCard(previous => previous?.requestId === next?.requestId ? previous : next);
+				// A GET already underway can still return the accepted card.
+				if (settled.current === undefined || settled.current !== next?.requestId) {
+					settled.current = undefined;
+					setCard(previous => previous?.requestId === next?.requestId ? previous : next);
+				}
 				setOffline(false);
 			} catch {
 				if (!controller.signal.aborted) {
@@ -36,16 +41,26 @@ export function DshQuestionSlot({ chatId, children }: { chatId: string; children
 		void refresh();
 		return () => { controller.abort(); clearTimeout(timer); };
 	}, [url, revision]);
-	if (card) return <Questions key={card.requestId} card={card} url={url} />;
+	if (card) return <Questions key={card.requestId} card={card} url={url} onAccepted={() => {
+		// 204 confirms the server removed exactly this request. New requests
+		// still come from the existing event-driven read, never the old ACK.
+		settled.current = card.requestId;
+		setCard(previous => previous?.requestId === card.requestId ? null : previous);
+	}} />;
 	if (offline) return <span role="status">{uiText("正在重新连接课堂…")}</span>;
 	return children;
 }
 
-function Questions({ card, url }: { card: DshClarification; url: string }) {
+function Questions({ card, url, onAccepted }: { card: DshClarification; url: string; onAccepted: () => void }) {
 	const uiText = useUiText();
 	const [answers, setAnswers] = useState<DshReply>(() => card.questions.map(q => ({ id: q.id, selected: [] })));
 	const [status, setStatus] = useState<"idle" | "sending" | "failed" | "expired">("idle");
 	const busy = status === "sending" || status === "expired";
+	const current = useRef(false);
+	useLayoutEffect(() => {
+		current.current = true;
+		return () => { current.current = false; };
+	}, []);
 	function update(index: number, next: DshReply[number]) {
 		setAnswers(current => current.map((a, i) => i === index ? next : a));
 	}
@@ -56,8 +71,10 @@ function Questions({ card, url }: { card: DshClarification; url: string }) {
 			const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-LH-Clarification": "1" },
 				body: JSON.stringify({ requestId: card.requestId, answers: answers.map(({ id, selected, custom }) => skip
 					? { id, selected: [] } : { id, selected, custom: custom?.trim() || undefined }) }) });
-			if (!res.ok) setStatus(res.status === 409 ? "expired" : "failed");
-		} catch { setStatus("failed"); }
+			if (!current.current) return;
+			if (res.status === 204) onAccepted();
+			else if (!res.ok) setStatus(res.status === 409 ? "expired" : "failed");
+		} catch { if (current.current) setStatus("failed"); }
 	}
 	return <section aria-label={uiText("课堂提问")} data-testid="dsh-clarification" className="my-3 space-y-4 rounded-2xl border border-border bg-card p-5 text-foreground">
 		{card.questions.map((q, i) => {
