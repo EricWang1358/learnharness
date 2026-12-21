@@ -583,13 +583,13 @@ function SessionsSidebar() {
 	const listReadId = useId();
 	const retryButton = useRef<HTMLButtonElement>(null);
 	const retryFocusFrom = useRef<HTMLButtonElement | null>(null);
-	const refreshInFlightRef = useRef(false);
+	const refreshInFlightRef = useRef<Set<string> | null>(null);
 	const refresh = useCallback(async () => {
 		// In-flight coalesce (S6): event bursts may land several refresh
 		// calls at once — one fetch serves them all; anything newer arrives
 		// with the next event's fetch.
 		if (refreshInFlightRef.current) return;
-		refreshInFlightRef.current = true;
+		const removedDuringRead = refreshInFlightRef.current = new Set<string>();
 		setListRead(previous => previous === "failed" ? "retrying" : previous);
 		try {
 			const res = await fetch("/api/chats", { cache: "no-store" });
@@ -597,13 +597,13 @@ function SessionsSidebar() {
 			const rows = readSessionRows(await res.json());
 			const focused = retryButton.current;
 			if (focused && document.activeElement === focused) retryFocusFrom.current = focused;
-			setChats(rows);
+			setChats(removedDuringRead.size ? rows.filter(row => !removedDuringRead.has(row.id)) : rows);
 			setListRead(previous => previous === "retrying" ? "recovered" : "ready");
 		} catch {
 			// A failure is not an empty list. Keep any last valid snapshot.
 			setListRead("failed");
 		} finally {
-			refreshInFlightRef.current = false;
+			refreshInFlightRef.current = null;
 		}
 	}, []);
 
@@ -774,6 +774,8 @@ function SessionsSidebar() {
 		(id: string, _mode: ChatDeleteMode, graphRevision: number) => {
 			clearOpeningPrompt(id);
 			setDeleting(null);
+			// This already-running read may still contain the acknowledged deletion.
+			refreshInFlightRef.current?.add(id);
 			setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
 			if (pathname === `/chat/${id}`) router.push("/");
 			window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { revision: graphRevision } }));
