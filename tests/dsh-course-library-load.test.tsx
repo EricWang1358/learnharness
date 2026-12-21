@@ -316,3 +316,41 @@ test("a legacy preview does not steal focus from the retained Close control", as
 	assert.equal(Boolean(get(previewBody)), false);
 	assert.ok(get(libraryClose) === close && focused() === close);
 });
+
+for (const control of ["title", "icon"] as const) test(`legacy preview Back from its ${control} ignores a current lesson with the same ID`, async t => {
+	const pending = deferred<Response>();
+	const space = { id: "same-id-space", name: "Current lesson workspace", root: "C:/fixture" };
+	const current = { id: latest.key, title: "Unrelated current lesson", updatedAt: initialDate };
+	const previewReads: string[] = [];
+	const { get, click, focused, navigation } = await mount(t, "en", async kind =>
+		Response.json(kind === "chats" ? { chats: [current] } : [latest]), {
+			snapshot: { active: null, spaces: [space], approvals: [], tasks: [], courses: { [current.id]: { spaceId: space.id } } },
+			post: async data => {
+				assert.deepEqual(data, { action: "legacy-view", key: latest.key });
+				previewReads.push(String(data.key));
+				return pending.promise;
+			},
+		});
+	const titleSelector = libraryDialog + " .ds-course > button:not(.ds-icon)";
+	const legacyControl = control === "icon" ? get('[aria-label="Open Latest fixture"]')
+		: Array.from(document.querySelectorAll<HTMLElement>(titleSelector)).find(node => node.querySelector("strong")?.textContent === latest.title);
+	assert(legacyControl);
+	legacyControl.focus();
+	await act(async () => legacyControl.click());
+	await click('button[aria-label^="Filter lessons"]');
+	await click('button[role="menuitemradio"][value="same-id-space"]');
+	assert.equal(get('[aria-label="Open Latest fixture"]'), null);
+	assert(get('[aria-label="Open Unrelated current lesson"]'));
+	get(librarySearch)?.focus();
+	await act(async () => pending.resolve(preview(latest, "archived excerpt only")));
+	assert.equal(get(previewBody)?.textContent, "archived excerpt only");
+	const back = get(libraryBack);
+	assert(back && focused() === back);
+	await click(libraryBack);
+	assert.equal(get(previewBody), null);
+	assert.equal(get('[aria-label="Open Latest fixture"]'), null);
+	assert(get('[aria-label="Open Unrelated current lesson"]'));
+	assert.equal(focused() === get(librarySearch), true, "Back must not misfocus a current course whose raw ID matches the hidden archive row");
+	assert.deepEqual(previewReads, [latest.key]);
+	assert.deepEqual(navigation, []);
+});

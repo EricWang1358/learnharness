@@ -242,6 +242,7 @@ function Library({ selected }: { selected: string }) {
 				{filtered.map(r => {
 					const kind = r.origin ? "legacy" : "current";
 					const samePick = (pick: CoursePick) => pick.id === r.id && pick.kind === kind;
+					const isLegacyOpener = kind === "legacy" && returnTo?.id === r.id;
 					return <div className="ds-course" key={kind + ":" + r.id}>
 						{r.space ? <FolderOpen size={17} /> : <input type="checkbox" disabled={busy} aria-label={uiText("选择") + " " + r.title} checked={picked.some(samePick)} onChange={e => {
 							const checked = e.target.checked;
@@ -250,10 +251,10 @@ function Library({ selected }: { selected: string }) {
 								return picks.some(samePick) ? picks : [...picks, { id: r.id, kind }];
 							});
 						}} />}
-						<button {...openAvailability} ref={returnTo?.id === r.id && returnTo.control === "title" ? openerRef : undefined}
+						<button {...openAvailability} ref={isLegacyOpener && returnTo?.control === "title" ? openerRef : undefined}
 							onClick={() => void open(r, "title")}><strong>{r.title}</strong><small>{r.path || uiText("待归入工作区") + (r.origin ? " · " + r.origin.source + " " + uiText("· 只读预览") : "")}</small></button>
 						<time>{new Date(r.updated).toLocaleDateString(locale)}</time>
-						<button {...openAvailability} ref={returnTo?.id === r.id && returnTo.control === "icon" ? openerRef : undefined}
+						<button {...openAvailability} ref={isLegacyOpener && returnTo?.control === "icon" ? openerRef : undefined}
 							className="ds-icon" aria-label={uiText("打开") + " " + r.title} onClick={() => void open(r, "icon")}><ArrowUpRight size={16} /></button>
 					</div>;
 				})}
