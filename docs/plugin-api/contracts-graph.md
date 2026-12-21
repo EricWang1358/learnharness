@@ -358,7 +358,15 @@ layout and provenance data. Derived arrows/junctions are not stored arguments.
 
 ```ts
 export interface GraphSnapshot {
+    studyLinks?: Array<GraphEdge & {
+        reason: string;
+    }>;
     courseTopics?: Record<string, import("../dsh-workspace.ts").MasteryEntry["attempts"]>;
+    startedFrom?: Record<string, Array<{
+        id: string;
+        title: string;
+        practice: boolean;
+    }>>;
     nodes: GraphNode[];
     propositions: GraphNode[];
     edges: GraphEdge[];
@@ -381,7 +389,9 @@ export interface GraphSnapshot {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [studyLinks](#graphsnapshot-studylinks)
 - [courseTopics](#graphsnapshot-coursetopics)
+- [startedFrom](#graphsnapshot-startedfrom)
 - [nodes](#graphsnapshot-nodes)
 - [propositions](#graphsnapshot-propositions)
 - [edges](#graphsnapshot-edges)
@@ -394,12 +404,34 @@ export interface GraphSnapshot {
 - [clusters](#graphsnapshot-clusters)
 - [positions](#graphsnapshot-positions)
 
+### GraphSnapshot studyLinks
+
+Confirmed, undirected study associations. Never prerequisites or reasoning edges.
+
+```ts
+studyLinks?: Array<GraphEdge & {
+    reason: string;
+}>;
+```
+
 ### GraphSnapshot courseTopics
 
 Read-only classroom overlays. Course prerequisites never become logical implications.
 
 ```ts
 courseTopics?: Record<string, import("../dsh-workspace.ts").MasteryEntry["attempts"]>;
+```
+
+### GraphSnapshot startedFrom
+
+Outgoing navigation only. A session started from a pick is neither its source nor evidence of mastery.
+
+```ts
+startedFrom?: Record<string, Array<{
+    id: string;
+    title: string;
+    practice: boolean;
+}>>;
 ```
 
 ### GraphSnapshot nodes
