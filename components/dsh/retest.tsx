@@ -64,6 +64,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 	const [offset, paginate] = useState(0);
 	const [query, filter] = useState("");
 	const [dates, setDates] = useState(false);
+	const dateToggle = useRef<HTMLButtonElement>(null);
 	const [from, setFrom] = useState("");
 	const [to, setTo] = useState("");
 	const [selection, pick] = useState(() => new Set<string>());
@@ -150,7 +151,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 				<input type="search" aria-label={t("搜索题目或课程")} placeholder={t("搜索题目或课程，如 中等 简答")}
 					value={query} maxLength={500} disabled={locked} onChange={e => { filter(e.target.value); move(0, status, true); }} />
 			</label>
-				<button className="ds-icon" data-testid="retest-dates" aria-label={t("按作答日期筛选")} title={t("按作答日期筛选")}
+				<button ref={dateToggle} className="ds-icon" data-testid="retest-dates" aria-label={t("按作答日期筛选")} title={t("按作答日期筛选")}
 					aria-expanded={dates} disabled={locked} data-active={!!(from || to)} onClick={() => setDates(!dates)}><CalendarDays size={17} /></button>
 			</div>
 			{dates && <div className="ds-retest-dates">
@@ -168,7 +169,11 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 				</label>}
 				{!offline && <button type="button" className="ds-link" data-testid="retest-phone-return"
 					disabled={locked || !selectable.length} onClick={() => setReturning(true)}>{t("从手机选题")}<MobileBeta /></button>}
-				{(from || to) && <button type="button" className="ds-link" disabled={locked} onClick={() => {
+				{(from || to) && <button type="button" className="ds-link" disabled={locked} onClick={event => {
+					const button = event.currentTarget, toggle = dateToggle.current;
+					if (!locked && button.ownerDocument.activeElement === button && toggle?.isConnected && !toggle.disabled) {
+						toggle.focus({ preventScroll: true });
+					}
 					setFrom(""); setTo(""); move(0, status, true);
 				}}>{t("清除日期")}</button>}
 			</div>}
