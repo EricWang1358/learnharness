@@ -316,6 +316,17 @@ function useNow(active: boolean): number {
 	return now;
 }
 
+const ActivityClockContext = createContext(0);
+
+function ActivityClock({ active, children }: { active: boolean; children: React.ReactNode }) {
+	const now = useNow(active);
+	return <ActivityClockContext.Provider value={now}>{children}</ActivityClockContext.Provider>;
+}
+
+function ActivityElapsed({ startedAt }: { startedAt: number }) {
+	return formatElapsed(useContext(ActivityClockContext) - startedAt);
+}
+
 const KIND_ICON: Record<JobKind, typeof SearchIcon> = {
 	research: SearchIcon,
 	demo: PlayIcon,
@@ -362,7 +373,6 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 			return entries.length === remaining.length ? previous : Object.fromEntries(remaining);
 		});
 	}, [currentRuns]);
-	const now = useNow(blobs.length > 0);
 	// Refs for stable abort handlers (no re-created closures per tick).
 	const abortRef = useRef({ blobs, refresh, abortStates, currentRuns });
 	abortRef.current = { blobs, refresh, abortStates, currentRuns };
@@ -430,7 +440,7 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 	// sidebar's own edge line, the header matches the "Sessions" label, the
 	// rows match the session rows' hover. Empty means empty: the header sits
 	// alone (the cost span is population, not decoration).
-	return (
+	const content = (
 		<section data-testid="activity-section" className="border-t border-border px-3 pb-3 pt-2">
 			<div className="mb-1 flex items-center gap-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">
 				<ActivityIcon className="size-3" />
@@ -456,7 +466,6 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 							<ActivityBlobRow
 								key={run}
 								blob={blob}
-								now={now}
 								detailOpen={openBlob === run}
 								onToggleDetail={() => setOpenBlob((id) => (id === run ? null : run))}
 								abortFeedback={feedback}
@@ -469,12 +478,13 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 			)}
 		</section>
 	);
+	// Clock ticks update elapsed text without rebuilding the controls or rows.
+	return <ActivityClock active={blobs.length > 0}>{content}</ActivityClock>;
 }
 
 /** One blob: icon + elapsed + cost on the face; click → detail popover. */
 function ActivityBlobRow({
 	blob,
-	now,
 	detailOpen,
 	onToggleDetail,
 	abortFeedback,
@@ -482,7 +492,6 @@ function ActivityBlobRow({
 	onAbort,
 }: {
 	blob: ActivityBlob;
-	now: number;
 	detailOpen: boolean;
 	onToggleDetail: () => void;
 	abortFeedback: AbortFeedback | undefined;
@@ -539,7 +548,7 @@ function ActivityBlobRow({
 					</span>
 					<span className="flex shrink-0 items-center gap-2 tabular-nums text-muted-foreground">
 						<span data-testid="activity-blob-cost">{planCostLabel(blob.cost, subscriptionLabel(blob.model))}</span>
-						<span data-testid="activity-blob-elapsed">{formatElapsed(now - blob.startedAt)}</span>
+						<span data-testid="activity-blob-elapsed"><ActivityElapsed startedAt={blob.startedAt} /></span>
 					</span>
 				</button>
 				{/* Keep the control focused during a request, but guard activation.
@@ -567,7 +576,7 @@ function ActivityBlobRow({
 						<Icon className="size-3.5 text-muted-foreground" />
 						<span className="font-medium">{label}</span>
 						<span className="ml-auto tabular-nums text-muted-foreground">
-							{formatElapsed(now - blob.startedAt)}
+							<ActivityElapsed startedAt={blob.startedAt} />
 						</span>
 					</div>
 					<div className="flex flex-col gap-1 text-muted-foreground">
