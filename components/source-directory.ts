@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OrganizationAction, SourceDirectory } from "@/src/core";
 import { useServerEvent, useServerResync } from "@/components/server-events";
+import { useUiText } from "./ui-language";
 
 /**
  * The shared source organization (folders + placements), read and changed
@@ -14,8 +15,11 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
  * folder-less presentation instead of failing.
  */
 export function useSourceDirectory(enabled: boolean) {
+	const uiText = useUiText();
 	const [directory, setDirectory] = useState<SourceDirectory>();
 	const [failure, setFailure] = useState("");
+	const [createRefreshFailed, setCreateRefreshFailed] = useState<symbol>();
+	const createNeedsRefresh = useRef<symbol | undefined>(undefined);
 	const version = useRef(0);
 	const request = useRef<AbortController | null>(null);
 	const tail = useRef<Promise<unknown>>(Promise.resolve());
@@ -29,10 +33,17 @@ export function useSourceDirectory(enabled: boolean) {
 			const response = await fetch("/api/graph/sources", { cache: "no-store", signal: controller.signal });
 			if (!response.ok) throw new Error("Could not read folders.");
 			const body = await response.json() as SourceDirectory;
-			if (!controller.signal.aborted && current === version.current) setDirectory(body);
+			if (!controller.signal.aborted && current === version.current) {
+				setDirectory(body);
+				if (createNeedsRefresh.current) {
+					createNeedsRefresh.current = undefined;
+					setCreateRefreshFailed(undefined);
+				}
+			}
 		} catch {
-			// Keep the last good organization; a transient failure must not
-			// collapse the list into a different shape.
+			// Keep the last good organization. Only a confirmed create needs
+			// a notice, and a superseded read cannot set or clear that notice.
+			if (createNeedsRefresh.current && !controller.signal.aborted && current === version.current) setCreateRefreshFailed(createNeedsRefresh.current);
 		}
 	}, []);
 
@@ -58,9 +69,11 @@ export function useSourceDirectory(enabled: boolean) {
 				// The acknowledgement describes the directory at commit time; a
 				// later window's write may already be reflected in an SSE read.
 				// Never install the POST snapshot. Reconcile with a fresh GET.
+				const createdFolderId = typeof body.createdFolderId === "string" ? body.createdFolderId : undefined;
+				if (action.action === "create-folder" && createdFolderId) createNeedsRefresh.current = Symbol();
 				await read();
 				setFailure("");
-				return typeof body.createdFolderId === "string" ? body.createdFolderId : undefined;
+				return createdFolderId;
 			} catch (error) {
 				setFailure(error instanceof Error ? error.message : String(error));
 				throw error;
@@ -70,5 +83,14 @@ export function useSourceDirectory(enabled: boolean) {
 		return operation;
 	}, [read]);
 
-	return { directory, failure, clearFailure: () => setFailure(""), reportFailure: setFailure, change };
+	const clearFailure = () => {
+		if (failure) setFailure("");
+		else if (createRefreshFailed) {
+			// Dismiss this notice, not a subsequent creation still refreshing.
+			if (createNeedsRefresh.current === createRefreshFailed) createNeedsRefresh.current = undefined;
+			setCreateRefreshFailed(previous => previous === createRefreshFailed ? undefined : previous);
+		}
+	};
+	return { directory, failure: failure || (createRefreshFailed ? uiText("Folder created, but the folder list couldn't refresh.") : ""),
+		clearFailure, reportFailure: setFailure, change };
 }
