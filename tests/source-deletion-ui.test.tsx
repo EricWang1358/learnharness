@@ -169,6 +169,32 @@ it("minimal home refreshes its snapshot and summary immediately after source del
 	assert.equal(document.querySelector('[data-testid="cluster-checkbox-a"]'), null);
 });
 
+it("a pre-deletion graph read cannot restore removed notes to the minimalist home summary", async () => {
+	let current = directory(); current.sources = current.sources.slice(0, 1);
+	const snapshot = () => ({ propositions: [], chains: [], sessions: {}, fileSources: current.sources.length ? { a: "a.md" } : {} });
+	const older = Promise.withResolvers<Response>();
+	let graphReads = 0;
+	globalThis.fetch = async (url, init) => {
+		if (init?.method === "DELETE") { current = { ...current, sources: [] }; return Response.json({ ...current, graphRevision: 2 }); }
+		if (url === "/api/graph/sources") return Response.json(current);
+		if (url === "/api/graph") return ++graphReads === 2 ? older.promise : Response.json(snapshot());
+		if (url === "/api/chats") return Response.json({ chats: [] });
+		if (url === "/api/graph/costs") return Response.json(null);
+		throw new Error("Unexpected fetch in synthetic fixture");
+	};
+	const summary = () => document.querySelector('[data-testid="knowledge-summary"]')!.textContent!;
+	await mount(<MinimalHome />);
+	assert.match(summary(), /1 imported note/);
+	const beforeDeletion = Response.json(snapshot());
+	await act(async () => { window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { graphRevision: 1 } })); });
+	assert.equal(graphReads, 2);
+	await click("open-chain-table"); await click("cluster-checkbox-a"); await click("chain-delete"); await click("source-delete-confirm");
+	assert.match(summary(), /0 imported notes/);
+	await act(async () => { older.resolve(beforeDeletion); });
+	assert.match(summary(), /0 imported notes/, "the pre-deletion response must not restore the deleted count");
+	assert.equal(graphReads, 3, "the normal triggers are sufficient; no extra polling");
+});
+
 it("refreshes the visible graph after partial session cleanup without removing the session", async () => {
 	const session = { id: "fixture-session", title: "Synthetic session", kind: "teach" };
 	let propositions = [sourceNode("fixture-topic", session.id)];
