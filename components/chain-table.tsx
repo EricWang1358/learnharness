@@ -309,6 +309,12 @@ export function ChainTableBody({
 	}, [selection, byId, storedChains]);
 
 	const fullySelectedFolders = directory ? new Set([...selectedFolders].filter((id) => folderEntryCheck(directory, id, { sources: selectedSources, folders: selectedFolders }).checked)) : selectedFolders;
+	// Visible chains share the label dictionary; collapsed groups need none.
+	let chainLabels: Parameters<typeof formatChainLine>[1] | undefined;
+	const labelFor = (chain: Parameters<typeof formatChainLine>[0]) => {
+		chainLabels ??= Object.fromEntries([...byId].map(([id, node]) => [id, { name: node.name }]));
+		return formatChainLine(chain, chainLabels);
+	};
 	const nameOf = (id: string) => byId.get(id)?.name ?? id;
 	const dateOf = (id: string) => byId.get(id)?.createdAt.slice(0, 10) ?? "";
 	const dirIcon = (col: ChainSortCol) =>
@@ -489,7 +495,7 @@ export function ChainTableBody({
 											<div
 												{...chainRow(["chain", group.key, chain.id], depth + 1, chainOpen)}
 												data-testid={`chain-row-${chain.id}`}
-												aria-label={formatChainLine(chain, Object.fromEntries([...byId.entries()].map(([id, n]) => [id, { name: n.name }])))}
+												aria-label={labelFor(chain)}
 												{...treeRowLayout({ depth: 1, variant: "compact" })}
 											>
 												{selectMode ? <RowCheckbox

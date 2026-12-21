@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
  */
 
 const STORAGE_KEY = "lh.graph.folder-filter.v1";
+const uncheckedFolder = { checked: false, indeterminate: false };
 
 export function useGraphFolderSelection(organization: SourceOrganization | undefined) {
 	const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
@@ -97,13 +98,14 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 		.filter((f) => f.parentId === parentId && listed.has(f.id))
 		.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id));
 	const renderLevel = (parentId: string | null, depth: number): ReactNode => childrenOf(parentId).map((folder) => {
-		const check = graphFolderCheck(organization, selected, folder.id, listed);
+		// With no selection, descendants cannot make an unchecked row mixed.
+		const check = selected.size === 0 ? uncheckedFolder : graphFolderCheck(organization, selected, folder.id, listed);
 		return (
 			<div key={folder.id}>
 				<label data-testid={`graph-folder-option-${folder.id}`} className="flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 hover:bg-accent has-[:focus-visible]:bg-accent"
 					style={{ paddingLeft: 8 + depth * 18 }}>
 					<TreeCheckbox data-folder-filter-control checked={check.checked} indeterminate={check.indeterminate}
-						aria-label={`Show folder ${folder.name}`}
+						aria-label={uiText("Show folder {name}").replace("{name}", () => folder.name)}
 						onChange={(e) => onChange(toggleGraphFolder(organization, selected, folder.id, e.target.checked, listed))} />
 					<FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1 truncate text-xs">{folder.name}</span>
@@ -119,7 +121,9 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 					type="button"
 					ref={triggerRef}
 					aria-expanded={open}
-					aria-label={soleName !== null ? `Folder filter: ${soleName}` : activeCount > 0 ? `Folder filter: ${activeCount} selected` : uiText("Folder filter")}
+					aria-label={soleName !== null ? uiText("Folder filter: {name}").replace("{name}", () => soleName)
+						: activeCount > 0 ? uiText("Folder filter: {count} selected").replace("{count}", String(activeCount))
+							: uiText("Folder filter")}
 					data-testid="graph-folder-filter"
 					data-active={activeCount > 0}
 					onClick={(event) => {

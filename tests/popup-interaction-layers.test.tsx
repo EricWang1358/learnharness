@@ -12,6 +12,7 @@ import { KeysSection } from "../components/settings/keys-section.tsx";
 import { onSettingsSaved } from "../components/settings-signal.ts";
 import { usePluginMenuDismiss } from "../components/plugin-model-picker.tsx";
 import { GraphFolderFilterControl } from "../components/graph-folder-filter.tsx";
+import { LanguageProvider } from "../components/ui-language.tsx";
 
 async function withDom(run: (controller: () => InteractionLayersController, render: (node: React.ReactNode) => Promise<void>) => Promise<void>) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
@@ -138,6 +139,34 @@ test("graph folder filter has scoped keyboard focus, including Show all and Esca
 	assert.equal(document.activeElement, trigger);
 	assert(document.querySelector('[aria-label="Filter parent"]'));
 }));
+
+for (const language of ["en", "zh"] as const) {
+	test(`graph folder filter localizes dynamic accessible names in ${language}`, async () => withDom(async (_, render) => {
+		const name = "代数 $&";
+		const folders = [
+			{ id: "alpha", name, parentId: null, createdAt: "now" },
+			{ id: "beta", name: "Geometry", parentId: null, createdAt: "now" },
+		];
+		const selection = (ids: string[]) => render(<LanguageProvider initial={language}>
+			<GraphFolderFilterControl organization={{ version: 1, folders, placements: {} }}
+				listed={new Set(["alpha", "beta"])} selected={new Set(ids)} onChange={() => assert.fail("opening and rendering must not change selection")} />
+		</LanguageProvider>);
+		const get = (id: string) => document.querySelector(`[data-testid="${id}"]`)!;
+		const zh = language === "zh";
+		await selection([]);
+		assert.equal(get("graph-folder-filter").getAttribute("aria-label"), zh ? "文件夹筛选" : "Folder filter");
+		await click('[data-testid="graph-folder-filter"]');
+		assert.equal(get("graph-folder-filter-panel").getAttribute("aria-label"), zh ? "显示文件夹" : "Show folders");
+		assert.equal(get("graph-folder-option-alpha").querySelector("input")!.getAttribute("aria-label"), zh ? `显示文件夹：${name}` : `Show folder ${name}`);
+		assert.equal(get("graph-folder-option-alpha").textContent, name);
+		await selection(["alpha"]);
+		assert.equal(get("graph-folder-filter").getAttribute("aria-label"), zh ? `文件夹筛选：${name}` : `Folder filter: ${name}`);
+		assert.equal(get("graph-folder-filter-name").textContent, name);
+		await selection(["alpha", "beta"]);
+		assert.equal(get("graph-folder-filter").getAttribute("aria-label"), zh ? "文件夹筛选：已选 2 项" : "Folder filter: 2 selected");
+		assert.equal(get("graph-folder-filter").textContent, "2");
+	}));
+}
 
 function NestedMenus() {
 	const [outer, setOuter] = useState(false), [inner, setInner] = useState(false);
@@ -412,4 +441,33 @@ test("ordinary credential mutations keep drafts and signal only acknowledged sav
 		assert.equal(document.querySelector('[data-testid="key-alpha-input"]'), null);
 		assert.equal(signals, 3);
 	} finally { unsubscribe(); globalThis.fetch = originalFetch; }
+}));
+
+test("graph folder filter clears checked and mixed states without moving focus out", async () => withDom(async (controller, render) => {
+	const organization = { version: 1 as const, folders: [
+		{ id: "root", name: "Parent", parentId: null, createdAt: "fixture" },
+		{ id: "child", name: "Child", parentId: "root", createdAt: "fixture" },
+	], placements: {} };
+	const listed = new Set(["root", "child"]);
+	function Filter() {
+		const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(["child"]));
+		return <GraphFolderFilterControl organization={organization} listed={listed} selected={selected} onChange={setSelected} />;
+	}
+	const input = (id: string) => document.querySelector<HTMLInputElement>('[data-testid="graph-folder-option-' + id + '"] input')!;
+	await render(<Filter />);
+	const trigger = document.querySelector<HTMLButtonElement>('[data-testid="graph-folder-filter"]')!;
+	await act(async () => trigger.focus());
+	await key(controller(), trigger, "ArrowDown");
+	assert.equal(input("root").checked, false);
+	assert.equal(input("root").indeterminate, true);
+	assert.equal(input("child").checked, true);
+	await click('[data-testid="graph-folder-filter-clear"]');
+	assert.equal(document.activeElement, input("root"));
+	assert.equal(input("root").checked, false);
+	assert.equal(input("root").indeterminate, false);
+	assert.equal(input("child").checked, false);
+	assert.equal(input("child").indeterminate, false);
+	assert.equal(input("root").getAttribute("aria-label"), "Show folder Parent");
+	await key(controller(), input("root"), "ArrowDown");
+	assert.equal(document.activeElement, input("child"));
 }));
