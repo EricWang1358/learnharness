@@ -461,7 +461,7 @@ export function ChainTableBody({
 									{open ? <BookOpenIcon className="size-3.5 shrink-0" /> : <BookIcon className="size-3.5 shrink-0" />}
 								</button>
 								{onOrganizationChange && group.birth && group.kind !== null
-									? <EditableSourceName name={group.label ?? ""} muted={empty} onSave={(name) => onOrganizationChange({ action: "rename-source", id: group.birth!, name })} />
+									? <EditableSourceName name={group.label ?? ""} muted={empty} preserveReopenedDraft={group.kind === "notes"} onSave={(name) => onOrganizationChange({ action: "rename-source", id: group.birth!, name })} />
 									: <span className={`min-w-0 flex-1 truncate text-sm font-medium${empty ? " text-muted-foreground/60" : ""}`}>{group.label ?? <span className="text-muted-foreground/60">{uiText("unlabeled")}</span>}</span>}
 								{selectMode && group.nodeIds.some(id => id.startsWith("plan:")) && <span className="shrink-0 rounded border px-1.5 text-xs text-muted-foreground">{uiText("Lesson plan")}</span>}
 								{selectMode && group.nodeIds.some(isCourseAnswer) && <span className="shrink-0 rounded border px-1.5 text-xs text-muted-foreground">{uiText("课堂作答")}</span>}
