@@ -142,6 +142,7 @@ import {
 	dismissedAnswer,
 	endsInFailedTurn,
 	findPendingToolCall,
+	latestLessonTurnEnded,
 	phaseAt3,
 	phaseTimeline,
 	teachStepIndex,
@@ -969,6 +970,7 @@ export function Chat({
 	// color-coded dotted divider at each boundary; the header chip reads the
 	// session's current phase.
 	const phases = useMemo(() => phaseTimeline(messages), [messages]);
+	const lessonEnded = !!workspace && kind !== "practice" && !busy && !pending && latestLessonTurnEnded(nativeMessages);
 
 	const [composerDraftRevision, setComposerDraftRevision] = useState(0);
 	const refreshComposer = useCallback(() => setComposerDraftRevision((revision) => revision + 1), []);
@@ -2239,7 +2241,9 @@ export function Chat({
 							{workspace ? uiText("练习") : uiText("Practice")}
 						</span>
 					) : (
-						workspace?.state?.courses[chatId]?.mode === "create" ? <span className="text-xs text-muted-foreground">{uiText("创造")}</span> : <PhaseChip phase={phases.at(-1) ?? "probe"} />
+						workspace?.state?.courses[chatId]?.mode === "create"
+							? <span className="text-xs text-muted-foreground">{uiText("创造")}</span>
+							: <PhaseChip phase={lessonEnded ? "closed" : phases.at(-1) ?? "probe"} />
 					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>

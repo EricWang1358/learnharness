@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { hasProbeDone, type LhMessage } from "../core/native-messages.ts";
+import { hasLessonEnd, hasProbeDone, LESSON_END_TOOL, type LhMessage } from "../core/native-messages.ts";
 import type { QuestionAnswerData } from "../core/question-core.ts";
 import type { ChatRecord } from "../core/contracts.ts";
 import { projectSessionEvidence } from "../core/session-evidence.ts";
@@ -11,7 +11,7 @@ export const LESSON_END_PROMPT = "When the learner explicitly ends this lesson o
  * trigger the existing note writer, subject to the learner's preferences. */
 const markerInput = Type.Object({}, { additionalProperties: false });
 export const markLessonComplete: AgentTool<typeof markerInput> = {
-	name: "mark_lesson_complete", label: "标记本课结束",
+	name: LESSON_END_TOOL, label: "标记本课结束",
 	description: "Mark the actual end of this lesson for optional note-taking. Finish any requested challenge first. The next reply is a closing summary only. Does not close the course or save a file itself.",
 	parameters: markerInput,
 	async execute(_id, _args, signal) {
@@ -21,16 +21,6 @@ export const markLessonComplete: AgentTool<typeof markerInput> = {
 };
 
 const questions = new Set(["probe", "quiz", "explain", "recall"]);
-function ended(messages: readonly LhMessage[]) {
-	const calls = new Set<string>();
-	for (const m of messages) {
-		if (m.role === "assistant" && m.stopReason !== "error" && m.stopReason !== "aborted") {
-			for (const p of m.content) if (p.type === "toolCall" && p.name === markLessonComplete.name) calls.add(p.id);
-		} else if (m.role === "toolResult" && m.toolName === markLessonComplete.name && !m.isError &&
-			calls.has(m.toolCallId) && (m.details as { ok?: boolean } | undefined)?.ok === true) return true;
-	}
-	return false;
-}
 
 function teaching(m: LhMessage) {
 	return m.role === "assistant" && m.stopReason !== "error" && m.stopReason !== "aborted" &&
@@ -41,7 +31,7 @@ function teaching(m: LhMessage) {
  * repeated handoff must not schedule an update. Multiple triggers collapse
  * into one request and the existing file cursor covers intervening turns. */
 export function noteEvent(before: readonly LhMessage[], inputs: readonly LhMessage[], replies: readonly LhMessage[]) {
-	if (ended(replies) && !ended(before)) return "closing";
+	if (hasLessonEnd(replies) && !hasLessonEnd(before)) return "closing";
 	if (hasProbeDone(replies) && !hasProbeDone(before)) return "handoff";
 	for (const m of inputs) {
 		if (m.role !== "toolResult" || m.isError || !questions.has(m.toolName)) continue;
@@ -72,9 +62,9 @@ export function practiceNoteEvent(record: ChatRecord, offset: number, batchSize?
 	}
 	// A same-turn wrap takes priority over a hint. Do not re-bill for a
 	// repeated summary or close a set with a new unanswered question.
-	if (batchSize === undefined && !last.endsSet && ended(record.messages.slice(offset)) &&
+	if (batchSize === undefined && !last.endsSet && hasLessonEnd(record.messages, offset) &&
 		!events.some(e => e.kind === "problem" && e.messageIndex > last.messageIndex) &&
-		(newGrade || !ended(record.messages.slice(last.messageIndex + 1, offset)))) return "closing";
+		(newGrade || !hasLessonEnd(record.messages.slice(last.messageIndex + 1, offset)))) return "closing";
 	if (newGrade && (last.outcome === "surrendered" || last.outcome === "solvedWithHints" ||
 		(last.outcome === "solved" && last.rung))) return "mistake";
 }

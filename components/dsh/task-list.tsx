@@ -229,7 +229,7 @@ function Delegate({ course }: { course: string }) {
 			<button className="ds-button" data-testid="dsh-wrap-up-notes" disabled={busy} onClick={() => void wrapUp()}>{uiText("结课整理")}</button>
 			<button className="ds-button" disabled={busy} onClick={() => void send("handout")}><ListChecks size={14} />{uiText("生成讲义")}</button></div>}
 		<label className="ds-check"><input type="checkbox" checked={prefs.notes} onChange={e => void w.act({ action: "course", course, notes: e.target.checked })} />{uiText("持续更新本课笔记")}</label>
-		{prefs.notes && <small>{uiText("开课、摸底结束、答错、选「我还不会」或结课时更新。答对的题和讲解会一起补上。")}</small>}
+		{prefs.notes && <small>{uiText("授课在开课、摸底结束、答错、选「我还不会」或结课时更新。练习和错题复测只在借助提示完成、未解决或整组结束时更新。其他作答和讲解随下次更新补上。")}</small>}
 	</div>;
 }
 

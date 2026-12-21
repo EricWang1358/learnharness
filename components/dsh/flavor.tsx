@@ -177,7 +177,7 @@ export function FlavorSettings() {
 		<DefaultConfidence saved={flavor.defaultConfidence} />
 		<section className="ds-group">
 			<label className="ds-check"><input type="checkbox" data-testid="dsh-auto-notes" checked={flavor.autoNotes} onChange={e => void w.act({ action: "flavor", autoNotes: e.target.checked })} />{uiText("新课自动整理笔记")}</label>
-			<p>{uiText("开课、摸底结束、答错、选「我还不会」或结课时更新。答对的题和讲解会一起补上。")} {uiText("助教增量更新同一份笔记，模型调用可能计费。")}</p>
+			<p>{uiText("授课在开课、摸底结束、答错、选「我还不会」或结课时更新。练习和错题复测只在借助提示完成、未解决或整组结束时更新。其他作答和讲解随下次更新补上。")} {uiText("助教增量更新同一份笔记，模型调用可能计费。")}</p>
 			<div className="ds-row"><DshPicker label={uiText("笔记所在工作区")} disabled={!space} value={space?.id ?? ""} onChange={select} options={[
 				...(!space ? [{ value: "", label: uiText("尚未选择工作区") }] : []),
 				...state.spaces.map(s => ({ value: s.id, label: s.name + " · " + s.root })),

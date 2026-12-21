@@ -1007,6 +1007,26 @@ export function hasProbeDone(messages: readonly LhMessage[]): boolean {
 	return probeDoneResultIds(messages).size > 0;
 }
 
+/** A lesson can end directly after the assessment. Share the same paired
+ * result check between the notebook and the header, without changing the
+ * three teaching phases or inferring mastery from the teacher's prose. */
+export const LESSON_END_TOOL = "mark_lesson_complete";
+export function hasLessonEnd(messages: readonly LhMessage[], start = 0) {
+	const calls = new Set<string>();
+	for (let i = start; i < messages.length; i++) {
+		const m = messages[i]!;
+		if (m.role === "assistant" && m.stopReason !== "error" && m.stopReason !== "aborted") {
+			for (const p of m.content) if (p.type === "toolCall" && p.name === LESSON_END_TOOL) calls.add(p.id);
+		} else if (m.role === "toolResult" && m.toolName === LESSON_END_TOOL && calls.delete(m.toolCallId) &&
+			!m.isError && (m.details as { ok?: boolean } | undefined)?.ok === true) return true;
+	}
+	return false;
+}
+
+export function latestLessonTurnEnded(messages: readonly LhMessage[]) {
+	return hasLessonEnd(messages, messages.findLastIndex(m => m.role === "user") + 1);
+}
+
 /** Every toolResult id in the record — answer-event validation (the call
  *  must be a DANGLING question call, not an already-answered one). */
 export function answeredCallIds(messages: readonly LhMessage[]): Set<string> {

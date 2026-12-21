@@ -13,6 +13,7 @@ import { CourseDirectory, hashText, relativeName, resolveMember } from "../../sr
 import { AssistantQueue } from "../../src/server/dsh-assistants.ts";
 import { assistantStatusTool } from "../../src/server/dsh-delegate.ts";
 import { noteEvent, practiceNoteEvent } from "../../src/server/dsh-note-events.ts";
+import { latestLessonTurnEnded } from "../../src/core/native-messages.ts";
 import { appendNote, buildNote, lessonExcerpt, managedSection, noteChange, taskUsage } from "../../src/server/dsh-task-context.ts";
 import { collectEvidence, planTopics, teachingAttempts } from "../../src/server/dsh-evidence.ts";
 
@@ -469,6 +470,12 @@ test("automatic notes use new lesson events, not a chat turn count or words in a
 		{ role:"toolResult", id:name + "-result", toolName:name, toolCallId:"call", details:{ok} },
 	]);
 	const handoff = marker("probe_done"), end = marker("mark_lesson_complete");
+	assert.equal(latestLessonTurnEnded([...handoff, ...end, ...next]), true, "a final recap needs no plan");
+	assert.equal(latestLessonTurnEnded([...handoff, ...next]), false);
+	assert.equal(latestLessonTurnEnded([...end, ...messages([{ role: "user", content: "继续上课" }])]), false);
+	assert.equal(latestLessonTurnEnded(marker("mark_lesson_complete", false)), false);
+	assert.equal(latestLessonTurnEnded(end.slice(1)), false);
+	assert.equal(latestLessonTurnEnded(messages([{ ...end[0], stopReason: "aborted" }, end[1]])), false);
 	assert.equal(noteEvent([], [], first), "opening");
 	assert.equal(noteEvent(first, [], next), undefined);
 	for (const details of [{correct:true}, {correct:true, weakEvidence:true}, {dismissed:true, correct:false}, {}]) {

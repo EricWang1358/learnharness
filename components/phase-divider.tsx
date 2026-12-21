@@ -40,7 +40,7 @@ const CHIP_LABEL: Record<Phase3, string> = dsh ? { probe: "摸底", plan: "规�
  *  tooltip, not selectable, not interactive in any way — no pointer events
  *  at all, so it is part of the drag surface instead of a carved-out
  *  target. */
-export function PhaseChip({ phase }: { phase: Phase3 }) {
+export function PhaseChip({ phase }: { phase: Phase3 | "closed" }) {
 	const uiText = useUiText();
 	return (
 		<span
@@ -49,7 +49,7 @@ export function PhaseChip({ phase }: { phase: Phase3 }) {
 			aria-hidden="true"
 			className="pointer-events-none flex shrink-0 select-none items-center text-xs font-medium uppercase tracking-wide text-muted-foreground"
 		>
-			{uiText(CHIP_LABEL[phase])}
+			{phase === "closed" ? uiText("已结课") : uiText(CHIP_LABEL[phase])}
 		</span>
 	);
 }

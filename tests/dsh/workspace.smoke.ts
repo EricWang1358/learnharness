@@ -102,8 +102,11 @@ test("packaged automatic notes · one file, one session and usage history across
 		});
 		await page.goto(base + "/chat/" + course);
 		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await page.waitForSelector('[data-testid="phase-chip"][data-phase="closed"]', { timeout: 10000 });
 		await page.locator("[data-testid=dsh-tasks]").click();
 		await page.waitForSelector("[data-testid=dsh-note-total]");
+		assert.ok(await page.evaluate(() => document.body.innerText.includes("练习和错题复测只在借助提示完成")));
+		if (process.env.LH_DSH_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, "notes-checkpoints.png") });
 		assert.equal((await page.$$("[data-testid=dsh-task]")).length, 1);
 		assert.match(await page.$eval("[data-testid=dsh-task]", el => el.textContent!), /新要点 3/);
 		const reports = () => page.$$eval("[data-testid=dsh-task-report]", items => items.map(el => el.textContent));
