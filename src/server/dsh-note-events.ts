@@ -12,11 +12,11 @@ export const LESSON_END_PROMPT = "When the learner explicitly ends this lesson o
 const markerInput = Type.Object({}, { additionalProperties: false });
 export const markLessonComplete: AgentTool<typeof markerInput> = {
 	name: "mark_lesson_complete", label: "标记本课结束",
-	description: "Mark the actual end of this lesson for optional note-taking. Does not close the course or save a file itself.",
+	description: "Mark the actual end of this lesson for optional note-taking. Finish any requested challenge first. The next reply is a closing summary only. Does not close the course or save a file itself.",
 	parameters: markerInput,
 	async execute(_id, _args, signal) {
 		signal?.throwIfAborted();
-		return { content: [{ type: "text", text: "结课标记已收到。完成本课小结即可，不要重复整理笔记。" }], details: { ok: true } };
+		return { content: [{ type: "text", text: "结课标记已收到。只总结已完成的内容与仍有的疑点，到此结束。不要再布置综合题、追加练习或要求回复，也不要重复整理笔记。" }], details: { ok: true } };
 	},
 };
 

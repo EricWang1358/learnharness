@@ -160,6 +160,9 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	assert.equal(ends().length, 0);
 	await lesson.send({ type: "text", text: "No more questions. End the lesson." });
 	assert.equal(ends().length, 1);
+	const closing = JSON.stringify(requests.at(-1)!.messages);
+	assert.match(closing, /不要再布置综合题、追加练习或要求回复/);
+	assert.doesNotMatch(JSON.stringify(teaching), /结课标记已收到/);
 	await lesson.release();
 	for (const explain of [true, false, undefined]) {
 		settingsStore.writeSettings({ version: 1, agent: { tools: explain === undefined ? {} : { explain } } });
