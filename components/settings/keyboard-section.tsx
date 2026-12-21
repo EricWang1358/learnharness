@@ -101,14 +101,20 @@ export function KeyboardSection({ openSubmitPreference }: { openSubmitPreference
 				const row = resolvePluginShortcuts(candidates, next, coreShortcutBindings(next)).find(row => row.id === rebinding);
 				if (!row || row.status !== "active") { setRebindError(row?.reason ?? "This plugin action is no longer available."); return; }
 			}
-			setRebindError(null);
 			saveOverrides(next);
+			// A refused storage write leaves the previous binding effective.
+			// Keep the recorder armed so the same key can be tried explicitly.
+			if (loadOverrides()[rebinding] !== binding) {
+				setRebindError(uiText("未能保存，请重试。"));
+				return;
+			}
+			setRebindError(null);
 			setRebinding(null);
 			setNonce((n) => n + 1);
 		};
 		window.addEventListener("keydown", onKey, true);
 		return () => window.removeEventListener("keydown", onKey, true);
-	}, [rebinding, controller, candidates]);
+	}, [rebinding, controller, candidates, uiText]);
 
 	function resetOne(id: KeyAction) {
 		saveOverrides(nextOverrides(loadOverrides(), id, null));
