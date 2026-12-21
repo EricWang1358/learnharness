@@ -117,7 +117,9 @@ export function reviseNote(review: NoteReview, answer: string, at: Date) {
 		else {
 			i += review.targets.get(i + 1)!.split("\n").length - 1;
 			if (change) updated.push(change);
-			else if (review.lines[i + 1] === "") i++;
+			// Consume a redundant blank only. A deleted last list item must
+			// not join the list to the next paragraph or a Markdown divider.
+			else if (!updated.at(-1) && review.lines[i + 1] === "") i++;
 		}
 	}
 	const label = /[\u3400-\u9fff]/u.test(progress) ? "最新进展" : "Progress";

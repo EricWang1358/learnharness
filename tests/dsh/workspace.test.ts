@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { fauxAssistantMessage, fauxToolCall, type ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ChatRecord, GraphNode } from "../../src/core/contracts.ts";
 import { emit, subscribe, type ServerEvent } from "../../src/core/events.ts";
 import { chooseLane, assistantGroups, sumAssistantUsage, assistantIntent, backgroundRequest } from "../../src/core/dsh-workspace.ts";
@@ -318,6 +319,8 @@ test("a long plan leaves room for the latest progress and only indexed lines can
 	assert.equal(next.match(/例子。/g)?.length, 5000);
 	assert.match(next, /### 第 5 题[\s\S]*原题中的条件[\s\S]*永远保留的结论[\s\S]*小结/);
 	assert.doesNotMatch(next, /当前题目|后续路线|讨论边界|课程进度|\[\[/);
+	const list = reviewNote("- 原题\n- 下一题待完成\n\n---\n\n复习要点");
+	assert.equal(updateNote(list, "[[删除 2]]", true).text, "- 原题\n\n---\n\n复习要点");
 });
 
 test("a resumed note session corrects the old tense in place in one call and retains the actual example", async t => {
@@ -503,17 +506,19 @@ test("long note batches keep early answers, the final mistake and visible teachi
 
 test("a failed or dismissed teaching question is not a learning event and an answered one appears just once", () => {
 	const record = graded();
-	const exchange = (id: string, question: string, result?: object) => [
-		{ role: "assistant", id, content: [{ type: "toolCall", id: "same", name: "quiz",
-			arguments: { question, caseMaterial: "材料" + id, correctAnswer: "secret" } }] },
-		...(result ? [{ role: "toolResult", id: "r" + id, toolCallId: "same", toolName: "quiz", ...result }] : []),
-	];
+	const exchange = (id: string, question: string, result?: Partial<Pick<ToolResultMessage, "details" | "isError">>) => {
+		const call = fauxToolCall("quiz", { question, caseMaterial: "材料" + id, correctAnswer: "secret" }, { id: "same" });
+		const messages: ChatRecord["messages"] = [{ ...fauxAssistantMessage(call, { stopReason: "toolUse" }), id }];
+		if (result) messages.push({ role: "toolResult", id: "r" + id, toolCallId: call.id, toolName: call.name,
+			content: [], isError: false, timestamp: Date.now(), ...result });
+		return messages;
+	};
 	record.messages = [
 		...exchange("1", "失败的题", { isError: true }),
 		...exchange("2", "跳过的题", { details: { dismissed: true } }),
 		...exchange("3", "求导", { details: { correct: true, text: "2x" } }),
 		...exchange("4", "下一问"),
-	] as ChatRecord["messages"];
+	];
 	const text = lessonExcerpt(record);
 	assert.doesNotMatch(text, /失败|跳过|材料[12]|secret/);
 	assert.match(text, /材料3[\s\S]*求导　2x　正确[\s\S]*材料4[\s\S]*下一问/);
