@@ -1,6 +1,7 @@
 "use client";
 
 import { DownloadIcon, MaximizeIcon } from "lucide-react";
+import { useUiText } from "@/components/ui-language";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile } from "@/components/artifacts/download";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
@@ -52,8 +53,13 @@ export function ImageCard({ part }: ArtifactPartProps) {
 }
 
 function StoredImageCard({ details }: { details: ShowImageDetails }) {
-	const { image, failed } = useImageSnapshot(details.snapshotId);
-	if (!image) return <div className="my-4 text-sm text-muted-foreground" role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
+	const t = useUiText();
+	const { image, failed, retry, retrying } = useImageSnapshot(details.snapshotId, true);
+	if (!image) return <div className="my-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+		<span role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</span>
+		{retry && (failed || retrying) && <button type="button" className="underline hover:text-foreground"
+			aria-disabled={retrying || undefined} onClick={retry}>{t("Retry")}</button>}
+	</div>;
 	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} />;
 }
 
