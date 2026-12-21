@@ -200,7 +200,7 @@ export interface QuestionDockProps {
 	preparing?: boolean;
 	/** Restore only this call's unconfirmed submission after recovery. */
 	initialDraft?: QuestionFormDraft;
-	onSaveDraft?: (draft: QuestionFormDraft) => void;
+	onSaveDraft?: (draft: QuestionFormDraft | undefined) => void;
 	/** Escape in a question field stops dictation (STT wave) — threaded
 	 *  from the page that owns the dictation hook. */
 	onEscape?: () => void;
@@ -516,10 +516,13 @@ function QuestionDockForm({
 	if (chosen === undefined && preference !== null) setConfIdx(confIdx);
 	const snapshot = useRef(onSaveDraft);
 	snapshot.current = onSaveDraft;
+	const hasDraftSnapshot = useRef(false);
 	useLayoutEffect(() => {
-		if (process.env.LH_RELEASE_PREFIX === "dsh-" && (chosen !== undefined || sel.selected.size || sel.dontKnow || thinking || other || text)) snapshot.current?.({
-			selection: { ...sel, selected: new Set(sel.selected) }, thinking, other, text, confidenceIndex: confIdx,
-		});
+		const save = snapshot.current;
+		if (process.env.LH_RELEASE_PREFIX === "dsh-" && save && (chosen !== undefined || sel.selected.size || sel.dontKnow || thinking || other || text)) {
+			save({ selection: { ...sel, selected: new Set(sel.selected) }, thinking, other, text, confidenceIndex: confIdx });
+			hasDraftSnapshot.current = true;
+		}
 	}, [sel, thinking, other, text, confIdx, chosen]);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
 
@@ -1094,8 +1097,16 @@ function QuestionDockForm({
 							onPasteImages={clipboard.onPasteImages}
 							value={text}
 							onValueChange={(value) => {
+								const wasWritten = answerTextRef.current !== "";
 								answerTextRef.current = value;
 								setText(value);
+								// Only an explicit erase can retire the previous now-empty form snapshot.
+								// Don't persist a fallback confidence while the preference is unknown.
+								if (!value && wasWritten && hasDraftSnapshot.current && preference === null && chosen === undefined &&
+									!thinking && !other && !sel.selected.size && !sel.otherSelected && !sel.dontKnow) {
+									hasDraftSnapshot.current = false;
+									snapshot.current?.(undefined);
+								}
 							}}
 							onKeyDown={(e) => {
 								if (!isInteractionScopeEligible(e.currentTarget, controller)) return;

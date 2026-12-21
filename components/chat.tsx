@@ -2934,7 +2934,7 @@ export function DockOverlay({
 	reconciliation: "ready" | "syncing" | "failed";
 	onRetrySync(): void;
 	initialQuestionDraft?: QuestionFormDraft;
-	onSaveQuestionDraft: (draft: QuestionFormDraft) => void;
+	onSaveQuestionDraft: (draft: QuestionFormDraft | undefined) => void;
 	/** The dock's current unsubmitted working, for the side thread. */
 	workingRef?: { current: string };
 	/** Compaction running for this chat (round 14) — the docks' submit
