@@ -517,3 +517,19 @@ describe("ChainTableOverlay — the lifted practice pick (owner vision, 2026-10-
 		assert.ok(!html.includes('data-testid="chain-practice-done"'));
 	});
 });
+
+it("visible chain labels follow fresh proposition names without changing row order or selection", () => {
+	const expandedClusters = new Set(["chat1", "notes1"]);
+	const selection = new Set(["a", "b", "c1"]);
+	const view = (nodes: GraphNode[]) => parseHTML(render({ nodes, expandedClusters, selection, selectMode: true })).document;
+	const rows = (document: ReturnType<typeof view>) => [...document.querySelectorAll('[data-testid^="chain-row-"]')];
+	const original = view(NODES);
+	const rebuilt = view(NODES.map(node => node.id === "a" ? { ...node, name: "Updated premise" } : node));
+	assert.deepEqual(rows(rebuilt).map(row => row.getAttribute("data-testid")), rows(original).map(row => row.getAttribute("data-testid")));
+	const label = (document: ReturnType<typeof view>, key: string) => document.querySelector('[data-testid="chain-row-' + key + '"]')?.getAttribute("aria-label");
+	assert.equal(label(original, "c1"), "Premise one, Premise two → Conclusion");
+	assert.equal(label(rebuilt, "c1"), "Updated premise, Premise two → Conclusion");
+	assert.equal(label(rebuilt, "e"), label(original, "e"));
+	assert.equal(rebuilt.querySelector('[data-testid="chain-checkbox-c1"]')?.hasAttribute("checked"), true);
+	assert.equal(rebuilt.querySelector('[data-testid="chain-checkbox-e"]')?.hasAttribute("checked"), false);
+});
