@@ -148,7 +148,11 @@ for (const [language, retryText, failureText, pendingText] of [
 		}, language);
 		const retry = () => [...f.document.querySelectorAll<HTMLButtonElement>("button")].find(el => el.textContent?.trim() === retryText);
 		const message = (role: string, text: string) => [...f.document.querySelectorAll(`[role="${role}"]`)].find(el => el.textContent?.trim() === text);
-		const settle = (index: number, response: Response) => act(async () => { stages[index].resolve(response); });
+		const settle = (index: number, response: Response) => act(async () => {
+			const stage = stages[index];
+			assert.ok(stage, "expected a staged saved-session read");
+			stage.resolve(response);
+		});
 		try {
 			const input = f.field();
 			assert.ok(input);
