@@ -311,7 +311,7 @@ export function ChainTableBody({
 	const fullySelectedFolders = directory ? new Set([...selectedFolders].filter((id) => folderEntryCheck(directory, id, { sources: selectedSources, folders: selectedFolders }).checked)) : selectedFolders;
 	// Visible chains share the label dictionary; collapsed groups need none.
 	let chainLabels: Parameters<typeof formatChainLine>[1] | undefined;
-	const labelFor = (chain: GraphChain) => {
+	const labelFor = (chain: Parameters<typeof formatChainLine>[0]) => {
 		chainLabels ??= Object.fromEntries([...byId].map(([id, node]) => [id, { name: node.name }]));
 		return formatChainLine(chain, chainLabels);
 	};
