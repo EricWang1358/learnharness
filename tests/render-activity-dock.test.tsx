@@ -586,3 +586,54 @@ describe("Activity Dock retry regression", () => {
 		});
 	}
 });
+
+it("keeps both elapsed labels current without moving focus or restarting the clock on feed updates", async (t) => {
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const globals = { window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+		Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true };
+	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, globals);
+	const restoreDom = installModalDom(dom);
+	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: NOW });
+	t.mock.method(globalThis, "fetch", async () => { assert.fail("display-only clock must not issue a request"); });
+	const root = createRoot(dom.document.querySelector("#root")!);
+	const empty = { jobs: [], extractions: [] };
+	const pending = job({ createdAt: new Date(NOW - 59_000).toISOString(), costUsd: null });
+	const render = (feed: ActivityFeed) => act(async () => { root.render(<ActivitySection feed={feed} />); });
+	const timer = () => dom.document.querySelector<HTMLElement>('[data-testid="activity-blob-elapsed"]')!;
+	try {
+		await render(empty);
+		assert.equal(timer(), null);
+		await render({ jobs: [pending], extractions: [] });
+		const label = timer();
+		const face = dom.document.querySelector<HTMLButtonElement>('[data-testid="activity-blob-job"] button')!;
+		await act(async () => { face.click(); });
+		const details = dom.document.querySelector('[data-testid="activity-blob-detail"]')!;
+		const stop = dom.document.querySelector<HTMLButtonElement>('[data-testid="activity-abort"]')!;
+		stop.focus();
+		assert.equal(label.textContent, "59s");
+		await act(async () => { t.mock.timers.tick(500); });
+		await render({ jobs: [{ ...pending, activity: "Current synthetic progress" }], extractions: [] });
+		assert.ok(details.textContent?.includes("Current synthetic progress"));
+		await act(async () => { t.mock.timers.tick(500); });
+		assert.equal(timer(), label);
+		assert.equal(label.textContent, "1m 00s");
+		assert.ok(details.textContent?.includes("1m 00s"));
+		assert.equal(face.getAttribute("aria-expanded"), "true");
+		assert.equal(dom.document.activeElement, stop);
+		await render(empty);
+		await act(async () => { t.mock.timers.tick(4_000); });
+		assert.equal(timer(), null);
+		await render({ jobs: [{ ...pending, id: "next", createdAt: new Date(NOW + 5_000).toISOString() }], extractions: [] });
+		await act(async () => { t.mock.timers.tick(1_000); });
+		assert.equal(timer().textContent, "1s");
+	} finally {
+		await act(async () => root.unmount());
+		t.mock.timers.reset();
+		restoreDom();
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});
