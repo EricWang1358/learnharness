@@ -9,12 +9,16 @@ import { CopyTextButton } from "../dsh/diagnostic-copy";
 import { SettingsRow, Toggle } from "./controls.tsx";
 import { releasesPage, updateFailure, updatePrompt } from "./update-diagnostics";
 
+export type UpdateHighlights = { version: string; zh: string[]; en: string[] };
+
 /** Observational snapshot from electron/main.cjs; never updater permission. */
 export type UpdateState = {
 	status: "idle" | "checking" | "available" | "cancelling" | "installing" | "downloading" | "up-to-date" | "downloaded" | "error" | "disabled";
 	version: string | null;
 	revision: number;
 	requiresConfirmation?: boolean;
+	highlights?: UpdateHighlights;
+	installedHighlights?: UpdateHighlights;
 	ticket?: number;
 	fullSize?: number;
 	quick?: boolean;
@@ -26,6 +30,20 @@ export type UpdateState = {
 	errorCode?: string;
 	progress?: { transferred: number; total: number | null; bytesPerSecond?: number | null };
 };
+
+export function ReleaseHighlights({ notes, version, zh }: {
+	notes?: UpdateHighlights; version: string | null; zh: boolean;
+}) {
+	if (!notes || notes.version !== version) return null;
+	return <span role="list" data-testid="release-highlights" aria-label={zh ? "本版亮点" : "What's new"}
+		className="my-2 grid gap-1 text-[13px] leading-5 text-foreground">
+		{(zh ? notes.zh : notes.en).slice(0, 3).map(line =>
+			<span key={line} role="listitem" className="flex items-start gap-2 [overflow-wrap:anywhere]">
+				<span aria-hidden="true" className="mt-2 size-1 shrink-0 rounded-full bg-primary" />
+				{line}
+			</span>)}
+	</span>;
+}
 
 export const APP_VERSION = process.env.LH_VERSION ?? "";
 const HOMEPAGE = process.env.LH_HOMEPAGE ?? "";
@@ -275,6 +293,8 @@ export function UpdateSettings({
 						{mainBuild && <span className="block">{uiText("跟随本机 main 最新成功构建，独立于 Release 更新。")}</span>}
 						{active && !consent && <span className="block">{uiText(MANUAL_UPDATE_HINT)}</span>}
 						{active && consent && <UpdateProgress state={state} />}
+						{!mainBuild && !showHelp && state && (desktop || consent) &&
+							<ReleaseHighlights notes={state.version ? state.highlights : state.installedHighlights} version={notesVersion} zh={chinese} />}
 						{consent && state.status === "available" && !showHelp && <span className="block">{offerHint(state, chinese)}</span>}
 						{!showHelp && releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">{uiText("Release notes")}</a>}
 					</>

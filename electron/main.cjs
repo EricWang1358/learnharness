@@ -551,13 +551,19 @@ let autoUpdater = null; // electron-updater's, packaged builds only
 let dshUpdateFlow = null;
 // This snapshot is observational. Only the main process holds update tickets.
 // The revision lets late subscribers reject an older in-flight IPC snapshot.
+const installedHighlights = dshRelease && packagedMetadata.dshHighlights
+	? require("./dsh-highlights.cjs").readHighlights(packagedMetadata.dshHighlights, packagedMetadata.version)
+	: undefined;
 let updateState = { status: "idle", version: null, revision: 0 };
 
 function reportUpdateStatus(status, version = null, progress = null, details = {}) {
 	try {
 		// A later check/error must not hide an update already staged for quit.
 		if (!dshDesktop && updateState.status === "downloaded" && status !== "downloaded") return;
-		updateState = { ...details, status, version: typeof version === "string" ? version : null, revision: updateState.revision + 1, ...(progress ? { progress } : {}) };
+		updateState = {
+			...details, status, version: typeof version === "string" ? version : null, revision: updateState.revision + 1,
+			...(progress ? { progress } : {}), ...(installedHighlights && { installedHighlights }),
+		};
 		for (const win of trustedAppWindows) {
 			try {
 				win.webContents.send("lh:update-status", updateState);
@@ -846,6 +852,10 @@ async function startDesktop() {
 
 	await app.whenReady();
 	if (dshRelease) require("./dsh-startup.cjs").checkDshInstallation(path.join(process.resourcesPath, "server"));
+	// A manual upgrade from an older Release has no updater flag. Check the
+	// Release profile before the classroom server creates data on first run.
+	const upgraded = !!installedHighlights && !rolledBack &&
+		(!!quickStart || process.argv.includes("--updated") || fs.existsSync(DATA_DIR()));
 
 	// Read the same record/custom theme the server uses before constructing
 	// any native window, including the external development shell.
@@ -1046,6 +1056,10 @@ async function startDesktop() {
 	const initialWindow = createWindow(startPage, firstWindow => {
 		const fromFirstWindow = event => !firstWindow.isDestroyed() && event.sender === firstWindow.webContents &&
 			trustedSender(event, new URL(url).origin, BrowserWindow);
+		if (dshRelease) ipcMain.handle("lh:update:highlights", event => {
+			if (!installedHighlights || rolledBack || !fromFirstWindow(event)) return null;
+			return require("./dsh-highlights.cjs").takeHighlights(app.getPath("userData"), installedHighlights, upgraded);
+		});
 		let messages;
 		if (app.isPackaged && !devUrl && !dshDesktop) {
 			const { dismissalStore, startMessages } = require("./startup-messages.cjs");

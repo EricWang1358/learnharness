@@ -10,15 +10,23 @@ import { writeQuickPack } from "./dsh-quick-pack.mjs";
 const require = createRequire(import.meta.url);
 const yaml = require("js-yaml");
 const release = require("../dsh-windows.json");
+const highlights = require("./dsh-release-highlights.json");
+const { readHighlights } = require("../electron/dsh-highlights.cjs");
 const { feed, installerName, validateManifest } = require("../electron/dsh-windows-updates.cjs");
 const root = resolve(import.meta.dirname, "..");
 const output = join(root, "dist", "dsh-windows");
+
+export function releaseHighlights(version) {
+	const entry = highlights[version];
+	return entry && readHighlights({ ...entry, version }, version);
+}
 
 export function configuration() {
 	// Reuse only the reviewed shell dependency list and notices, never the
 	// upstream publish settings, private beta stamp or product-only modules.
 	const base = yaml.load(readFileSync(join(root, "electron-builder.yml"), "utf8"));
 	const electronVersion = require("electron/package.json").version;
+	const notes = releaseHighlights(release.version);
 	const archive = join(root, "dist", "windows-private-dsh-beta-inputs", "electron-v" + electronVersion + "-win32-x64.zip");
 	if (existsSync(archive) && createHash("sha256").update(readFileSync(archive)).digest("hex") !==
 		"41a1ffa0541cb0f2c9b9fe920dd2cef1793ad0ea2ada1a9582958880f4d1b23c") throw new Error("Unexpected Electron archive");
@@ -26,7 +34,7 @@ export function configuration() {
 		extends: null, appId: release.appId, productName: release.productName,
 		electronVersion, ...(existsSync(archive) && { electronDist: archive }),
 		extraMetadata: { name: release.name, version: release.version, homepage: release.homepage,
-			productName: release.productName, main: "electron/main.cjs" },
+			productName: release.productName, main: "electron/main.cjs", ...(notes && { dshHighlights: notes }) },
 		directories: { output, buildResources: "build" },
 		// Use the native makensis.exe entry on Windows (the bundled .cmd
 		// launcher loses quotes on the generated NSIS version commands).
@@ -60,6 +68,7 @@ export function mainConfiguration(directory) {
 	config.appId += ".main";
 	config.extraMetadata.name += "-main";
 	config.extraMetadata.productName = name;
+	delete config.extraMetadata.dshHighlights;
 	config.directories.output = directory;
 	config.win.executableName = name;
 	config.win.target = [{ target: "dir", arch: ["x64"] }];
@@ -150,6 +159,8 @@ async function main() {
 		throw new Error("Installer does not match the DSH update manifest");
 	}
 	manifest.dshQuick = quick.descriptor;
+	// Publish the same copy that ships inside the app for offline restarts.
+	if (settings.extraMetadata.dshHighlights) manifest.dshHighlights = settings.extraMetadata.dshHighlights;
 	writeFileSync(join(output, generated), yaml.dump(manifest, { lineWidth: -1, noRefs: true }));
 	if (channel !== generated) renameSync(join(output, generated), join(output, channel));
 	const checksums = [];

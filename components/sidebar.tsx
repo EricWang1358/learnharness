@@ -117,6 +117,7 @@ declare global {
 			onUpdateStatus?: (cb: (status: UpdateState) => void) => () => void;
 			mainUpdate?: (op: string) => Promise<MainUpdateState>;
 			getUpdateState?: () => Promise<UpdateState>;
+			takeUpdateHighlights?: () => Promise<NonNullable<UpdateState["installedHighlights"]> | null>;
 			/** Windows DSH checks metadata only. The main process owns the active ticket. */
 			checkForUpdates?: () => Promise<void>;
 			downloadUpdate?: (ticket: number) => Promise<void>;

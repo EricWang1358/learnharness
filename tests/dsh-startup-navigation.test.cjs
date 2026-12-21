@@ -19,8 +19,9 @@ const serverRoot=path.join(resources,"server");
 const fakeURL="http://127.0.0.1:49152";
 const fakePage=fakeURL+"/chat/new";
 
-async function run(mode, { lock = { held: false }, name = "learnharness-dsh" } = {}) {
+async function run(mode, { lock = { held: false }, name = "learnharness-dsh", notes, hasData=false, argv=[], env={} } = {}) {
  const trace = [], lines = [], windows = [];
+ const handlers = new Map(), claims=[];
  const simulateUpdater = mode === "aborted-replacement";
  const quickUpdater = {offer:denied("release lookup"),prepare:denied("update download")};
  let navigationObservers = 0, fakeCreateCount = 0, pendingLoad;
@@ -74,7 +75,7 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh" } =
   app,BrowserWindow:FakeWindow,nativeTheme:{themeSource:"system"}, screen:{},
   dialog:{showErrorBox:(title,message)=>trace.push({dialog:title,message})},
   shell:{openExternal:denied("browser shell"),openPath:denied("external path")},
-  ipcMain:Object.assign(new EventEmitter(),{handle:nop}),
+  ipcMain:Object.assign(new EventEmitter(),{handle:(key,fn)=>handlers.set(key,fn)}),
   Menu:{buildFromTemplate:nop,setApplicationMenu:nop},
   session:{defaultSession:{webRequest:{onBeforeSendHeaders:nop},setPermissionRequestHandler:nop,setPermissionCheckHandler:nop}},
  };
@@ -99,7 +100,7 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh" } =
  const fakeFS={
   mkdirSync(p){assert.ok(p.startsWith(profileRoot));},
   appendFileSync(p,text){assert.ok(p.startsWith(profileRoot)&&p.endsWith("main.log")&&typeof text==="string");},
-  existsSync(p){assert.ok(p.startsWith(profileRoot)||p.startsWith(resources));return false;},
+  existsSync(p){assert.ok(p.startsWith(profileRoot)||p.startsWith(resources));return hasData && p===path.join(profileRoot,"data");},
   readFileSync:denied("settings, credentials or file content"),
   promises:{lstat:denied("real path metadata")},
  };
@@ -109,7 +110,7 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh" } =
   "./attachment-picker.cjs":{pickAttachmentPath:denied("attachment selection")},
   "./context-menu.cjs":{attachContextMenu:nop},
   "./chatgpt.cjs":{fileStore:()=>({}),createChatGPT:()=>({close:nop,resume:nop,pause:nop})},
-  "./chatgpt-ipc.cjs":{attachChatGPTChild:()=>({dispose:nop}),trustedSender:()=>false,chatGPTControl:denied("account action")},
+  "./chatgpt-ipc.cjs":{attachChatGPTChild:()=>({dispose:nop}),trustedSender:event=>event?.trusted===true,chatGPTControl:denied("account action")},
   "./subscriptions.cjs":{createSubscriptions:()=>({ready:Promise.resolve(),close:nop,resume:nop,pause:nop}),loadSubscriptionSDK:denied("real subscriptions")},
   "./subscription-ipc.cjs":{attachSubscriptionChild:()=>({dispose:nop}),subscriptionControl:denied("subscription action")},
   "./desktop-api.cjs":{desktopAPIHeaders:denied("actual request headers")},
@@ -131,7 +132,15 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh" } =
    assert.equal(quick,quickUpdater);
    return {check:()=>trace.push("mock startup check")};
   }},
-  "../package.json":{name},
+  "./dsh-highlights.cjs":{
+   readHighlights:require("../electron/dsh-highlights.cjs").readHighlights,
+   takeHighlights(profile,copy,upgraded) {
+    assert.equal(profile,profileRoot);
+    claims.push(upgraded);
+    return upgraded ? copy : null;
+   },
+  },
+  "../package.json":{name,version:"1.0.7",dshHighlights:notes},
   "../dsh-windows.json":{appId:"fixture.test"},
   "electron":electron,
   "node:crypto":{randomBytes:n=>Buffer.alloc(n)},
@@ -153,7 +162,7 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh" } =
    if(!Object.hasOwn(parts,id))throw Error("Unexpected mocked import "+id);
    return parts[id];
   },
-  process:Object.assign(new EventEmitter(),{platform:"win32",arch:"x64",execPath:"fixture-only.exe",resourcesPath:resources,env:{},argv:[]}),
+  process:Object.assign(new EventEmitter(),{platform:"win32",arch:"x64",execPath:"fixture-only.exe",resourcesPath:resources,env:{...env},argv}),
   __dirname:"Q:\\fixture-only\\electron",URL,AbortController,Buffer,
   setTimeout:()=>({unref:nop}),
   setInterval:simulateUpdater ? ()=>trace.push("mock scheduled check") : denied("updater interval"),
@@ -192,8 +201,36 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh" } =
   startupFailureLog:lines.some(line=>line.includes("DSH startup failed:")),
   productNetworkOrIO:0,
  };
+ if(notes){
+  const take=handlers.get("lh:update:highlights");
+  if(name!=="learnharness-dsh") assert.equal(take,undefined);
+  else {
+   assert.equal(take({sender:{},trusted:true}),null);
+   assert.equal(take({sender:windows[0].webContents,trusted:false}),null);
+   assert.equal(claims.length,0);
+   result.highlights=take({sender:windows[0].webContents,trusted:true});
+  }
+  result.claims=claims;
+ }
  return result;
 }
+
+test("only a trusted first Release window can claim offline highlights after an upgrade",async()=>{
+ const notes={version:"1.0.7",zh:["从知识点开练"],en:["Practice a topic"]};
+ for(const fixture of [{hasData:true},{argv:["--updated"]}]){
+  const upgraded=await run("ready",{notes,...fixture});
+  assert.deepEqual(upgraded.highlights,notes);
+  assert.deepEqual(upgraded.claims,[true]);
+ }
+ const fresh=await run("ready",{notes});
+ assert.equal(fresh.highlights,null);
+ assert.deepEqual(fresh.claims,[false]);
+ for(const fixture of [{env:{LH_DSH_ROLLED_BACK:"1.0.8"}},{notes:{...notes,version:"1.0.8"}},{name:"learnharness"}]){
+  const suppressed=await run("ready",{notes,hasData:true,...fixture});
+  assert.ok(!suppressed.highlights);
+  assert.deepEqual(suppressed.claims,[]);
+ }
+});
 
 const dialog = result => result.trace.find(event => typeof event === "object" && event.dialog);
 const checkedNoError = result => {

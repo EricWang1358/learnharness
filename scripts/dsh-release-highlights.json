@@ -1,0 +1,14 @@
+{
+  "1.0.7": {
+    "zh": [
+      "选中 PDF 里的知识点，直接开练",
+      "一键复制难题，带上你的答案和讲解",
+      "已会的少讲，薄弱处多练"
+    ],
+    "en": [
+      "Pick topics from a PDF and start practicing.",
+      "Copy a tricky question with your answer and the explanation.",
+      "Skip familiar ground and practice what needs work."
+    ]
+  }
+}

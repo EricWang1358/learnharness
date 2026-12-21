@@ -124,6 +124,7 @@ contextBridge.exposeInMainWorld("lh", {
 		return () => ipcRenderer.removeListener("lh:update-status", listener);
 	},
 	...(process.argv?.includes("--lh-dsh-release-updates") ? {
+		takeUpdateHighlights: () => ipcRenderer.invoke("lh:update:highlights"),
 		downloadUpdate: ticket => ipcRenderer.invoke("lh:update:download", ticket),
 		cancelUpdate: ticket => ipcRenderer.invoke("lh:update:cancel", ticket),
 		installUpdate: ticket => ipcRenderer.send("lh:update-install", ticket),

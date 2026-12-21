@@ -363,6 +363,65 @@ it("Main update polling re-enables controls unless a restart is required", async
 });
 
 describe("DSH update consent", () => {
+	const notes = { version: "1.0.7", zh: ["从 PDF 开练", "复制题目与讲解", "多练薄弱点"], en: ["Practice from a PDF", "Copy an explanation", "Review weak topics"] };
+
+	it("shows just the offered version in the banner and settings, with a separate link to the full notes", async () => {
+		const offer = state({ requiresConfirmation: true, status: "available", version: notes.version, ticket: 5,
+			highlights: notes, installedHighlights: { ...notes, version: props.version, zh: ["旧版亮点"] },
+			quick: true, quickSize: 5 * 1048576 });
+		const b = bridge(offer);
+		const host = await mount(<LanguageProvider initial="zh"><UpdateSettings {...props} /><UpdateBanner /></LanguageProvider>);
+		for (const id of ["row-version", "update-banner"]) {
+			const parent = q(host, id)!;
+			const items = q(parent, "release-highlights")!.querySelectorAll("[role=listitem]");
+			assert.deepEqual(Array.from(items, item => item.textContent), notes.zh);
+			assert.doesNotMatch(parent.textContent!, /旧版亮点/);
+			assert.match(parent.textContent!, /轻量更新约 5 MiB/);
+		}
+		assert.ok(q(host, "release-notes")!.getAttribute("href")!.endsWith(notes.version));
+		await click(q(host, "update-later"));
+		assert.equal(q(host, "update-banner"), null);
+		assert.ok(q(host, "release-highlights"));
+		await b.push({ ...offer, version: "1.0.8", revision: 2 });
+		assert.equal(q(host, "release-highlights"), null);
+		await b.push({ ...offer, highlights: undefined, version: "1.0.9", revision: 3 });
+		assert.equal(q(host, "release-highlights"), null);
+		assert.ok(q(host, "update-download"));
+		assert.equal(b.calls.check + b.calls.install, 0);
+	});
+
+	it("the one-time notice can be dismissed without hiding the installed copy in settings or starting a check", async () => {
+		const idle = state({ requiresConfirmation: true, installedHighlights: notes });
+		const b = bridge(idle);
+		let claims = 0;
+		window.lh!.takeUpdateHighlights = async () => ++claims === 1 ? notes : null;
+		const host = await mount(<React.StrictMode><LanguageProvider initial="en">
+			<UpdateSettings {...props} version={notes.version} /><UpdateBanner />
+		</LanguageProvider></React.StrictMode>);
+		const notice = q(host, "installed-highlights")!;
+		assert.equal(claims, 1);
+		assert.match(notice.textContent!, /Updated to 1\.0\.7/);
+		assert.match(notice.textContent!, /Practice from a PDF/);
+		assert.equal(q(host, "update-banner"), null);
+		await b.push({ ...idle, status: "checking", revision: 1 });
+		await b.push({ ...idle, status: "up-to-date", revision: 2 });
+		await click(notice.querySelector("button"));
+		assert.equal(q(host, "installed-highlights"), null);
+		assert.ok(q(q(host, "row-version")!, "release-highlights"));
+		assert.equal(claims, 1);
+		assert.equal(b.calls.check + b.calls.install, 0);
+	});
+
+	it("a fresh install, failed receipt or ordinary desktop never creates a welcome banner", async () => {
+		bridge(state({ requiresConfirmation: true }));
+		window.lh!.takeUpdateHighlights = async () => null;
+		assert.equal((await mount(<UpdateBanner />)).textContent, "");
+		window.lh!.takeUpdateHighlights = async () => { throw new Error("no profile"); };
+		assert.equal((await mount(<UpdateBanner />)).textContent, "");
+		bridge(state({ status: "disabled" }));
+		assert.equal((await mount(<UpdateBanner />)).textContent, "");
+	});
+
 	it("shows a lightweight download estimate, an explicit restart and a separate regular fallback", async () => {
 		const light = state({ requiresConfirmation: true, version: "1.0.5", quick: true, quickSize: 9 * 1048576,
 			ticket: 9, status: "available", fullSize: 326 * 1048576 });

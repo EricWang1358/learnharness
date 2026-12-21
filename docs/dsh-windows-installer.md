@@ -103,6 +103,10 @@ Main 和 Release 都要验证首轮加载。新课发送 `hi`，在首个片段�
 
 ## 发布和更新
 
+发布前在 [dsh-release-highlights.json](../scripts/dsh-release-highlights.json) 里按完整稳定版号填写 1–3 条亮点。中英文条数相同，每条中文最多 32 个字符、英文最多 96 个字符，只写纯文本。先说用户能做什么，把这几句也放到 GitHub 发行说明开头。打包时同一份文案会写入安装包和更新清单。未配置亮点的版本沿用原提示，不会显示上个版本的文案。
+
+支持亮点的正式版在下载前的右下角提示和「设置 → 通用」里显示新版本亮点，保留完整发行说明链接。1.0.6 及更早的客户端在下载前只能看到原来的提示。升级到含亮点的版本后，首次打开会轻提示一次，也可在设置里回看。首次全新安装不弹提示。此功能不新增网络请求，不影响 Main。
+
 在 `dsh-windows.json` 中递增稳定版版本号，然后重新完整构建。构建命令不会发布。经审核后，在 EricWang1358/learnharness 的 `dsh-<version>` 稳定版 Release 上传 `dist/dsh-windows` 中的五个文件。核对同一构建产出的四项 SHA-256 后再设为 Latest。
 
 - `LearnHarness-DSH-<version>-x64-Setup.exe`

@@ -6,6 +6,7 @@ const { lstat, readFile } = require("node:fs/promises");
 const { basename, join } = require("node:path");
 const { CancellationToken } = require("builder-util-runtime");
 const { validateManifest } = require("./dsh-windows-updates.cjs");
+const { readHighlights } = require("./dsh-highlights.cjs");
 const codes = require("./dsh-update-codes.json");
 
 // HttpError can include headers, signed redirects and even the response body.
@@ -74,6 +75,7 @@ async function restoreInstaller(updater, info) {
 function createDshUpdateFlow(updater, report, log, install, quick) {
 	let phase = "idle";
 	let info = null;
+	let highlights;
 	let ticket = 0;
 	let transfer = null;
 	let route = {};
@@ -81,6 +83,7 @@ function createDshUpdateFlow(updater, report, log, install, quick) {
 	function show(status, extra = {}) {
 		phase = status;
 		report(status, info?.version, extra.progress, {
+			...(highlights && { highlights }),
 			requiresConfirmation: true, ticket, fullSize: info?.files[0].size, ...route, ...extra,
 		});
 	}
@@ -101,6 +104,7 @@ function createDshUpdateFlow(updater, report, log, install, quick) {
 		if (phase === "checking" || transfer || phase === "downloaded" || phase === "installing") return;
 		ticket++;
 		info = null;
+		highlights = undefined;
 		route = {};
 		show("checking");
 		try {
@@ -108,6 +112,7 @@ function createDshUpdateFlow(updater, report, log, install, quick) {
 			if (!result) return show("idle");
 			if (!result.isUpdateAvailable) return show("up-to-date");
 			info = validateManifest(result.updateInfo);
+			highlights = readHighlights(info.dshHighlights, info.version);
 			const restored = await restoreInstaller(updater, info);
 			// NSIS normally skips hashing a file it cached in this process.
 			// Drop only that in-memory shortcut if verification failed. The

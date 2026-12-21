@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import { createRequire } from "node:module";
-import { configuration, mainChecks, mainConfiguration } from "../scripts/package-windows-dsh.mjs";
+import { configuration, mainChecks, mainConfiguration, releaseHighlights } from "../scripts/package-windows-dsh.mjs";
 
 const require = createRequire(import.meta.url);
 const { cleanInstalledCopy, createUpdater, feed, installerName, validateManifest } = require("../electron/dsh-windows-updates.cjs");
@@ -42,6 +42,7 @@ test("large DSH payload keeps every file and the critical runtime hashes in the 
 test("DSH has its own Windows identity, installer and channel", () => {
 	const config = configuration();
 	assert.equal(config.extraMetadata.name, "learnharness-dsh");
+	assert.deepEqual(config.extraMetadata.dshHighlights, releaseHighlights(release.version));
 	assert.equal(config.appId, "io.github.ericwang1358.learnharness.dsh");
 	assert.equal(config.win.artifactName, installerName(release.version));
 	assert.equal(config.nsis.allowToChangeInstallationDirectory, true);
@@ -49,6 +50,43 @@ test("DSH has its own Windows identity, installer and channel", () => {
 	assert.deepEqual(config.publish, [feed]);
 	assert.equal(feed.url, url);
 	assert.equal(feed.channel, "learnharness-dsh-win-x64");
+});
+
+test("release highlights are optional, bilingual, short and scoped to this version", () => {
+	const { readHighlights } = require("../electron/dsh-highlights.cjs");
+	const catalog = require("../scripts/dsh-release-highlights.json");
+	for (const [version, entry] of Object.entries(catalog)) {
+		assert.deepEqual(releaseHighlights(version), { version, ...entry });
+	}
+	const notes = releaseHighlights("1.0.7");
+	assert.equal(notes.zh.length, 3);
+	assert.equal(releaseHighlights("1.0.7-alpha.1"), undefined);
+	assert.equal(releaseHighlights("1.0.6"), undefined);
+	assert.equal(readHighlights(notes, "1.0.8"), undefined);
+	for (const zh of [null, [], [1], [" "], ["a", "a", "b"], ["x".repeat(33)], ["a\nb"], ["https://example.org"], ["a","b","c","d"]]) {
+		assert.equal(readHighlights({ version: "1.0.7", zh, en: Array.isArray(zh) ? zh.map((_, i) => String(i)) : [] }, "1.0.7"), undefined);
+	}
+	assert.equal(readHighlights({ ...notes, en: ["only one"] }, notes.version), undefined);
+	assert.equal(mainConfiguration("example").extraMetadata.dshHighlights, undefined);
+});
+
+test("upgrades offer the installed highlights once per profile and version, fresh installs stay silent", async t => {
+	const { takeHighlights } = require("../electron/dsh-highlights.cjs");
+	const { mkdtemp, rm } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const profile = await mkdtemp(join(tmpdir(), "lh-dsh-highlights-"));
+	t.after(() => rm(profile, { recursive: true, force: true }));
+	const notes = releaseHighlights("1.0.7");
+	assert.equal(takeHighlights(profile, { ...notes, version: "../unsafe" }, true), null);
+	assert.equal(takeHighlights(join(profile, "missing"), notes, true), null);
+	assert.deepEqual(takeHighlights(profile, notes, true), notes);
+	assert.equal(takeHighlights(profile, notes, true), null);
+	const fresh = { ...notes, version: "1.0.8" };
+	assert.equal(takeHighlights(profile, fresh, false), null);
+	assert.equal(takeHighlights(profile, fresh, true), null);
+	const next = { ...notes, version: "1.0.9" };
+	assert.equal(takeHighlights(profile, next, true), next);
+	assert.equal(takeHighlights(profile, notes, true), null);
 });
 
 test("only DSH classroom windows get the dedicated workspace controls", async () => {
@@ -74,10 +112,11 @@ test("only DSH classroom windows get the dedicated workspace controls", async ()
 	assert.deepEqual(Object.keys(dsh).filter(k => !Object.hasOwn(ordinary, k)).sort(),
 		["appendDshDictation", "closeHtmlPreview", "hideDshNative", "onDshNativeClosed", "openDshNative", "openHtmlPreview", "openWorkspaceFolder", "pinDshDictation", "selectWorkspace"]);
 	const stable = surface(["--lh-dsh-workspace", "--lh-dsh-release-updates"]);
-	assert.deepEqual(Object.keys(stable).filter(k => !Object.hasOwn(dsh, k)).sort(), ["cancelUpdate", "downloadUpdate"]);
+	assert.deepEqual(Object.keys(stable).filter(k => !Object.hasOwn(dsh, k)).sort(), ["cancelUpdate", "downloadUpdate", "takeUpdateHighlights"]);
+	await stable.takeUpdateHighlights("ignored");
 	await stable.downloadUpdate(7);
 	await stable.cancelUpdate(8);
-	assert.deepEqual(calls.splice(0), [["lh:update:download", 7], ["lh:update:cancel", 8]]);
+	assert.deepEqual(calls.splice(0), [["lh:update:highlights"], ["lh:update:download", 7], ["lh:update:cancel", 8]]);
 	await dsh.selectWorkspace("ignored");
 	await dsh.openWorkspaceFolder("math", "DSHLearn");
 	await dsh.openHtmlPreview("ticket", "demo.html", "<p>demo</p>");

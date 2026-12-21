@@ -53,6 +53,25 @@ async function fixture(t, real = false, quick) {
 	return { updater, flow, file, pending, info, calls, states, latest: () => states.at(-1), active: () => transfer };
 }
 
+test("the existing provider returns version-bound plain highlights without fetching notes or downloading", async t => {
+	const f = await fixture(t, true);
+	const notes = { version: f.info.version, zh: ["从知识点开练"], en: ["Practice directly from a topic"] };
+	f.info.dshHighlights = { ...notes, extra: "not sent to the UI" };
+	await f.flow.check();
+	assert.equal(f.latest().status, "available");
+	assert.deepEqual(f.latest().highlights, notes);
+	assert.deepEqual(f.calls, { checks: 1, downloads: 0, installs: 0 });
+	for (const data of [undefined, { ...notes, version: "1.0.3" }, { ...notes, zh: ["<a>"] }]) {
+		f.info.dshHighlights = data;
+		await f.flow.check();
+		assert.equal(f.states.at(-2).status, "checking");
+		assert.equal(f.states.at(-2).highlights, undefined);
+		assert.equal(f.latest().status, "available");
+		assert.equal(f.latest().highlights, undefined);
+	}
+	assert.deepEqual(f.calls, { checks: 4, downloads: 0, installs: 0 });
+});
+
 test("a verified lightweight update cannot restart a busy classroom, and never implicitly runs NSIS", async t => {
 	const actions = [];
 	let idle = false;
