@@ -132,7 +132,7 @@ function ManagedOutputForTurn({ chatId, outputId, name }: { chatId: string; outp
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<span className="min-w-0 break-all font-medium">{name}</span>
 				<Button type="button" size="xs" variant="outline" aria-expanded={preview.kind === "shown"} onClick={() => void toggle()}>
-					{label}
+					{uiText(label)}
 				</Button>
 			</div>
 			{preview.kind === "shown" && <>
@@ -141,7 +141,7 @@ function ManagedOutputForTurn({ chatId, outputId, name }: { chatId: string; outp
 					: uiText("Saved when DSH wrote the note. This is not a live file.")}</p>
 				<pre aria-label={uiText("Saved Markdown preview")} className="mt-2 max-h-72 select-text overflow-auto whitespace-pre-wrap break-words rounded bg-muted/50 p-3 text-sm leading-relaxed">{preview.text}</pre>
 				<Button className="mt-2" type="button" size="xs" variant="outline" onClick={() => void copy()}>{uiText("Copy Markdown")}</Button>
-				{copyStatus && <span className="ml-2 text-xs text-muted-foreground" role="status">{copyStatus}</span>}
+				{copyStatus && <span className="ml-2 text-xs text-muted-foreground" role="status">{uiText(copyStatus)}</span>}
 			</>}
 			{preview.kind === "failed" && <p role="status" className="mt-2 text-xs text-muted-foreground">{uiText("This saved Markdown is no longer available.")}</p>}
 		</section>
@@ -203,7 +203,7 @@ function OutputForTurn({ chatId }: { chatId: string }) {
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<span className="min-w-0 break-all font-medium">{receipt.name}</span>
 				<Button type="button" size="xs" variant="outline" aria-expanded={preview.kind === "shown"} onClick={() => void toggle()}>
-					{label}
+					{uiText(label)}
 				</Button>
 			</div>
 			{preview.kind === "shown" && (

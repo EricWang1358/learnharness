@@ -9,7 +9,7 @@ import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseHTML } from "linkedom";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DSH_RUNTIME_FILES } from "../../scripts/dsh-runtime-files.mjs";
 import { tutorFixture } from "./upstream.ts";
@@ -363,4 +363,107 @@ async function exerciseViewer(
 			else Reflect.deleteProperty(globalThis, key);
 		}
 	}
+}
+
+async function withLocaleViewer(language: "en" | "zh", managed: boolean, run: (ui: {
+	button: (index?: number) => HTMLButtonElement;
+	click: (index?: number) => Promise<void>;
+	status: () => string | null | undefined;
+	endRead: () => Promise<void>;
+	delayRead: () => void;
+	copyFailure: () => void;
+	copied: () => string | undefined;
+}) => Promise<void>) {
+	const id = "a".repeat(64);
+	const fixtureName = "notes.md";
+	const text = "# Example\n";
+	const { window, document } = parseHTML('<!doctype html><html><body><main></main></body></html>');
+	let pending: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+	let denied = false;
+	let clipboard: string | undefined;
+	const globals = {
+		window, document, HTMLElement: window.HTMLElement, Element: window.Element, IS_REACT_ACT_ENVIRONMENT: true,
+		navigator: { userAgent: "Synthesized browser", clipboard: { async writeText(value: string) {
+			if (denied) throw new DOMException("Clipboard unavailable", "NotAllowedError");
+			clipboard = value;
+		} } },
+		async fetch(input: string) {
+			const path = new URL(input, "http://localhost");
+			assert.equal(path.pathname, managed ? "/api/chats/course" : "/api/chats/course/dsh-markdown");
+			if (!path.searchParams.has("output")) return Response.json({ outputs: [{ id, name: fixtureName, size: text.length }] });
+			assert.equal(path.searchParams.get("output"), id);
+			if (pending) await pending.promise;
+			return new Response(text, { headers: { "Content-Type": "text/markdown" } });
+		},
+	};
+	const originals = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	const host = document.querySelector("main")!;
+	const { createRoot } = await import("react-dom/client");
+	const { ClassroomMarkdownOutput } = await import("../../components/dsh-markdown-output.tsx");
+	const { LanguageProvider } = await import("../../components/ui-language.tsx");
+	const root = createRoot(host);
+	const button = (index = 0) => {
+		const button = host.querySelectorAll<HTMLButtonElement>("button")[index];
+		assert.ok(button);
+		return button;
+	};
+	try {
+		await act(async () => root.render(createElement(LanguageProvider, { initial: language, children: createElement(ClassroomMarkdownOutput, {
+			chatId: "course", replyId: "reply", managedDshBeta: managed,
+			managedMarkdown: managed ? { replyId: "reply", receipt: { view: "managed-dsh", id, name: fixtureName } } : undefined,
+		}) })));
+		await run({
+			button,
+			click: async index => { await act(async () => { button(index).dispatchEvent(new window.Event("click", { bubbles: true })); }); },
+			status: () => host.querySelector('[role="status"]')?.textContent,
+			delayRead: () => { pending = Promise.withResolvers<void>(); },
+			endRead: async () => { await act(async () => { pending?.resolve(); pending = undefined; }); },
+			copyFailure: () => { denied = true; },
+			copied: () => clipboard,
+		});
+	} finally {
+		pending?.resolve();
+		await act(async () => root.unmount());
+		for (const [key, descriptor] of originals) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+}
+
+if (process.argv[2] !== childMode) {
+	for (const managed of [false, true]) {
+		for (const [language, show, cancel, hide] of [
+			["en", "View Markdown", "Cancel preview", "Hide Markdown"],
+			["zh", "查看 Markdown", "取消预览", "隐藏 Markdown"],
+		] as const) {
+			test(`classroom Markdown locale: the ${managed ? "managed" : "ordinary"} Markdown preview follows ${language}`, () =>
+				withLocaleViewer(language, managed, async ui => {
+					assert.equal(ui.button().textContent, show);
+					ui.delayRead();
+					await ui.click();
+					assert.equal(ui.button().textContent, cancel);
+					await ui.click();
+					assert.equal(ui.button().textContent, show);
+					await ui.endRead();
+					await ui.click();
+					assert.equal(ui.button().textContent, hide);
+					await ui.click();
+					assert.equal(ui.button().textContent, show);
+				}));
+		}
+	}
+
+	test("classroom Markdown locale: saved copy announces localized success and failure without changing copied text", () =>
+		withLocaleViewer("zh", true, async ui => {
+			await ui.click();
+			assert.equal(ui.button(1).textContent, "复制 Markdown");
+			await ui.click(1);
+			assert.equal(ui.copied(), "# Example\n");
+			assert.equal(ui.status(), "Markdown 已复制。");
+			ui.copyFailure();
+			await ui.click(1);
+			assert.equal(ui.status(), "复制失败，请选中文字手动复制。");
+		}));
 }
