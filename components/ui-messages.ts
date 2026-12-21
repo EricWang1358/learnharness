@@ -300,6 +300,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Ask a question about this lesson…": "对本节课提出问题…",
 		"Could not sync the saved session.": "已保存的会话同步失败。",
 		"Retry syncing": "重新同步",
+		"Syncing the saved session…": "正在同步已保存的会话…",
 		"Preparing question…": "正在准备题目…",
 		"Question unavailable": "题目暂不可用",
 		"Dismiss question": "关闭题目",

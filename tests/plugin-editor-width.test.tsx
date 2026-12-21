@@ -53,7 +53,7 @@ async function fixture(kind: "question" | "practice", initialHint?: WidthHint, {
 			pluginPractice={kind === "practice" ? { snapshot: problem, occurrence: state.key, chatId: state.chatId,
 				draft: practiceDraft, available: state.available, ready: true, reconciliation: "ready", send: refuse } : undefined}
 			chatId={state.chatId} pluginAvailable={state.available} pluginReady unreadablePlugin={false} reconciliation="ready"
-			onPluginMicAvailable={noop} onPluginSend={refuse} onPluginDismiss={async () => {}} onRetrySync={noop}
+			onPluginMicAvailable={noop} onPluginSend={refuse} onPluginDismiss={async () => {}} onRetrySync={async () => false}
 			onPrepareBuiltin={refuse} onBuiltinPendingInput={() => false} onPrepareThinking={refuse} onPreparePluginQuestion={refuse}
 			pendingThinkingInput={false} preparing={false} preparationStatus={null} onSaveQuestionDraft={noop} compactionRunning={false}
 			onSubmitThinking={noop} requiresReveal={state.requiresReveal} readingThinking="" readingThinkingRevision={0} onReadingThinking={noop}

@@ -2536,7 +2536,7 @@ export function Chat({
 					unreadablePlugin={!!unreadablePlugin}
 					unavailableOccurrence={unreadablePlugin?.occurrence}
 					reconciliation={reconciliation}
-					onRetrySync={() => { void reconcile(); }}
+					onRetrySync={reconcile}
 					initialQuestionDraft={pending ? questionDraft(pending.key)?.form : undefined}
 					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
 					workingRef={workingRef}
@@ -2870,6 +2870,37 @@ function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLEle
 	return null;
 }
 
+// Only the retry button owns this pending notice. Background reconciliation
+// continues to use the existing question/loading states.
+function SessionSyncNotice({ reconciliation, onRetry }: {
+	reconciliation: "ready" | "syncing" | "failed";
+	onRetry(): Promise<boolean>;
+}) {
+	const uiText = useUiText();
+	const task = useRef<Promise<boolean> | null>(null);
+	const [pending, setPending] = useState(false);
+	useEffect(() => () => { task.current = null; }, []);
+	if (!pending && reconciliation !== "failed") return null;
+	return (
+		<div className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">
+			{!pending && <span role="alert">{uiText("Could not sync the saved session.")}</span>}
+			<span role="status">{pending ? uiText("Syncing the saved session…") : null}</span>{" "}
+			<Button type="button" variant="ghost" aria-disabled={pending || undefined} className="aria-disabled:opacity-50" onClick={() => {
+				if (task.current || reconciliation !== "failed") return;
+				const request = onRetry();
+				task.current = request;
+				setPending(true);
+				const settled = () => {
+					if (task.current !== request) return;
+					task.current = null;
+					setPending(false);
+				};
+				void request.then(settled, settled);
+			}}>{uiText("Retry syncing")}</Button>
+		</div>
+	);
+}
+
 /** Host-only composition/test seam; never part of the plugin SDK. */
 export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef,
@@ -2932,7 +2963,7 @@ export function DockOverlay({
 	onPluginDismiss(): Promise<void>;
 	unreadablePlugin: boolean;
 	reconciliation: "ready" | "syncing" | "failed";
-	onRetrySync(): void;
+	onRetrySync(): Promise<boolean>;
 	initialQuestionDraft?: QuestionFormDraft;
 	onSaveQuestionDraft: (draft: QuestionFormDraft | undefined) => void;
 	/** The dock's current unsubmitted working, for the side thread. */
@@ -3451,7 +3482,7 @@ export function DockOverlay({
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}
-					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">{uiText("Could not sync the saved session.")} <Button type="button" variant="ghost" onClick={onRetrySync}>{uiText("Retry syncing")}</Button></div>}
+					<SessionSyncNotice key={chatId} reconciliation={reconciliation} onRetry={onRetrySync} />
 					{/* The queued-steer indicator (owner spec 2026-10-03): quiet
 					    one-liners above the shell - right-aligned to where its corner
 					    rounding starts, truncated, no background, no container. A
