@@ -104,6 +104,8 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	assert.equal(cue({ correct: true, confidence: 1 }), cue({ correct: true, confidence: 100 }));
 	assert.match(cue({ correct: true, confidence: 100 })!, /新条件验证/);
 	assert.match(cue({ correct: true, thinking: "Each request needs its own id." })!, /核对选择背后的推理/);
+	assert.match(cue({ correct: true, thinking: "I also handled the crash window." })!, /边界条件也算证据/);
+	assert.match(cue({ correct: false })!, /改变教学起点/);
 	const check = (details: typeof choice.details) => checkFollowup({ ...choice, toolName: "quiz", details });
 	assert.equal(check({ questionType: "predict", correct: false }), undefined);
 	const free = { ...choice, toolName: "explain", details: { text: "I would scope the key by tenant." } };
@@ -140,9 +142,11 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	assert.match(handoff, /Verify cross-tenant keys/);
 	assert.match(handoff, /shortest path/);
 	assert.match(handoff, /Keep verification inside the skill it tests/);
+	assert.match(handoff, /final application of the same skill in one node/);
 	assert.match(handoff, /If the goal is met with no further task requested, skip plan_init/);
 	assert.match(handoff, /call quiz or explain/);
 	assert.match(handoff, /caseMaterial to @previous/);
+	assert.match(handoff, /filled table, implementation or written derivation use explain/);
 	assert.doesNotMatch(handoff, /favor a single explain card with shared evidence/);
 	assert.doesNotMatch(handoff, /5–15 nodes|plan the full teaching arc/);
 	assert.deepEqual(lesson.record().tree?.nodes.map(n => n.id), ["scope"]);
@@ -164,6 +168,10 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 		assert.deepEqual(formats(requests.length - 1), explain === undefined ? ["probe", "recall"] : [explain ? "recall" : "probe"]);
 		const guidance = JSON.stringify(requests.at(-1)!.messages);
 		assert.equal(guidance.includes("Choose probe to discriminate"), explain === undefined);
+		assert.equal(guidance.includes("Prefer recall when the goal"), explain === undefined);
+		const tools = JSON.stringify(requests.at(-1)!.tools);
+		assert.equal(tools.includes("written derivation use recall"), explain === undefined);
+		assert.equal(tools.includes("Include the exact result"), explain !== true);
 		assert.match(guidance, /Never put a test in ask_user_question/);
 		assert.doesNotMatch(JSON.stringify(requests.at(-1)!.messages), /Study preferences,/);
 		await course.release();

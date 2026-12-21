@@ -140,7 +140,7 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 	let active: { current(): boolean; terminalAction: boolean; retest?: RetestTurn; messages: readonly LhMessage[] } | undefined;
 	const problem = withCaseMaterial(problemTool(gate, graphNodes, graphEnabled
 		? (statement, targets) => desktopTargets(statement, targets, graphNodes, graphEnabled) : undefined), () => active?.messages ?? []);
-	problem.description += " DSH renders clickable choices. Put each labeled option (A. …, B. …) on its own line in the original order, then a blank line before any instructions. Do not assume the learner lacks buttons.";
+	problem.description += " Verify all givens needed to solve this part are visible. DSH renders clickable choices. Put each labeled option (A. …, B. …) on its own line in the original order, then a blank line before any instructions. Do not assume the learner lacks buttons.";
 	if (graphEnabled) problem.description += " Use target only for a clear match to a known node ID or unique exact name. Otherwise omit it. Never invent nodes.";
 	const finish = concludeTool(gate);
 	// A teacher-authored set has no fixed length. Record its boundary with

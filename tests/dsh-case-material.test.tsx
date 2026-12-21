@@ -39,6 +39,10 @@ test("DSH case parts can switch formats and resume with the same material withou
 	const free = withCaseMaterial(probeExplainTool, () => history);
 	assert.equal(Object.keys(choice.parameters.properties)[0], "caseMaterial");
 	assert.equal(choice.parameters.properties.caseMaterial.type, "string");
+	assert.match(choice.parameters.properties.question.description, /selecting options/);
+	assert.doesNotMatch(choice.description, /call recall/);
+	assert.doesNotMatch(JSON.stringify(probeQuizTool.parameters.properties.question), /selecting options/);
+	for (const tool of [choice, free]) assert.match(tool.description, /"caseMaterial":.*"question":"<first part only>"/);
 	assert.ok(!choice.parameters.required.includes("caseMaterial"));
 	assert.ok(!("caseMaterial" in probeQuizTool.parameters.properties));
 	const args = validateToolArguments(choice, { type: "toolCall", id: "first", name: "probe", arguments: quiz });
@@ -77,6 +81,7 @@ test("a combined Flash statement can be separated at explicit headings, never at
 	const lane = createPracticeLane(() => []);
 	const tool = lane.tools.find(t => t.name === "problem")!;
 	assert.equal(Object.keys(tool.parameters.properties)[0], "caseMaterial");
+	assert.match(tool.description, /"caseMaterial":.*"statement":"<first part only>"/);
 	const prepare = (statement: string, caseMaterial?: string) => {
 		const input = { statement, mode: "composition", modelSolution: "solution", ...(caseMaterial !== undefined && { caseMaterial }) };
 		const prepared = tool.prepareArguments!(input) as typeof input;

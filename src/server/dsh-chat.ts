@@ -114,9 +114,10 @@ export function peerCheckpoint(chatId: string, view: string) {
 
 // Keep this next to the tool-routing instructions. Names of graded tools
 // change at handoff, but references to a shared passage survive it.
-const CASE_GUIDANCE = " For a linked case put the shared facts, data or code in caseMaterial on the first card. " +
-	"On each later card of that case set caseMaterial to @previous. Ask and grade just the current part, then adapt to the response. " +
-	"Keep future answers out of the material and feedback. Omit the field for standalone problems.";
+const CASE_GUIDANCE = " A generated linked case (综合题、综合大题、共用材料逐问) is a sequence of separately graded cards. " +
+	"Start with caseMaterial containing the full scenario, givens and code. Ask ONLY the first decision now. " +
+	"On each later card of that case set caseMaterial to @previous. Wait for each answer before designing the next part. " +
+	"Keep other parts and solutions off this card. Preserve supplied originals. Omit caseMaterial on standalone tasks.";
 
 function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const settings = effectiveSettings();
@@ -159,11 +160,13 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const choice = teacher ? teachQuizToolFor(ctx) : probeQuizTool;
 	const free = teacher ? teachExplainToolFor(ctx) : probeExplainTool;
 	const formats = mechanics === "auto" ? [choice, free] : [mechanics === "free" ? free : choice];
-	const questions = formats.map(tool => withCaseMaterial(tool, () => stores.chatStore.getChat(chatId)?.messages ?? []));
+	const questions = formats.map(tool => withCaseMaterial(tool, () => stores.chatStore.getChat(chatId)?.messages ?? [],
+		mechanics === "auto" && tool === choice ? free.name : undefined));
 	const questionNames = questions.map(q => q.name).join(" or ");
 	const formatHint = (mechanics === "auto"
-		? ` Choose ${choice.name} to discriminate between plausible alternatives or ${free.name} for independent work. ` +
-			`If seeing the choices would solve the task, use ${free.name}. Vary the demand when it reveals new evidence.`
+		? ` Prefer ${free.name} when the goal is to produce a design, trace, repair or implementation. Let the learner do the decisive work. ` +
+			`Choose ${choice.name} to discriminate between credible alternatives. If only the key sounds competent or the task needs written steps, use ${free.name}. ` +
+			"Respect explicit format requests. Target the unresolved decision without repeating the steps already demonstrated."
 		: "") + (desktop
 		? ` For any scored task, including placement and final challenges, call ${questionNames}. Never put a test in ask_user_question or chat prose. ` +
 			"Reserve ask_user_question for ungraded preferences. Wait for the answer before choosing the next task." + CASE_GUIDANCE

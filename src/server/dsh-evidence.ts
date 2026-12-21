@@ -26,10 +26,10 @@ export function probeFollowup(result: LhMessage | undefined) {
 				? "选项可能泄题，保持原判，再用无法照抄的情境核实。"
 				: answer.correct
 					? (answer.thinking?.trim()
-						? "核对选择背后的推理。理由成立就跳过已证明的能力。"
+						? "核对选择背后的推理，理由已覆盖的边界条件也算证据，别把它们逐条改成选择题。"
 						: "只有选项命中，不能靠自评认定掌握。若独立完成能力会改变路径，用新条件验证。")
 					: "先用同等难度的独立情境区分失误与误解，只在有依据时下探前提。";
-	return "[课程摸底] " + next + " 在目标内优先挑战最难的未验证环节，别在引言泄题。只追问会改变起点的内容。已达目标按约定收尾，尊重跳过要求。";
+	return "[课程摸底] " + next + " 先判断能否交接。已达目标、已定位关键缺口及其前提、或用户要跳过时，直接用 probe_done。仅当答对与答错会改变教学起点时，再测目标内最难的未验证环节。";
 }
 
 /** A post-check cue belongs on the current answer, never in a per-turn

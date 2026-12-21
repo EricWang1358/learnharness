@@ -444,6 +444,11 @@ test("practice notes wait for a paired assisted or unresolved grade, or a comple
 	assert.equal(practiceNoteEvent(record, 4, 2), undefined);
 	record.messages.push(...end);
 	assert.equal(practiceNoteEvent(record, 6), undefined, "no second summary of the same grade");
+	record.messages = [...problem, ...call("conclude", { outcome: "solvedWithHints", rung: "R1" }), ...end];
+	assert.equal(practiceNoteEvent(record, 2), "closing", "one final review also covers the assisted answer");
+	assert.equal(practiceNoteEvent(record, 2, 2), "mistake", "an early wrap cannot close a review batch");
+	record.messages.push(...end);
+	assert.equal(practiceNoteEvent(record, 6), undefined);
 	record.messages = [...problem, ...call("conclude", { outcome: "solved" }, true), ...end];
 	assert.equal(practiceNoteEvent(record, 2), undefined);
 	record.messages = [...problem,...call("conclude", { outcome:"surrendered" }, true)];

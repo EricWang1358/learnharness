@@ -47,15 +47,30 @@ function separatePracticeMaterial(input: unknown) {
 
 /** Scope the optional wire field to DSH. No change to the Pi/plugin schemas
  * or to grading. Resolve only on the classroom copy, not in model replay. */
-export function withCaseMaterial(tool: AgentTool<any>, history: () => readonly LhMessage[]): AgentTool<any> {
+export function withCaseMaterial(tool: AgentTool<any>, history: () => readonly LhMessage[], writtenTool?: string): AgentTool<any> {
+	const field = tool.name === PRACTICE_PROBLEM_TOOL ? "statement" : "question";
 	const caseMaterial = Type.Optional(Type.String({
-		description: "For linked parts, put shared Markdown, code or data HERE, separate from the current question. Send once, then @previous for each linked part. Omit for standalone questions.",
+		description: "Required for a generated multi-part case. This stays above the question. Include all shared Markdown, code and data here on the first part. Reuse with @previous. Omit for standalone tasks.",
 	}));
 	const properties = { caseMaterial, ...tool.parameters.properties };
 	if (properties.details) {
 		properties.details = { ...properties.details, description: "Optional givens or response format. Visible before the attempt. Do not give hints, the rule being tested or solution steps here." };
 	}
-	if (tool.name === "explain" || tool.name === "recall") {
+	if (tool.name === "probe" || tool.name === "quiz") {
+		// The choice tool cannot collect required written work. Mention a
+		// free-response alternative only when this phase actually offers it.
+		properties.question = {
+			...properties.question,
+			description: "Ask for a decision fully answered by selecting options. Keep choices in options only. " +
+				(writtenTool ? `For a trace, filled table, implementation or written derivation use ${writtenTool} instead.`
+					: "If assessing a procedure, ask which complete result follows."),
+		};
+		properties.options = {
+			...properties.options,
+			description: "Solve the final version of the question first. Include the exact result. Test every option against every condition. " +
+				properties.options.description,
+		};
+	} else if (tool.name === "explain" || tool.name === "recall") {
 		properties.question = { ...properties.question, description: "The current task. Put any shared passage or code in caseMaterial." };
 	} else if (tool.name === PRACTICE_PROBLEM_TOOL) {
 		properties.statement = {
@@ -65,6 +80,9 @@ export function withCaseMaterial(tool: AgentTool<any>, history: () => readonly L
 	}
 	return {
 		...tool,
+		description: (writtenTool ? `Selection only. For work the learner must produce, call ${writtenTool}. ` : "") +
+			`For a generated case, include these fields alongside the required arguments: {"caseMaterial":"<shared givens>","${field}":"<first part only>"}. ` +
+			"One graded part per call. Give its solution only. Do not bundle a list of later questions. " + tool.description,
 		parameters: { ...tool.parameters, properties },
 		prepareArguments(args) {
 			const prepared = tool.prepareArguments ? tool.prepareArguments(args) : args;
