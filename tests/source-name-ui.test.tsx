@@ -17,7 +17,7 @@ dom.window.HTMLElement.prototype.focus = function () { focused = this; };
 dom.window.HTMLElement.prototype.scrollIntoView = function () { scrolled++; };
 dom.window.HTMLInputElement.prototype.select = function () {};
 Object.defineProperty(dom.document, "activeElement", { configurable: true, get: () => focused ?? dom.document.body });
-Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true });
+Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import("react-dom/client");
 const { ChainTableOverlay } = await import("../components/chain-table.tsx");
 const { ServerEventsProvider } = await import("../components/server-events.tsx");
@@ -142,5 +142,121 @@ it("creating a nested folder retries a failed write, reveals current ancestors, 
 		assert.ok(scrolled > 0);
 		assert.ok(!byTest("new-subfolder-row-inner"));
 		assert.deepEqual(writes, [action, action]);
+	} finally { await act(async () => { root.unmount(); }); }
+});
+
+for (const { outcome, reopen } of [
+	{ outcome: "accepted", reopen: false },
+	{ outcome: "accepted", reopen: true },
+	{ outcome: "refused", reopen: false },
+	{ outcome: "refused", reopen: true },
+]) it(`a ${outcome} reference rename respects its ${reopen ? "reopened" : "original"} editor`, async () => {
+	const reference = { id: "ref-note", kind: "notes" as const, label: "Reference notes",
+		filePath: "Synthetic/reference.txt", createdAt: "2026-10-29" };
+	const directory: SourceDirectory = {
+		organization: { version: 1, folders: [], placements: {} }, sources: [reference],
+	};
+	const requests: { method: string; body?: unknown }[] = [];
+	const first = Promise.withResolvers<Response>();
+	const acknowledged = (label: string) => Response.json({ ...directory, sources: [{ ...reference, label }] });
+	globalThis.fetch = async (url, init) => {
+		assert.equal(url, "/api/graph/sources", "no non-fixture routes");
+		const method = init?.method ?? "GET";
+		if (method === "GET") { requests.push({ method }); return Response.json(directory); }
+		assert.equal(method, "POST");
+		requests.push({ method, body: JSON.parse(String(init?.body)) });
+		if (requests.length === 2) return first.promise;
+		assert.equal(requests.length, 3, "only one explicit retry may follow");
+		const last = requests.at(-1)?.body as { name?: string };
+		assert.ok(last.name);
+		return acknowledged(last.name);
+	};
+	const root = createRoot(document);
+	const row = () => document.querySelector('[data-testid="cluster-group-ref-note"]');
+	const editor = () => row()?.querySelector<HTMLInputElement>('[data-testid="source-name-input"]') ?? null;
+	const rename = () => row()?.querySelector<HTMLButtonElement>('button[title="Rename"]') ?? null;
+	const open = async () => {
+		const button = rename(); assert.ok(button);
+		await act(async () => { button.click(); });
+		const input = editor(); assert.ok(input); return input;
+	};
+	const type = async (input: HTMLInputElement, value: string) => act(async () => {
+		input.focus();
+		Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+		assert.equal(input.value, value);
+	});
+	const key = async (input: HTMLInputElement, key: string) => act(async () => {
+		const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+		Object.defineProperty(event, "key", { value: key });
+		input.dispatchEvent(event);
+		assert.equal(event.defaultPrevented, true);
+	});
+	const expected = [{ method: "GET" }, {
+		method: "POST", body: { action: "rename-source", id: reference.id, name: "Reference revised" },
+	}];
+	try {
+		await act(async () => root.render(overlayDocument(() => assert.fail("Reference editing must leave Chains open"))));
+		const search = document.querySelector<HTMLInputElement>('[data-testid="chain-table-search"]')!;
+		await type(search, "Reference");
+		assert.equal(rename()?.textContent, "Reference notes");
+		const a = await open();
+		await type(a, "Reference revised");
+		await key(a, "Enter");
+		assert.deepEqual(requests, expected);
+		let b: HTMLInputElement | null = null;
+		if (reopen) {
+			await key(a, "Escape");
+			assert.equal(editor() === null, true, "Escape leaves that editing occurrence");
+			assert.equal(rename()?.textContent, "Reference notes", "no early optimistic label required");
+			b = await open();
+			assert.equal(a !== b, true, "new editing occurrence");
+			await type(b, "New unsent label");
+			assert.equal(b.value, "New unsent label");
+		}
+		if (outcome === "refused") {
+			await act(async () => {
+				search.focus();
+				(b ?? a).dispatchEvent(new dom.window.Event("focusout", { bubbles: true }));
+			});
+			assert.deepEqual(requests, expected, "blur during an existing submission does not start a new save");
+		}
+		await act(async () => {
+			first.resolve(outcome === "accepted" ? acknowledged("Reference revised")
+				: Response.json({ error: "Synthetic rename refusal" }, { status: 503 }));
+		});
+		assert.deepEqual(requests, expected, "only the submitted edit is sent; Escape does not undo it");
+		assert.equal(search.value, "Reference", "unrelated active search remains");
+		if (outcome === "accepted") {
+			if (!b) {
+				assert.equal(editor() === null, true);
+				assert.equal(rename()?.textContent, "Reference revised", "normal ack uses canonical parent snapshot");
+			} else {
+				assert.equal(editor() === b, true, "older acceptance must not close the newer unsent draft");
+				assert.equal(b.value, "New unsent label");
+				await key(b, "Escape");
+				assert.equal(rename()?.textContent, "Reference revised", "older acceptance is still canonical");
+				assert.deepEqual(requests, expected, "discarding the unsent draft starts no write");
+			}
+		} else {
+			const ownInput = b ?? a;
+			assert.equal(editor() === ownInput, true);
+			assert.equal(ownInput.value, b ? "New unsent label" : "Reference revised");
+			assert.match(document.querySelector('[data-testid="chain-table-overlay"]')?.textContent ?? "", /Synthetic rename refusal/,
+				"the host still reports the refusal that actually occurred");
+			assert.equal(document.activeElement === (b ? search : a), true, "only the original still-current edit is refocused");
+			assert.equal(row()?.querySelector('[role="alert"]')?.textContent ?? "", b ? "" : "Synthetic rename refusal",
+				"expired inline failure must not appear beside a new draft");
+			const finalLabel = b ? "New unsent label" : "Reference revised";
+			await act(async () => { ownInput.focus(); });
+			await key(ownInput, "Enter");
+			assert.deepEqual(requests, [...expected, { method: "POST", body: {
+				action: "rename-source", id: reference.id, name: finalLabel,
+			} }]);
+			assert.equal(editor() === null, true);
+			// The new draft doesn't match current search; removing the query reveals the accepted label.
+			await type(search, "");
+			assert.equal(rename()?.textContent, finalLabel);
+		}
 	} finally { await act(async () => { root.unmount(); }); }
 });

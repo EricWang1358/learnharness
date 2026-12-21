@@ -6,6 +6,8 @@ import { FolderIcon, FolderOpenIcon, FolderPlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { canMoveFolder, folderIsEmpty, fuzzyScore, placementOf, folderEntryCheck, type SourceEntrySelection, type OrganizationAction, type SourceDirectory } from "@/src/core";
 import type { ChainSort } from "./chain-table";
+import { useOptionalInteractionLayers } from "./interaction-layers";
+import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { chainRow } from "./chain-navigation";
 import { TreeCell, TreeCheckbox, TreeDisclosure, TreeGuide, TreeSeparator, treeBranchLayout, treeRowLayout } from "./tree-presentation";
 
@@ -63,16 +65,18 @@ export function sourceNameMatches(directory: SourceDirectory | undefined, id: st
 
 /** Same Enter/blur commit and Escape cancel interaction as session titles.
  * The in-flight guard prevents Enter followed by blur from double-writing. */
-export function EditableSourceName({ name, onSave, onCancel, initiallyEditing = false, muted = false, inputClassName }: {
-	name: string; onSave: (name: string) => Promise<unknown>; onCancel?: () => void; initiallyEditing?: boolean; muted?: boolean; inputClassName?: string;
+export function EditableSourceName({ name, onSave, onCancel, initiallyEditing = false, muted = false, inputClassName, preserveReopenedDraft = false }: {
+	name: string; onSave: (name: string) => Promise<unknown>; onCancel?: () => void; initiallyEditing?: boolean; muted?: boolean; inputClassName?: string; preserveReopenedDraft?: boolean;
 }) {
 	const uiText = useUiText();
+	const controller = useOptionalInteractionLayers();
 	const [editing, setEditing] = useState(initiallyEditing);
 	const [draft, setDraft] = useState(name);
 	const [failure, setFailure] = useState("");
 	const input = useRef<HTMLInputElement>(null);
 	const submitting = useRef(false);
 	const cancelled = useRef(false);
+	const editingOccurrence = useRef(0);
 	const setRowEditing = useContext(RowEditing);
 	useLayoutEffect(() => { setRowEditing?.(editing); return () => setRowEditing?.(false); }, [editing, setRowEditing]);
 	useLayoutEffect(() => { if (editing) { input.current?.focus(); input.current?.select(); } }, [editing]);
@@ -82,8 +86,21 @@ export function EditableSourceName({ name, onSave, onCancel, initiallyEditing = 
 		if (!value) { setEditing(false); onCancel?.(); return; }
 		if (value === name && !initiallyEditing) { setEditing(false); return; }
 		submitting.current = true;
-		try { await onSave(value); setEditing(false); setFailure(""); }
-		catch (error) { setFailure(error instanceof Error ? error.message : String(error)); input.current?.focus(); }
+		const occurrence = editingOccurrence.current;
+		const ownedInput = input.current;
+		// Saving the reference may outlive Escape and a new edit of the same
+		// row. The canonical acknowledgement still belongs to the caller.
+		const ownsEditor = () => !preserveReopenedDraft ||
+			(editingOccurrence.current === occurrence && input.current === ownedInput && !!ownedInput?.isConnected);
+		try {
+			await onSave(value);
+			if (ownsEditor()) { setEditing(false); setFailure(""); }
+		} catch (error) {
+			if (ownsEditor()) {
+				setFailure(error instanceof Error ? error.message : String(error));
+				if (!preserveReopenedDraft || isInteractionScopeEligible(ownedInput, controller)) input.current?.focus();
+			}
+		}
 		finally { submitting.current = false; }
 	};
 	return <span className="min-w-0 flex-1">
@@ -91,11 +108,11 @@ export function EditableSourceName({ name, onSave, onCancel, initiallyEditing = 
 			className={cn("block w-full min-w-0 border-0 bg-transparent p-0 font-medium outline-none shadow-none focus:ring-0", inputClassName ?? "h-5 text-sm leading-5")}
 			onChange={(e) => setDraft(e.target.value)} onBlur={() => { void commit(); }}
 			onKeyDown={(e) => {
-				if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelled.current = true; setEditing(false); setFailure(""); onCancel?.(); }
+				if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelled.current = true; editingOccurrence.current++; setEditing(false); setFailure(""); onCancel?.(); }
 				if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); void commit(); }
 			}} onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }} />
 			: <button type="button" className={`block max-w-full truncate rounded-sm text-left text-sm font-medium leading-5 transition-colors hover:bg-accent${muted ? " text-muted-foreground/60" : ""}`} title={uiText("Rename")}
-				onClick={() => { cancelled.current = false; setDraft(name); setEditing(true); }}>{name}</button>}
+				onClick={() => { cancelled.current = false; editingOccurrence.current++; setDraft(name); setEditing(true); }}>{name}</button>}
 		{failure && <span role="alert" className="block text-xs text-error">{failure}</span>}
 	</span>;
 }
