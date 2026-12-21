@@ -8,12 +8,16 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { LanguageProvider } from "../components/ui-language.tsx";
 import type { CreatorTurn, WorkspaceView } from "../src/core/dsh-workspace.ts";
+import { CONFIDENCE_STOPS } from "../src/core/question-core.ts";
+import type { LhMessage } from "../src/core/native-messages.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 const originalPrefix = process.env.LH_RELEASE_PREFIX;
 process.env.LH_RELEASE_PREFIX = "dsh-";
 const { WorkspaceProvider, useWorkspace } = await import("../components/dsh/workspace.tsx");
 const { WorkspacePanel } = await import("../components/dsh/panel.tsx");
+const { Chat } = await import("../components/chat.tsx");
+const { mountPluginChrome } = await import("./helpers/plugin-chrome.tsx");
 if (originalPrefix === undefined) delete process.env.LH_RELEASE_PREFIX;
 else process.env.LH_RELEASE_PREFIX = originalPrefix;
 
@@ -293,4 +297,148 @@ test("a refused assistant submission keeps its draft for an explicit retry", asy
 	await f.settleDelegate(1);
 	assert.equal(f.editor()!.value, "");
 	assert.deepEqual(f.delegates(), ["Retry this request", "Retry this request"]);
+});
+
+const offlineCourse = "offline-clear-draft-fixture";
+const recordPath = "/api/chats/" + offlineCourse;
+const draft = "  Draft I explicitly removed.\nSecond line.  ";
+const assistant = {
+	role: "assistant", api: "dsh", provider: "fixture", model: "fixture", timestamp: 1, stopReason: "toolUse",
+	usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+} as const;
+const lesson: LhMessage[] = [
+	{ ...assistant, id: "probe", content: [{ type: "toolCall", id: "done", name: "probe_done", arguments: {} }] },
+	{ id: "done-result", role: "toolResult", toolCallId: "done", toolName: "probe_done", content: [{ type: "text", text: "Done" }], details: { ok: true }, isError: false, timestamp: 2 },
+	{ ...assistant, id: "question", content: [{ type: "text", text: "Synthetic lesson." }, { type: "toolCall", id: "pending", name: "explain",
+		arguments: { type: "check", nodeId: "node", question: "Explain the result", correctAnswer: "Fixture" } }] },
+];
+
+for (const erase of [true, false]) test(erase
+	? "an explicitly erased offline answer stays empty on returning without losing the reading draft"
+	: "an untouched offline answer and reading draft restore verbatim", async t => {
+	const previousPrefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => {
+		if (previousPrefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = previousPrefix;
+	});
+	const path = "/chat/" + offlineCourse;
+	const writes: string[] = [];
+	const unexpected: string[] = [];
+	let workspaceReads = 0, recovered = false;
+	const available = Promise.withResolvers<void>();
+	const notes = "  A separate reading note.\nKeep this text.  ";
+	const view = (present = true) => <WorkspaceProvider>{present ?
+		<Chat key={offlineCourse} chatId={offlineCourse} title="Synthetic offline draft" initialMessages={lesson} initialConfigured /> : <div>Another page</div>
+	}</WorkspaceProvider>;
+	const f = await mountPluginChrome({ activate() {} }, view(), {
+		pathname: path,
+		prepareDom(dom) {
+			const selection = () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0, rangeCount: 0, setBaseAndExtent() {} });
+			Object.assign(dom.document, { getSelection: selection });
+			Object.assign(dom.window, { getSelection: selection });
+			const values = new Map<string, string>();
+			const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value),
+				removeItem: (key: string) => values.delete(key) };
+			const globals = {
+				Event: dom.window.Event,
+				ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+				DOMRect: class {
+					constructor(public x = 0, public y = 0, public width = 0, public height = 0) {}
+					get left() { return this.x; } get right() { return this.x + this.width; }
+					get top() { return this.y; } get bottom() { return this.y + this.height; }
+				},
+				navigator: { userAgent: "", platform: "" }, location: new URL("http://fixture" + path),
+				localStorage: storage, sessionStorage: storage,
+			};
+			const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+			for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+			Object.defineProperty(dom.window.HTMLElement.prototype, "getAnimations", { configurable: true, value: () => [] });
+			Object.defineProperty(dom.window.HTMLElement.prototype, "animate", { configurable: true, value: () => ({ cancel() {}, finished: Promise.resolve() }) });
+			return () => {
+				for (const [key, descriptor] of previous) {
+					if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+					else Reflect.deleteProperty(globalThis, key);
+				}
+			};
+		},
+		fetch: async (input, init) => {
+			const url = String(input);
+			const method = init?.method ?? "GET";
+			if (method !== "GET") { writes.push(method + " " + url); throw new Error("No synthetic submissions in this fixture"); }
+			if (url === "/api/dsh-workspace") {
+				workspaceReads++;
+				if (!recovered) return Response.json({ error: "Synthetic workspace offline" }, { status: 503 });
+				available.resolve();
+				return Response.json({
+					spaces: [], active: null, courses: {}, flavor: { mode: "learn", autoNotes: false, defaultConfidence: 90 },
+					tasks: [], approvals: [], permissions: [], defaultPermissions: [], traces: {}, creator: {},
+				});
+			}
+			if (url === recordPath) return Response.json({ id: offlineCourse, messages: lesson, turnInFlight: false });
+			if (url === recordPath + "?view=stats") return Response.json({ turns: [] });
+			if (url === recordPath + "?view=coverage") return Response.json({ coverage: null });
+			if (url === recordPath + "?view=model") return Response.json(null);
+			if (url === recordPath + "/side-chats") return Response.json({ threads: [], answering: {} });
+			if (url === recordPath + "/dsh-markdown") return new Response("Fixture output absent", { status: 404 });
+			if (url === "/api/settings") return Response.json({ settings: { version: 1 } });
+			if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
+			if (url === "/api/jobs?chatId=" + offlineCourse) return Response.json({ jobs: [], turnInFlight: false });
+			if (url === "/api/chats") return Response.json({ chats: [] });
+			if (url === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: [] });
+			if (url === "/api/graph/costs") return Response.json(null);
+			unexpected.push(url); throw new Error("Unexpected fixture read");
+		},
+	});
+	const get = (id: string) => f.document.querySelector<HTMLElement>('[data-testid="' + id + '"]');
+	const field = (id: string) => get(id)?.querySelector<HTMLElement>('[data-file-path-input]');
+	const answer = () => field("answer-field");
+	const reading = () => field("reading-thinking-field");
+	const storage = () => JSON.parse(window.sessionStorage.getItem("lh.dsh.answer." + offlineCourse) ?? "null");
+	const type = (target: HTMLElement, text: string) => act(async () => {
+		target.focus();
+		target.textContent = text;
+		target.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+	try {
+		assert.equal(workspaceReads, 1);
+		const reveal = get("teach-check-reveal");
+		assert.ok(reveal);
+		const readingBefore = reading();
+		assert.ok(readingBefore);
+		await type(readingBefore, notes);
+		await f.click(reveal);
+		const editor = answer();
+		assert.ok(editor);
+		await type(editor, draft);
+		assert.equal(storage()?.form?.text, draft, "the occurrence persists the nonempty answer");
+		if (erase) await type(editor, "");
+		assert.equal(answer()?.textContent, erase ? "" : draft);
+		const recentlySaved = storage()?.form?.text;
+		await f.render(view(false));
+		assert.equal(answer(), undefined);
+		await f.render(view());
+		const revealAfter = get("teach-check-reveal");
+		assert.ok(revealAfter);
+		assert.equal(reading()?.textContent, notes, "clearing or keeping the answer never clears the separate reading channel");
+		assert.equal(storage()?.readingThinking, notes);
+		await f.click(revealAfter);
+		assert.ok(answer());
+		assert.deepEqual(writes, []);
+		assert.deepEqual(unexpected, []);
+		assert.equal(answer()?.textContent, erase ? "" : draft, "returning to the exact unresolved question must not resurrect the deleted answer or clear the untouched one");
+		assert.equal(recentlySaved, erase ? undefined : draft);
+		if (erase) {
+			assert.equal(storage()?.form, undefined, "while offline the erase stores no guessed confidence");
+			recovered = true;
+			await act(async () => { window.dispatchEvent(new window.Event("focus")); await available.promise; });
+			assert.equal(workspaceReads, 2);
+			assert.equal(storage()?.form?.confidenceIndex, CONFIDENCE_STOPS.indexOf(90), "existing delayed preference still wins after erase");
+			assert.equal(storage()?.form?.text, "");
+			assert.equal(answer()?.textContent, "");
+			assert.equal(storage()?.readingThinking, notes);
+		}
+		assert.deepEqual(writes, []);
+		assert.deepEqual(unexpected, []);
+	} finally { await f.close(); }
 });
