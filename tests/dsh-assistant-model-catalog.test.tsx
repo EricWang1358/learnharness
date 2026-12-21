@@ -33,7 +33,8 @@ function ReloadProbe() {
 
 type DirectoryFixture = { output: string; save: (output: string) => Promise<Response> };
 
-async function mount(t: TestContext, locale: "en" | "zh", responses: Promise<Response>[], directory?: DirectoryFixture) {
+async function mount(t: TestContext, locale: "en" | "zh", responses: Promise<Response>[], directory?: DirectoryFixture,
+	saveSubagents?: (payload: Record<string, unknown>) => Promise<Response>) {
 	const dom = parseHTML('<!doctype html><html><head></head><body><main id="root"></main></body></html>');
 	const requests: string[] = [];
 	let catalogReads = 0;
@@ -61,6 +62,7 @@ async function mount(t: TestContext, locale: "en" | "zh", responses: Promise<Res
 				assert.equal(typeof payload.output, "string");
 				return directory.save(payload.output);
 			}
+			if (saveSubagents && (payload.action === "assistant-limits" || payload.action === "assistant-routes")) return saveSubagents(payload);
 			assert.deepEqual(payload, { action: "models" }, "no mutation or provider calls");
 			requests.push("catalog");
 			const next = responses[catalogReads++];
@@ -231,4 +233,67 @@ test("acknowledging a workspace directory save does not erase newer unsaved text
 	assert.deepEqual(saves, ["First save", newer, newer]);
 	assert.equal(input.value, "Newer/Choice", "successful save shows the server's normalized directory");
 	assert.equal(save.hasAttribute("disabled"), true);
+});
+
+test("saving subagent limits does not erase another field edited during acknowledgement", async t => {
+	const first = Promise.withResolvers<Response>();
+	const requests: Record<string, unknown>[] = [];
+	const stored = (limitsRevision: number, maxDepth: number, maxActiveSubagents: number) =>
+		Response.json({ models: [{ ...model, name: "Fixture model" }], catalog: [], routesRevision: 2, limitsRevision,
+			limits: { maxDepth, maxActiveSubagents } });
+	const f = await mount(t, "en", [Promise.resolve(ok())], undefined, async payload => {
+		requests.push(payload);
+		if (requests.length === 1) return first.promise;
+		if (requests.length === 2) return refused("Fixture save refused");
+		return stored(5, 2, 5);
+	});
+	const limits = () => f.get("dsh-delegation-limits")!;
+	const fields = () => [...limits().querySelectorAll<HTMLInputElement>("input")];
+	const save = () => limits().querySelector<HTMLButtonElement>("button")!;
+	const setValue = Object.getOwnPropertyDescriptor(f.dom.window.HTMLInputElement.prototype, "value")!.set!;
+	const type = async (input: HTMLInputElement, value: string) => act(async () => {
+		input.focus();
+		setValue.call(input, value);
+		input.dispatchEvent(new f.dom.window.Event("input", { bubbles: true }));
+		input.dispatchEvent(new f.dom.window.Event("keyup", { bubbles: true }));
+	});
+	const clickSave = () => act(async () => save().click());
+	await type(fields()[0]!, "2");
+	await clickSave();
+	assert.deepEqual(requests, [{ action: "assistant-limits", revision: 3, maxDepth: 2, maxActiveSubagents: 2 }]);
+	await type(fields()[1]!, "5");
+	assert.deepEqual(fields().map(field => field.value), ["2", "5"], "the in-flight form accepted the newer edit");
+	await act(async () => first.resolve(stored(4, 2, 2)));
+	assert.deepEqual(fields().map(field => field.value), ["2", "5"], "acknowledge the submitted fields while retaining the newer draft");
+	assert.equal(save().disabled, false);
+	assert.equal(requests.length, 1, "no automatic save");
+	await clickSave();
+	assert.deepEqual(fields().map(field => field.value), ["2", "5"], "refusal preserves the draft for explicit retry");
+	await clickSave();
+	assert.deepEqual(requests.slice(1), Array(2).fill({ action: "assistant-limits", revision: 4, maxDepth: 2, maxActiveSubagents: 5 }));
+	assert.deepEqual(fields().map(field => field.value), ["2", "5"]);
+	assert.equal(save().disabled, true, "the current submitted values are acknowledged");
+});
+
+test("a revision from another edit still resets the limits draft to authoritative values", async t => {
+	const requests: Record<string, unknown>[] = [];
+	const f = await mount(t, "en", [Promise.resolve(ok())], undefined, async payload => {
+		requests.push(payload);
+		return Response.json({ models: [], catalog: [], routesRevision: 3, limitsRevision: 7,
+			limits: { maxDepth: 5, maxActiveSubagents: 6 } });
+	});
+	const fields = () => [...f.get("dsh-delegation-limits")!.querySelectorAll<HTMLInputElement>("input")];
+	const depth = fields()[0]!;
+	const setValue = Object.getOwnPropertyDescriptor(f.dom.window.HTMLInputElement.prototype, "value")!.set!;
+	await act(async () => {
+		depth.focus();
+		setValue.call(depth, "4");
+		depth.dispatchEvent(new f.dom.window.Event("input", { bubbles: true }));
+		depth.dispatchEvent(new f.dom.window.Event("keyup", { bubbles: true }));
+	});
+	assert.deepEqual(fields().map(field => field.value), ["4", "2"]);
+	const saveRoutes = [...f.get("dsh-delegation-routes")!.querySelectorAll("button")].at(-1)!;
+	await act(async () => saveRoutes.click());
+	assert.deepEqual(requests, [{ action: "assistant-routes", revision: 2, defaultModel: null, allowedModels: null }]);
+	assert.deepEqual(fields().map(field => field.value), ["5", "6"]);
 });
