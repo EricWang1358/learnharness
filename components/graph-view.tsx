@@ -250,9 +250,6 @@ function tokenHex(cssVar: string): string {
 
 interface Selection {
 	node: GraphNode;
-	/** The sources that touched this node: chat ids (deep-linkable sessions)
-	 *  and notes-source ids ("src_…" — imported files, static entries). */
-	sourceIds: string[];
 	/** Node position in container pixels (at click time; camera moves
 	 *  dismiss the card, so it never needs re-anchoring). */
 	anchor: { x: number; y: number };
@@ -1007,6 +1004,12 @@ export function GraphView({
 	const retryButton = useRef<HTMLButtonElement>(null);
 	const retryFocusFrom = useRef<{ space: string | undefined; button: HTMLButtonElement }>(null);
 	const [selected, setSelected] = useState<Selection | null>(null);
+	const selectedId = selected?.node.id;
+	// A refresh can remove one source from a node without removing the node.
+	// Pair source rows and their anchors with the same accepted snapshot.
+	const selectedSourceNode = useMemo(() => selectedId === undefined ? undefined : snapshot?.nodes.find(node => node.id === selectedId),
+		[snapshot, selectedId]);
+	const selectedSourceIds = selectedSourceNode && snapshot?.nodeSessions[selectedSourceNode.id];
 	// The latest snapshot for the renderer's click callbacks (they are
 	// constructed once, so they read through this ref, never a closure).
 	const snapshotRef = useRef<GraphSnapshot | null>(null);
@@ -1449,7 +1452,6 @@ export function GraphView({
 					if (!snap || !node) return;
 					setSelected({
 						node,
-						sourceIds: snap.nodeSessions[node.id] ?? [],
 						anchor: pos,
 					});
 				},
@@ -1768,7 +1770,7 @@ export function GraphView({
 			))}
 			</div>
 
-			{selected && !isEmpty && (
+			{selected && selectedSourceNode && (
 				<div
 					ref={cardRef}
 					// Positioned imperatively in the layout effect above; hidden
@@ -1800,10 +1802,10 @@ export function GraphView({
 							<time className="ml-auto text-muted-foreground">{new Date(a.time).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
 						</div>)}
 					</div>}
-					{selected.sourceIds.length > 0 ? (
+					{selectedSourceIds?.length ? (
 						<div className="mt-3 flex flex-col gap-1">
 							<div className="text-xs text-muted-foreground">{uiText("Sessions")}</div>
-							{selected.sourceIds.map((sourceId) => {
+							{selectedSourceIds.map((sourceId) => {
 								const file = snapshot?.fileSources?.[sourceId];
 								if (file !== undefined) {
 									// The label identifies an existing graph source, not a
@@ -1830,7 +1832,7 @@ export function GraphView({
 								return (
 									<div key={sourceId} className="flex items-center gap-1.5">
 										<Link
-											href={propositionSessionHref(selected.node, sourceId)}
+											href={propositionSessionHref(selectedSourceNode, sourceId)}
 											scroll={false}
 											className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-accent"
 										>
