@@ -13,6 +13,7 @@ let root: Root | undefined, cleanup: (() => void) | undefined;
 function fixture() {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const storage = new Map<string, string>();
+	let rejectNextWrite = false;
 	const globals = {
 		React, window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 		Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true,
@@ -21,7 +22,10 @@ function fixture() {
 	Object.assign(globalThis, globals);
 	Object.assign(dom.window, { localStorage: {
 		getItem: (key: string) => storage.get(key) ?? null,
-		setItem: (key: string, value: string) => { storage.set(key, value); },
+		setItem: (key: string, value: string) => {
+			if (rejectNextWrite) { rejectNextWrite = false; throw new Error("storage unavailable"); }
+			storage.set(key, value);
+		},
 		removeItem: (key: string) => { storage.delete(key); },
 	} });
 	const restoreModalDom = installModalDom(dom);
@@ -47,6 +51,7 @@ function fixture() {
 	};
 	root = createRoot(document.querySelector("#root")!);
 	return {
+		rejectNextWrite() { rejectNextWrite = true; },
 		async render(children: React.ReactNode) { await act(async () => root!.render(<InteractionLayersProvider>{children}</InteractionLayersProvider>)); },
 		async key(key: string, shiftKey = false) {
 			const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
@@ -118,4 +123,19 @@ it("an active Settings recorder consumes Escape without dismissing Settings and 
 	await arm(); const tab = await f.key("Tab", true);
 	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), { find: "shift+tab" });
 	assert.equal(isArmed(), false); assert.equal(closes, 0);
+});
+
+it("keeps the recorder armed for an explicit retry when a shortcut cannot be saved", async () => {
+	const f = fixture();
+	await f.render(<HostDialog open onClose={() => "blocked"}><h2>Settings</h2><KeyboardSection /></HostDialog>);
+	await arm();
+	f.rejectNextWrite();
+	await f.key("Tab");
+	assert.deepEqual(loadOverrides(), {}, "dispatch still uses the existing shortcut");
+	assert.equal(isArmed(), true, "a failed write must not close the recorder");
+	assert.ok(document.querySelector("[role=alert]"), "the failure is announced");
+	await f.key("Tab");
+	assert.deepEqual(loadOverrides(), { find: "tab" });
+	assert.equal(isArmed(), false);
+	assert.equal(document.querySelector("[role=alert]"), null);
 });
