@@ -18,7 +18,7 @@
  * The practice pick flow mirrors GraphView's contract verbatim (home
  * lifts the pick set; the chip opens the overlay in select mode).
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ListTreeIcon } from "lucide-react";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { GraphCostControl } from "@/components/graph-view.tsx";
@@ -99,11 +99,16 @@ export function MinimalHome({
 	const [costs, setCosts] = useState<GraphCostSummary | null>(null);
 	const [chats, setChats] = useState<ChatSummary[]>([]);
 	const [chainsOpen, setChainsOpen] = useState(false);
+	const graphRead = useRef(0);
 
 	const readState = useCallback(() => {
+		const request = ++graphRead.current;
 		fetch("/api/graph")
 			.then((res) => res.json() as Promise<GraphSnapshot>)
-			.then(setSnapshot)
+			.then((next) => {
+				// An earlier read may finish after a deletion-driven refresh.
+				if (request === graphRead.current) setSnapshot(next);
+			})
 			.catch(() => {});
 		fetch("/api/graph/costs")
 			.then((res) => res.json() as Promise<GraphCostSummary>)
@@ -117,7 +122,10 @@ export function MinimalHome({
 	useEffect(() => {
 		readState();
 		window.addEventListener("lh:graph-revision", readState);
-		return () => window.removeEventListener("lh:graph-revision", readState);
+		return () => {
+			graphRead.current++;
+			window.removeEventListener("lh:graph-revision", readState);
+		};
 	}, [readState]);
 
 	// The practice chip opens the table in select mode (GraphView's law):
