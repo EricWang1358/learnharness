@@ -379,9 +379,13 @@ export function SettingsDialogBody({
 			setError(null);
 			try {
 				if (previous) await previous;
-				const payload = dshWindows && (section === "agent" || section === "appearance")
-					? replaySettingsEdit(seen, body, authority.record?.[section], explicitField)
-					: body;
+				// A DSH Graph control supplies only the field it edited. Keep
+				// every other key from the canonical record that just settled.
+				const payload = dshWindows && section === "graph"
+					? replaySettingsEdit(undefined, body, authority.record?.graph)
+					: dshWindows && (section === "agent" || section === "appearance")
+						? replaySettingsEdit(seen, body, authority.record?.[section], explicitField)
+						: body;
 				const res = await fetch(`/api/settings/${section}`, {
 					method: "PUT",
 					headers: { "content-type": "application/json" },
@@ -665,8 +669,8 @@ export function SettingsDialogBody({
 								>
 									<GraphSection
 										graph={record.graph}
-										onSectionChange={(next: GraphSettings) =>
-											write("graph", next)
+										onSectionChange={(next, field) =>
+											write("graph", dshWindows ? { [field]: next[field] } : next)
 										}
 									/>
 								</SettingsSection>

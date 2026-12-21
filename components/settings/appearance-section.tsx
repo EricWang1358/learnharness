@@ -565,7 +565,7 @@ export function GraphSection({
 	onSectionChange,
 }: {
 	graph: GraphSettings | undefined;
-	onSectionChange: (next: GraphSettings) => boolean | Promise<boolean>;
+	onSectionChange: (next: GraphSettings, field: keyof GraphSettings) => boolean | Promise<boolean>;
 }) {
 	const uiText = useUiText();
 	// Wave 7 collapse (owner ruling 2026-09-23): the section is the MASTER
@@ -592,7 +592,7 @@ export function GraphSection({
 						// Compose, never replace-whole (the section PUT is, but the
 					// row must not drop its sibling field — fixed with the budget
 					// row's arrival: the old { enabled: on } wiped a stored budget).
-						onSectionChange({ ...graph, enabled: on })
+						onSectionChange({ ...graph, enabled: on }, "enabled")
 					}
 				/>
 			</SettingsRow>
@@ -604,7 +604,7 @@ export function GraphSection({
 				<Toggle
 					checked={graph?.rendering ?? true}
 					label={uiText("graph rendering enabled")}
-					onChange={(on) => onSectionChange({ ...graph, rendering: on })}
+					onChange={(on) => onSectionChange({ ...graph, rendering: on }, "rendering")}
 				/>
 			</SettingsRow>
 			<SettingsRow label={uiText("Files processed at once")} testid="graph-row-import-concurrency"
@@ -618,7 +618,7 @@ export function GraphSection({
 					onChange={value => {
 						const n = Number(value);
 						if (isImportConcurrency(n)) void onSectionChange({ ...graph,
-							importConcurrency: n === FACTORY_SETTINGS.graph.importConcurrency ? undefined : n });
+							importConcurrency: n === FACTORY_SETTINGS.graph.importConcurrency ? undefined : n }, "importConcurrency");
 					}}
 				/>
 			</SettingsRow>
@@ -638,7 +638,7 @@ export function GraphSection({
 						// the unset for numbers — Number("") is 0, so clamping would
 						// write the floor instead of unsetting.
 						if (v === "") {
-							return onSectionChange({ ...graph, extractionChunkTokens: undefined });
+							return onSectionChange({ ...graph, extractionChunkTokens: undefined }, "extractionChunkTokens");
 						}
 						const n = Number(v);
 						if (!Number.isFinite(n) || n <= 0) return false; // bad input: no write
@@ -647,7 +647,7 @@ export function GraphSection({
 						return onSectionChange({
 							...graph,
 							extractionChunkTokens: Math.max(EXTRACTION_CHUNK_TOKENS_FLOOR, Math.round(n)),
-						});
+						}, "extractionChunkTokens");
 					}}
 				/>
 			</SettingsRow>
