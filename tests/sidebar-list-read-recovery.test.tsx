@@ -12,12 +12,15 @@ function lesson(id: string, title: string, kind: "teach" | "practice" = "teach")
 }
 const vectors = lesson("fixture-vectors", "Vectors examples");
 const limits = lesson("fixture-limits", "Limits practice", "practice");
+const newLocal = lesson("fixture-post-delete", "Post-delete lesson");
 const remote = lesson("fixture-remote", "Limits outside the visible workspace", "practice");
 
 async function mount(t: TestContext, language: "zh" | "en" = "en") {
 	const dom = parseHTML('<!doctype html><html><head></head><body><main id="root"></main></body></html>');
 	const local = new Map<string, string>(), routes: string[] = [], unexpected: string[] = [];
 	const reads: Array<{ answer: (result: Response) => void; reject: (error: Error) => void }> = [];
+	const deletes: Array<(result: Response) => void> = [];
+	const events = new Map<string, (data: string) => void>();
 	const spaces = [{ id: "fixture-a", name: "First workspace", root: "/fixture-not-real-a", output: "/fixture-not-real-a/out" },
 		{ id: "fixture-b", name: "Second workspace", root: "/fixture-not-real-b", output: "/fixture-not-real-b/out" }];
 	const ws: WorkspaceView = { spaces, active: "fixture-a", flavor: { mode: "learn", autoNotes: false },
@@ -25,6 +28,7 @@ async function mount(t: TestContext, language: "zh" | "en" = "en") {
 		courses: {
 			[vectors.id]: { spaceId: "fixture-a", mode: "learn", permission: "read-only", notes: false },
 			[limits.id]: { spaceId: "fixture-a", mode: "learn", permission: "read-only", notes: false },
+			[newLocal.id]: { spaceId: "fixture-a", mode: "learn", permission: "read-only", notes: false },
 			[remote.id]: { spaceId: "fixture-b", mode: "learn", permission: "read-only", notes: false },
 		} };
 	const globals = {
@@ -37,11 +41,15 @@ async function mount(t: TestContext, language: "zh" | "en" = "en") {
 			const path = String(resource), method = init?.method ?? "GET";
 			if (method === "GET") {
 				if (path === "/api/chats") return new Promise<Response>((answer, reject) => reads.push({ answer, reject }));
+				if (path === "/api/chats/" + vectors.id + "?view=coverage") return Response.json({ coverage: null });
 				if (path === "/api/dsh-workspace") return Response.json(ws);
 				if (path === "/api/graph/sources") return Response.json({ organization: { folders: [], placements: {} }, sources: [] });
 				if (path === "/api/subscriptions") return Response.json({ native: [], chatgpt: {
 					available: false, pending: false, allowBackgroundUse: false, activeId: null, accounts: [], error: null,
 				} });
+			}
+			if (method === "DELETE" && path === "/api/chats/" + vectors.id + "?mode=preserve-graph") {
+				return new Promise<Response>(resolve => deletes.push(resolve));
 			}
 			unexpected.push(method + " " + path);
 			throw new Error("Unexpected synthetic route");
@@ -83,7 +91,7 @@ async function mount(t: TestContext, language: "zh" | "en" = "en") {
 	});
 	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, replace() {}, async prefetch() {},
 		push(path: string) { routes.push(path); } };
-	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
+	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent(name, cb) { events.set(name, cb); } });
 	await act(async () => root.render(
 		<AppRouterContext.Provider value={router}><PathnameContext.Provider value="/">
 			<ServerEventsProvider connect={connect}><LanguageProvider initial={language}><SidebarProvider>
@@ -111,7 +119,18 @@ async function mount(t: TestContext, language: "zh" | "en" = "en") {
 	});
 	const answer = (i: number, response: Response) => act(async () => { reads[i]!.answer(response); });
 	const reject = (i: number) => act(async () => { reads[i]!.reject(new Error("Synthetic connection refusal")); });
-	return { reads, status, retry, ids, list, search, focus, click, selectSearch, key, refresh, answer, reject, routes, unexpected,
+	const context = (id: string) => act(async () => {
+		const row = list.querySelector<HTMLElement>('[data-session-id="' + id + '"]');
+		assert.ok(row);
+		row.dispatchEvent(new dom.window.Event("contextmenu", { bubbles: true, cancelable: true }));
+	});
+	const deletionNotice = () => act(async () => {
+		const listener = events.get("chats-changed");
+		assert.ok(listener);
+		listener(JSON.stringify({}));
+		await new Promise(resolve => setTimeout(resolve, 265)); // existing 250ms debounce
+	});
+	return { context, deletionNotice, deletes, query: (selector: string) => dom.document.querySelector<HTMLElement>(selector), reads, status, retry, ids, list, search, focus, click, selectSearch, key, refresh, answer, reject, routes, unexpected,
 		active: () => dom.document.activeElement,
 		selected: () => list.querySelector('[data-testid="session-row-kbd"]')?.getAttribute("data-session-id"),
 	};
@@ -219,5 +238,49 @@ test("sidebar keeps the chosen lesson from a refused refresh through successful 
 	await f.key("Enter");
 	assert.deepEqual(f.routes, ["/chat/" + a.id]);
 	assert.equal(f.reads.length, 3);
+	assert.deepEqual(f.unexpected, []);
+});
+
+test("established deletion stays removed when the earlier mounted sidebar list finally responds", async t => {
+	const f = await mount(t);
+	const before = [vectors, limits, remote];
+	await f.answer(0, Response.json({ chats: before }));
+	assert.deepEqual(f.ids(), [limits.id, vectors.id]);
+	await f.refresh();
+	assert.equal(f.reads.length, 2, "an older list request is in flight");
+	const open = async () => { await f.context(vectors.id); await f.click('[data-testid="ctx-delete"]'); };
+	const dialog = () => f.query('[data-testid="delete-session-dialog"]');
+	await open();
+	assert.ok(dialog());
+	await f.click('[data-testid="delete-cancel"]');
+	assert.equal(dialog(), null);
+	assert.equal(f.deletes.length, 0);
+	assert.deepEqual(f.ids(), [limits.id, vectors.id]);
+	await open();
+	await f.click('[data-testid="delete-confirm"]');
+	assert.equal(f.deletes.length, 1);
+	await act(async () => f.deletes[0]!(Response.json({ code: "jobs_running", error: "Synthetic deletion refused." }, { status: 409 })));
+	assert.match(f.query('[data-testid="delete-failure"]')?.textContent ?? "", /Synthetic deletion refused/);
+	assert.ok(dialog());
+	assert.deepEqual(f.ids(), [limits.id, vectors.id], "a refused explicit deletion leaves both rows");
+	await f.click('[data-testid="delete-retry"]');
+	assert.equal(f.deletes.length, 2);
+	const after = [limits, newLocal, remote];
+	await act(async () => f.deletes[1]!(Response.json({ ok: true, graphRevision: 1 })));
+	assert.equal(dialog(), null);
+	assert.deepEqual(f.ids(), [limits.id], "acknowledged delete immediately removes only its own row");
+	await f.deletionNotice();
+	assert.equal(f.reads.length, 2, "existing event coalescing issues no request while older read is pending");
+	assert.deepEqual(f.routes, []);
+	assert.deepEqual(f.unexpected, []);
+	await f.answer(1, Response.json({ chats: [vectors, { ...limits, title: "Limits updated in snapshot" }, remote] }));
+	assert.match(f.list.textContent ?? "", /Limits updated in snapshot/, "unrelated older-snapshot row contents still pass through");
+	assert.deepEqual(f.ids(), [limits.id], "an earlier local list result cannot revive the confirmed deleted row");
+	assert.equal(f.reads.length, 2, "no extra automatic request");
+	await f.refresh();
+	assert.equal(f.reads.length, 3);
+	await f.answer(2, Response.json({ chats: after }));
+	assert.deepEqual(f.ids(), [limits.id, newLocal.id], "ordinary new canonical list is accepted without a lasting mask");
+	assert.equal(f.deletes.length, 2, "no additional mutation");
 	assert.deepEqual(f.unexpected, []);
 });
