@@ -137,7 +137,7 @@ it("keeps a recorded quote open across redraws but uses the latest text and sour
 	}}>
 		<output>{revision}</output><div id="recorded-quote"><PathText text={text} /></div>
 	</CitationActionsContext.Provider>;
-	const fixture = await mountPluginChrome({} as Parameters<typeof mountPluginChrome>[0], render(recorded, 0), {
+	const fixture = await mountPluginChrome({ activate() {} }, render(recorded, 0), {
 		prepareDom() {
 			const original = Object.getOwnPropertyDescriptor(globalThis, "React");
 			Object.defineProperty(globalThis, "React", { value: React, configurable: true, writable: true });
