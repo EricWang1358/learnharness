@@ -482,7 +482,7 @@ it("a mounted conclusion retains text across parent updates but uses the latest 
 	const view = (current: ArtifactPartProps["part"], parentTick: number) => <LanguageProvider initial="en">
 		<LocaleControl /><div data-fixture-turn={parentTick}><ConcludeCard part={current} /></div>
 	</LanguageProvider>;
-	const f = await mountPluginChrome({}, view(initial, 0));
+	const f = await mountPluginChrome({ activate() {} }, view(initial, 0));
 	try {
 		const card = () => f.document.querySelector('[data-testid="conclude-card"]')!;
 		const html = card().outerHTML;
