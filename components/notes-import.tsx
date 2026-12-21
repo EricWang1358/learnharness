@@ -9,6 +9,7 @@ import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath, type ImageRecognition, type ImportReport } from "./notes-import-queue";
 import { useUiText } from "./ui-language";
 import { useLargePdfAdvice } from "./large-pdf-advice";
+import { OpenImportTopics } from "./dsh/import-topics";
 import { useSettingsSaved } from "./settings-signal";
 import { FACTORY_SETTINGS, isImportConcurrency, type ImportConcurrency } from "@/src/core";
 
@@ -26,6 +27,9 @@ export interface NotesImportResult {
 	code?: string;
 	missing?: string[];
 	provider?: string;
+	localPort?: number;
+	stage?: "extractor" | "auditor";
+	retryable?: boolean;
 	slots?: string[];
 	notice?: string;
 	skippedImagePages?: number;
@@ -48,6 +52,11 @@ export function parseNotesImportResults(body: unknown, files: readonly File[]): 
 		if (r.stats !== undefined && (!r.stats || typeof r.stats !== "object" || !Number.isFinite(r.stats.nodes) || r.stats.nodes < 0 || (r.stats.chains !== undefined && (!Number.isFinite(r.stats.chains) || r.stats.chains < 0)))) throw invalid();
 		if (r.ok && !r.stats) throw invalid();
 		if (!r.ok && typeof r.error !== "string") throw invalid();
+		if (r.stage !== undefined && r.stage !== "extractor" && r.stage !== "auditor") throw invalid();
+		if (r.localPort !== undefined && (r.code !== "extraction_local_refused" ||
+			!Number.isInteger(r.localPort) || r.localPort < 1 || r.localPort > 65535)) throw invalid();
+		if (r.retryable !== undefined && (typeof r.retryable !== "boolean" ||
+			(r.retryable && (r.outcome !== "failed" || r.stats?.nodes || r.stats?.chains || r.recognizedImagePages)))) throw invalid();
 		if (r.skippedImagePages !== undefined && (!Number.isSafeInteger(r.skippedImagePages) || r.skippedImagePages < 0)) throw invalid();
 		if (r.recognizedImagePages !== undefined && (!Number.isSafeInteger(r.recognizedImagePages) ||
 			r.recognizedImagePages < 0 || r.recognizedImagePages > IMAGE_RECOGNITION_MAX_PAGES ||
@@ -136,6 +145,9 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 			work: snapshot.work,
 			cancelWaiting: pageImportQueue.cancelWaiting,
 			dismiss: pageImportQueue.dismiss,
+			retry(report: ImportReport) {
+				if (pageImportQueue.retry(report, concurrency)) latest.current.onStart?.();
+			},
 			recognize(report: ImportReport) {
 				if (pageImportQueue.recognize(report, concurrency)) latest.current.onStart?.();
 			},
@@ -192,6 +204,7 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 		}
 	}, [open, popupLayer.isTop, interactions]);
 	const t = useUiText();
+	const openTopics = useContext(OpenImportTopics);
 	const label = t("Extract files into the graph");
 	const choices = [[t("Files"), filesRef], [t("Folder"), folderRef]] as const;
 	return (
@@ -220,9 +233,13 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 						event.stopPropagation();
 						items[next]?.focus({ preventScroll: true });
 					}}>
-					<div role="none"><p id={hintId} className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">{t("For lessons, attach material to a session instead.")}</p></div>
+					<div role="none"><p id={hintId} className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">{openTopics
+						? t("Extract topics into the global graph, or study a previous import.") : t("For lessons, attach material to a session instead.")}</p></div>
 					{choices.map(([label, input]) => <button key={label} type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
 						onClick={() => { close(true); input.current?.click(); }}>{label}</button>)}
+					{openTopics && <button type="button" role="menuitem" data-testid="browse-imports"
+						className="mt-1 block w-full border-t px-2 py-2 text-left text-xs hover:bg-accent"
+						onClick={() => { close(); openTopics(null); }}>{t("Learn from imported files")}</button>}
 				</div>
 			)}
 		</div>

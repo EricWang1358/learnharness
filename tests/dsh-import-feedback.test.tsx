@@ -3,7 +3,8 @@ import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import React, { act } from "react";
 import { NotesImportFeedback } from "../components/dsh/import-feedback.tsx";
-import { NotesImportPolicy, parseNotesImportResults, postNotesImport, useNotesImport, type NotesImportResult } from "../components/notes-import.tsx";
+import { ImportTopics, OpenImportTopics } from "../components/dsh/import-topics.tsx";
+import { NotesImportControl, NotesImportPolicy, parseNotesImportResults, postNotesImport, useNotesImport, type NotesImportResult } from "../components/notes-import.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { createNotesImportQueue } from "../components/notes-import-queue.ts";
 import { LanguageProvider } from "../components/ui-language.tsx";
@@ -20,12 +21,172 @@ const scanned: NotesImportResult = {
 test("image capability, file identity and page counts must be verified before showing an action", async () => {
 	const files = [pdf("scan")];
 	for (const invalid of [
+		{ localPort: 3425 }, { code: "extraction_local_refused", localPort: 65536 }, { stage: "other" },
+		{ retryable: "true" }, { retryable: true, outcome: "partial" }, { retryable: true, stats: { nodes: 1 } },
+		{ retryable: true, recognizedImagePages: 1 },
 		{ skippedImagePages: -1 }, { skippedImagePages: 0 }, { skippedImagePages: 1.5 }, { skippedImagePages: "3" },
 		{ imageModel: null }, { imageModel: { ...imageModel, supportsImages: "no" } },
 		{ imageModel: { ...imageModel, provider: "" } }, { imageModel: { ...imageModel, id: 123 } },
 		{ recognizedImagePages: -1 }, { recognizedImagePages: IMAGE_RECOGNITION_MAX_PAGES + 1 },
 	]) assert.throws(() => parseNotesImportResults({ results: [{ ...scanned, ...invalid }] }, files), /Invalid import response/);
 	await assert.rejects(postNotesImport(files.concat(files), { provider: "test", id: "vision", pages: 2 }), /one PDF/);
+});
+
+test("manual retries keep exact file identity and revoke stale clicks, including previous scan consent", async () => {
+	const a = pdf("first"), b = pdf("second");
+	const requests: File[] = [];
+	const failed: NotesImportResult = { requestIndex: 0, filePath: a.name, outcome: "failed", ok: false,
+		code: "extraction_local_refused", error: "stopped", stage: "extractor", provider: "magpie", retryable: true };
+	const queue = createNotesImportQueue(async ([file], approval) => {
+		requests.push(file!);
+		if (file === b) {
+			if (approval) return [{ ...failed, recognizedImagePages: 0 }];
+			return [scanned];
+		}
+		return [failed];
+	});
+	queue.append([a, b]);
+	await setImmediate();
+	const [first, scan] = queue.getSnapshot().reports!;
+	assert.equal(queue.retry(scan!), false);
+	assert.equal(queue.recognize(first!), false);
+	assert.ok(queue.recognize(scan!));
+	await setImmediate();
+	const second = queue.getSnapshot().reports![1]!;
+	assert.equal(second.recognition, undefined);
+	assert.ok(queue.retry(second));
+	assert.equal(queue.retry(second), false);
+	await setImmediate();
+	assert.ok(queue.getSnapshot().reports![1]!.recognition, "the original authorization was not reused");
+	assert.equal(requests[3], b);
+	assert.ok(queue.retry(first!));
+	assert.equal(queue.retry(first!), false);
+	await setImmediate();
+	assert.equal(requests[4], a);
+	const stale = queue.getSnapshot().reports![0]!;
+	queue.append([a]);
+	assert.equal(queue.retry(stale), false);
+	await setImmediate();
+	const current = queue.getSnapshot().reports![0]!;
+	queue.dismiss();
+	assert.equal(queue.retry(current), false);
+	assert.equal(requests.length, 6);
+});
+
+test("one failed file can be retried without the picker, and its topics are limited to that file in the global graph", async t => {
+	const old = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => { if (old === undefined) delete process.env.LH_RELEASE_PREFIX; else process.env.LH_RELEASE_PREFIX = old; });
+	let current!: ReturnType<typeof useNotesImport>;
+	let starts = 0, posts = 0, reads = 0;
+	const drafts: [string, string[]][] = [];
+	function Graph() {
+		current = useNotesImport({ onStart() { starts++; } });
+		const [source, setSource] = React.useState<string | null>();
+		return <LanguageProvider initial="zh">
+			<OpenImportTopics.Provider value={setSource}><NotesImportFeedback state={current} /></OpenImportTopics.Provider>
+			{source && <ImportTopics filePath={source} onClose={() => setSource(undefined)}
+				onStudy={(mode, picks) => drafts.push([mode, picks.map(row => row.id)])} />}
+		</LanguageProvider>;
+	}
+	const file = pdf("synthetic bytes");
+	const f = await mountPluginChrome({ activate() {} }, <Graph />, { fetch: async (url, init) => {
+		if (url === "/api/graph?practice=1") {
+			if (++reads === 1) return new Response("", { status: 503 });
+			return Response.json({
+				fileSources: { src_a: file.name, src_b: "another/" + file.name },
+				propositions: [
+					{ id: "one", name: "样本空间", statement: "此文件的具体说明", provenance: [{ chatId: "src_a" }] },
+					{ id: "two", name: "条件概率", statement: "合并过的知识点", provenance: [{ chatId: "other" }, { chatId: "src_a" }] },
+					{ id: "three", name: "无关节点", statement: "不应展示", provenance: [{ chatId: "src_b" }] },
+				],
+			});
+		}
+		assert.equal(url, "/api/graph/import");
+		const form = init!.body as FormData;
+		assert.equal(await (form.get("files") as File).text(), "synthetic bytes");
+		const base = { filePath: file.name, requestIndex: 0 };
+		return Response.json({ results: [++posts === 1
+			? { ...base, outcome: "failed", ok: false, code: "extraction_local_refused", provider: "magpie",
+				stage: "extractor", localPort: 3425, error: "private upstream detail", retryable: true }
+			: { ...base, outcome: "completed", ok: true, stats: { nodes: 107, chains: 7 }, notice: "Scanned pages may have errors." }] });
+	} });
+	t.after(f.close);
+	const query = (id: string) => f.document.querySelector<HTMLElement>('[data-testid="' + id + '"]');
+	const panel = () => query("notes-import-feedback")!.textContent!;
+	await act(async () => { current.onImportFiles([file] as unknown as FileList); });
+	assert.match(panel(), /请检查 Magpie 是否已启动.*3425.*提取模型/);
+	assert.doesNotMatch(panel(), /private|timeout|超时/);
+	assert.equal(posts, 1);
+	await f.click(query("retry-import")!);
+	assert.equal(starts, 2);
+	assert.match(panel(), /全局图谱.*新增 107 个知识点、7 条推理链/);
+	assert.doesNotMatch(panel(), /核对|Magpie|扫描/);
+	assert.equal(query("retry-import"), null);
+	assert.equal(reads, 0);
+	await f.click(query("view-import-topics")!);
+	const dialog = query("import-topics")!;
+	assert.match(dialog.textContent!, /无需再次导入/);
+	await f.click(dialog.querySelector<HTMLButtonElement>(".ds-button")!);
+	assert.match(dialog.textContent!, /2 \/ 2.*样本空间.*此文件的具体说明.*条件概率.*合并过的知识点/);
+	assert.doesNotMatch(dialog.textContent!, /无关节点|不应展示/);
+	const study = query("study-import") as HTMLButtonElement, practice = query("practice-import") as HTMLButtonElement;
+	assert.ok(study.disabled && practice.disabled);
+	const pickAll = Array.from(dialog.querySelectorAll("button")).find(button => button.textContent === "全选")!;
+	await f.click(pickAll);
+	assert.match(dialog.textContent!, /已选 2 个知识点.*带我学.*考考我/);
+	await f.click(study);
+	await f.click(practice);
+	assert.deepEqual(drafts, [["teach", ["one", "two"]], ["practice", ["one", "two"]]]);
+	await f.click(pickAll);
+	assert.ok(study.disabled && practice.disabled);
+	assert.equal(reads, 2, "only opening the list and explicitly retrying it should read the graph");
+	assert.equal(posts, 2, "review only reads the graph");
+	await f.click(dialog.querySelector<HTMLButtonElement>(".ds-icon")!);
+	await f.click(query("dismiss-import-feedback")!);
+});
+
+test("the existing import menu browses files once and copies only topic fields into a draft", async t => {
+	let reads = 0;
+	const drafts: unknown[] = [];
+	function Library() {
+		const [file, setFile] = React.useState<string | null>();
+		return <LanguageProvider initial="zh"><OpenImportTopics.Provider value={setFile}>
+			<NotesImportControl importing={false} onImportFiles={() => assert.fail("no new import")} />
+			{file !== undefined && <ImportTopics filePath={file} onClose={() => setFile(undefined)}
+				onStudy={(mode, picks, path) => drafts.push({ mode, picks, path })} />}
+		</OpenImportTopics.Provider></LanguageProvider>;
+	}
+	const f = await mountPluginChrome({ activate() {} }, <Library />, { fetch: async url => {
+		assert.equal(url, "/api/graph?practice=1");
+		reads++;
+		return Response.json({
+			fileSources: { big: "1/book.pdf", small: "2/book.pdf" },
+			startedFrom: { p0: [{ id: "old", title: "已有课程", practice: false }] },
+			propositions: Array.from({ length: 65 }, (_, i) => ({
+				id: "p" + i, name: "考点 " + i, statement: "说明", provenance: i === 0
+					? [{ chatId: "big" }, { chatId: "small" }, { chatId: "small" }] : [{ chatId: "big" }],
+			})),
+		});
+	} });
+	t.after(f.close);
+	const query = (id: string) => f.document.querySelector<HTMLButtonElement>('[data-testid="' + id + '"]')!;
+	assert.equal(reads, 0);
+	await f.click(query("import-notes"));
+	await f.click(query("browse-imports"));
+	const dialog = query("import-topics");
+	assert.match(dialog.textContent!, /1\/book.pdf65 个知识点.*2\/book.pdf1 个知识点/);
+	await f.click(query("imported-file"));
+	const all = () => Array.from(dialog.querySelectorAll("button")).find(button => button.textContent === "全选")!;
+	assert.equal(all().disabled, true);
+	assert.match(dialog.textContent!, /最多选 64 个/);
+	await f.click(dialog.querySelector<HTMLButtonElement>('button[aria-label="返回"]')!);
+	await f.click(dialog.querySelectorAll<HTMLButtonElement>('[data-testid="imported-file"]')[1]!);
+	assert.equal(query("topic-sessions").querySelector("a")?.getAttribute("href"), "/chat/old");
+	await f.click(all());
+	await f.click(query("practice-import"));
+	assert.deepEqual(drafts, [{ mode: "practice", picks: [{ id: "p0", name: "考点 0", statement: "说明" }], path: "2/book.pdf" }]);
+	assert.equal(reads, 1);
 });
 
 test("recognition is one-shot, file-specific, and revoked by dismissal or a new selection", async () => {

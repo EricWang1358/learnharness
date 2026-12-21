@@ -2,6 +2,7 @@
 import { useUiText } from "./ui-language";
 import { useWorkspace } from "./dsh/workspace";
 import { CourseActions, CourseToolbar } from "./dsh/course-controls";
+import { ImportTopics, OpenImportTopics } from "./dsh/import-topics";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
@@ -11,7 +12,7 @@ import { ArrowUpIcon, CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { NotesImportPolicy } from "@/components/notes-import";
-import type { ImportConcurrency } from "@/src/core";
+import type { GraphContextPick, ImportConcurrency } from "@/src/core";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
@@ -121,10 +122,44 @@ export function Home({
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
 	const [mode, setMode] = useState<"teach" | "practice">("teach");
-	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
+	const [practiceProps, setPracticeProps] = useState<GraphContextPick[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
 	const pickedIds = useMemo(() => new Set(practiceProps.map((p) => p.id)), [practiceProps]);
+	const [reviewFile, setReviewFile] = useState<string | null>();
+	const [pickedFile, setPickedFile] = useState<string>();
+	const generatedDraft = useRef("");
+	const changePicks = useCallback((picks: GraphContextPick[]) => {
+		setPickedFile(undefined);
+		setPracticeProps(picks);
+		if (!picks.length && generatedDraft.current && topicRef.current === generatedDraft.current) {
+			generatedDraft.current = topicRef.current = "";
+			setTopic("");
+		}
+	}, []);
+	function chooseMode(next: "teach" | "practice", fromFile = false) {
+		setMode(next);
+		// Mode changes can replace our own starter but never the learner's text.
+		const draft = topicRef.current;
+		if ((fromFile && !draft.trim() && !dictation.active) || (generatedDraft.current && draft === generatedDraft.current)) {
+			const text = next === "teach" ? uiText("Start with the selected topics. Fill in prerequisites as needed, show an application, then check my understanding in a different situation.")
+				: uiText("Quiz me on the selected topics, one question at a time.");
+			generatedDraft.current = text;
+			topicRef.current = text;
+			setTopic(text);
+		}
+	}
+	function studyFile(next: "teach" | "practice", picks: GraphContextPick[], source: string) {
+		if (!workspace || !source || startingRef.current) return;
+		setPracticeProps(picks);
+		setPickedFile(source);
+		workspace.setDraft({ ...workspace.draft, mode: "learn" });
+		chooseMode(next, true);
+		setReviewFile(undefined);
+		requestAnimationFrame(() => {
+			if (isInteractionScopeEligible(topicInputRef.current, controller)) topicInputRef.current?.focus({ preventScroll: true });
+		});
+	}
 
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while a
 	 * run is live with the topic still deferred in the run's buffer — stop
@@ -226,22 +261,24 @@ export function Home({
 			<div className="relative min-w-0 flex-1">
 			<main className="absolute inset-0">
 				<NotesImportPolicy initial={importConcurrency}>
+				<OpenImportTopics.Provider value={workspace ? setReviewFile : null}>
 				{rendering ? (
 					<GraphView
 						folderFilterSlot={folderFilterSlot}
 						chainSelectOpen={chainSelectOpen}
 						practiceSelection={pickedIds}
-						onPracticeSelectionChange={setPracticeProps}
+						onPracticeSelectionChange={changePicks}
 						onChainSelectClose={() => setChainSelectOpen(false)}
 					/>
 				) : (
 					<MinimalHome
 						chainSelectOpen={chainSelectOpen}
 						practiceSelection={pickedIds}
-						onPracticeSelectionChange={setPracticeProps}
+						onPracticeSelectionChange={changePicks}
 						onChainSelectClose={() => setChainSelectOpen(false)}
 					/>
 				)}
+				</OpenImportTopics.Provider>
 				</NotesImportPolicy>
 			</main>
 
@@ -263,8 +300,8 @@ export function Home({
 						picker={(practiceProps.length > 0 || mode === "practice") && (
 							<NodePickerControl
 								count={practiceProps.length}
-								onOpen={() => setChainSelectOpen(true)}
-								onClear={() => setPracticeProps([])}
+								onOpen={() => pickedFile ? setReviewFile(pickedFile) : setChainSelectOpen(true)}
+								onClear={() => changePicks([])}
 							/>
 						)}
 						setup={zeroKeys ? (
@@ -302,6 +339,7 @@ export function Home({
 						fileInsertion={!busy}
 						value={topic}
 						onValueChange={(value) => {
+							generatedDraft.current = "";
 							topicRef.current = value;
 							setTopic(value);
 						}}
@@ -355,7 +393,7 @@ export function Home({
 										type="button"
 										data-testid={`home-mode-${m}`}
 										disabled={busy}
-										onClick={() => setMode(m)}
+										onClick={() => chooseMode(m)}
 										className={
 											"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
 											(mode === m
@@ -395,6 +433,8 @@ export function Home({
 			</header>
 			</div>
 			<RightPanelRegion regionRef={panelRef} />
+			{reviewFile !== undefined && <ImportTopics key={reviewFile} filePath={reviewFile} initialSelection={pickedIds}
+				onClose={() => setReviewFile(undefined)} onStudy={studyFile} busy={busy} />}
 
 			{/* First-run setup (unconfigured): the CTA's target and the send
 			    interception's landing surface — stage 1 is the self-contained

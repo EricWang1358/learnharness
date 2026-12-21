@@ -4,6 +4,7 @@ import { POST } from "../app/api/graph/import/route.ts";
 import { extraction, sourceDirectory } from "../src/server/index.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../src/core/settings.ts";
 import { createExtractionPipeline, NotesImportError } from "../src/agent/subagents/extraction.ts";
+import { extractionNetworkError } from "../src/agent/subagents/extraction-network.ts";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { stores } from "../src/server/stores.ts";
 import type { GraphStore } from "../src/core/ports.ts";
@@ -55,6 +56,29 @@ it("route keeps three-worker batching, request positions and mixed per-file outc
 	assert.deepEqual(results.find((r: { filePath: string }) => r.filePath === "models.md").missing, ["cheap"]);
 	const key = results.find((r: { filePath: string }) => r.filePath === "key.md");
 	assert.equal(key.code, "provider_key_missing"); assert.equal(key.provider, "openai"); assert.deepEqual(key.slots, ["cheap"]);
+});
+
+it("carries only safe connection details and requires proof the graph merge never began for one-click retry", async () => {
+	const failure = extractionNetworkError(new Error("connect ECONNREFUSED 127.0.0.1:3425\nBearer secret"), "auditor", "magpie")!;
+	extraction.importNotes = async ({ filePath }) => {
+		throw new NotesImportError("failed", { nodes: 0, chains: 0 }, "sensitive: Bearer secret", {
+			cause: failure, mergeStarted: filePath === "uncertain.md",
+		});
+	};
+	try {
+		const { results } = await (await POST(request(["offline.md", "uncertain.md"]))).json();
+		const byIndex = (index: number) => results.find((row: { requestIndex: number }) => row.requestIndex === index);
+		const offline = byIndex(0);
+		assert.equal(offline.code, "extraction_local_refused");
+		assert.equal(offline.outcome, "failed");
+		assert.equal(offline.provider, "magpie");
+		assert.equal(offline.stage, "auditor");
+		assert.equal(offline.localPort, 3425);
+		assert.equal(offline.retryable, true);
+		assert.equal(byIndex(1).outcome, "partial");
+		assert.equal(byIndex(1).retryable, undefined);
+		assert.doesNotMatch(JSON.stringify(results), /secret|sensitive|Bearer|127\.0\.0\.1/);
+	} finally { extraction.importNotes = original; }
 });
 
 it("real route plus in-memory ledgers and faux stages reprocess identical imports for all four filename cases", async () => {

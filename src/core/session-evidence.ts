@@ -282,11 +282,17 @@ function sideEvidence(record: ChatRecord): SideEvidenceMessage[] | null {
 /** Project only original learner-facing evidence in this saved file. Do not
  * use compacted provider replay, inherited history, or model/tool internals. */
 export function projectSessionEvidence(record: ChatRecord): SessionEvidence | null {
-	const messages = record.messages;
-	const identities = new Set(messages.map(m => m?.id));
-	if (identities.size !== messages.length || !messages.every(nativeShape)) return null;
 	const sideMessages = sideEvidence(record);
 	if (!sideMessages) return null;
+	const events = projectLessonEvents(record.messages);
+	return events ? { events, sideMessages } : null;
+}
+
+/** The visible main conversation only. This also works against an open
+ * transcript without loading the course record or any side conversations. */
+export function projectLessonEvents(messages: readonly LhMessage[]): SessionEvidenceEvent[] | null {
+	const identities = new Set(messages.map(m => m?.id));
+	if (identities.size !== messages.length || !messages.every(nativeShape)) return null;
 	const byOwner = occurrences(messages);
 	const nativeErrors = new Map<string, { event: LhMessage; index: number }>();
 	for (const [index, event] of messages.entries()) {
@@ -368,5 +374,5 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 			}
 		}
 	}
-	return { events, sideMessages };
+	return events;
 }

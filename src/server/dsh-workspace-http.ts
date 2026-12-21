@@ -12,7 +12,11 @@ import { suggestRetest } from "./dsh-retest-order.ts";
 import { creatorHistory, creatorRevisions, interludesRunning } from "./dsh-interlude.ts";
 import { importCourses, oldCourses } from "./dsh-legacy-courses.ts";
 import { chooseLane, isAccess, isDshMode, type AssistantModel, type WorkspaceFile, type WorkspaceView } from "../core/dsh-workspace.ts";
-import { stores } from "./stores.ts";
+import { effectiveSettings, stores } from "./stores.ts";
+import { graphToolsEnabled } from "../core/settings-resolution.ts";
+import { isLinkProposal, KNOWLEDGE_LINK_TOOL } from "../core/knowledge-links.ts";
+import { studyGraphFor } from "./graph.ts";
+import { studyLinks } from "./study-link-store.ts";
 import { CONFIDENCE_STOPS } from "../core/question-core.ts";
 
 const respond = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -238,6 +242,25 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		return ok();
 	}
 	const id = courseId(course);
+	if (action === "study-links") {
+		const batch = checkedString(b.batch);
+		// Accept an opaque receipt reference, never client-provided endpoints,
+		// scope or reasons. The model-facing tool itself cannot invoke this path.
+		const record = stores.chatStore.getChat(id)!;
+		const result = record.messages.find(m => m.role === "toolResult" && m.toolName === KNOWLEDGE_LINK_TOOL &&
+			!m.isError && isLinkProposal(m.details) && m.details.id === batch);
+		const proposal = result?.role === "toolResult" ? result.details : null;
+		requireCourse(isLinkProposal(proposal), "这条串联建议已失效，请重新生成。", 404);
+		if (b.operation === "status") return respond({ saved: studyLinks.saved(id, batch) });
+		if (b.operation === "undo") {
+			studyLinks.undo(id, batch);
+			return ok({ saved: false });
+		}
+		requireCourse(b.operation === "save", "无效的串联操作。");
+		requireCourse(graphToolsEnabled(effectiveSettings()), "图谱或图谱工具已关闭，未保存虚线。", 403);
+		studyLinks.confirm(id, proposal, studyGraphFor(id, proposal.scope));
+		return ok({ saved: true });
+	}
 	if (action === "creator-read") return respond(creatorHistory(id));
 	if (action === "creator") return ok({ turn: await runWhilePaused(id, checkedString(b.text, 32000)) });
 	if (action === "ask-teacher") return ok({ turn: await runWhilePaused(id, checkedString(b.text, 32000), {

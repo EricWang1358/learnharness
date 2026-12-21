@@ -135,6 +135,14 @@ test("legacy import keeps visible history offline and makes validated lesson pla
 		const linked = { chatId: other.id, messageId: "other-anchor" };
 		stores.graphStore.appendNode({ id: "n_shared", name: "Shared concept", statement: "Shared example", aliases: [],
 			provenance: [birth, linked], createdAt: saved.createdAt });
+		const { newGraphContextMessage } = await import("../../src/core/native-messages.ts");
+		const pick = { id: "n_shared", name: "Shared concept", statement: "Shared example" };
+		const seed = newGraphContextMessage([pick, pick, { ...pick, id: "removed" }], []);
+		stores.chatStore.saveMessages(other.id, [seed]);
+		assert.equal(classroomGraph().startedFrom, undefined, "a draft is not a visit");
+		stores.chatStore.saveMessages(other.id, [seed, { role: "user", id: "learn", content: "private answer", timestamp: 1 }]);
+		const startedFrom = { n_shared: [{ id: other.id, title: other.title, practice: false }] };
+		assert.deepEqual(practicePicker().startedFrom, startedFrom, "no deleted picks, double links or submitted content");
 		const request = (spaceId?: string) => {
 			const url = new URL("http://localhost/api/graph");
 			if (spaceId) url.searchParams.set("space", spaceId);
@@ -146,6 +154,8 @@ test("legacy import keeps visible history offline and makes validated lesson pla
 			assert.equal(response.headers.get("cache-control"), "no-store");
 			const view: ReturnType<typeof classroomGraph> = await response.json();
 			assert.deepEqual(view.propositions.find(node => node.id === "n_shared")?.provenance, expected);
+			assert.deepEqual(view.startedFrom, !spaceId || spaceId === outside.id ? startedFrom : undefined);
+			assert.deepEqual(view.logicalEdges, [], "starting a lesson never asserts an implication");
 		}
 		const index = path.join(courses.folder, "courses.json");
 		const originalIndex = fs.readFileSync(index);

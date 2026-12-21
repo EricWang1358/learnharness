@@ -58,12 +58,14 @@ async function copyText(text: string, origin?: HTMLButtonElement): Promise<{ ok:
  *  failed copy gets visible text. */
 export function MarkdownCopy({
 	toolbar = false,
+	turn = false,
 	getText,
 	label,
 	className,
 }: {
 	getText: () => string | undefined;
 	toolbar?: boolean;
+	turn?: boolean;
 	label: string;
 	className?: string;
 }) {
@@ -81,11 +83,12 @@ export function MarkdownCopy({
 			<button
 				type="button"
 				aria-label={uiText(label)}
-				title={toolbar ? uiText(label) : undefined}
-				data-testid={toolbar ? "copy-selection-markdown" : "md-copy"}
+				title={toolbar || turn ? uiText(label) : undefined}
+				data-testid={turn ? "copy-lesson-turn" : toolbar ? "copy-selection-markdown" : "md-copy"}
 				onPointerDown={toolbar ? e => e.preventDefault() : undefined}
 				className={toolbar
 					? "inline-flex h-6 items-center gap-1 rounded-md border bg-popover px-2 text-xs font-medium shadow-md hover:bg-accent"
+					: turn ? "flex size-6 items-center justify-center rounded-md text-muted-foreground/50 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 					: "flex size-6 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/md:opacity-100"}
 				onClick={(e) => {
 					blurAfterPointerClick(e);

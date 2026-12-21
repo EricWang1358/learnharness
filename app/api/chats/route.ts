@@ -1,5 +1,5 @@
 import {
-	chainsForSelection, danglingQuestionOf, formatChainLine, isAccess, isDshMode, newGraphContextMessage,
+	chainsForSelection, danglingQuestionOf, formatChainLine, isAccess, isDshMode, MAX_GRAPH_CONTEXT_PICKS, newGraphContextMessage,
 	phaseAt3Lh, productDshModelStatus, THINKING_LEVELS, type ChatListItem, type ChatSettings, type GraphContextPick, type RetestBatch,
 } from "@/src/core";
 import {
@@ -194,7 +194,7 @@ export async function POST(req: Request) {
 							typeof (p as GraphContextPick).name === "string" &&
 							typeof (p as GraphContextPick).statement === "string",
 					)
-					.slice(0, 64)
+					.slice(0, MAX_GRAPH_CONTEXT_PICKS)
 			: [];
 	if (picks.length > 0) {
 		const byId = new Map(stores.graphStore.readNodes().map((n) => [n.id, n]));

@@ -48,6 +48,9 @@ import { BrailleSpinner } from "@/components/braille-spinner";
 import { ToolPartRenderer, transcriptToolDisplay } from "@/components/plugin-renderers";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
+import { MarkdownCopy } from "@/components/markdown-copy";
+import { isLinkProposal, lessonExcerpt } from "@/src/core";
+import { StudyLinkPreview } from "@/components/dsh/study-link-preview";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { ChatSessionComposer } from "@/components/composer";
@@ -1425,7 +1428,20 @@ export function Chat({
 	const renderSideEntry = (sourceMessageId?: string) => {
 		if (managedDshBeta || !sourceMessageId) return null;
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <div className="mt-1 flex justify-end">
+		return <div className="mt-1 flex items-center justify-end gap-0.5">
+			{workspace && <MarkdownCopy key={sourceMessageId} turn label="Copy this reply or question with its answer and feedback"
+				getText={() => lessonExcerpt(nativeMessages, sourceMessageId, uiText, {
+					revealed(id, index) {
+						const input = inputViewReader.current?.();
+						if (input?.type !== "answer" && input?.type !== "plugin-question-answer") return false;
+						const part = input.question.occurrence;
+						return input.revealed && part.messageId === id && part.contentIndex === index;
+					},
+					explanationOpen(id, index) {
+						const open = transcriptElementRef.current?.querySelectorAll<HTMLElement>("[data-open-explanation]");
+						return !!open && [...open].some(el => el.dataset.openExplanation === JSON.stringify([id, index]));
+					},
+				})} />}
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 				data-has-history={hasHistory} aria-label={hasHistory ? uiText("Open side conversation") : uiText("Ask a side question")}
 				title={hasHistory ? uiText("Open side conversation") : uiText("Ask a side question")}
@@ -2071,6 +2087,10 @@ export function Chat({
 				case "data-plan-block":
 					// A frozen snapshot — rendered as carried, never re-derived.
 					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={planControl.open} />);
+				case "tool-propose_knowledge_links":
+					return workspace && part.state === "output-available" && isLinkProposal(part.output)
+						? rendered(<StudyLinkPreview key={part.output.id} course={chatId} proposal={part.output} />)
+						: rendered(null, "plain-tool");
 				case "tool-quiz":
 				case "tool-probe":
 				case "tool-ask_user_question":
@@ -2086,7 +2106,8 @@ export function Chat({
 					// Pending/streaming questions live in the dock; answered ones
 					// appear inline as graded records.
 					if (part.state === "output-available") {
-						return rendered(<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />);
+						return rendered(<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId}
+							explanationKey={JSON.stringify([part.sourceMessageId, part.sourceContentIndex])} />);
 					}
 					return rendered(null, "plain-tool");
 				}

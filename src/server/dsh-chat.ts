@@ -34,7 +34,9 @@ import { effectiveSettings, stores } from "./stores.ts";
 import { teachingPreferenceSection } from "./dsh-teaching-preferences.ts";
 import { checkFollowup, evidenceForTeacher, probeFollowup } from "./dsh-evidence.ts";
 import { DSH_GRAPH_PROMPT, dshGraphTool } from "./dsh-graph.ts";
-import { pickerGraph } from "./graph.ts";
+import { pickerGraph, studyGraphFor } from "./graph.ts";
+import { dshLinkTool, studyLinkScope, STUDY_LINK_PROMPT } from "./dsh-graph-links.ts";
+import type { LinkScope } from "../core/knowledge-links.ts";
 import { recoverCreator } from "./dsh-interlude.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
@@ -56,6 +58,7 @@ interface Binding {
 	handoff?: SteerMessage;
 	showPlan?: (tree: PlanTree) => void;
 	turnTitle?: string;
+	linkScope?: LinkScope;
 	active?: { view: string; before: ChatRecord; legacy: boolean };
 	nativeBefore?: ChatRecord;
 	legacyProvisioning?: boolean;
@@ -124,11 +127,15 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const { agent } = settings;
 	const desktop = binding.desktop;
 	const graphAccess = desktop && desktop.workspace.role !== "assistant" && graphToolsEnabled(settings);
+	const canLink = graphAccess && desktop.workspace.mode === "create";
+	const linking = () => canLink && binding.linkScope && graphToolsEnabled(effectiveSettings())
+		? studyGraphFor(chatId, binding.linkScope) : undefined;
 	const desktopTools = desktop ? [
 		delegationTool(chatId, desktop.tasks),
 		...(desktop.workspace.role !== "assistant" ? [assistantStatusTool(chatId, desktop.tasks)] : []),
 		renameCourseTool(chatId, stores.chatStore, () => binding.turnTitle ?? binding.nativeBefore?.title),
-		...(graphAccess ? [dshGraphTool(() => graphToolsEnabled(effectiveSettings()), () => pickerGraph())] : []),
+		...(graphAccess ? [dshGraphTool(() => graphToolsEnabled(effectiveSettings()), () => pickerGraph(), canLink ? linking : undefined)] : []),
+		...(canLink ? [dshLinkTool(linking)] : []),
 	] : [];
 	const canCloseLesson = desktop?.workspace.mode === "learn";
 	if (canCloseLesson) desktopTools.push(markLessonComplete);
@@ -139,7 +146,7 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const desktopPrompt = [canMakeDemo ? CREATOR_DELEGATION_PROMPT : DELEGATION_PROMPT, RENAME_PROMPT,
 		canCloseLesson && (binding.practice
 			? "Use conclude with endsSet=true on the last result of a requested set. A normal pause, hint or follow-up is not the end. Only if the learner ends the whole set between problems, call mark_lesson_complete once. Never delegate automatic notes."
-			: LESSON_END_PROMPT), graphAccess && DSH_GRAPH_PROMPT].filter(Boolean).join(" ");
+			: LESSON_END_PROMPT), graphAccess && DSH_GRAPH_PROMPT, canLink && STUDY_LINK_PROMPT].filter(Boolean).join(" ");
 	function coursePrompt(kind: AgentKind) {
 		const prompt = composeInstructions(kind, agent.prompts);
 		// The shared coverage paragraph names the two legacy Pi tools.
@@ -420,6 +427,8 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	const activeBinding = binding;
 	let stage: "reply" | "sync" | "handoff" = "reply";
 	binding.turnTitle = record.title;
+	binding.linkScope = !save && input.type === "text" && binding.desktop?.workspace.mode === "create" &&
+		binding.desktop.workspace.role !== "assistant" ? studyLinkScope(input.text) : undefined;
 	if (view) binding.active = { view, before: record, legacy: !!legacy };
 	const wire = createTurnStream();
 	let cancelled = false;
@@ -473,7 +482,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		const reports = !save && input.type !== "steers" ? activeBinding.desktop?.tasks.pendingReports(chatId) : undefined;
 		if (!save && activeBinding.desktop && input.type !== "steers") {
 			let evidence = "";
-			try { evidence = evidenceForTeacher({ ...record, messages: merged }, prompt.text); }
+			try { if (!activeBinding.linkScope) evidence = evidenceForTeacher({ ...record, messages: merged }, prompt.text); }
 			catch { /* An unreadable graph must not block a lesson. */ }
 			let followup: string | undefined;
 			if (!practice && activeBinding.desktop.workspace.mode === "learn" && input.type === "answer") {
@@ -589,8 +598,9 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	}).finally(() => {
 		practice?.end();
 		binding.active = undefined;
+		binding.linkScope = undefined;
 		binding.showPlan = undefined;
-	binding.turnTitle = undefined;
+		binding.turnTitle = undefined;
 		try {
 			if (claim.isCurrent()) applyParkedDismissal(stores.chatStore, chatId);
 		} catch {

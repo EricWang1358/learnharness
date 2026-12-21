@@ -2,6 +2,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { classroomDesktop } from "./dsh-workspaces.ts";
 import { DSH_GRAPH_TOOL } from "./dsh-graph.ts";
+import { KNOWLEDGE_LINK_TOOL } from "../core/knowledge-links.ts";
 import { ASSISTANT_STATUS_TOOL } from "./dsh-delegate.ts";
 import { invalidInputResult } from "../agent/tool-execute.ts";
 import { concludeTool, problemTool, type PracticeToolContext } from "../agent/tools/practice.ts";
@@ -211,7 +212,7 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 
 export function practiceToolResults(tools: CompletedTool[]): CompletedTool[] {
 	return tools.map(tool => {
-		if (classroomDesktop() && ["delegate_to_assistant", "rename_course", DSH_GRAPH_TOOL, ASSISTANT_STATUS_TOOL, markLessonComplete.name].includes(tool.name)) return tool;
+		if (classroomDesktop() && ["delegate_to_assistant", "rename_course", DSH_GRAPH_TOOL, KNOWLEDGE_LINK_TOOL, ASSISTANT_STATUS_TOOL, markLessonComplete.name].includes(tool.name)) return tool;
 		const args = (tool.details as { practiceArgs?: unknown } | null)?.practiceArgs;
 		if ((tool.name !== "problem" && tool.name !== "conclude") || !args || typeof args !== "object" || Array.isArray(args)) {
 			throw new Error("Unrecognized practice tool receipt");

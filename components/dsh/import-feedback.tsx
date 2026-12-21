@@ -1,7 +1,7 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
-import { CircleAlert, CircleCheck, ScanText, X } from "lucide-react";
+import { useContext, useId, useRef, useState } from "react";
+import { CircleAlert, CircleCheck, ListTree, RotateCw, ScanText, X } from "lucide-react";
 import { IMAGE_RECOGNITION_MAX_PAGES } from "@/lib/notes-import-limits";
 import { diagnosticDisplayId } from "@/src/core";
 import { HostDialog } from "../host-dialog";
@@ -10,6 +10,7 @@ import type { ImportReport, ImportWork } from "../notes-import-queue";
 import { useSettingsDialog } from "../settings/settings-dialog";
 import { useUiText } from "../ui-language";
 import { DiagnosticCopy, safeDiagnosticText } from "./diagnostic-copy";
+import { OpenImportTopics } from "./import-topics";
 
 type ImportState = ReturnType<typeof useNotesImport>;
 type Feedback = NonNullable<ImportState["feedback"]>;
@@ -25,9 +26,29 @@ function describe(report: ImportReport, t: (key: string) => string) {
 	const skipped = row?.skippedImagePages ?? 0;
 	const scan = row?.code === "pdf_image_only" || row?.error === "OCR not supported yet.";
 	const model = row?.imageModel;
+	const provider = diagnosticDisplayId(row?.provider);
+	const service = provider === "magpie" ? "Magpie" : provider;
 	let message = safeDiagnosticText(text);
 	let settings: "agent" | "keys" | undefined;
-	if (row?.code === "extraction_model_unavailable" || row?.code === "models_not_configured" ||
+	if (row?.code === "extraction_local_refused") {
+		message = row.localPort
+			? t("Connection refused. Check that {service} is running locally and listening on port {port}.").replace("{port}", String(row.localPort))
+			: t("Connection refused. Check that {service} is running locally and the port is correct.");
+		message = message.replace("{service}", service ?? t("the model service"));
+		settings = "keys";
+	} else if (row?.code === "extraction_refused") {
+		message = t("The connection was refused. Check the model service address and proxy settings.");
+		settings = "keys";
+	} else if (row?.code === "extraction_dns") {
+		message = t("The model service address could not be resolved. Check its hostname and DNS settings.");
+		settings = "keys";
+	} else if (row?.code === "extraction_disconnected") {
+		message = t("The connection to the model service was interrupted. Check your network or proxy.");
+	} else if (row?.code === "extraction_timeout") {
+		message = t("The model request timed out. Check your connection or try again when the service is less busy.");
+	} else if (row?.code === "extraction_network") {
+		message = t("Could not reach the model service. Check your connection and proxy settings.");
+	} else if (row?.code === "extraction_model_unavailable" || row?.code === "models_not_configured" ||
 		row?.error === "The selected extraction model is unavailable. Check your model settings.") {
 		message = t("Check the extraction and review models, then import again.");
 		settings = "agent";
@@ -50,9 +71,11 @@ function describe(report: ImportReport, t: (key: string) => string) {
 	else if (row?.code === "pdf_image_unsupported") {
 		message = t("The current extraction model cannot read images.");
 		settings = "agent";
-	} else if (row?.ok && skipped) message = t("Only the text was extracted.");
-	else if (row?.ok && (row.recognizedImagePages || row.notice === "Scanned pages may have errors.")) message = t("Review the extracted text and formulas.");
-	else if (text === "Too big. Max 25 MB.") message = t("File limit exceeded (25 MB).");
+	} else if (row?.ok && row.stats) {
+		message = t("Global graph · New topics: {nodes} · New reasoning chains: {chains}")
+			.replace("{nodes}", String(row.stats.nodes)).replace("{chains}", String(row.stats.chains ?? 0));
+		if (skipped) message += " " + t("Only the text was extracted.");
+	} else if (text === "Too big. Max 25 MB.") message = t("File limit exceeded (25 MB).");
 	else if (text === "Too long. Max 1,000 pages.") message = t("PDFs can have up to 1,000 pages.");
 	else if (text === "Could not open this PDF.") message = t(text);
 
@@ -60,7 +83,8 @@ function describe(report: ImportReport, t: (key: string) => string) {
 	if (row?.outcome === "partial") message = t("Part of this file was imported. Check the graph before retrying.") + " " + message;
 	const count = row?.recognizedImagePages ? [t("Pages recognized"), row.recognizedImagePages]
 		: skipped ? [scan ? t("Scanned pages") : t("Image-only pages skipped"), skipped] : undefined;
-	const capability = model ? [diagnosticDisplayId(model.id), diagnosticDisplayId(model.provider),
+	const capability = row?.stage ? [t(row.stage === "extractor" ? "Extraction model" : "Review model"), service].filter(Boolean).join(" · ")
+		: model ? [diagnosticDisplayId(model.id), diagnosticDisplayId(model.provider),
 		model.supportsImages ? t("Supports image input") : t("No image input")].filter(Boolean).join(" · ")
 		: scan || skipped ? t("Image support could not be verified.") : undefined;
 	const reason = [row?.outcome, diagnosticDisplayId(row?.code), ...(row?.slots ?? []).map(diagnosticDisplayId),
@@ -113,17 +137,18 @@ function FileQueue({ work, cancelWaiting }: { work: ImportWork; cancelWaiting: F
 
 // Group by what the user needs to act on. Keep the exact File approval
 // separate even if two picks have the same path and the same failure.
-export function DshImportFeedback({ reports, dismiss, recognize, work, cancelWaiting }: Feedback) {
+export function DshImportFeedback({ reports, dismiss, recognize, retry, work, cancelWaiting }: Feedback) {
 	const t = useUiText();
 	const settings = useSettingsDialog();
 	const [target, setTarget] = useState<ImportReport>();
+	const openTopics = useContext(OpenImportTopics);
 	const cancel = useRef<HTMLButtonElement>(null);
 	const title = useId(), detail = useId();
 	if (!reports.length && !work) return null;
 	const groups = new Map<string, { info: ReturnType<typeof describe>; items: ImportReport[] }>();
 	for (const report of reports) {
 		const info = describe(report, t);
-		const key = JSON.stringify([info, !!report.notice, !!report.recognition]);
+		const key = JSON.stringify([info, !!report.notice, !!report.recognition, !!report.retryable]);
 		const group = groups.get(key);
 		if (group) group.items.push(report);
 		else groups.set(key, { info, items: [report] });
@@ -139,7 +164,18 @@ export function DshImportFeedback({ reports, dismiss, recognize, work, cancelWai
 	const confirmation = target && reports.includes(target) ? target.recognition : undefined;
 	const fileRow = (report: ImportReport, i: number) => (
 		<div key={i} className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
-			<span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">{report.filePath}</span>
+			<span className="min-w-0 flex-1 basis-40 text-muted-foreground [overflow-wrap:anywhere]">{report.filePath}</span>
+			{report.retryable && <button type="button" data-testid="retry-import" onClick={() => retry(report)}
+				aria-label={t("Retry") + " · " + report.filePath}
+				className="flex shrink-0 items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 font-medium hover:bg-accent">
+				<RotateCw className="size-3.5" aria-hidden />{t("Retry")}
+			</button>}
+			{openTopics && report.filePath && (report.result?.ok || report.result?.outcome === "partial") &&
+				<button type="button" data-testid="view-import-topics" onClick={() => openTopics(report.filePath!)}
+					aria-label={t("View topics") + " · " + report.filePath}
+					className="flex shrink-0 items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 font-medium hover:bg-accent">
+					<ListTree className="size-3.5" aria-hidden />{t("View topics")}
+				</button>}
 			{report.recognition && <button type="button" data-testid="review-image-import" onClick={() => setTarget(report)}
 				className="flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 font-medium hover:bg-accent">
 				<ScanText className="size-3.5" aria-hidden />{t("Recognize images")}

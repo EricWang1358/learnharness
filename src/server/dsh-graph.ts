@@ -2,6 +2,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { serverExecute } from "../agent/tool-execute.ts";
 import type { GraphSnapshot } from "../core/contracts/graph.ts";
+import { titleTopology, type StudyGraph } from "./dsh-graph-links.ts";
 
 export const DSH_GRAPH_TOOL = "query_knowledge_graph";
 export const DSH_GRAPH_PROMPT =
@@ -52,15 +53,19 @@ function lookup(graph: GraphIndex, query: string, offset: number) {
 	};
 }
 
-export function dshGraphTool(enabled: () => boolean, read: () => GraphIndex): AgentTool<any> {
+export function dshGraphTool(enabled: () => boolean, read: () => GraphIndex, linking?: () => StudyGraph | undefined): AgentTool<any> {
 	return {
 		name: DSH_GRAPH_TOOL, label: "查询全局学习图谱",
-		description: "Look up global learning nodes across courses and all recorded source files or courses by ID. Read-only names and links, no document contents or grades. A node can continue on the next page.",
+		description: "Look up global learning nodes across courses and all recorded source files or courses by ID. Read-only names and links, no document contents or grades. A node can continue on the next page." +
+			(linking ? " During a creator graph-link request, returns only scoped node IDs, titles, groups and edges." : ""),
 		parameters,
 		execute: serverExecute(DSH_GRAPH_TOOL, parameters, ({ query = "", offset = 0 }) => {
 			// Settings can change between registering a lesson and a pending tool call.
 			if (!enabled()) return "Graph lookup is disabled in settings.";
-			try { return lookup(read(), query, offset); }
+			try {
+				const graph = linking?.();
+				return graph ? titleTopology(graph, query, offset) : lookup(read(), query, offset);
+			}
 			catch { return "The learning graph could not be read. Do not assume it is empty."; }
 		}),
 	};

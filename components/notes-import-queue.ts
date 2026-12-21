@@ -24,6 +24,7 @@ export interface ImportReport {
 	notice?: boolean;
 	result?: NotesImportResult;
 	recognition?: ImageRecognition;
+	retryable?: boolean;
 }
 /** View data never retains a File, its bytes or authorization to retry it. */
 export type ImportItem = Readonly<{ id: number; filePath: string; recognizing: boolean }>;
@@ -72,6 +73,7 @@ export function createNotesImportQueue(post: (files: readonly File[], recognitio
 		const ordered = [...reports].sort(([a], [b]) => a - b).map(([, report]) => report);
 		const errors: string[] = [], notices: string[] = [];
 		for (const { filePath, text, notice } of ordered) {
+			if (notice && !text) continue; // DSH shows counts even for plain-text successes.
 			(notice ? notices : errors).push(filePath ? `${filePath}: ${text}` : text);
 		}
 		const importing = active.size > 0 || pending.length > 0;
@@ -99,10 +101,14 @@ export function createNotesImportQueue(post: (files: readonly File[], recognitio
 							pages && pages > 0 && pages <= IMAGE_RECOGNITION_MAX_PAGES) {
 							report.recognition = { provider: r.imageModel.provider, id: r.imageModel.id, pages };
 							awaiting.set(report, { file, index });
+						} else if (r.retryable === true && r.outcome === "failed" && !r.stats?.nodes && !r.stats?.chains &&
+							!r.recognizedImagePages && r.code !== "pdf_image_only") {
+							report.retryable = true;
+							awaiting.set(report, { file, index });
 						}
 						reports.set(index, report);
-					} else if (r.notice || r.recognizedImagePages) {
-						reports.set(index, { filePath: r.filePath, text: r.notice ?? "Scanned pages recognized.", notice: true, result: r });
+					} else if (r.notice || r.recognizedImagePages || process.env.LH_RELEASE_PREFIX === "dsh-") {
+						reports.set(index, { filePath: r.filePath, text: r.notice ?? (r.recognizedImagePages ? "Scanned pages recognized." : ""), notice: true, result: r });
 					}
 				} catch (error) {
 					// Never retry an ambiguous response: the merge may have committed.
@@ -115,6 +121,19 @@ export function createNotesImportQueue(post: (files: readonly File[], recognitio
 				}
 			})();
 		}
+	}
+	// Both actions consume the exact report once, even when paths are identical.
+	// A retry is a fresh text import. It never reuses image consent.
+	function resume(report: ImportReport, concurrency?: ImportConcurrency, recognition?: ImageRecognition) {
+		const item = awaiting.get(report);
+		if (!item) return false;
+		awaiting.delete(report);
+		reports.delete(item.index);
+		begin(concurrency);
+		enqueue(item.file, item.index, recognition);
+		pump();
+		publish();
+		return true;
 	}
 	return {
 		getSnapshot: () => snapshot,
@@ -133,18 +152,11 @@ export function createNotesImportQueue(post: (files: readonly File[], recognitio
 			publish();
 			return true;
 		},
+		retry(report: ImportReport, concurrency?: ImportConcurrency) {
+			return report.retryable === true && resume(report, concurrency);
+		},
 		recognize(report: ImportReport, concurrency?: ImportConcurrency) {
-			// The exact report is the approval target, even for duplicate paths.
-			// A stale dialog or double click can never approve a different file.
-			const item = awaiting.get(report);
-			if (!item || !report.recognition) return false;
-			awaiting.delete(report);
-			reports.delete(item.index);
-			begin(concurrency);
-			enqueue(item.file, item.index, report.recognition);
-			pump();
-			publish();
-			return true;
+			return !!report.recognition && resume(report, concurrency, report.recognition);
 		},
 		append(files: readonly File[], concurrency?: ImportConcurrency) {
 			if (files.length === 0) return;

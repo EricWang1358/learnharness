@@ -67,12 +67,13 @@ import { GraphScope } from "./dsh/course-controls";
  * camera never moves.
  */
 
-import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GraphFolderFilterControl, useGraphFolderSelection } from "@/components/graph-folder-filter";
 import { useSourceDirectory } from "@/components/source-directory";
 import { NotesImportControl, useNotesImport } from "@/components/notes-import.tsx";
 import { NotesImportFeedback } from "@/components/dsh/import-feedback";
+import { OpenImportTopics, TopicSessions } from "@/components/dsh/import-topics";
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
@@ -986,6 +987,7 @@ export function GraphView({
 }) {
 	const uiText = useUiText();
 	const graphSpace = useWorkspace()?.graphSpace;
+	const openTopics = useContext(OpenImportTopics);
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
@@ -1531,6 +1533,7 @@ export function GraphView({
 				label: n.name,
 			})),
 			edges: snapshot.edges.map((e) => ({ from: e.from, to: e.to })),
+			studyLinks: snapshot.studyLinks,
 			logicalEdges: snapshot.logicalEdges.map((e) => ({ from: e.from, to: e.to })),
 			impLinks: snapshot.impLinks,
 			clusters: snapshot.clusters.map((c) => ({ id: c.id, label: c.label, members: c.members })),
@@ -1740,8 +1743,9 @@ export function GraphView({
 				/>
 			</div>
 
-			{snapshot?.courseTopics && <button type="button" onClick={() => rendererRef.current?.fit()} title={uiText("缩放至全部节点")} data-testid="course-graph-summary" className="rounded-lg border bg-card/90 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
-				{uiText("课程节点")} {Object.keys(snapshot.courseTopics).length} · {uiText("已测")} {Object.values(snapshot.courseTopics).filter(attempts => attempts.length > 0).length} · {uiText("箭头表示课程先修关系")}
+			{(snapshot?.courseTopics || !!snapshot?.studyLinks?.length) && <button type="button" onClick={() => rendererRef.current?.fit()} title={uiText("缩放至全部节点")} data-testid="course-graph-summary" className="rounded-lg border bg-card/90 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
+				{snapshot.courseTopics && <>{uiText("课程节点")} {Object.keys(snapshot.courseTopics).length} · {uiText("已测")} {Object.values(snapshot.courseTopics).filter(attempts => attempts.length > 0).length} · {uiText("箭头表示课程先修关系")}</>}
+				{!!snapshot.studyLinks?.length && <span data-testid="study-link-count">{snapshot.courseTopics && " · "}{uiText("串联虚线")} {snapshot.studyLinks.length}</span>}
 			</button>}
 			<NotesImportFeedback state={notesImport} />
 			{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
@@ -1773,11 +1777,20 @@ export function GraphView({
 					// lh-no-drag: the card is placed anywhere on the canvas —
 					// when it lands in the top strip it must stay interactive
 					// over home.tsx's drag surface (2026-09-17).
-					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
+					className="lh-no-drag absolute z-10 max-h-[calc(100%-1rem)] w-80 max-w-[calc(100%-1rem)] overflow-y-auto overscroll-contain rounded-xl border bg-card p-4 text-left shadow-lg"
 				>
 					{selectedAttempts && <div className="mb-2 text-xs text-muted-foreground">{isCourseAnswer(selected.node.id)
 						? uiText("课堂作答") : <>{uiText("Lesson plan")} · {uiText("先修关系")}</>}</div>}
 					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
+					<TopicSessions sessions={snapshot?.startedFrom?.[selected.node.id]} />
+					{snapshot?.studyLinks?.map(({ from, to, reason }) => {
+						const peer = from === selected.node.id ? to : to === selected.node.id ? from : null;
+						return peer && <div key={peer} data-testid="study-link-reason" className="mt-2 border-t border-dashed pt-2 text-xs leading-relaxed [overflow-wrap:anywhere]">
+							<span className="text-muted-foreground">{uiText("串联虚线")} · </span>
+							<strong>{snapshot.nodes.find(n => n.id === peer)?.name}</strong>
+							<p className="mt-0.5">{reason}</p>
+						</div>;
+					})}
 					{selectedAttempts && <div data-testid="graph-topic-evidence" className="mt-3 grid gap-1 border-t pt-2 text-xs">
 						{!selectedAttempts.length && <span className="text-muted-foreground">{uiText("未测")}</span>}
 						{selectedAttempts.slice(0, 3).map((a, i) => <div key={i} className="flex flex-wrap items-center gap-2">
@@ -1791,14 +1804,24 @@ export function GraphView({
 						<div className="mt-3 flex flex-col gap-1">
 							<div className="text-xs text-muted-foreground">{uiText("Sessions")}</div>
 							{selected.sourceIds.map((sourceId) => {
-								// An imported-notes file: a STATIC entry — the path,
-								// plain text, never a link (no session to open).
-								if (snapshot?.fileSources?.[sourceId] !== undefined) {
+								const file = snapshot?.fileSources?.[sourceId];
+								if (file !== undefined) {
+									// The label identifies an existing graph source, not a
+									// filesystem path that the app should attempt to open.
+									if (openTopics) return (
+										<button key={sourceId} type="button" onClick={() => openTopics(file)} title={file}
+											data-testid="source-file-topics" aria-label={uiText("View topics") + " · " + file}
+											className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent">
+											<FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+											<span className="min-w-0 flex-1 truncate underline underline-offset-2">{file}</span>
+											<span className="shrink-0 text-xs text-muted-foreground">{uiText("View topics")}</span>
+										</button>
+									);
 									return (
 										<div key={sourceId} className="flex items-center gap-1.5">
 											<FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
 											<span className="min-w-0 flex-1 truncate px-2 py-1.5 text-sm text-muted-foreground">
-												{snapshot.fileSources[sourceId]}
+												{file}
 											</span>
 										</div>
 									);

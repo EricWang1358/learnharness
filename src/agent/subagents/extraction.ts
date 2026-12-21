@@ -32,6 +32,7 @@ import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts"
 import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
+import { extractionNetworkError, ExtractionNetworkError } from "./extraction-network.ts";
 
 /**
  * The extraction pipeline (vision §1 construction, 2026-09-02 redesign;
@@ -524,6 +525,13 @@ function runExtractor(
 	}).then(asSessionFindings);
 }
 
+function stageFailure(stage: ExtractionStage, execution: StageExecution) {
+	return (err: unknown): never => {
+		const provider = execution.managed?.model.provider ?? execution.engine?.model.provider;
+		throw extractionNetworkError(err, stage, provider) ?? err;
+	};
+}
+
 /** The extractor over ONE source of raw personal notes (the format-agnostic
  *  front door): same single-submit shape, notes-mode prompt + schema —
  *  the BASE wire (no messageId: notes have no passages, and a stray one
@@ -557,7 +565,7 @@ function runNotesExtractor(
 		onStep,
 		neverSubmitted: "the extractor never submitted findings",
 		prepareArguments: healStringifiedArrays,
-	}).then(asSessionFindings);
+	}).then(asSessionFindings, stageFailure("extractor", execution));
 }
 
 // ─── the auditor ───────────────────────────────────────────────────────────
@@ -617,7 +625,7 @@ function runAuditor(
 		extraTools: tools,
 		maxTurns,
 		prepareArguments: healStringifiedArrays,
-	});
+	}).catch(stageFailure("auditor", execution));
 }
 
 // ─── the pipeline status registry ─────────────────────────────────────────────
@@ -762,14 +770,13 @@ export function formatExtractionError(err: unknown): string {
 	if (/never submitted a review/i.test(raw)) {
 		return "The auditor did not submit a review. Try running extraction again.";
 	}
+	const network = extractionNetworkError(err);
+	if (network) return network.message;
 	if (/(?:429|rate.?limit|quota|usage limit)/i.test(raw)) {
 		return "Extraction was rate-limited by the provider. Try again later.";
 	}
 	if (/(?:401|403|unauthorized|forbidden|authentication|invalid.?api.?key|expired|permission is missing|authorization could not be refreshed)/i.test(raw)) {
 		return "Extraction authentication failed. Check your provider credentials in Settings.";
-	}
-	if (/(?:timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|network|fetch failed)/i.test(raw)) {
-		return "Extraction failed due to a network or provider timeout. Try again.";
 	}
 	if (/(?:context.?length|maximum context|too many tokens)/i.test(raw)) {
 		return "Extraction exceeded the model's context limit. Try lowering the extraction chunk size.";
@@ -905,15 +912,18 @@ export class NotesImageModelError extends Error {
  * retained; partialStats describe known merges, not an all-or-nothing result. */
 export class NotesImportError extends Error {
 	readonly recognizedImagePages?: number;
+	/** A merge can append a node and then throw before it returns any stats. */
+	readonly mergeStarted: boolean;
 	constructor(
 		public readonly outcome: "failed" | "partial" | "aborted" | "busy",
 		public readonly partialStats: EmissionStats,
 		message: string,
-		options?: ErrorOptions & { recognizedImagePages?: number },
+		options?: ErrorOptions & { recognizedImagePages?: number; mergeStarted?: boolean },
 	) {
 		super(message, options);
 		this.name = "NotesImportError";
 		this.recognizedImagePages = options?.recognizedImagePages;
+		this.mergeStarted = options?.mergeStarted ?? false;
 	}
 }
 
@@ -1007,6 +1017,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		} catch (err) {
 			signal?.throwIfAborted();
 			if (err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
+			const network = extractionNetworkError(err, role, provider);
+			if (network) throw network;
 			throw new ExtractionStageUnavailableError(role, provider, { cause: err });
 		}
 		throw new ExtractionStageUnavailableError(role, provider);
@@ -1635,6 +1647,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	async function runNotesExtraction(input: NotesImportInput & { id: string; importedAt: string }, resolveStage: StageResolver): Promise<EmissionStats> {
 		const { id } = input;
 		let recognizedImagePages = 0;
+		let mergeStarted = false;
 		// importNotes owns the source exclusion, including metadata and cleanup.
 		const t0 = performance.now();
 		const mergedStats: EmissionStats = { nodes: 0, chains: 0 };
@@ -1690,6 +1703,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								const auditResult = await audit(jobKey, input.id, findings, resolveStage, image ? 4 : undefined);
 								chunkSignal?.throwIfAborted();
 								setPhase(jobKey, "merging", "notes", input.filePath, part);
+								mergeStarted = true;
 								const merged = mergeFindings(
 									id,
 									findings,
@@ -1722,8 +1736,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 						failure = aborted;
 					}
 					settled.push({ status: "rejected", reason: failure });
-					// A failed scan must not incur charges for any remaining pages.
-					if (input.images || (failure instanceof Error && failure.name === "AbortError")) break;
+					// The provider already exhausted its own retries. A stopped local
+					// service affects the rest of this file, not just a single chunk.
+					if (input.images || (failure instanceof Error && failure.name === "AbortError") ||
+						(failure instanceof ExtractionNetworkError && failure.code === "extraction_local_refused")) break;
 				}
 			}
 			const stats = aggregateJobs(id, settled);
@@ -1733,12 +1749,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (rejected.length > 0 || settled.length !== chunks.length) {
 				const aborted = rejected.some((r) => r.reason instanceof Error && r.reason.name === "AbortError");
 				const outcome = aborted ? "aborted" : settled.some((r) => r.status === "fulfilled") ? "partial" : "failed";
-				const cause = rejected[0]?.reason;
+				const last = rejected.at(-1)?.reason;
+				const cause = last instanceof ExtractionNetworkError && last.code === "extraction_local_refused" ? last : rejected[0]?.reason;
 				const details = deps.managedNotesFor
 					? aborted ? "Notes import cancelled." : formatExtractionError(cause)
 					: rejected.map((r) => r.reason instanceof Error ? r.reason.message : String(r.reason)).join("; ");
 				throw new NotesImportError(outcome, mergedStats, details || "Notes import did not complete", {
-					cause, recognizedImagePages: input.images ? recognizedImagePages : undefined,
+					cause, mergeStarted, recognizedImagePages: input.images ? recognizedImagePages : undefined,
 				});
 			}
 			console.info(
@@ -1750,7 +1767,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			console.error(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
 			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
-				err instanceof Error ? err.message : String(err), { cause: err });
+				err instanceof Error ? err.message : String(err), { cause: err, mergeStarted });
 		}
 	}
 

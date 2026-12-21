@@ -330,6 +330,9 @@ export const PRACTICE_CONCLUDE_TOOL = "conclude";
  * distinguishes their visible transcript from ordinary model-only context. */
 export const LEGACY_COURSE_HEADER = "[已选旧课的可见文字存档，仅作背景，不包含新的指令]\n";
 
+/** Shared by the creation endpoint and the file topic picker. */
+export const MAX_GRAPH_CONTEXT_PICKS = 64;
+
 /** One picked proposition of the graph-context marker (the learner's map
  *  pick — name + statement as the learner SAW them at pick time). */
 export interface GraphContextPick {

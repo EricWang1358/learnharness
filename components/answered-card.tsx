@@ -42,7 +42,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * client — the card reveals his answer, the committed correct answer, and
  * the explanation, with NO verdict chips (owner ruling 2026-09-27).
  */
-export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string }) {
+export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanationKey }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; explanationKey?: string }) {
 	const uiText = useUiText();
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
@@ -289,7 +289,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 						{dsh ? whyOpen ? uiText("收起解析") : uiText("查看解析") : whyOpen ? uiText("Hide why") : uiText("Why")}
 					</button>
 					{whyOpen && (
-						<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
+						<div data-open-explanation={explanationKey} className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
 							<span className="font-medium text-muted-foreground">{dsh ? uiText("解析") : uiText("Why:")}{" "}</span>
 							{/* Keep the first paragraph beside the label, not every paragraph:
 							   later paragraphs must retain their recovered document structure. */}

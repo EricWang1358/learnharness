@@ -11,6 +11,7 @@ import { localDeepSeekPatch, tutorFixture } from "./upstream.ts";
 import { appendFile, mkdir, realpath, writeFile } from "node:fs/promises";
 import { activeProblemOf } from "../../src/core/native-messages.ts";
 import { startClassroom } from "../../src/server/dsh-classroom.ts";
+import { isLinkProposal, KNOWLEDGE_LINK_TOOL } from "../../src/core/knowledge-links.ts";
 
 test("desktop graph lookup reaches the model on demand in creator, teaching and practice and follows live settings", { timeout: 120000 }, async t => {
 	const tool = "query_knowledge_graph";
@@ -54,6 +55,7 @@ test("desktop graph lookup reaches the model on demand in creator, teaching and 
 		if (practice) answers.push({ name: "problem", input: { mode: "recall", statement: "1+1=?", modelSolution: "2" } });
 		const [first, second] = await turn(id, question);
 		assert.ok(first && first.tools.some(t => t.function.name === tool), mode);
+		assert.equal(first.tools.some(t => t.function.name === KNOWLEDGE_LINK_TOOL), mode === "create");
 		assert.ok(first.tools.some(t => t.function.name === "query_assistant_tasks"), mode);
 		assert.match(JSON.stringify(first.messages), /query_knowledge_graph/);
 		assert.doesNotMatch(JSON.stringify(first.messages), /离散分布|src_alpha|src_beta|list_propositions/);
@@ -78,9 +80,48 @@ test("desktop graph lookup reaches the model on demand in creator, teaching and 
 				await api("/api/settings/" + section, body, "PUT");
 				const [next] = await turn(id, { type: "text", text: "继续" });
 				assert.equal(next?.tools.some(t => t.function.name === tool), enabled, section);
+				assert.equal(next?.tools.some(t => t.function.name === KNOWLEDGE_LINK_TOOL), enabled, section);
 			}
 		}
 	}
+
+	// A fresh creator has no inherited graph context or source names.
+	await appendFile(resolve(dir, "nodes.jsonl"), JSON.stringify({
+		id: "n2", name: "数学期望", statement: "hidden definition", aliases: [], createdAt,
+		provenance: [{ chatId: "src_alpha", messageId: "" }],
+	}) + "\n");
+	const { id: creator } = await (await api("/api/chats", { title: "整理复习图谱" })).json();
+	await workspace({ action: "course", course: creator, mode: "create", permission: "read-only", notes: false });
+	const suggest = { name: KNOWLEDGE_LINK_TOOL, input: { links: [
+		{ from: "n1", to: "n2", reason: "使用概率质量函数计算加权平均。" },
+	] } };
+	answers.push({ name: tool, input: {} }, suggest);
+	const local = await turn(creator, { type: "text", text: "串联本工作区的知识点" });
+	assert.doesNotMatch(JSON.stringify(local.at(-1)?.messages), /离散分布|数学期望|src_alpha|preview_only/);
+	answers.push({ name: tool, input: {} }, suggest);
+	const global = await turn(creator, { type: "text", text: "根据标题，把全局图谱中相关的节点用虚线连起来" });
+	const seen = JSON.stringify(global.at(-1)?.messages);
+	assert.match(seen, /离散分布/);
+	assert.match(seen, /数学期望/);
+	assert.match(seen, /preview_only/);
+	assert.doesNotMatch(seen, /src_alpha|src_beta|private-statement|hidden definition/);
+	const record = await (await api("/api/chats/" + creator)).json();
+	const receipt = record.messages.find((m: { details?: unknown }) => isLinkProposal(m.details))?.details;
+	assert.ok(isLinkProposal(receipt) && receipt.scope === "global");
+	const snapshotNow = async () => (await api("/api/graph")).json();
+	const before = await snapshotNow();
+	assert.equal(before.studyLinks, undefined);
+	const decision = (operation: string) => workspace<{ saved: boolean }>({ action: "study-links", operation, course: creator, batch: receipt.id });
+	assert.equal((await decision("status")).saved, false);
+	await assert.rejects(workspace({ action: "study-links", operation: "save", course: creator, batch: "fake", links: suggest.input.links }), /404/);
+	assert.equal((await decision("save")).saved, true);
+	const after = await snapshotNow();
+	assert.deepEqual(after.studyLinks, suggest.input.links);
+	assert.deepEqual(after.edges, before.edges);
+	assert.deepEqual(after.chains, before.chains);
+	assert.deepEqual(after.courseTopics, before.courseTopics);
+	assert.equal((await decision("undo")).saved, false);
+	assert.equal((await snapshotNow()).studyLinks, undefined);
 });
 
 test("creator practice can check an assistant then pose a booklet question with a blank target", { timeout: 90000 }, async t => {

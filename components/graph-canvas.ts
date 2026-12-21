@@ -140,6 +140,8 @@ export interface CanvasData {
 	courseBand?: () => { top: number; bottom: number };
 	nodes: CanvasNode[];
 	edges: CanvasEdge[];
+	/** Dashed study hints never enter physics, depths, hulls or arrow paths. */
+	studyLinks?: CanvasEdge[];
 	/** The LOGICAL arrows (proposition→conclusion, imp contracted) the
 	 *  depth force consumes — absent = the sim derives depth from the
 	 *  drawn edges (legacy). Optional so non-graph callers of the
@@ -663,6 +665,7 @@ export class GraphCanvasRenderer {
 	private builtVersion = -1; // version the cache was built at
 	private nodesPath: Path2D | null = null;
 	private shaftsPath: Path2D = new Path2D();
+	private studyPath: Path2D | null = null;
 	private headsPath: Path2D = new Path2D();
 	private regionCanvas: HTMLCanvasElement | null = null;
 	/** World rect the bitmap covers (drawImage target coords). */
@@ -1292,6 +1295,16 @@ export class GraphCanvasRenderer {
 			nodesPath.arc(n.x, n.y, nodeR, 0, Math.PI * 2);
 		}
 		this.nodesPath = nodesPath;
+		this.studyPath = data.studyLinks?.length ? new Path2D() : null;
+		for (const { from, to } of data.studyLinks ?? []) {
+			if (!isVisible(from) || !isVisible(to)) continue;
+			const a = this.nodeById.get(from), b = this.nodeById.get(to);
+			if (!a || !b) continue;
+			const shaft = arrowGeometry(a, b, nodeR, nodeR, 0);
+			if (!shaft) continue;
+			this.studyPath!.moveTo(shaft.shaftFrom.x, shaft.shaftFrom.y);
+			this.studyPath!.lineTo(shaft.tip.x, shaft.tip.y);
+		}
 
 		// Edge shafts + arrowheads (rendering arc, owner 2026-09-30): all
 		// arrows are PLAIN single shafts — the old double-shaft glyph is
@@ -1707,6 +1720,13 @@ export class GraphCanvasRenderer {
 			ctx.lineCap = "round";
 			ctx.stroke(this.shaftsPath);
 			ctx.fill(this.headsPath);
+			if (this.studyPath) {
+				ctx.save();
+				ctx.globalAlpha *= 0.8;
+				ctx.setLineDash([5 / k, 5 / k]);
+				ctx.stroke(this.studyPath);
+				ctx.restore();
+			}
 		}
 
 		// 4. Nodes: one cached Path2D, one fill.

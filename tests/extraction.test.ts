@@ -62,6 +62,7 @@ import {
 	NOTES_EXTRACTOR_INSTRUCTIONS,
 } from "../src/agent/subagents/extraction.ts";
 import { getGraph, mergeFindings, simplifyChains } from "../src/core/graph.ts";
+import { extractionNetworkError, ExtractionNetworkError } from "../src/agent/subagents/extraction-network.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
@@ -2616,6 +2617,47 @@ describe("notes import completion and retry reliability", () => {
 		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
 	});
 
+	for (const stage of ["extractor", "auditor"] as const) it("a stopped local " + stage + " stops only this file before another chunk starts", async () => {
+		const ledgers = memoryLedgers();
+		let calls = 0;
+		const pipeline = createExtractionPipeline({
+			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			engineFor: role => role === stage ? fauxEngine([() => {
+				calls++;
+				throw new Error("Connection error.: connect ECONNREFUSED 127.0.0.1:3425");
+			}]) : submitModel("submit_findings", NOTES_FINDINGS),
+		});
+		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), err => {
+			assert.ok(err instanceof NotesImportError && err.cause instanceof ExtractionNetworkError);
+			assert.equal(err.cause.stage, stage);
+			assert.equal(err.cause.code, "extraction_local_refused");
+			assert.equal(err.cause.localPort, 3425);
+			assert.equal(err.mergeStarted, false);
+			return incomplete("failed", 0)(err);
+		});
+		assert.equal(calls, 1);
+		assert.equal(ledgers.readSources()[0]!.extractions?.length, 1);
+		assert.deepEqual(await make(ledgers).importNotes(input), { nodes: 1, chains: 0 });
+	});
+
+	it("a local outage after a successful chunk leaves a partial import and stops immediately", async () => {
+		const ledgers = memoryLedgers();
+		let calls = 0;
+		const pipeline = createExtractionPipeline({
+			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			engineFor: role => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : fauxEngine([() => {
+				if (++calls === 2) throw new Error("connect ECONNREFUSED ::1:4010");
+				return fauxAssistantMessage([fauxToolCall("submit_findings", NOTES_FINDINGS as unknown as ToolCall["arguments"])], { stopReason: "toolUse" });
+			}]),
+		});
+		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), err => {
+			assert.ok(err instanceof NotesImportError && err.mergeStarted);
+			return incomplete("partial", 1)(err);
+		});
+		assert.equal(calls, 2);
+		assert.equal(ledgers.readNodes().length, 1);
+	});
+
 	it("zero new nodes and an empty file are successful, but the readiness gate still applies", async () => {
 		const ledgers = memoryLedgers();
 		assert.deepEqual(await make(ledgers, submitModel("submit_findings", { propositions: [], chains: [] })).importNotes(input), { nodes: 0, chains: 0 });
@@ -2767,7 +2809,10 @@ describe("notes import completion and retry reliability", () => {
 	it("a merger failure after a node append is incomplete without rolling back that write", async () => {
 		const ledgers = memoryLedgers();
 		const broken = { ...ledgers, appendCheckpoint: () => { throw new Error("synthetic checkpoint failure after node append"); } };
-		await assert.rejects(make(broken).importNotes(input), incomplete("failed", 0));
+		await assert.rejects(make(broken).importNotes(input), err => {
+			assert.ok(err instanceof NotesImportError && err.mergeStarted, "zero reported stats cannot prove it is safe to retry");
+			return incomplete("failed", 0)(err);
+		});
 		assert.equal(ledgers.readNodes().length, 1, "already appended graph write retained even though merge never returned stats");
 		assert.equal(ledgers.readSources()[0]!.extractions?.length, 1);
 	});
@@ -2926,6 +2971,36 @@ describe("prepareStages, stageProvider readiness order, and sanitized errors (#9
 });
 
 describe("formatExtractionError, lastError lifecycle, and 200-entry LRU (#934)", () => {
+	it("separates local refusals, DNS, interrupted connections, timeouts and unknown transports without leaking errors", () => {
+		for (const address of ["localhost", "127.0.0.1", "127.1.0.2", "::1", "[::1]", "::ffff:127.0.0.1"]) {
+			const message = "Connection error.: connect ECONNREFUSED " + address + ":4290\nAuthorization: Bearer secret";
+			const result = extractionNetworkError(new Error(message), "extractor", "magpie");
+			assert.equal(result?.code, "extraction_local_refused");
+			assert.equal(result?.provider, "magpie");
+			assert.equal(result?.localPort, 4290);
+			assert.match(formatExtractionError(new Error(message)), /local model service/);
+			assert.doesNotMatch(formatExtractionError(result), /secret|Authorization|timeout/);
+		}
+		const nested = new TypeError("fetch failed", { cause: new AggregateError([
+			Object.assign(new Error("connect"), { code: "ECONNREFUSED", address: "::1", port: 3425 }),
+		]) });
+		assert.equal(extractionNetworkError(nested)?.localPort, 3425);
+		assert.equal(extractionNetworkError(nested, "auditor", "sk-private")?.provider, undefined);
+		for (const [text, code] of [
+			["connect ECONNREFUSED 127.0.0.1.example.net:3425", "extraction_refused"],
+			["connect ECONNREFUSED 192.0.2.1:4010", "extraction_refused"],
+			["read ECONNRESET", "extraction_disconnected"], ["socket hang up", "extraction_disconnected"],
+			["getaddrinfo ENOTFOUND service.invalid", "extraction_dns"], ["EAI_AGAIN", "extraction_dns"],
+			["ETIMEDOUT", "extraction_timeout"], ["Request timed out", "extraction_timeout"],
+			["fetch failed", "extraction_network"],
+		]) {
+			const issue = extractionNetworkError(new Error(text + " https://private.example/key?token=secret"));
+			assert.equal(issue?.code, code);
+			assert.equal(issue?.localPort, undefined);
+			assert.doesNotMatch(formatExtractionError(issue), /private|secret|192\.0|example|4010/);
+		}
+	});
+
 	it("classifies errors without returning raw error messages, secrets, or stack traces", () => {
 		const secretErr = new Error("Upstream exploded: Authorization: Bearer eyJhbGciOi.secret key=sk-proj-abc123456789\n  at foo (bar.ts:1:1)");
 		const formatted = formatExtractionError(secretErr);

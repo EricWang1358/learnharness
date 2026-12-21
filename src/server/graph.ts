@@ -13,6 +13,10 @@ import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { classroomTopics, collectEvidence } from "./dsh-evidence.ts";
 import { callCost } from "./pricing.ts";
+import { courses, requireCourse } from "./dsh-workspaces.ts";
+import { studyLinks } from "./study-link-store.ts";
+import type { StudyGraph } from "./dsh-graph-links.ts";
+import type { LinkScope } from "../core/knowledge-links.ts";
 
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
@@ -50,7 +54,19 @@ export function classroomGraph(courseIds?: ReadonlySet<string>): GraphSnapshot {
 	});
 	const topics = classroomTopics(records, view.propositions);
 	const byCourse = Map.groupBy(topics, n => n.provenance[0]!.chatId);
+	const selectable = new Set([...view.propositions, ...topics].map(n => n.id));
+	const started = new Map<string, NonNullable<GraphSnapshot["startedFrom"]>[string]>();
 	for (const record of records) {
+		const seed = record.messages[0];
+		if (seed?.role === "custom" && seed.customType === "graph-context" && record.messages.some(m => m.role === "user")) {
+			const picks = (seed.details as { propositions?: { id: string }[] } | undefined)?.propositions;
+			if (Array.isArray(picks)) for (const id of new Set(picks.map(p => p?.id))) {
+				if (!selectable.has(id)) continue;
+				const sessions = started.get(id) ?? [];
+				sessions.push({ id: record.id, title: record.title, practice: record.kind === "practice" });
+				started.set(id, sessions);
+			}
+		}
 		const nodes = byCourse.get(record.id);
 		if (!nodes?.length) continue;
 		const { id, tree } = record;
@@ -66,12 +82,14 @@ export function classroomGraph(courseIds?: ReadonlySet<string>): GraphSnapshot {
 		if (cluster) cluster.members = [...cluster.members, ...members].sort();
 		else if (members.size >= 3) view.clusters.push({ id, label: view.sessions[id]!, members: [...members].sort() });
 	}
+	if (started.size) view.startedFrom = Object.fromEntries(started);
 	if (topics.length) {
 		view.nodes.push(...topics);
 		const evidence = collectEvidence([...view.propositions, ...topics], records);
 		const ids = new Set(topics.map(n => n.id));
 		view.courseTopics = Object.fromEntries(evidence.filter(e => ids.has(e.id)).map(e => [e.id, e.attempts]));
 	}
+	studyLinks.overlay(view);
 	return view;
 }
 
@@ -84,9 +102,22 @@ export function pickerGraph(courseIds?: ReadonlySet<string>): GraphSnapshot {
 	return view;
 }
 
+/** Never use whichever workspace is active in another window. Bind a local
+ * link request to its originating course; missing metadata fails closed. */
+export function studyGraphFor(chatId: string, scope: LinkScope): StudyGraph {
+	const index = courses.read();
+	const course = index.courses[chatId];
+	requireCourse(course, "课程不存在。", 404);
+	if (scope === "global") return { scope, view: pickerGraph() };
+	const { spaceId } = course;
+	requireCourse(spaceId && index.spaces.some(s => s.id === spaceId), "本课没有关联工作区，请先选择工作区。", 409);
+	const ids = new Set(Object.entries(index.courses).filter(([, c]) => c.spaceId === spaceId).map(([id]) => id));
+	return { scope, spaceId, view: pickerGraph(ids) };
+}
+
 export function practicePicker(courseIds?: ReadonlySet<string>) {
-	const { propositions, chains, sessions, fileSources } = pickerGraph(courseIds);
-	return { propositions, chains, sessions, fileSources };
+	const { propositions, chains, sessions, fileSources, startedFrom } = pickerGraph(courseIds);
+	return { propositions, chains, sessions, fileSources, ...(startedFrom && { startedFrom }) };
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost
@@ -121,6 +152,7 @@ export function graphCosts(): GraphCostSummary {
 export function graphRevision(): number {
 	let revision = 0;
 	for (const file of [
+		studyLinks.location,
 		LEDGER_FILES.nodes,
 		LEDGER_FILES.chains,
 		LEDGER_FILES.sessions,

@@ -21,7 +21,7 @@
  * /api/graph/status, as with session runs.
  */
 import {
-	convertPdf, extraction, ExtractionStageUnavailableError, importScannedPdf, joinPages,
+	convertPdf, extraction, extractionNetworkError, type ExtractionNetworkError, ExtractionStageUnavailableError, importScannedPdf, joinPages,
 	NotesImageModelError, NotesImportError, notesImportImageModel, sourceDirectory,
 } from "@/src/server";
 import {
@@ -49,10 +49,14 @@ interface ImportResult {
 	/** Stable refusal reasons so the client can separate model setup from PDF conversion. */
 	code?: "models_not_configured" | (typeof PROVIDER_KEY_MISSING_CODE) | "extraction_model_unavailable"
 		| "pdf_image_only" | "pdf_no_text" | "pdf_image_model_changed" | "pdf_image_unsupported"
-		| "pdf_image_mismatch" | "pdf_image_limit" | "pdf_image_failed";
+		| "pdf_image_mismatch" | "pdf_image_limit" | "pdf_image_failed" | ExtractionNetworkError["code"];
 	missing?: string[];
-	/** The key-refusal specifics (provider_key_missing only). */
+	/** Only the selected provider ID and a verified loopback port, never a URL. */
 	provider?: string;
+	localPort?: number;
+	stage?: ExtractionNetworkError["stage"];
+	/** The server knows no graph merge was attempted. Never infer this from a zero count. */
+	retryable?: boolean;
 	slots?: string[];
 	/** Shown beside a completed import (every PDF: scanner text may be wrong). */
 	notice?: string;
@@ -195,16 +199,19 @@ export async function POST(request: Request) {
 			} catch (err) {
 				if (err instanceof ModelsNotConfiguredError) {
 					results.push({ ...result, ok: false, outcome: "failed", error: err.envelope.error,
-						code: "models_not_configured", missing: err.envelope.missing });
+						code: "models_not_configured", missing: err.envelope.missing, retryable: true });
 				} else if (err instanceof ProviderKeyMissingError) {
 					results.push({ ...result, ok: false, outcome: "failed", error: err.envelope.error,
-						code: PROVIDER_KEY_MISSING_CODE, provider: err.envelope.provider, slots: err.envelope.slots });
+						code: PROVIDER_KEY_MISSING_CODE, provider: err.envelope.provider, slots: err.envelope.slots, retryable: true });
 				} else {
-					const cause = err instanceof NotesImportError ? err.cause : err;
-					const outcome = err instanceof NotesImportError ? err.outcome
+					const progress = err instanceof NotesImportError ? err : undefined;
+					const cause = progress ? progress.cause : err;
+					const outcome = progress ? progress.outcome === "failed" && progress.mergeStarted ? "partial" : progress.outcome
 						: confirmation && request.signal.aborted ? "aborted" : "failed";
+					const network = progress && (outcome === "failed" || outcome === "partial") ? extractionNetworkError(cause) : undefined;
 					let code: ImportResult["code"];
-					if (cause instanceof NotesImageModelError) code = cause.code;
+					if (network) code = network.code;
+					else if (cause instanceof NotesImageModelError) code = cause.code;
 					else if (cause instanceof ExtractionStageUnavailableError) {
 						code = confirmation && cause.role === "extractor" ? "pdf_image_unsupported" : "extraction_model_unavailable";
 					} else if (confirmation && (outcome === "failed" || outcome === "partial")) code = "pdf_image_failed";
@@ -212,8 +219,10 @@ export async function POST(request: Request) {
 					if (confirmation && !(err instanceof NotesImportError)) {
 						error = outcome === "aborted" ? "Notes import cancelled." : "Could not read the scanned PDF.";
 					}
-					const progress = err instanceof NotesImportError ? err : undefined;
-					results.push({ ...result, ok: false, outcome, code, error, stats: progress?.partialStats,
+					results.push({ ...result, ok: false, outcome, code, error: network?.message ?? error, stats: progress?.partialStats,
+						...(network && { stage: network.stage, provider: network.provider, localPort: network.localPort }),
+						...(outcome === "failed" && progress && !progress.mergeStarted && !progress.partialStats.nodes &&
+							!progress.partialStats.chains && !progress.recognizedImagePages && { retryable: true }),
 						recognizedImagePages: confirmation ? progress?.recognizedImagePages ?? 0 : undefined });
 				}
 			} finally { emit("sources-changed", {}); }

@@ -283,8 +283,12 @@ export interface Cluster {
 /** Graph projection containing stored propositions/chains and derived rendering,
  * layout and provenance data. Derived arrows/junctions are not stored arguments. */
 export interface GraphSnapshot {
+	/** Confirmed, undirected study associations. Never prerequisites or reasoning edges. */
+	studyLinks?: Array<GraphEdge & { reason: string }>;
 	/** Read-only classroom overlays. Course prerequisites never become logical implications. */
 	courseTopics?: Record<string, import("../dsh-workspace.ts").MasteryEntry["attempts"]>;
+	/** Outgoing navigation only. A session started from a pick is neither its source nor evidence of mastery. */
+	startedFrom?: Record<string, Array<{ id: string; title: string; practice: boolean }>>;
 	/** Canvas nodes: propositions plus derived implication nodes for multi-premise
 	 * chains. Each implication node uses its chain's ID. */
 	nodes: GraphNode[];

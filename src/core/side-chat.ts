@@ -81,7 +81,7 @@ function sidePluginSubmission(messages: readonly LhMessage[], index: number) {
 		submission.typeId === problem.typeId && submission.contractVersion === problem.contractVersion ? submission : null;
 }
 
-function scanSideSegments(messages: readonly LhMessage[]) {
+export function scanSideSegments(messages: readonly LhMessage[]) {
 	const pluginResults = new Set(sidePluginQuestions(messages).flatMap(question => question.result ? [question.result] : []));
 	let segment: string | null = null;
 	const byMessage = new Map<string, string | null>();
