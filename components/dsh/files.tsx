@@ -1,6 +1,6 @@
 "use client";
 import { useUiLanguage, useUiText } from "../ui-language";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUp, AtSign, Check, Eye, File, FileText, Folder, FolderOpen, Pencil, RefreshCw, Save } from "lucide-react";
 import { Streamdown } from "streamdown";
 import { mergeNote, movedPath, type FileEntry, type WorkspaceFile } from "@/src/core";
@@ -181,6 +181,15 @@ function Media({ course, path, previewSize }: { course: string; path: string; pr
 	</>;
 }
 
+// Shared workspace refreshes need not rebuild the unchanged directory rows.
+const DirectoryRows = memo(function DirectoryRows({ items, onFolder, onFile }: {
+	items?: FileEntry[]; onFolder: (path: string) => void; onFile: (path: string) => void;
+}) {
+	return <>{items?.map(f => <button key={f.path} title={f.path} className="ds-file" onClick={() => f.folder ? onFolder(f.path) : onFile(f.path)}>
+		{f.folder ? <Folder size={16} /> : md(f.path) ? <FileText size={16} /> : <File size={16} />}
+		<span>{f.name}</span>{!f.folder && <small>{Math.ceil(f.bytes / 1024)} KB</small>}</button>)}</>;
+});
+
 export function Files({ course }: { course: string }) {
 	const uiText = useUiText();
 	const advise = useLargePdfAdvice();
@@ -207,8 +216,9 @@ export function Files({ course }: { course: string }) {
 		void workspaceRequest<FileEntry[]>({ action: "list", course, at }).then(r => { if (live) list(r); }).catch(e => { if (live) fail(errorText(e)); });
 		return () => { live = false; };
 	}, [at, course, path, space?.id, revision, results[0]?.updated]);
+	const show = w.show;
+	const open = useCallback((path?: string) => show({ tab: "files", course, path }), [show, course]);
 	if (!space) return <button className="ds-button" onClick={() => w.manage(course)}>{uiText("先为本课选择工作区")}</button>;
-	const open = (path?: string) => w.show({ tab: "files", course, path });
 	const reference = (path: string) => {
 		// The list can cover files above the preview limit. Deep links may
 		// have only a preview. Never ask the host for another read here.
@@ -231,9 +241,7 @@ export function Files({ course }: { course: string }) {
 					<FileText size={16} /><span>{file.split("/").at(-1)}</span><Check size={14} /></button>)}</div>}
 			{error && <p className="ds-error">{error}</p>}
 			{!error && !items?.length && <p>{items ? uiText("这个文件夹还是空的。") : uiText("读取中…")}</p>}
-			{items?.map(f => <button key={f.path} title={f.path} className="ds-file" onClick={() => f.folder ? setAt(f.path) : open(f.path)}>
-				{f.folder ? <Folder size={16} /> : md(f.path) ? <FileText size={16} /> : <File size={16} />}
-				<span>{f.name}</span>{!f.folder && <small>{Math.ceil(f.bytes / 1024)} KB</small>}</button>)}
+			<DirectoryRows items={items} onFolder={setAt} onFile={open} />
 		</>}
 	</>;
 }
