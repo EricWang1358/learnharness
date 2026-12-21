@@ -12,6 +12,7 @@ import { KeysSection } from "../components/settings/keys-section.tsx";
 import { onSettingsSaved } from "../components/settings-signal.ts";
 import { usePluginMenuDismiss } from "../components/plugin-model-picker.tsx";
 import { GraphFolderFilterControl } from "../components/graph-folder-filter.tsx";
+import { LanguageProvider } from "../components/ui-language.tsx";
 
 async function withDom(run: (controller: () => InteractionLayersController, render: (node: React.ReactNode) => Promise<void>) => Promise<void>) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
@@ -138,6 +139,34 @@ test("graph folder filter has scoped keyboard focus, including Show all and Esca
 	assert.equal(document.activeElement, trigger);
 	assert(document.querySelector('[aria-label="Filter parent"]'));
 }));
+
+for (const language of ["en", "zh"] as const) {
+	test(`graph folder filter localizes dynamic accessible names in ${language}`, async () => withDom(async (_, render) => {
+		const name = "代数 $&";
+		const folders = [
+			{ id: "alpha", name, parentId: null, createdAt: "now" },
+			{ id: "beta", name: "Geometry", parentId: null, createdAt: "now" },
+		];
+		const selection = (ids: string[]) => render(<LanguageProvider initial={language}>
+			<GraphFolderFilterControl organization={{ version: 1, folders, placements: {} }}
+				listed={new Set(["alpha", "beta"])} selected={new Set(ids)} onChange={() => assert.fail("opening and rendering must not change selection")} />
+		</LanguageProvider>);
+		const get = (id: string) => document.querySelector(`[data-testid="${id}"]`)!;
+		const zh = language === "zh";
+		await selection([]);
+		assert.equal(get("graph-folder-filter").getAttribute("aria-label"), zh ? "文件夹筛选" : "Folder filter");
+		await click('[data-testid="graph-folder-filter"]');
+		assert.equal(get("graph-folder-filter-panel").getAttribute("aria-label"), zh ? "显示文件夹" : "Show folders");
+		assert.equal(get("graph-folder-option-alpha").querySelector("input")!.getAttribute("aria-label"), zh ? `显示文件夹：${name}` : `Show folder ${name}`);
+		assert.equal(get("graph-folder-option-alpha").textContent, name);
+		await selection(["alpha"]);
+		assert.equal(get("graph-folder-filter").getAttribute("aria-label"), zh ? `文件夹筛选：${name}` : `Folder filter: ${name}`);
+		assert.equal(get("graph-folder-filter-name").textContent, name);
+		await selection(["alpha", "beta"]);
+		assert.equal(get("graph-folder-filter").getAttribute("aria-label"), zh ? "文件夹筛选：已选 2 项" : "Folder filter: 2 selected");
+		assert.equal(get("graph-folder-filter").textContent, "2");
+	}));
+}
 
 function NestedMenus() {
 	const [outer, setOuter] = useState(false), [inner, setInner] = useState(false);
