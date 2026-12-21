@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -589,6 +589,9 @@ export function PlanBlock({ data, onOpen }: { data: PlanBlockData; onOpen: () =>
 	);
 }
 
+// Pan and zoom move the wrapper; unchanged SVG edges, boxes and links can stay mounted.
+const PopupDiagram = memo(PlanDiagram);
+
 // ─── The live plan popup ──────────────────────────────────────────────────────
 
 /** Minimal structural message slice (same trick as phases.ts). */
@@ -644,7 +647,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
 		[tree, messages],
 	);
-	const statusOf = (id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming");
+	const statusOf = useCallback((id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming"), [statuses]);
 
 	const rootRef = useRef<HTMLDivElement>(null);
 	const layer = usePageSurfaceLayer({
@@ -770,7 +773,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 		setPanning(false);
 		e.currentTarget.classList.remove("cursor-grabbing");
 	};
-	const clickNode = (href: string, e: React.MouseEvent<Element>) => {
+	const clickNode = useCallback((href: string, e: React.MouseEvent<Element>) => {
 		// Keyboard activation has no click count and is never part of a drag.
 		if (e.detail !== 0 && draggedLinkRef.current === e.currentTarget) {
 			draggedLinkRef.current = null;
@@ -780,7 +783,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 		if (!onFollowNode || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
 		e.preventDefault();
 		onFollowNode(href);
-	};
+	}, [onFollowNode]);
 	const stepZoom = (factor: number) => {
 		userAdjustedRef.current = true;
 		setView((v) => zoomedGraphView(v, factor, fitZoom, { x: size.w / 2, y: size.h / 2 }, box, size));
@@ -824,7 +827,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 										: "transform 180ms ease-out",
 							}}
 						>
-							<PlanDiagram
+							<PopupDiagram
 								layout={plan.layout}
 								nodes={tree.nodes}
 								edges={tree.edges}

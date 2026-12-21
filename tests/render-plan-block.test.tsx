@@ -1,5 +1,5 @@
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
-import type { ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 const renderToStaticMarkup = (node: ReactNode) => renderMarkup(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
 import { describe, it } from "node:test";
@@ -18,6 +18,7 @@ import {
 	type LabelMeasure,
 } from "../components/plan-layout.ts";
 import type { PlanBlockData, PlanTree } from "../src/core/contracts.ts";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 // Plan blocks: the pure layered layout, the frozen-snapshot rendering
 // (full = borderless + column-filling
@@ -423,4 +424,65 @@ describe("plan popup (live derivation)", () => {
 		const html = renderToStaticMarkup(<PlanPopup messages={[{ parts: [] }]} onClose={() => {}} />);
 		assert.match(html, /No plan in this session yet\./);
 	});
+});
+
+it("Plan popup pans the unchanged scene and keeps current status links and drag activation", async () => {
+	let messages: PopupMessage[] = [{ parts: [{ type: "tool-plan_init", state: "output-available", output: { tree: CHAIN } }] }];
+	let links = 0;
+	const followLog: string[] = [];
+	const makeLink = (page: string) => (id: string) => {
+		links++;
+		return { href: "#" + page + "-" + id, label: "Go to step" };
+	};
+	let nodeLink = makeLink("old");
+	let onFollowNode = (href: string) => { followLog.push("old:" + href); };
+	const view = () => <PlanPopup messages={messages} onClose={() => {}} nodeLink={nodeLink} onFollowNode={onFollowNode} />;
+	const f = await mountPluginChrome({ activate() {} }, view(), { prepareDom(dom) {
+		const restore: (() => void)[] = [];
+		const set = (object: object, key: string, descriptor: PropertyDescriptor) => {
+			const before = Object.getOwnPropertyDescriptor(object, key);
+			Object.defineProperty(object, key, { configurable: true, ...descriptor });
+			restore.push(() => { if (before) Object.defineProperty(object, key, before); else Reflect.deleteProperty(object, key); });
+		};
+		const prototype = dom.window.HTMLElement.prototype;
+		const width = Object.getOwnPropertyDescriptor(prototype, "clientWidth")!.get!;
+		set(prototype, "clientWidth", { get(this: HTMLElement) { return this.hasAttribute("data-plan-viewport") ? 690 : width.call(this); } });
+		set(prototype, "clientHeight", { get(this: HTMLElement) { return this.hasAttribute("data-plan-viewport") ? 410 : 80; } });
+		set(dom.window.Element.prototype, "setPointerCapture", { value() {} });
+		return () => { for (const remove of restore.reverse()) remove(); };
+	} });
+	try {
+		const viewport = f.document.querySelector("[data-plan-viewport]")!;
+		const scene = () => viewport.querySelector('svg[aria-label="Plan diagram"]')!;
+		const fire = (element: Element, type: string, clientX: number, detail = 1) => act(async () => {
+			const event = new window.Event(type, { bubbles: true, cancelable: true });
+			Object.assign(event, { button: 0, pointerId: 1, clientX, clientY: 100, detail });
+			element.dispatchEvent(event);
+		});
+		const zoom = f.document.querySelector<HTMLElement>('[aria-label="Zoom in"]')!;
+		const svg = scene().outerHTML;
+		const before = links;
+		await f.click(zoom);
+		const transform = scene().parentElement!.getAttribute("style");
+		const first = scene().querySelector('a[href="#old-a"]')!;
+		await fire(first, "pointerdown", 100);
+		await fire(first, "pointermove", 121);
+		await fire(first, "pointerup", 121);
+		assert.notEqual(scene().parentElement!.getAttribute("style"), transform);
+		assert.equal(scene().outerHTML, svg);
+		assert.equal(links, before, "viewport-only updates do not recalculate scene links");
+		await fire(first, "click", 121);
+		assert.deepEqual(followLog, []);
+		await fire(first, "click", 121, 0);
+		assert.deepEqual(followLog, ["old:#old-a"]);
+
+		nodeLink = makeLink("new");
+		onFollowNode = href => { followLog.push("new:" + href); };
+		messages = [...messages, { parts: [{ type: "tool-quiz", state: "input-available", input: { nodeId: "a" } }] }];
+		await f.render(view());
+		const current = scene().querySelector('a[href="#new-a"]')!;
+		assert.equal(current.querySelector('[data-testid="plan-node-a"]')?.getAttribute("data-status"), "current");
+		await fire(current, "click", 121, 0);
+		assert.deepEqual(followLog, ["old:#old-a", "new:#new-a"]);
+	} finally { await f.close(); }
 });
