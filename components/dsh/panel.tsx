@@ -20,7 +20,8 @@ const tabs = {
 	question: { name: "问主老师", icon: CircleHelp },
 	mastery: { name: "掌握证据", icon: Network },
 };
-const inProgress = new Map<string,string>();
+type CreatorDraft = Readonly<{ text: string }>;
+const inProgress = new Map<string, CreatorDraft>();
 
 type FollowUpDraft = Readonly<{ text: string; pending: boolean }>;
 const emptyFollowUp: FollowUpDraft = { text: "", pending: false };
@@ -117,17 +118,18 @@ function Creator({ course, question, stops }: { course: string; question?: Quest
 	const turns = thread?.turns ?? [];
 	const draftKey = question ? JSON.stringify([course, question.messageId, question.toolCallId]) : undefined;
 	const followUp = useSyncExternalStore(subscribeFollowUps, () => readFollowUp(draftKey), () => emptyFollowUp);
-	const [creatorText, update] = useState(inProgress.get(course) ?? "");
+	const [creatorText, update] = useState(inProgress.get(course)?.text ?? "");
 	const text = draftKey ? followUp.text : creatorText;
 	const [pending, setPending] = useState(false);
 	const [error, fail] = useState("");
 	const box = useRef<HTMLTextAreaElement>(null);
 	const tail = useRef<HTMLDivElement>(null);
-	const readText = () => draftKey ? readFollowUp(draftKey).text : inProgress.get(course) ?? "";
+	const readText = () => draftKey ? readFollowUp(draftKey).text : inProgress.get(course)?.text ?? "";
 	const change = (s: string) => {
 		if (draftKey) { writeFollowUp(draftKey, { ...readFollowUp(draftKey), text: s }); return; }
 		update(s);
-		if (s) inProgress.set(course, s); else inProgress.delete(course);
+		if (!s) inProgress.delete(course);
+		else if (inProgress.get(course)?.text !== s) inProgress.set(course, { text: s });
 	};
 	const owner = question?.messageId;
 	const call = question?.toolCallId;
@@ -201,7 +203,8 @@ function Creator({ course, question, stops }: { course: string; question?: Quest
 		try {
 			await voice.finish();
 			const submitted = draftKey ? readFollowUp(draftKey) : undefined;
-			const message = submitted?.text ?? inProgress.get(course);
+			const submittedCreator = draftKey ? undefined : inProgress.get(course);
+			const message = (submitted ?? submittedCreator)?.text;
 			if (!message?.trim() || !box.current?.isConnected) return;
 			const request = !question ? backgroundRequest(c, message) : undefined;
 			const delegate = !question && c && (chooseLane(c, message, true) === "learn" || !!request);
@@ -212,7 +215,8 @@ function Creator({ course, question, stops }: { course: string; question?: Quest
 					: await w.act({ action: "creator", course, text: message });
 			if (result) {
 				if (submitted) acceptedDraft = submitted;
-				else if (inProgress.get(course) === message) change("");
+				// An edit and return to the same text still starts a new draft.
+				else if (submittedCreator && inProgress.get(course) === submittedCreator) change("");
 			}
 		} catch (e) { fail(errorText(e)); }
 		finally {
