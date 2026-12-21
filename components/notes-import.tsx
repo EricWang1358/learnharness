@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from "react";
 import { WaypointsIcon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 import { IMAGE_RECOGNITION_MAX_PAGES, IMPORT_ACCEPT } from "@/lib/notes-import-limits.ts";
@@ -138,6 +138,14 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 			latest.current.onFinish?.();
 		}
 	}, [snapshot.completion]);
+	// Keep reports reusable across progress updates while calling the latest
+	// page callback and reading the setting for the next uninterrupted batch.
+	const retry = useCallback((report: ImportReport) => {
+		if (pageImportQueue.retry(report, concurrency)) latest.current.onStart?.();
+	}, [concurrency]);
+	const recognize = useCallback((report: ImportReport) => {
+		if (pageImportQueue.recognize(report, concurrency)) latest.current.onStart?.();
+	}, [concurrency]);
 	return {
 		errors: snapshot.errors, notices: snapshot.notices, importing: snapshot.importing,
 		...(process.env.LH_RELEASE_PREFIX === "dsh-" && { feedback: {
@@ -145,12 +153,7 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 			work: snapshot.work,
 			cancelWaiting: pageImportQueue.cancelWaiting,
 			dismiss: pageImportQueue.dismiss,
-			retry(report: ImportReport) {
-				if (pageImportQueue.retry(report, concurrency)) latest.current.onStart?.();
-			},
-			recognize(report: ImportReport) {
-				if (pageImportQueue.recognize(report, concurrency)) latest.current.onStart?.();
-			},
+			retry, recognize,
 		} }),
 		onImportFiles: (files: FileList | null) => {
 			if (!files || files.length === 0) return;
