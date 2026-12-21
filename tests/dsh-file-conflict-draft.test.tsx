@@ -66,6 +66,7 @@ async function mount(t: TestContext, course: string, assistant = false, locale: 
 	const disk = new Map([[main, file(main, base)], [other, file(other, neighbor)]]);
 	const saves: Save[] = [], resolutions: Resolve[] = [];
 	const directoryReads: string[] = [];
+	let directoryFailure: string | undefined;
 	const holds: PromiseWithResolvers<void>[] = [];
 	let next: PromiseWithResolvers<void> | undefined;
 	const loadedFile = (path: string) => {
@@ -99,7 +100,9 @@ async function mount(t: TestContext, course: string, assistant = false, locale: 
 			if (request.action === "list") {
 				assert.ok(directory, "directory listing is enabled only for its fixture");
 				directoryReads.push(request.at);
-				return Response.json(directory.get(request.at) ?? []);
+				const failure = directoryFailure;
+				directoryFailure = undefined;
+				return afterHeld(failure ? Response.json({ error: failure }, { status: 503 }) : Response.json(directory.get(request.at) ?? []));
 			}
 			assert.equal(request.action, "save", "typing, preview and reopening cannot autosave");
 			saves.push(request);
@@ -177,6 +180,7 @@ async function mount(t: TestContext, course: string, assistant = false, locale: 
 		assert.equal(resolution()?.value, reviewed);
 	};
 	return { begin, saves, resolutions, disk, directoryReads, id, query, editor, conflict, resolution, conflictButton, type, click,
+		failDirectory(message: string) { directoryFailure = message; },
 		hold() {
 			assert.equal(next, undefined);
 			const held = Promise.withResolvers<void>();
@@ -370,4 +374,46 @@ test("directory rows stay current across unrelated shared workspace updates and 
 	assert.equal(v.query('button.ds-file[title="' + main + '"] small')?.textContent, "3 KB");
 	await v.click(v.query<HTMLButtonElement>('button.ds-file[title="' + main + '"]'));
 	assert.ok(v.id("dsh-edit"), "the current folder file still opens the correct editor");
+});
+
+test("folder refresh announces loading, read failure and empty recovery without moving focus", async t => {
+	const savedFile = { path: main, name: "Lesson", folder: false, bytes: 3072 };
+	const directory = new Map([["", [savedFile]]]);
+	const v = await mount(t, "fixture-directory-announcement", false, "en", directory);
+	await v.click(v.id("fixture-directory"));
+	assert.ok(v.query('button.ds-file[title="' + main + '"]'));
+	const refresh = v.query<HTMLButtonElement>('button[title="Refresh folder"]');
+	assert.ok(refresh);
+	const status = () => v.query(".ds-filebar + [role=status]");
+	const live = status();
+	assert.ok(live, "a persistent folder status exists even with a populated directory");
+	assert.equal(live.getAttribute("aria-atomic"), "true");
+	assert.equal(live.textContent, "");
+	assert.equal(live.classList.contains("sr-only"), true);
+
+	refresh.focus();
+	v.failDirectory("Could not read this folder.");
+	const settleFailure = v.hold();
+	await v.click(refresh);
+	assert.equal(status(), live);
+	assert.equal(live.textContent, "Loading…");
+	assert.equal(refresh.ownerDocument.activeElement, refresh);
+	await settleFailure();
+	assert.equal(status(), live);
+	assert.equal(live.textContent, "Could not read this folder.");
+	assert.equal(live.classList.contains("ds-error"), true);
+	assert.equal(refresh.ownerDocument.activeElement, refresh);
+
+	directory.set("", []);
+	const settleRetry = v.hold();
+	await v.click(refresh);
+	assert.equal(status(), live);
+	assert.equal(live.textContent, "Loading…");
+	await settleRetry();
+	assert.equal(status(), live);
+	assert.equal(live.textContent, "This folder is empty.");
+	assert.equal(live.classList.contains("ds-error"), false);
+	assert.equal(refresh.ownerDocument.activeElement, refresh);
+	assert.deepEqual(v.directoryReads, ["", "", ""], "no extra reads or automatic retry");
+	assert.deepEqual(v.saves, []);
 });

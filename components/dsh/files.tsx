@@ -226,6 +226,7 @@ export function Files({ course }: { course: string }) {
 		if (size === undefined) return w.reference(course, path);
 		advise([{ name: path.split("/").at(-1)!, size }], "attachment", () => w.reference(course, path));
 	};
+	const listStatus = error || (!items ? uiText("读取中…") : !items.length ? uiText("这个文件夹还是空的。") : "");
 	return <>
 		<div className="ds-row ds-filebar">
 			{path ? <button className="ds-icon" onClick={() => open()} title={uiText("返回目录")}><ArrowLeft size={16} /></button>
@@ -239,8 +240,7 @@ export function Files({ course }: { course: string }) {
 			{results.length > 0 && !at && <div className="ds-recent"><h3>{uiText("本课成果")}</h3>
 				{Array.from(new Set(results.map(t => t.file!))).slice(0, 8).map(file => <button className="ds-file" key={file} onClick={() => open(file)}>
 					<FileText size={16} /><span>{file.split("/").at(-1)}</span><Check size={14} /></button>)}</div>}
-			{error && <p className="ds-error">{error}</p>}
-			{!error && !items?.length && <p>{items ? uiText("这个文件夹还是空的。") : uiText("读取中…")}</p>}
+			<p role="status" aria-atomic="true" className={error ? "ds-error" : listStatus ? undefined : "sr-only"}>{listStatus}</p>
 			<DirectoryRows items={items} onFolder={setAt} onFile={open} />
 		</>}
 	</>;
