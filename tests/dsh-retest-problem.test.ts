@@ -196,7 +196,13 @@ for (const ownsFocus of [true, false]) test(`Retest Clear dates ${ownsFocus ? "k
 	const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
 	const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
 	const { LanguageProvider } = await import("../components/ui-language.tsx");
-	const { WorkspaceProvider, useWorkspace } = await import("../components/dsh/workspace.tsx");
+	// WorkspaceProvider selects the desktop implementation at module load.
+	const previousPrefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	const { WorkspaceProvider, useWorkspace } = await import("../components/dsh/workspace.tsx").finally(() => {
+		if (previousPrefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = previousPrefix;
+	});
 	const { RetestDialog } = await import("../components/dsh/retest.tsx");
 	const router = { bfcacheId: "only-calendar-qa", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, replace() {}, async prefetch() {},
 		push() { assert.fail("calendar-only QA must not navigate"); } };
