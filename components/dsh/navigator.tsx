@@ -95,6 +95,11 @@ function Library({ selected }: { selected: string }) {
 	const preview = legacyView?.course;
 	const returnTo = preview ? undefined : legacyView?.opener;
 	const previewIntent = useRef(0);
+	const [previewPending, setPreviewPending] = useState(false);
+	const replacePreviewIntent = (pending = false) => {
+		setPreviewPending(pending);
+		return ++previewIntent.current;
+	};
 	const [busy, setBusy] = useState(false);
 	const assigning = useRef(false);
 	const actionStatusId = useId();
@@ -150,11 +155,11 @@ function Library({ selected }: { selected: string }) {
 		: "";
 	const close = () => {
 		if (busy) return;
-		previewIntent.current++;
+		replacePreviewIntent();
 		w.manage(undefined);
 	};
 	const back = () => {
-		previewIntent.current++;
+		replacePreviewIntent();
 		if (legacyView?.course) setLegacyView({ opener: legacyView.opener });
 	};
 	const open = async (row: Row, control: PreviewControl) => {
@@ -162,7 +167,7 @@ function Library({ selected }: { selected: string }) {
 		if (assigning.current) return;
 		// Only a preview read may be superseded. A switch still owns its
 		// original write and navigation, but invalidates earlier previews.
-		const intent = ++previewIntent.current;
+		const intent = replacePreviewIntent(Boolean(row.origin));
 		setError("");
 		if (row.origin) {
 			try {
@@ -170,6 +175,8 @@ function Library({ selected }: { selected: string }) {
 				if (intent === previewIntent.current) setLegacyView({ course, opener: { id: row.id, control } });
 			} catch (e) {
 				if (intent === previewIntent.current) setError(errorText(e));
+			} finally {
+				if (intent === previewIntent.current) setPreviewPending(false);
 			}
 			return;
 		}
@@ -190,7 +197,7 @@ function Library({ selected }: { selected: string }) {
 	const assign = async () => {
 		if (!target || assigning.current || reconciling || !assignCount) return;
 		// An earlier preview must not replace the assignment status or retry control.
-		previewIntent.current++;
+		replacePreviewIntent();
 		// The pending control stays focusable; guard even before React commits.
 		assigning.current = true;
 		setBusy(true);
@@ -261,7 +268,7 @@ function Library({ selected }: { selected: string }) {
 			</div>
 			<footer>
 				{archive.length > 0 && <p>{uiText("导入所选旧课的可见对话，续课时使用最近 32,000 字的上下文。原始课程保留在原处。")}</p>}
-				<p id={actionStatusId} role="status" aria-atomic="true" className={!actionStatus ? "sr-only" : busy ? undefined : "ds-error"}>{actionStatus}</p>
+				<p id={actionStatusId} role="status" aria-atomic="true" className={!actionStatus ? "sr-only" : busy ? undefined : "ds-error"}>{actionStatus || (previewPending ? uiText("正在读取旧课预览…") : "")}</p>
 				<div className="ds-row">
 					<DshPicker label={uiText("目标工作区")} busy={busy} value={target} onChange={setTarget} options={[
 						{ value: "", label: uiText("选择目标工作区") },

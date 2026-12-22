@@ -150,7 +150,7 @@ for (const [language, locale] of [["en", "en"], ["zh", "zh-CN"]] as const) {
 	});
 }
 
-for (const responseOrder of ["replace", "back-success", "back-failure"] as const) {
+for (const responseOrder of ["replace", "back-success", "back-failure", "older-first"] as const) {
 	test("ignores an older legacy preview after a later choice (" + responseOrder + ")", async t => {
 		const a = deferred<Response>(), b = deferred<Response>();
 		const { get, click, focused } = await mount(t, "en", async kind =>
@@ -161,10 +161,24 @@ for (const responseOrder of ["replace", "back-success", "back-failure"] as const
 				return data.key === earlier.key ? a.promise : b.promise;
 			},
 		});
+		const statusSelector = '[data-testid="dsh-library-dialog"] footer [role="status"]';
+		const status = get(statusSelector);
+		assert.ok(status);
+		assert.equal(status.textContent, "");
 		await click('[aria-label="Open Earlier fixture"]');
 		const lastControl = '[aria-label="Open Latest fixture"]';
 		get(lastControl)?.focus();
 		await click(lastControl);
+		assert.equal(get(statusSelector), status);
+		assert.equal(status.textContent, "Loading legacy lesson preview…");
+		assert.ok(status.classList.contains("sr-only"), "preview pending must not change the footer layout");
+		assert.equal(focused(), get(lastControl));
+		if (responseOrder === "older-first") {
+			await act(async () => { a.resolve(Response.json({ error: "older refusal" }, { status: 503 })); });
+			assert.equal(get(statusSelector), status);
+			assert.equal(status.textContent, "Loading legacy lesson preview…", "retired read cannot clear the active read's status");
+			assert.equal(focused(), get(lastControl));
+		}
 		await act(async () => { b.resolve(preview(latest, "latest excerpt")); });
 		assert.equal(get(previewBody)?.textContent, "latest excerpt");
 		assert.ok(focused() === get(libraryBack), "only the current preview transfers focus");
@@ -173,7 +187,9 @@ for (const responseOrder of ["replace", "back-success", "back-failure"] as const
 			await click(libraryBack);
 			assert.equal(Boolean(get(previewBody)), false);
 			assert.ok(focused() === get(lastControl), "Back restores the winning opener");
+			assert.equal(get(statusSelector)?.textContent, "", "returning to the list does not resurrect the pending read");
 		}
+		if (responseOrder === "older-first") return;
 		const focusBeforeStaleReply = focused();
 		await act(async () => {
 			a.resolve(responseOrder === "back-failure"
