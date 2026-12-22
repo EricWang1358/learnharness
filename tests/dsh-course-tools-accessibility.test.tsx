@@ -12,7 +12,7 @@ import { installModalDom } from "./modal-dom.ts";
 
 const prefix = process.env.LH_RELEASE_PREFIX;
 process.env.LH_RELEASE_PREFIX = "dsh-";
-const { WorkspaceProvider, useWorkspace } = await import("../components/dsh/workspace.tsx");
+const { NativeWorkspaceLayer, WorkspaceProvider, useWorkspace } = await import("../components/dsh/workspace.tsx");
 const { CourseToolbar } = await import("../components/dsh/course-controls.tsx");
 const { WorkspacePanel } = await import("../components/dsh/panel.tsx");
 if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
@@ -25,15 +25,16 @@ const one = [trace("first", "start")];
 const two = [trace("first", "update"), trace("second", "start"), trace("older", "end")];
 const done = two.map(row => ({ ...row, phase: "end" as const }));
 
-function HarnessControls() {
+function HarnessControls({ native }: { native?: boolean }) {
 	const workspace = useWorkspace()!;
 	return <>
+		{native && <><button id="fixture-native" type="button" onClick={workspace.openNative}>Open synthetic DSH</button><NativeWorkspaceLayer /></>}
 		<button id="fixture-elsewhere" type="button">A separate focus target</button>
 		<button id="fixture-reload" type="button" onClick={() => void workspace.reload()}>Refresh synthetic workspace</button>
 	</>;
 }
 
-async function mount(t: TestContext, locale: "en" | "zh") {
+async function mount(t: TestContext, locale: "en" | "zh", native?: { pending: Promise<boolean>; calls: Array<string | undefined>; hides: () => void }) {
 	const dom = parseHTML('<!doctype html><html><head></head><body><main id="root"></main></body></html>');
 	const home = { id: "fixture-home", name: "Home fixture", root: "/no-real-fixtures/home", output: "/no-real-fixtures/home/out" };
 	const other = { id: "fixture-other", name: "Other fixture", root: "/no-real-fixtures/other", output: "/no-real-fixtures/other/out" };
@@ -59,12 +60,22 @@ async function mount(t: TestContext, locale: "en" | "zh") {
 	const saved = Object.keys(globals).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
 	for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v });
 	const restore = installModalDom(dom);
+	const previousBridge = native ? Object.getOwnPropertyDescriptor(dom.window, "lh") : undefined;
+	if (native) window.lh = {
+		expandWindow: () => assert.fail("the fixture must never open a real window"),
+		openDshNative: space => { native.calls.push(space); return native.pending; },
+		hideDshNative: async () => { native.hides(); },
+	};
 	const { createRoot } = await import("react-dom/client");
 	const host = dom.document.querySelector("#root")!;
 	const root = createRoot(host);
 	t.after(async () => {
 		try { await act(async () => root.unmount()); }
 		finally {
+			if (native) {
+				if (previousBridge) Object.defineProperty(dom.window, "lh", previousBridge);
+				else Reflect.deleteProperty(dom.window, "lh");
+			}
 			restore();
 			for (const [k, value] of saved) {
 				if (value) Object.defineProperty(globalThis, k, value);
@@ -81,7 +92,7 @@ async function mount(t: TestContext, locale: "en" | "zh") {
 		<InteractionLayersProvider><AppRouterContext.Provider value={router}>
 			<PathnameContext.Provider value="/chat/A"><ServerEventsProvider connect={connect}>
 				<LanguageProvider initial={locale}><WorkspaceProvider>
-					<CourseToolbar course="A" /><WorkspacePanel /><HarnessControls />
+					<CourseToolbar course="A" /><WorkspacePanel /><HarnessControls native={Boolean(native)} />
 				</WorkspaceProvider></LanguageProvider>
 			</ServerEventsProvider></PathnameContext.Provider>
 		</AppRouterContext.Provider></InteractionLayersProvider>,
@@ -157,3 +168,49 @@ test("trace completion leaves unrelated focus alone and never restores the old w
 	assert.equal(f.activeShortcut(), null);
 	assert.notEqual(f.dom.document.activeElement, f.primary());
 });
+
+for (const [language, statusText, backText, failedText] of [
+	["en", "Starting DSH…", "Back to lesson", "Could not open DSH. Check the folder and runtime."],
+	["zh", "正在启动 DSH…", "返回课堂", "无法打开 DSH 工作区，请检查所选文件夹和运行时。"],
+] as const) {
+	test("Native DSH loading accents only the existing icon (" + language + ")", async t => {
+		const request = Promise.withResolvers<boolean>();
+		const calls: Array<string | undefined> = [];
+		let hides = 0;
+		const f = await mount(t, language, { pending: request.promise, calls, hides: () => { hides++; } });
+		const pending = () => f.dom.document.querySelector('.ds-native [role="status"]');
+		assert.equal(pending(), null);
+		const opener = f.host.querySelector<HTMLButtonElement>("#fixture-native");
+		assert.ok(opener);
+		await act(async () => { opener.focus(); opener.click(); });
+		const status = pending();
+		assert.ok(status);
+		assert.equal(status.textContent, statusText);
+		assert.deepEqual(calls, ["fixture-home"]);
+		const back = f.dom.document.querySelector<HTMLButtonElement>('[data-testid="dsh-back"]');
+		assert.ok(back);
+		assert.equal(back.textContent, backText);
+		assert.equal(back.disabled, false);
+		await act(async () => back.focus());
+		assert.equal(f.dom.document.activeElement, back);
+		if (language === "en") {
+			await act(async () => { back.click(); });
+			assert.equal(pending(), null, "Back closes while the native open is still held");
+		}
+		await act(async () => { request.resolve(false); });
+		assert.equal(pending(), null);
+		assert.equal(f.dom.document.querySelector(".ds-native-wait-icon"), null);
+		const feedback = f.host.textContent;
+		assert.ok(feedback);
+		assert.equal(feedback.includes(failedText), language === "zh", "only the active refused open shows the existing error");
+		assert.equal(hides, 1);
+		assert.deepEqual(calls, ["fixture-home"]);
+		assert.equal(status.childElementCount, 1, "no new layout wrapper or overlay");
+		const icon = status.querySelector("svg.ds-native-wait-icon");
+		assert.ok(icon);
+		assert.equal(icon.getAttribute("width"), "19");
+		assert.equal(icon.getAttribute("height"), "19");
+		assert.equal(icon.getAttribute("aria-hidden"), "true");
+		assert.equal(icon.classList.contains("animate-spin"), false);
+	});
+}
