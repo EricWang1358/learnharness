@@ -17,6 +17,7 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import { TOGGLE_TOOLS, AgentSection } from "../components/settings/agent-section.tsx";
 import { AppearanceSection, GraphSection } from "../components/settings/appearance-section.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
+import { ThemeCards } from "../components/settings/theme-cards.tsx";
 import { BUILTIN_THEMES, resolveTheme, THEME_COLOR_KEYS, type AppearanceSettings, type Theme } from "../src/core/index.ts";
 import { KeysSection } from "../components/settings/keys-section.tsx";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
@@ -522,4 +523,93 @@ describe("KeyboardSection (thin SSR)", () => {
 		assert.ok(!KEYBOARD_ACTIONS.some((a) => a.id as string === "model-menu-walk"));
 		assert.ok(!KEYBOARD_ACTIONS.some((a) => a.id as string === "model-menu-pick"));
 	});
+});
+
+it("theme import acknowledges only the latest accepted JSON without selecting it", async t => {
+	const { document, window } = parseHTML("<html><body><main></main></body></html>");
+	const host = document.querySelector("main");
+	assert.ok(host);
+	const theme = BUILTIN_THEMES[0];
+	assert.ok(theme);
+	const imported = { ...theme, id: "fixture-theme", name: "Fixture theme", builtin: false };
+	const requests: PromiseWithResolvers<Response>[] = [];
+	const acknowledgements: string[] = [];
+	const globals = {
+		document, window, Event: window.Event, IS_REACT_ACT_ENVIRONMENT: true,
+		async fetch(input: RequestInfo | URL, init?: RequestInit) {
+			assert.equal(input, "/api/themes");
+			assert.equal(init?.method, "POST");
+			assert.equal(JSON.parse(String(init?.body)).name, "Fixture theme");
+			const pending = Promise.withResolvers<Response>();
+			requests.push(pending);
+			return pending.promise;
+		},
+	};
+	const saved = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	const { createRoot } = await import("react-dom/client");
+	const root = createRoot(host);
+	t.after(async () => {
+		try { await React.act(async () => root.unmount()); }
+		finally {
+			for (const [key, descriptor] of saved) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	});
+	await React.act(async () => root.render(<LanguageProvider initial="en">
+		<ThemeCards themes={[theme]} active={theme} appearance={undefined}
+			onSelect={() => assert.fail("Import must not select a theme")} onRemoved={() => assert.fail("No removal")}
+			onImported={received => acknowledgements.push(received.id)} />
+	</LanguageProvider>));
+	const picker = host.querySelector<HTMLInputElement>('[data-testid="theme-import-file"]');
+	const tile = host.querySelector('[data-testid="theme-import"]');
+	assert.ok(picker && tile);
+	const choose = (file: File) => React.act(async () => {
+		Object.defineProperty(picker, "files", { configurable: true, value: [file] });
+		picker.dispatchEvent(new window.Event("change", { bubbles: true }));
+	});
+	const valid = () => new File(['{"name":"Fixture theme"}'], "fixture.json");
+	const observe = () => host.querySelector('[role="status"]');
+	const initial = observe();
+	await choose(valid());
+	assert.equal(requests.length, 1);
+	assert.equal(observe()?.textContent ?? "", "");
+	await React.act(async () => requests[0]!.resolve(Response.json({ theme: imported }, { status: 201 })));
+	const confirmed = observe()?.textContent;
+	const showedCheck = Boolean(tile.querySelector(".lucide-check"));
+	assert.equal(observe(), initial);
+
+	const olderFile = valid();
+	const olderRead = Promise.withResolvers<string>();
+	Object.defineProperty(olderFile, "text", { value: () => olderRead.promise });
+	await choose(olderFile);
+	assert.equal(observe()?.textContent ?? "", "");
+	await choose(new File(["not JSON"], "invalid.json"));
+	assert.ok(tile.querySelector('[data-testid="theme-import-error"]'));
+	await React.act(async () => olderRead.resolve('{"name":"Fixture theme"}'));
+	assert.equal(requests.length, 2, "confirmation does not change existing admitted requests");
+	await React.act(async () => requests[1]!.resolve(Response.json({ theme: imported }, { status: 201 })));
+	assert.equal(observe()?.textContent ?? "", "", "a retired file must not announce success");
+	assert.equal(tile.querySelector(".lucide-check"), null);
+	const earlierConcurrent = valid();
+	const parked = Promise.withResolvers<string>();
+	Object.defineProperty(earlierConcurrent, "text", { value: () => parked.promise });
+	await choose(earlierConcurrent);
+	await choose(valid());
+	assert.equal(requests.length, 3, "current response held");
+	await React.act(async () => parked.resolve('{"name":"Fixture theme"}'));
+	assert.equal(requests.length, 4);
+	await React.act(async () => requests[3]!.resolve(Response.json({ theme: imported }, { status: 201 })));
+	assert.equal(observe()?.textContent ?? "", "", "retired success cannot acknowledge the current pending import");
+	assert.equal(tile.querySelector(".lucide-check"), null);
+	await React.act(async () => requests[2]!.resolve(Response.json({ error: "Fixture refusal" }, { status: 409 })));
+	assert.equal(tile.querySelector('[data-testid="theme-import-error"]')?.textContent, "Fixture refusal");
+	assert.equal(observe()?.textContent ?? "", "");
+	assert.deepEqual(acknowledgements, [imported.id, imported.id, imported.id], "catalog notifications remain unchanged");
+	assert.equal(host.querySelector('[data-testid="theme-import"]'), tile);
+	assert.equal(host.querySelector('[data-testid="theme-card-' + theme.id + '"]')?.getAttribute("aria-pressed"), "true");
+	assert.equal(confirmed, "Theme imported.");
+	assert.equal(showedCheck, true);
 });

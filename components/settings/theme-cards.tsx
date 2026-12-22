@@ -90,8 +90,14 @@ export function ThemeCards({
 	const t = useUiText();
 	const [importError, setImportError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	const importAttempt = useRef(0);
+	const [imported, setImported] = useState(false);
+	const showImportConfirmation = imported && !importError;
 
 	const importFile = async (file: File) => {
+		// Track the receipt only: keep the existing upload and catalog behavior.
+		const attempt = ++importAttempt.current;
+		setImported(false);
 		setImportError(null);
 		let body: unknown;
 		try {
@@ -113,6 +119,7 @@ export function ThemeCards({
 				return;
 			}
 			onImported(out.theme);
+			if (attempt === importAttempt.current) setImported(true);
 		} catch {
 			setImportError(t("Import failed. Check your connection."));
 		} finally {
@@ -192,7 +199,7 @@ export function ThemeCards({
 					onClick={() => fileRef.current?.click()}
 					className="flex min-h-27 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-muted-foreground/50 p-3 text-center font-ui text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
-					<UploadIcon className="size-4" />
+					{showImportConfirmation ? <CheckIcon aria-hidden className="size-4 text-success" /> : <UploadIcon aria-hidden className="size-4" />}
 					<span>{t("Import JSON")}</span>
 					{importError ? (
 						<span data-testid="theme-import-error" className="text-error">{importError}</span>
@@ -213,6 +220,7 @@ export function ThemeCards({
 					}}
 				/>
 			</div>
+			<span className="sr-only" role="status">{showImportConfirmation ? t("Theme imported.") : ""}</span>
 		</div>
 	);
 }
