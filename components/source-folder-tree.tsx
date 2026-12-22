@@ -134,7 +134,12 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 	onToggleNodes: (ids: string[], next: boolean) => void; onToggleFolder: (id: string, next: boolean) => void;
 }) {
 	const uiText = useUiText();
-	const [creatingIn, setCreatingIn] = useState<string | null>(null);
+	const [creation, setCreation] = useState<{ parentId: string } | null>(null);
+	const creationRef = useRef(creation);
+	const replaceCreation = (next: typeof creation) => {
+		creationRef.current = next;
+		setCreation(next);
+	};
 	const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
 	const [draggedItem, setDraggedItem] = useState<{ kind: "source" | "folder"; id: string }>();
 	if (!directory) return <>{groups.map((g) => renderSource(g, 0))}</>;
@@ -195,7 +200,8 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 		return items.map((item) => {
 			if (item.kind === "source") return <div key={item.id} {...dropProps(parentId)}>{renderSource(item.source, depth)}</div>;
 			const folder = item.folder;
-			const creatingHere = creatingIn === folder.id;
+			const activeCreate = creation?.parentId === folder.id ? creation : null;
+		const creatingHere = activeCreate !== null;
 			const open = creatingHere || (search ? !collapsedForSearch?.has(folder.id) : expanded.has(folder.id));
 			const members = nodeIds(folder.id);
 			const empty = folderIsEmpty(state, folder.id, ids);
@@ -228,7 +234,10 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 						: <span className="min-w-0 flex-1 truncate text-sm font-medium">{folder.name}</span>}
 					{onAction && <button type="button" data-testid={`folder-new-subfolder-${folder.id}`}
 						aria-label={`New subfolder in ${folder.name}`} title={uiText("New subfolder")}
-						onClick={() => { if (!open) onToggleExpanded(folder.id); setCreatingIn(folder.id); }}
+						onClick={() => {
+							if (!open) onToggleExpanded(folder.id);
+							if (creationRef.current?.parentId !== folder.id) replaceCreation({ parentId: folder.id });
+						}}
 						className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring">
 						<FolderPlusIcon aria-hidden="true" className="size-3.5" />
 					</button>}
@@ -236,12 +245,15 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 					<TreeCell widthClassName="w-20" align="right" className="text-xs tabular-nums text-muted-foreground">{folder.createdAt.slice(0, 10)}</TreeCell>
 				</SourceDragRow>
 				{open && hasChildren && <TreeGuide selectionColumn through depth={depth} data-testid={`folder-thread-${folder.id}`} />}
-				{creatingHere && onAction && <div data-testid={`new-subfolder-row-${folder.id}`} className="flex items-center py-2 pr-3" style={{ paddingLeft: 12 + (depth + 1) * 36 }}>
-					<EditableSourceName name="" initiallyEditing onCancel={() => setCreatingIn(null)}
+				{activeCreate && onAction && <div data-testid={`new-subfolder-row-${folder.id}`} className="flex items-center py-2 pr-3" style={{ paddingLeft: 12 + (depth + 1) * 36 }}>
+					<EditableSourceName name="" initiallyEditing onCancel={() => { if (creationRef.current === activeCreate) replaceCreation(null); }}
 						onSave={async name => {
 							const id = await onAction({ action: "create-folder", name, parentId: folder.id });
+							// The accepted folder is already reflected by onAction. A retired
+							// editor must not close or move focus from its replacement.
+							if (creationRef.current !== activeCreate) return;
 							onFolderCreated?.(id, folder.id);
-							setCreatingIn(current => current === folder.id ? null : current);
+							replaceCreation(null);
 						}} />
 				</div>}
 				{open && renderLevel(folder.id, depth + 1)}

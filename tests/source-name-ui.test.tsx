@@ -260,3 +260,63 @@ for (const { outcome, reopen } of [
 		}
 	} finally { await act(async () => { root.unmount(); }); }
 });
+
+it("an earlier nested folder acceptance does not discard a reopened editor's unsent name", async () => {
+	const folder = { id: "parent", name: "Parent", parentId: null, createdAt: "2026-12-02" };
+	const directory: SourceDirectory = {
+		organization: { version: 1, folders: [folder], placements: {} }, sources: [],
+	};
+	const child = { id: "old-child", name: "First folder", parentId: folder.id, createdAt: "2026-12-03" };
+	const requests: Array<{ method: string; body?: unknown }> = [];
+	const first = Promise.withResolvers<Response>();
+	globalThis.fetch = async (url, init) => {
+		assert.equal(url, "/api/graph/sources");
+		const method = init?.method ?? "GET";
+		requests.push({ method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+		if (method === "GET") return Response.json(directory);
+		assert.equal(method, "POST");
+		assert.equal(requests.length, 2, "opening the replacement must not submit");
+		return first.promise;
+	};
+	const root = createRoot(document);
+	const open = () => act(async () => {
+		const button = document.querySelector<HTMLButtonElement>('[data-testid="folder-new-subfolder-parent"]');
+		assert.ok(button);
+		button.click();
+	});
+	const field = () => document.querySelector<HTMLInputElement>('[data-testid="new-subfolder-row-parent"] input');
+	const type = async (input: HTMLInputElement, text: string) => act(async () => {
+		input.focus();
+		const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+		assert.ok(setter);
+		setter.call(input, text);
+		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+	const key = async (input: HTMLInputElement, value: string) => act(async () => {
+		const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+		Object.defineProperty(event, "key", { value });
+		input.dispatchEvent(event);
+	});
+	try {
+		await act(async () => root.render(overlayDocument(() => assert.fail("Escape only cancels the inline editor"))));
+		await open();
+		const original = field();
+		assert.ok(original);
+		await type(original, "First folder");
+		await key(original, "Enter");
+		assert.deepEqual(requests, [{ method: "GET" }, { method: "POST", body: { action: "create-folder", name: "First folder", parentId: "parent" } }]);
+		await key(original, "Escape");
+		assert.equal(field(), null);
+		await open();
+		const replacement = field();
+		assert.ok(replacement && replacement !== original);
+		await type(replacement, "Second folder");
+		assert.equal(replacement.value, "Second folder");
+		await act(async () => first.resolve(Response.json({ ...directory, organization: { ...directory.organization, folders: [folder, child] }, createdFolderId: child.id })));
+		assert.ok(document.querySelector('[data-testid="folder-row-old-child"]'), "the first accepted folder still appears");
+		assert.equal(field()?.value, "Second folder", "an old accepted create cannot clear a newer unsent editor in the same parent");
+		assert.equal(field(), replacement);
+		assert.equal(document.activeElement, replacement);
+		assert.equal(requests.length, 2);
+	} finally { await act(async () => { root.unmount(); }); }
+});
