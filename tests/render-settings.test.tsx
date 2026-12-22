@@ -591,7 +591,7 @@ it("theme import acknowledges only the latest accepted JSON without selecting it
 	await React.act(async () => olderRead.resolve('{"name":"Fixture theme"}'));
 	assert.equal(requests.length, 2, "confirmation does not change existing admitted requests");
 	await React.act(async () => requests[1]!.resolve(Response.json({ theme: imported }, { status: 201 })));
-	assert.equal(observe()?.textContent ?? "", "", "a retired file must not announce success");
+	assert.equal(observe()?.textContent, "invalid.json is not valid JSON", "a retired file must not replace the current parse refusal with success");
 	assert.equal(tile.querySelector(".lucide-check"), null);
 	const earlierConcurrent = valid();
 	const parked = Promise.withResolvers<string>();
@@ -606,7 +606,7 @@ it("theme import acknowledges only the latest accepted JSON without selecting it
 	assert.equal(tile.querySelector(".lucide-check"), null);
 	await React.act(async () => requests[2]!.resolve(Response.json({ error: "Fixture refusal" }, { status: 409 })));
 	assert.equal(tile.querySelector('[data-testid="theme-import-error"]')?.textContent, "Fixture refusal");
-	assert.equal(observe()?.textContent ?? "", "");
+	assert.equal(observe()?.textContent, "Fixture refusal");
 	assert.deepEqual(acknowledgements, [imported.id, imported.id, imported.id], "catalog notifications remain unchanged");
 	assert.equal(host.querySelector('[data-testid="theme-import"]'), tile);
 	assert.equal(host.querySelector('[data-testid="theme-card-' + theme.id + '"]')?.getAttribute("aria-pressed"), "true");
