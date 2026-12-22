@@ -1487,6 +1487,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"无法控制交互预览，请重新打开文件或更新桌面应用。": "Preview unavailable. Reopen the file or update the desktop app.",
 		"查看源码": "View source",
 		"正在读取文件…": "Reading file…",
+		"已重新读取。": "Reloaded.",
 		"先为本课选择工作区": "Choose a workspace for this lesson first",
 		"返回目录": "Back to folder",
 		"上一级": "Up one level",
