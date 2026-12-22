@@ -191,6 +191,8 @@ and drag-and-drop keep their existing behavior.
 - **Sessions search (Mod+Shift+F):** opens the sidebar if needed and focuses its
   search field. **↑/↓** walk the filtered sessions with wrap; **Enter** opens the
   walked row, or the first match if none was walked, then leaves the field.
+  If a refresh removes the highlighted session, **Enter** keeps focus in search
+  without opening another result. Press **↑** or **↓** to pick again.
   **Esc** leaves the field without clearing the query.
 - **Model search menus:** focus stays in search. **↑/↓** walk filtered results
   without wrap; the first ↓ starts at the first result, the first ↑ at the last.
