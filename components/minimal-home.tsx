@@ -39,8 +39,8 @@ export function KnowledgeSummary({
 }: {
 	propositions: number;
 	chains: number;
-	teachSessions: number;
-	practiceSessions: number;
+	teachSessions: number | null;
+	practiceSessions: number | null;
 	importedNotes: number;
 }) {
 	const empty =
@@ -62,10 +62,10 @@ export function KnowledgeSummary({
 			<div className="h-4" aria-hidden="true" />
 			<div className="flex flex-col gap-1">
 				<p className="font-ui text-sm text-muted-foreground">
-					{teachSessions} {teachSessions === 1 ? "teaching session" : "teaching sessions"}
+					{teachSessions ?? "—"} {teachSessions === 1 ? "teaching session" : "teaching sessions"}
 				</p>
 				<p className="font-ui text-sm text-muted-foreground">
-					{practiceSessions} {practiceSessions === 1 ? "practice session" : "practice sessions"}
+					{practiceSessions ?? "—"} {practiceSessions === 1 ? "practice session" : "practice sessions"}
 				</p>
 			</div>
 			<div className="h-4" aria-hidden="true" />
@@ -97,7 +97,7 @@ export function MinimalHome({
 }) {
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [costs, setCosts] = useState<GraphCostSummary | null>(null);
-	const [chats, setChats] = useState<ChatSummary[]>([]);
+	const [chats, setChats] = useState<Record<string, unknown>[] | null>(null);
 	const [chainsOpen, setChainsOpen] = useState(false);
 	const graphRead = useRef(0);
 
@@ -115,8 +115,16 @@ export function MinimalHome({
 			.then(setCosts)
 			.catch(() => {});
 		fetch("/api/chats")
-			.then((res) => res.json() as Promise<{ chats: ChatSummary[] }>)
-			.then((body) => setChats(body.chats))
+			.then(async (res) => {
+				if (!res.ok) return;
+				const body: unknown = await res.json();
+				if (typeof body !== "object" || body === null || !("chats" in body) || !Array.isArray(body.chats)) return;
+				const rows: unknown[] = body.chats;
+				// A failed or malformed list is not evidence of an empty library.
+				if (rows.every((row): row is Record<string, unknown> => typeof row === "object" && row !== null && !Array.isArray(row))) {
+					setChats(rows);
+				}
+			})
 			.catch(() => {});
 	}, []);
 	useEffect(() => {
@@ -138,8 +146,8 @@ export function MinimalHome({
 	const notesImport = useNotesImport({ onFinish: readState });
 	const { importing, onImportFiles } = notesImport;
 
-	const teachSessions = chats.filter((c) => c.kind === "teach").length;
-	const practiceSessions = chats.filter((c) => c.kind === "practice").length;
+	const teachSessions = chats?.filter((c) => c.kind === "teach").length ?? null;
+	const practiceSessions = chats?.filter((c) => c.kind === "practice").length ?? null;
 
 	return (
 		<div className="relative h-full">

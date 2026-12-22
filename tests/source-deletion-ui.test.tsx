@@ -153,6 +153,55 @@ it("practice folder picking omits practice-born groups and retains caller-owned 
 	assert.equal(document.querySelector('[data-testid="chain-delete"]'), null);
 });
 
+it("minimal home shows unknown session counts until a valid list arrives", async () => {
+	let response = Response.json({ chats: [] }, { status: 503 });
+	let reads = 0;
+	globalThis.fetch = async (url) => {
+		if (url === "/api/chats") { reads++; return response; }
+		if (url === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: {} });
+		if (url === "/api/graph/costs") return Response.json(null);
+		throw new Error("Unexpected fixture request");
+	};
+	const summary = () => document.querySelector('[data-testid="knowledge-summary"]')?.textContent ?? "";
+	await mount(<MinimalHome />);
+	assert.match(summary(), /— teaching sessions/);
+	assert.match(summary(), /— practice sessions/);
+	assert.doesNotMatch(summary(), /Start a session to begin learning/);
+	response = Response.json({ chats: [] });
+	await act(async () => { window.dispatchEvent(new CustomEvent("lh:graph-revision")); });
+	assert.match(summary(), /0 teaching sessions/);
+	assert.match(summary(), /0 practice sessions/);
+	assert.match(summary(), /Start a session to begin learning/);
+	assert.equal(reads, 2);
+});
+
+it("minimal home keeps accepted session counts through failed or malformed list reads", async () => {
+	let response = Response.json({ chats: [{ kind: "teach" }, { kind: "practice" }] });
+	let reads = 0;
+	globalThis.fetch = async (url) => {
+		if (url === "/api/chats") { reads++; return response; }
+		if (url === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: {} });
+		if (url === "/api/graph/costs") return Response.json(null);
+		throw new Error("Unexpected fixture request");
+	};
+	const summary = () => document.querySelector('[data-testid="knowledge-summary"]')?.textContent ?? "";
+	const refresh = () => act(async () => { window.dispatchEvent(new CustomEvent("lh:graph-revision")); });
+	await mount(<MinimalHome />);
+	assert.match(summary(), /1 teaching session.*1 practice session/);
+	for (const failed of [
+		Response.json({ error: "Synthetic unavailable" }, { status: 503 }),
+		Response.json({ chats: [null] }),
+	]) {
+		response = failed;
+		await refresh();
+		assert.match(summary(), /1 teaching session.*1 practice session/);
+	}
+	response = Response.json({ chats: [{ kind: "teach" }, { kind: "teach" }, { kind: "other" }, {}] });
+	await refresh();
+	assert.match(summary(), /2 teaching sessions.*0 practice sessions/);
+	assert.equal(reads, 4);
+});
+
 it("minimal home refreshes its snapshot and summary immediately after source deletion, without a reload", async () => {
 	let current = directory(); current.sources = current.sources.slice(0, 1);
 	globalThis.fetch = async (url, init) => {
