@@ -76,6 +76,32 @@ for (const kind of ["source", "session", "node"] as const) it(`${kind} deletion 
 	assert.equal(childClosed, 1); assert.equal(parentClosed, 0);
 });
 
+for (const withSources of [false, true]) it(`source confirmation describes only its displayed effects (${withSources ? "sources" : "folders only"})`, async () => {
+	const f = fixture();
+	globalThis.fetch = async () => assert.fail("rendering a confirmation must not make a request");
+	await f.render(<DeleteSourceDialog open
+		sources={withSources ? [{ id: "fixture-source", kind: "notes", label: "Fixture source", createdAt: "2026-01-01" }] : []}
+		folders={[{ id: "fixture-folder", name: "Fixture folder", parentId: null, createdAt: "2026-01-01" }]}
+		onClose={() => assert.fail("rendering a confirmation must not close it")}
+		onDelete={async () => assert.fail("rendering a confirmation must not delete")} />);
+	const frame = byTest("delete-source-dialog");
+	const dialog = frame.closest('[role="dialog"]');
+	assert.ok(dialog);
+	assert.equal(dialog.getAttribute("aria-label"), "Delete sources");
+	assert.equal(document.activeElement, frame.querySelector("h2"));
+	const description = dialog.getAttribute("aria-describedby");
+	assert.ok(description, "the semantic modal must describe the confirmation effects");
+	const texts = description.trim().split(/\s+/u).map(id => {
+		const node = document.getElementById(id);
+		assert.ok(node && frame.contains(node), "each description points to displayed text in this dialog");
+		return node.textContent;
+	});
+	assert.deepEqual(texts, [
+		...(withSources ? ["Removes these sources’ contributions to propositions and reasoning chains. Knowledge supported by other sources survives; knowledge supported only by these sources is removed."] : []),
+		"Imported source records are removed, but original files on disk are never changed. Selected folders are removed only when empty; folders needed by kept sessions remain.",
+	]);
+});
+
 it("abort confirmation busy is informational and does not lock dismissal", async () => {
 	const f = fixture(); let closed = 0;
 	function Harness() {
