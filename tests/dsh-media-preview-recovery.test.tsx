@@ -171,6 +171,7 @@ test("a failed preview can be retried in place with one request and localized ke
 	const retry = v.control("Retry");
 	assert.ok(retry, "a preview failure should not require leaving the file");
 	assert.equal(v.alert()?.textContent, "The synthetic file is not ready.");
+	assert.equal(v.status()?.textContent, "", "initial refusal never claims reload success");
 	await act(async () => {
 		retry.focus();
 		retry.click();
@@ -182,18 +183,25 @@ test("a failed preview can be retried in place with one request and localized ke
 	assert.equal(retry.getAttribute("aria-disabled"), "true");
 	assert.equal(v.status()?.textContent, "Reading file…");
 	assert.equal(v.alert(), null, "a previous error is not still announced while reading");
+	const liveStatus = v.status();
+	assert.ok(liveStatus);
 	await v.succeed(1, "first synthetic PNG");
 	assert.equal(v.control("Reload from disk"), retry, "the focused control survives the outcome");
 	assert.equal(retry.hasAttribute("aria-disabled"), false);
 	assert.equal(v.image()?.getAttribute("alt"), imagePath);
 	assert.equal(v.image()?.getAttribute("src"), "blob:fixture-1");
 	assert.equal(await v.urls.get("blob:fixture-1")?.text(), "first synthetic PNG");
+	assert.equal(v.active(), retry, "accepted retry preserves focus");
+	assert.equal(v.status(), liveStatus);
+	assert.deepEqual(v.previews.map(p => p.path), [imagePath, imagePath]);
+	assert.equal(liveStatus.textContent, "Reloaded.");
 });
 
 test("manual refresh replaces the displayed bytes and releases the old object URL once", async t => {
 	const v = await mount(t, "zh");
 	await v.openImage();
 	await v.succeed(0, "former synthetic image");
+	assert.equal(v.status()?.textContent, "", "initial successful preview is not a manual reload");
 	const reload = v.control("重新读取原件");
 	assert.ok(reload, "media needs the same explicit disk refresh as an original text file");
 	await v.click(reload);
@@ -204,8 +212,16 @@ test("manual refresh replaces the displayed bytes and releases the old object UR
 	assert.equal(v.image()?.getAttribute("src"), "blob:fixture-2");
 	assert.equal(await v.urls.get("blob:fixture-2")?.text(), "replacement synthetic image");
 	assert.deepEqual(v.revoked, ["blob:fixture-1"]);
+	const accepted = v.status()?.textContent;
+	await v.click(reload);
+	assert.equal(v.status()?.textContent, "正在读取文件…", "new manual read replaces the earlier success");
+	await v.fail(2);
+	assert.equal(v.status()?.textContent, "", "a later refusal must not retain the success message");
+	assert.ok(v.alert());
+	assert.deepEqual(v.previews.map(p => p.path), [imagePath, imagePath, imagePath]);
 	await v.back();
 	assert.deepEqual(v.revoked, ["blob:fixture-1", "blob:fixture-2"]);
+	assert.equal(accepted, "已重新读取。");
 });
 
 test("a switched or closed preview ignores late rejection and never allocates a stale object URL", async t => {
@@ -231,4 +247,16 @@ test("a switched or closed preview ignores late rejection and never allocates a 
 	await v.succeed(3, "current synthetic image");
 	assert.equal(v.image()?.getAttribute("src"), "blob:fixture-2");
 	assert.equal(await v.urls.get("blob:fixture-2")?.text(), "current synthetic image");
+	const reload = v.control("Reload from disk");
+	assert.ok(reload);
+	await v.click(reload);
+	assert.equal(v.status()?.textContent, "Reading file…");
+	await v.openPdf();
+	await v.succeed(5, "replacement view", "application/pdf");
+	assert.equal(v.status()?.textContent, "", "other file's initial load is not a reload");
+	const beforeLateRead = v.urls.size;
+	await v.succeed(4, "late manual read");
+	assert.equal(v.status()?.textContent, "", "retired manual success cannot announce in the new view");
+	assert.equal(v.urls.size, beforeLateRead);
+	assert.deepEqual(v.previews.map(p => p.path), [imagePath, pdfPath, imagePath, imagePath, imagePath, pdfPath]);
 });

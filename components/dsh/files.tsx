@@ -135,7 +135,7 @@ function Editor({ course, path }: { course: string; path: string }) {
 	</div>;
 }
 
-type MediaRead = { kind: "loading"; retry?: boolean } | { kind: "ready"; url: string } | { kind: "error"; message: string };
+type MediaRead = { kind: "loading"; retry?: boolean } | { kind: "ready"; url: string; revision: number } | { kind: "error"; message: string };
 
 function Media({ course, path, previewSize }: { course: string; path: string; previewSize: React.RefObject<number | null> }) {
 	const uiText = useUiText();
@@ -156,12 +156,13 @@ function Media({ course, path, previewSize }: { course: string; path: string; pr
 			const blob = new Blob([Uint8Array.from(atob(r.data), c => c.charCodeAt(0))], { type: r.mime });
 			src = URL.createObjectURL(blob);
 			previewSize.current = blob.size;
-			set({ kind: "ready", url: src });
+			set({ kind: "ready", url: src, revision });
 		}).catch(e => { if (live) set({ kind: "error", message: errorText(e) }); })
 			.finally(() => { if (live) pending.current = false; });
 		return () => { live = false; previewSize.current = null; if (src) URL.revokeObjectURL(src); };
 	}, [course, path, revision, previewSize]);
 	const loading = preview.kind === "loading";
+	const reloaded = preview.kind === "ready" && preview.revision === revision && revision > 0;
 	const retry = preview.kind === "error" || (preview.kind === "loading" && preview.retry);
 	let content = null;
 	if (preview.kind === "ready") {
@@ -174,7 +175,7 @@ function Media({ course, path, previewSize }: { course: string; path: string; pr
 			<button type="button" className="ds-button" aria-disabled={loading || undefined} onClick={refresh}>
 				<RefreshCw size={15} />{uiText(retry ? "重试" : "重新读取原件")}
 			</button>
-			<small role="status" aria-atomic="true">{loading && uiText("正在读取文件…")}</small>
+			<small role="status" aria-atomic="true">{loading ? uiText("正在读取文件…") : reloaded ? uiText("已重新读取。") : ""}</small>
 		</div>
 		{preview.kind === "error" && <p className="ds-error" role="alert">{uiText(preview.message)}</p>}
 		{content}
