@@ -15,7 +15,8 @@ const limits = lesson("fixture-limits", "Limits practice", "practice");
 const newLocal = lesson("fixture-post-delete", "Post-delete lesson");
 const remote = lesson("fixture-remote", "Limits outside the visible workspace", "practice");
 
-async function mount(t: TestContext, language: "zh" | "en" = "en") {
+type FolderFixture = { reads: number; posts: unknown[]; response: PromiseWithResolvers<Response>; accepted: boolean };
+async function mount(t: TestContext, language: "zh" | "en" = "en", folder?: FolderFixture) {
 	const dom = parseHTML('<!doctype html><html><head></head><body><main id="root"></main></body></html>');
 	const local = new Map<string, string>(), routes: string[] = [], unexpected: string[] = [];
 	const reads: Array<{ answer: (result: Response) => void; reject: (error: Error) => void }> = [];
@@ -43,10 +44,21 @@ async function mount(t: TestContext, language: "zh" | "en" = "en") {
 				if (path === "/api/chats") return new Promise<Response>((answer, reject) => reads.push({ answer, reject }));
 				if (path === "/api/chats/" + vectors.id + "?view=coverage") return Response.json({ coverage: null });
 				if (path === "/api/dsh-workspace") return Response.json(ws);
-				if (path === "/api/graph/sources") return Response.json({ organization: { folders: [], placements: {} }, sources: [] });
+				if (path === "/api/graph/sources") {
+					if (folder) folder.reads++;
+					return Response.json({ organization: { version: 1, folders: folder?.accepted
+						? [{ id: "fixture-root-A", name: "Root A", parentId: null, createdAt: "2026-01-01" }] : [], placements: {} }, sources: [] });
+				}
 				if (path === "/api/subscriptions") return Response.json({ native: [], chatgpt: {
 					available: false, pending: false, allowBackgroundUse: false, activeId: null, accounts: [], error: null,
 				} });
+			}
+			if (folder && method === "POST" && path === "/api/graph/sources") {
+				assert.equal(folder.posts.length, 0);
+				const action = JSON.parse(String(init?.body));
+				assert.deepEqual(action, { action: "create-folder", name: "Root A", parentId: null });
+				folder.posts.push(action);
+				return folder.response.promise;
 			}
 			if (method === "DELETE" && path === "/api/chats/" + vectors.id + "?mode=preserve-graph") {
 				return new Promise<Response>(resolve => deletes.push(resolve));
@@ -60,6 +72,9 @@ async function mount(t: TestContext, language: "zh" | "en" = "en") {
 	Object.defineProperty(dom.document, "oninput", { configurable: true, value: null });
 	Object.defineProperty(dom.document, "compatMode", { configurable: true, value: "CSS1Compat" });
 	const restore = installModalDom(dom);
+	const inputs = dom.window.HTMLInputElement.prototype;
+	const selectDescriptor = Object.getOwnPropertyDescriptor(inputs, "select");
+	if (folder) Object.defineProperty(inputs, "select", { configurable: true, value() {} });
 	const { createRoot } = await import("react-dom/client");
 	const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
 	const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
@@ -81,6 +96,10 @@ async function mount(t: TestContext, language: "zh" | "en" = "en") {
 			for (const [key, descriptor] of descriptors) {
 				if (descriptor) Object.defineProperty(elements, key, descriptor);
 				else Reflect.deleteProperty(elements, key);
+			}
+			if (folder) {
+				if (selectDescriptor) Object.defineProperty(inputs, "select", selectDescriptor);
+				else Reflect.deleteProperty(inputs, "select");
 			}
 			restore();
 			for (const [key, descriptor] of previous) {
@@ -130,7 +149,7 @@ async function mount(t: TestContext, language: "zh" | "en" = "en") {
 		listener(JSON.stringify({}));
 		await new Promise(resolve => setTimeout(resolve, 265)); // existing 250ms debounce
 	});
-	return { context, deletionNotice, deletes, query: (selector: string) => dom.document.querySelector<HTMLElement>(selector), reads, status, retry, ids, list, search, focus, click, selectSearch, key, refresh, answer, reject, routes, unexpected,
+	return { dom, context, deletionNotice, deletes, query: (selector: string) => dom.document.querySelector<HTMLElement>(selector), reads, status, retry, ids, list, search, focus, click, selectSearch, key, refresh, answer, reject, routes, unexpected,
 		active: () => dom.document.activeElement,
 		selected: () => list.querySelector('[data-testid="session-row-kbd"]')?.getAttribute("data-session-id"),
 	};
@@ -284,3 +303,50 @@ test("established deletion stays removed when the earlier mounted sidebar list f
 	assert.equal(f.deletes.length, 2, "no additional mutation");
 	assert.deepEqual(f.unexpected, []);
 });
+
+for (const mode of ["accepted", "refused"] as const) {
+	test("root folder create older " + mode + " response and a reopened root draft", async t => {
+		const folder: FolderFixture = { reads: 0, posts: [], response: Promise.withResolvers<Response>(), accepted: false };
+		const f = await mount(t, "en", folder);
+		await f.answer(0, Response.json({ chats: [vectors] }));
+		const creator = () => f.dom.document.querySelector<HTMLInputElement>('[data-testid="sidebar-new-folder-row"] input');
+		const change = (input: HTMLInputElement, value: string) => act(async () => {
+			if (!input.hasAttribute("type")) input.setAttribute("type", "text");
+			Object.getOwnPropertyDescriptor(f.dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+			input.dispatchEvent(new f.dom.window.Event("input", { bubbles: true }));
+			assert.equal(input.value, value);
+		});
+		const key = (input: HTMLInputElement, key: string) => act(async () => {
+			input.dispatchEvent(Object.assign(new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key }));
+		});
+		assert.equal(folder.reads, 1);
+		await f.click('[data-testid="sidebar-add-folder"]');
+		const first = creator();
+		assert.ok(first && f.active() === first);
+		await change(first, "Root A");
+		await key(first, "Enter");
+		assert.equal(folder.posts.length, 1);
+		await key(first, "Escape");
+		assert.equal(creator(), null);
+		await f.click('[data-testid="sidebar-add-folder"]');
+		const second = creator();
+		assert.ok(second && second !== first && f.active() === second);
+		await change(second, "Root B unsent");
+		assert.equal(f.active(), second);
+		assert.equal(folder.posts.length, 1, "the new draft was not submitted");
+		folder.accepted = mode === "accepted";
+		await act(async () => folder.response.resolve(folder.accepted
+			? Response.json({ createdFolderId: "fixture-root-A" })
+			: Response.json({ error: "Synthetic root creation refusal" }, { status: 503 })));
+		assert.deepEqual(f.unexpected, []);
+		assert.deepEqual(f.routes, []);
+		assert.equal(folder.posts.length, 1);
+		assert.equal(folder.reads, folder.accepted ? 2 : 1);
+		assert.equal(Boolean(f.query('[data-testid="sidebar-folder-fixture-root-A"]')), folder.accepted,
+			"only the old accepted create appears from the authoritative GET");
+		if (!folder.accepted) assert.match(f.dom.document.body.textContent ?? "", /Synthetic root creation refusal/);
+		assert.ok(creator() === second && second.isConnected, "an older root operation must not unmount the new draft");
+		assert.equal(second.value, "Root B unsent");
+		assert.equal(f.active(), second);
+	});
+}

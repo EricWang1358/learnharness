@@ -1110,7 +1110,7 @@ function SessionsSidebar() {
 								type="button"
 								aria-label={uiText("Add folder")}
 								data-testid="sidebar-add-folder"
-								onClick={() => setCreatingFolder({ parentId: null })}
+								onClick={() => setCreatingFolder(current => current?.parentId === null ? current : { parentId: null })}
 								className="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 							>
 								<FolderPlusIcon className="size-3.5" />
@@ -1172,7 +1172,8 @@ function SessionsSidebar() {
 						// dragged over the sidebar.
 						<div data-testid="session-rows" className="isolate">
 							{creatingFolder?.parentId === null && (
-								<NewFolderRow depth={0} compact={compactSessionList} onDone={() => setCreatingFolder(null)}
+								<NewFolderRow depth={0} compact={compactSessionList}
+									onDone={() => setCreatingFolder(current => current === creatingFolder ? null : current)}
 									onCreate={(name) => changeFolders({ action: "create-folder", name, parentId: null })} />
 							)}
 							{renderTree(tree ?? [], 0)}
