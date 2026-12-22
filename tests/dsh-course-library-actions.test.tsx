@@ -114,6 +114,10 @@ test("legacy preview failure is announced in the existing footer while focus sta
 	assert.equal(status.textContent, "");
 	assert.equal(status.getAttribute("aria-atomic"), "true");
 	await act(async () => { open.focus(); open.click(); });
+	assert.equal(get(statusSelector), status);
+	assert.equal(status.textContent, "正在读取旧课预览…");
+	assert.ok(status.classList.contains("sr-only"));
+	assert.equal(focused(), open);
 	await act(async () => { refused.resolve(Response.json({ error: "Fixture preview unavailable" }, { status: 503 })); });
 	assert.equal(get(statusSelector) === status, true);
 	assert.equal(count(statusSelector), 1);
