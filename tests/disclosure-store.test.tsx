@@ -34,6 +34,15 @@ function ssr(expandByDefault: ExpandByDefault, node: React.ReactNode) {
 	);
 }
 
+function assertThinkingChevron(html: string, open: boolean) {
+	const { document } = parseHTML(html);
+	const arrow = document.querySelector("button svg.lucide-chevron-down");
+	assert.ok(arrow);
+	assert.ok(arrow.classList.contains("transition-transform"), "the existing normal-motion transition remains");
+	assert.ok(arrow.classList.contains("motion-reduce:transition-none"));
+	assert.ok(arrow.classList.contains(open ? "rotate-180" : "rotate-0"));
+}
+
 let live!: ReturnType<typeof useAppearance>;
 function Probe() {
 	live = useAppearance();
@@ -73,6 +82,7 @@ describe("blocks start at their Start expanded setting", () => {
 				const html = ssr(setting, <ThinkingBlock text="my thought" inCard={inCard} />);
 				assert.ok(html.includes(`aria-expanded="${open}"`), `${JSON.stringify(setting)} inCard=${inCard}`);
 				assert.equal(html.includes("my thought"), open);
+				assertThinkingChevron(html, open);
 			}
 		}
 	});
@@ -90,6 +100,7 @@ describe("blocks start at their Start expanded setting", () => {
 			const html = ssr(setting, <Reasoning><ReasoningTrigger /><ReasoningContent>The agent weighs it.</ReasoningContent></Reasoning>);
 			assert.ok(html.includes(`aria-expanded="${open}"`), JSON.stringify(setting));
 			assert.equal(html.includes("The agent weighs it."), open);
+			assertThinkingChevron(html, open);
 		}
 	});
 });

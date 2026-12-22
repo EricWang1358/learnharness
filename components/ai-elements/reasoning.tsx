@@ -192,7 +192,7 @@ export const ReasoningTrigger = memo(
             {getThinkingMessage ? getThinkingMessage(isStreaming) : defaultGetThinkingMessage(isStreaming, uiText)}
             <ChevronDownIcon
               className={cn(
-                "size-4 transition-transform",
+                "size-4 transition-transform motion-reduce:transition-none",
                 isOpen ? "rotate-180" : "rotate-0"
               )}
             />
