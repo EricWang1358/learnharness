@@ -36,13 +36,15 @@ function OpenFollowUp() {
 	</button>;
 }
 
-async function mount(t: TestContext, assistantCourse?: string) {
+async function mount(t: TestContext, assistantCourse?: string, temporaryWork = false) {
 	const current = assistantCourse ?? course;
+	const mode = temporaryWork ? "create" : "learn";
+	const action = temporaryWork ? "creator" : "delegate";
 	const dom = parseHTML('<!doctype html><html><body><main id="root"></main></body></html>');
 	const state: WorkspaceView = {
 		...(assistantCourse ? { active: "fixture", spaces: [{ id: "fixture", name: "Fixture", root: "/fixture", output: "notes" }] } : { spaces: [] }),
-		courses: { [current]: { mode: "learn", permission: "read-only", notes: false, ...(assistantCourse && { spaceId: "fixture" }) } },
-		flavor: { mode: "learn", autoNotes: false }, defaultPermission: "read-only",
+		courses: { [current]: { mode, permission: "read-only", notes: false, ...(assistantCourse && { spaceId: "fixture" }) } },
+		flavor: { mode, autoNotes: false }, defaultPermission: "read-only",
 		permissions: [], defaultPermissions: [], tasks: [], approvals: [], traces: {}, creator: {}, interludeRunning: [],
 	};
 	const asks: { payload: Ask; response: PromiseWithResolvers<Response> }[] = [];
@@ -63,16 +65,18 @@ async function mount(t: TestContext, assistantCourse?: string) {
 				return Response.json(state);
 			}
 			const request = JSON.parse(String(init.body));
-			if (assistantCourse && request.action === "delegate") {
+			if (assistantCourse && request.action === action) {
 				assert.equal(request.course, current);
-				assert.equal(typeof request.request, "string");
+				const text = temporaryWork ? request.text : request.request;
+				assert.equal(typeof text, "string");
+				if (temporaryWork) assert.deepEqual(request, { action: "creator", course: current, text });
 				const response = Promise.withResolvers<Response>();
-				delegates.push({ request: request.request, response });
+				delegates.push({ request: text, response });
 				return response.promise;
 			}
 			const body = request as Ask;
 			if ((body.action as string) === "creator-read") {
-				assert.deepEqual(body, { action: "creator-read", course });
+				assert.deepEqual(body, { action: "creator-read", course: current });
 				return Response.json(history);
 			}
 			assert.equal(body.action, "ask-teacher");
@@ -115,7 +119,7 @@ async function mount(t: TestContext, assistantCourse?: string) {
 	});
 	function OpenTasks() {
 		const workspace = useWorkspace()!;
-		return <><button data-testid="fixture-tasks" onClick={() => workspace.show({ tab: "tasks", course: current })}>Open</button>
+		return <><button data-testid="fixture-tasks" onClick={() => workspace.show({ tab: temporaryWork ? "create" : "tasks", course: current })}>Open</button>
 			<button data-testid="fixture-close-tasks" onClick={() => workspace.show()}>Close</button></>;
 	}
 	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
@@ -127,8 +131,8 @@ async function mount(t: TestContext, assistantCourse?: string) {
 		</ServerEventsProvider></PathnameContext.Provider>,
 	));
 	const node = <T extends HTMLElement = HTMLElement>(id: string) => dom.document.querySelector<T>('[data-testid="' + id + '"]');
-	const editor = () => node<HTMLTextAreaElement>(assistantCourse ? "dsh-task-input" : "dsh-teacher-input");
-	const button = () => node<HTMLButtonElement>(assistantCourse ? "dsh-task-send" : "dsh-teacher-send");
+	const editor = () => node<HTMLTextAreaElement>(temporaryWork ? "dsh-creator-input" : assistantCourse ? "dsh-task-input" : "dsh-teacher-input");
+	const button = () => node<HTMLButtonElement>(temporaryWork ? "dsh-creator-send" : assistantCourse ? "dsh-task-send" : "dsh-teacher-send");
 	async function click(id: string) {
 		const el = node(id);
 		assert.ok(el, id);
@@ -175,7 +179,7 @@ async function mount(t: TestContext, assistantCourse?: string) {
 	return {
 		editor, button, type, enter, reopen, accept, dom,
 		open: () => click(assistantCourse ? "fixture-tasks" : "fixture-ask"),
-		send: () => click(assistantCourse ? "dsh-task-send" : "dsh-teacher-send"),
+		send: () => click(temporaryWork ? "dsh-creator-send" : assistantCourse ? "dsh-task-send" : "dsh-teacher-send"),
 		closeTasks: () => click("fixture-close-tasks"),
 		delegates: () => delegates.map(row => row.request),
 		settleDelegate: (i: number, response = Response.json({ ok: true })) => act(async () => {
@@ -442,3 +446,36 @@ for (const erase of [true, false]) test(erase
 		assert.deepEqual(unexpected, []);
 	} finally { await f.close(); }
 });
+
+const sent = "First fixture request";
+for (const scenario of ["same-accepted", "different-accepted", "same-refused", "unchanged-accepted"] as const) {
+	test("temporary work draft ownership: " + scenario, async t => {
+		const f = await mount(t, "creator-" + scenario, true);
+		await f.open();
+		await f.type(sent);
+		await f.send();
+		assert.deepEqual(f.delegates(), [sent]);
+		assert.equal(f.button()?.disabled, true, "existing submission remains locked");
+		assert.equal(f.editor()?.hasAttribute("disabled"), false, "the learner may edit a next draft before the old receipt");
+		const latest = scenario === "different-accepted" ? "Different unsent fixture draft" : sent;
+		if (scenario !== "unchanged-accepted") {
+			await f.type("Intermediate unsent text");
+			await f.type(latest);
+		} else await f.type(sent); // A duplicate input signal does not establish a new draft.
+		if (scenario === "same-refused") {
+			await f.settleDelegate(0, Response.json({ error: "Inert fixture refusal" }, { status: 503 }));
+			assert.match(f.dom.document.querySelector('.ds-feedback[role="alert"]')?.textContent ?? "", /Inert fixture refusal/);
+			assert.equal(f.editor()?.value, latest);
+			assert.equal(f.button()?.disabled, false);
+			await f.send();
+			assert.deepEqual(f.delegates(), [sent, latest], "only an explicit click starts a retry");
+			await f.settleDelegate(1);
+			assert.equal(f.editor()?.value, "");
+		} else {
+			await f.settleDelegate(0);
+			assert.deepEqual(f.delegates(), [sent], "never automatically sends the next draft");
+			assert.equal(f.editor()?.value, scenario === "unchanged-accepted" ? "" : latest,
+				"only the actual acknowledged draft may clear");
+		}
+	});
+}
