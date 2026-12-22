@@ -181,6 +181,9 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 			assert.match(await page.$eval('[data-testid="problem-card"]', el => el.textContent ?? ""), /01卷/);
 			assert.equal(await page.$eval('[data-testid="problem-card"] .lh-question-text', el => getComputedStyle(el).fontSize), questionSize);
 			assert.equal(await page.$eval('[data-testid="conclude-card"] .lh-prose', el => getComputedStyle(el).fontSize), proseFontSize + "px");
+			assert.ok(await page.$eval('[data-testid="conclude-card"]', el =>
+				matchMedia("(prefers-reduced-motion: reduce)").matches || getComputedStyle(el).animationName === "lh-card-enter"),
+				"A newly graded answer keeps its entrance animation");
 			assert.equal(await page.$eval(editor, el => getComputedStyle(el).fontSize), proseFontSize + "px");
 			await page.waitForFunction(name => document.querySelector('[data-testid="stats-model"]')?.textContent?.includes(name), {}, id);
 			await settle();
@@ -248,6 +251,12 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 			assert.equal(await page.$eval(editor, el => document.activeElement === el && el.textContent === ""), true);
 			assert.equal(await page.$(recorded), null);
 			assert.equal((await page.$$('[data-testid="problem-card"]')).length, 2);
+			await page.reload();
+			await page.waitForSelector(next, { visible: true });
+			const restored = await page.$$eval('[data-testid="problem-card"], [data-testid="conclude-card"], [data-testid="thinking-card"]',
+				cards => cards.map(card => getComputedStyle(card).animationName));
+			assert.ok(restored.length >= 4 && restored.every(name => name === "none"),
+				"Reopening saved questions, thoughts and results should not replay the entrance animation");
 		}
 		await api("/api/settings/general", { uiLanguage: "zh" }, "PUT");
 		await api("/api/settings/appearance", { proseFontSize: 18, questionFontSize: 18 }, "PUT");

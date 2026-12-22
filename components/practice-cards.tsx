@@ -309,11 +309,12 @@ function MetadataPopover({
 	);
 }
 
-export function ThinkingCard({ data }: { data: PracticeThinkingData }) {
+export function ThinkingCard({ data, restored }: { data: PracticeThinkingData; restored?: boolean }) {
 	const uiText = useUiText();
 	// The unified row (owner rounds, 2026-10-05): one style, one label —
 	// 50%-italic quote block on expand. Legacy records' commit flag is
 	// deliberately unread (one lane now). A TRANSCRIPT row (owner round,
 	// 2026-10-07): full-width band + rail.
-	return <ThinkingBlock testId="thinking-card" label={dshPractice ? uiText("你的思路") : uiText("YOUR THINKING")} text={data.text} images={data.images} />;
+	return <ThinkingBlock testId="thinking-card" label={dshPractice ? uiText("你的思路") : uiText("YOUR THINKING")}
+		text={data.text} images={data.images} restored={restored} />;
 }

@@ -13,7 +13,7 @@ type Props = {
 	historyEnd: number;
 };
 type State = { start: number };
-type Anchor = { row: Element; top: number } | null;
+type Anchor = { row: Element; top: number; following: boolean } | null;
 const TAIL = 8;
 const BATCH = 6;
 
@@ -28,6 +28,7 @@ export class TranscriptHistory extends Component<Props, State, Anchor> {
 	state = { start: this.props.children.length <= TAIL + BATCH
 		? 0 : Math.max(0, Math.min(this.props.historyEnd, this.props.children.length - TAIL)) };
 	private frame = 0;
+	private tailOffset = 0;
 
 	private fill = () => {
 		if (this.state.start <= 0 || this.frame) return;
@@ -56,9 +57,30 @@ export class TranscriptHistory extends Component<Props, State, Anchor> {
 	getSnapshotBeforeUpdate(_: Props, previous: State): Anchor {
 		if (previous.start <= this.state.start) return null;
 		const state = this.props.scroll.current?.state;
-		if (state?.isAtBottom && !state.escapedFromLock) return null;
-		const row = this.props.column.current?.firstElementChild;
-		return row ? { row, top: row.getBoundingClientRect().top } : null;
+		const following = !!state?.isAtBottom && !state.escapedFromLock;
+		if (following && (!state.scrollTop || window.location.hash)) return null;
+		const column = this.props.column.current;
+		const row = following ? column?.lastElementChild : column?.firstElementChild;
+		return row ? { row, top: row.getBoundingClientRect().top, following } : null;
+	}
+
+	// scrollHeight rounds to CSS pixels, scrollTop to screen pixels, but
+	// text can sit between them. At 150% scale a series of prepends can
+	// toggle the same line between two pixels even with a constant gap.
+	private pinTail(anchor: NonNullable<Anchor>) {
+		const column = this.props.column.current;
+		if (!column || column.lastElementChild !== anchor.row) return;
+		const delta = anchor.top - anchor.row.getBoundingClientRect().top;
+		// Only correct rounding. Real changes to the dock or message still
+		// follow the normal bottom alignment.
+		if (!delta || Math.abs(delta) > 2 || Math.abs(this.tailOffset + delta) > 2) return;
+		// Chromium lays out in 1/64 screen pixels. Stay inside that unit
+		// when converting back to a CSS length to avoid rounding it down.
+		const units = window.devicePixelRatio * 64;
+		this.tailOffset = Math.round((this.tailOffset + delta) * units) / units;
+		const offset = this.tailOffset + Math.sign(this.tailOffset) * 0.25 / units;
+		// Opposite margins leave the scroll range and composer unchanged.
+		column.style.marginBlock = `${offset}px ${-offset}px`;
 	}
 
 	componentDidUpdate(_: Props, previous: State, anchor?: Anchor) {
@@ -68,7 +90,8 @@ export class TranscriptHistory extends Component<Props, State, Anchor> {
 		// scroll. Once they leave the bottom, keep the same row under the cursor.
 		if (state?.isAtBottom && !state.escapedFromLock) {
 			state.scrollTop = state.targetScrollTop;
-		} else if (state && anchor?.row.isConnected) {
+			if (anchor?.following) this.pinTail(anchor);
+		} else if (state && anchor && !anchor.following && anchor.row.isConnected) {
 			state.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top;
 		}
 		this.fill();

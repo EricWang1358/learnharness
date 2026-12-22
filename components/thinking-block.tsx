@@ -43,12 +43,14 @@ export function ThinkingBlock({
 	images,
 	testId,
 	dataCommit,
+	restored,
 	inCard = false,
 }: {
 	label?: string;
 	text: string;
 	images?: readonly Readonly<ImageContent>[];
 	testId?: string;
+	restored?: boolean;
 	/** The practice marker's register flag (commit vs nudge). */
 	dataCommit?: boolean;
 	/** On the card's own background: no band (the accent read too light). */
@@ -74,7 +76,8 @@ export function ThinkingBlock({
 				// chevron law); the rail narrows (14px gap), padding 4px, pr-4
 				// keeps the text off the band's right edge. In-card rows take
 				// NO band — the accent lift read too light; rail only.
-				"lh-card-enter my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 py-1 pl-[14px] pr-4 font-ui text-xs",
+				!restored && "lh-card-enter",
+				"my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 py-1 pl-[14px] pr-4 font-ui text-xs",
 				inCard ? "" : "bg-card",
 			)}
 		>

@@ -367,6 +367,7 @@ test("packaged default confidence · drag in Preferences, restore a draft and st
 test("packaged course switching · last click wins, history loads progressively and drafts stay local", { timeout: 90000 }, async t => {
 	const fixture = await tutorFixture(t, () => "unused");
 	const { api, base, data, headers, select } = await desktopFixture(t, fixture);
+	await api("/api/settings/appearance", { proseFontSize: 18, classroom: { readingLineHeight: 1.35 } }, "PUT");
 	const folder = resolve(fixture.home, "代数");
 	await mkdir(folder);
 	const root = await realpath(folder);
@@ -406,7 +407,8 @@ test("packaged course switching · last click wins, history loads progressively 
 			} }] }];
 	await writeFile(shortPath, JSON.stringify(short));
 	const { default: puppeteer } = await import("puppeteer-core");
-	const browser = await puppeteer.launch({ headless: true, channel: "chrome", defaultViewport: { width: 1280, height: 820 } });
+	const browser = await puppeteer.launch({ headless: true, channel: "chrome", args: ["--force-device-scale-factor=1.5"],
+		defaultViewport: { width: 1280, height: 820, deviceScaleFactor: 1.5 } });
 	const page = await browser.newPage();
 	const errors: string[] = [];
 	page.on("pageerror", e => errors.push(String(e).slice(0, 120)));
@@ -414,32 +416,34 @@ test("packaged course switching · last click wins, history loads progressively 
 	const gate = Promise.withResolvers<void>();
 	const row = (id: string) => '[data-session-id="' + id + '"]';
 	const input = '[data-testid=composer] [contenteditable=true]';
-	// Sample from the first frame containing the requested lesson. A check
-	// after navigation settles misses a flash of the first page of a chat.
+	// A constant bottom gap can still hide a one-pixel jump in the text on
+	// every prepend. Track the same reply through the last batch as well.
 	const openAtEnd = async (id: string, text: string) => {
-		await page.evaluate(token => {
+		await page.evaluate(({ token, turns }) => {
 			delete document.body.dataset.openingFrames;
 			const watch = new MutationObserver(async () => {
 				const view = document.querySelector('[role="log"]')?.firstElementChild;
 				if (!view?.querySelector("[data-session-find-root]")?.textContent?.includes(token)) return;
 				watch.disconnect();
 				const frames: { gap: number; end: number }[] = [];
-				for (let i = 0; i < 3; i++) {
+				const tail = view.querySelector("[data-session-find-root]")!.lastElementChild!;
+				let settled = 0;
+				while (settled < 3) {
 					await new Promise<number>(resolve => requestAnimationFrame(resolve));
-					const tail = view.querySelector("[data-testid=dock-spacer]")!;
 					frames.push({ gap: view.scrollHeight - view.clientHeight - view.scrollTop, end: tail.getBoundingClientRect().top });
+					if (view.querySelectorAll("[data-testid=user-message]").length === turns) settled++;
 				}
 				document.body.dataset.openingFrames = JSON.stringify(frames);
 			});
 			watch.observe(document.body, { subtree: true, childList: true });
-		}, text);
+		}, { token: text, turns: id === long ? 45 : 1 });
 		await page.click(row(id));
 		await page.waitForSelector(row(id) + '[aria-current="page"]');
 		await page.waitForSelector("body[data-opening-frames]");
 		const frames: { gap: number; end: number }[] = await page.evaluate(() => JSON.parse(document.body.dataset.openingFrames!));
 		for (const { gap, end } of frames) {
 			assert.ok(gap < 5, "Opened " + gap + "px above the latest reply");
-			assert.ok(Math.abs(end - frames[0]!.end) < 5, "Latest reply moved by " + (end - frames[0]!.end) + "px on entry");
+			assert.ok(Math.abs(end - frames[0]!.end) < 0.05, "Latest reply moved by " + (end - frames[0]!.end) + "px on entry");
 		}
 	};
 	const shot = async (name: string) => {
