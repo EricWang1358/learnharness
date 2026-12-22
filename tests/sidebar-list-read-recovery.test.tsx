@@ -15,7 +15,7 @@ const limits = lesson("fixture-limits", "Limits practice", "practice");
 const newLocal = lesson("fixture-post-delete", "Post-delete lesson");
 const remote = lesson("fixture-remote", "Limits outside the visible workspace", "practice");
 
-type FolderFixture = { reads: number; posts: unknown[]; response: PromiseWithResolvers<Response>; accepted: boolean };
+type FolderFixture = { reads: number; posts: unknown[]; response: PromiseWithResolvers<Response>; accepted: boolean; parentId?: string };
 async function mount(t: TestContext, language: "zh" | "en" = "en", folder?: FolderFixture) {
 	const dom = parseHTML('<!doctype html><html><head></head><body><main id="root"></main></body></html>');
 	const local = new Map<string, string>(), routes: string[] = [], unexpected: string[] = [];
@@ -46,8 +46,10 @@ async function mount(t: TestContext, language: "zh" | "en" = "en", folder?: Fold
 				if (path === "/api/dsh-workspace") return Response.json(ws);
 				if (path === "/api/graph/sources") {
 					if (folder) folder.reads++;
-					return Response.json({ organization: { version: 1, folders: folder?.accepted
-						? [{ id: "fixture-root-A", name: "Root A", parentId: null, createdAt: "2026-01-01" }] : [], placements: {} }, sources: [] });
+					const folders = [];
+					if (folder?.parentId) folders.push({ id: folder.parentId, name: "Parent", parentId: null, createdAt: "2026-01-01" });
+					if (folder?.accepted) folders.push({ id: "fixture-root-A", name: "Root A", parentId: folder.parentId ?? null, createdAt: "2026-01-01" });
+					return Response.json({ organization: { version: 1, folders, placements: {} }, sources: [] });
 				}
 				if (path === "/api/subscriptions") return Response.json({ native: [], chatgpt: {
 					available: false, pending: false, allowBackgroundUse: false, activeId: null, accounts: [], error: null,
@@ -56,7 +58,7 @@ async function mount(t: TestContext, language: "zh" | "en" = "en", folder?: Fold
 			if (folder && method === "POST" && path === "/api/graph/sources") {
 				assert.equal(folder.posts.length, 0);
 				const action = JSON.parse(String(init?.body));
-				assert.deepEqual(action, { action: "create-folder", name: "Root A", parentId: null });
+				assert.deepEqual(action, { action: "create-folder", name: "Root A", parentId: folder.parentId ?? null });
 				folder.posts.push(action);
 				return folder.response.promise;
 			}
@@ -350,3 +352,53 @@ for (const mode of ["accepted", "refused"] as const) {
 		assert.equal(f.active(), second);
 	});
 }
+
+for (const reopened of [true, false]) test(reopened
+	? "nested sidebar create acceptance must not close the later root draft"
+	: "nested sidebar create acceptance closes its still-current editor", async t => {
+	const folder: FolderFixture = { reads: 0, posts: [], response: Promise.withResolvers<Response>(), accepted: false, parentId: "fixture-parent" };
+	const f = await mount(t, "en", folder);
+	await f.answer(0, Response.json({ chats: [vectors] }));
+	const creator = () => f.dom.document.querySelector<HTMLInputElement>('[data-testid="sidebar-new-folder-row"] input');
+	const parent = f.query('[data-testid="sidebar-folder-fixture-parent"]');
+	assert.ok(parent);
+	await act(async () => parent.dispatchEvent(new f.dom.window.Event("contextmenu", { bubbles: true, cancelable: true })));
+	await f.click('[data-testid="folder-ctx-new-subfolder"]');
+	const first = creator();
+	assert.ok(first && f.active() === first);
+	const change = (input: HTMLInputElement, value: string) => act(async () => {
+		if (!input.hasAttribute("type")) input.setAttribute("type", "text");
+		Object.getOwnPropertyDescriptor(f.dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+		input.dispatchEvent(new f.dom.window.Event("input", { bubbles: true }));
+		assert.equal(input.value, value);
+	});
+	const key = (input: HTMLInputElement, key: string) => act(async () => {
+		input.dispatchEvent(Object.assign(new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key }));
+	});
+	await change(first, "Root A");
+	await key(first, "Enter");
+	assert.deepEqual(folder.posts, [{ action: "create-folder", name: "Root A", parentId: "fixture-parent" }]);
+	let second: HTMLInputElement | null = null;
+	if (reopened) {
+		await key(first, "Escape");
+		assert.equal(creator(), null);
+		await f.click('[data-testid="sidebar-add-folder"]');
+		second = creator();
+		assert.ok(second && second !== first && f.active() === second);
+		await change(second, "Root B unsent");
+	} else assert.ok(creator() === first && first.isConnected && f.active() === first);
+	folder.accepted = true;
+	await act(async () => folder.response.resolve(Response.json({ createdFolderId: "fixture-root-A" })));
+	assert.ok(f.query('[data-testid="sidebar-folder-branch-fixture-parent"] [data-testid="sidebar-folder-fixture-root-A"]'));
+	assert.equal(folder.reads, 2);
+	assert.equal(folder.posts.length, 1);
+	assert.deepEqual(f.unexpected, []);
+	assert.deepEqual(f.routes, []);
+	if (!reopened) {
+		assert.equal(creator(), null, "the current nested editor closes after its canonical folder shows");
+		return;
+	}
+	assert.ok(second && creator() === second && second.isConnected, "an older nested create must not unmount the new root draft");
+	assert.equal(second.value, "Root B unsent");
+	assert.equal(f.active(), second);
+});
