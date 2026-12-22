@@ -252,3 +252,74 @@ describe("agent thinking after its stream ends", () => {
 		assert.equal(await streamed(false, "shortcut"), true);
 	});
 });
+
+it("a learner opening the settled disclosure does not enter the stream-end cleanup timer", async () => {
+	const block = (isStreaming: boolean) => (
+		<Reasoning isStreaming={isStreaming}>
+			<ReasoningTrigger data-testid="late-open" />
+			<ReasoningContent>Plain synthetic disclosure text</ReasoningContent>
+		</Reasoning>
+	);
+	const view = await mount({ agentThinking: false }, block(true));
+	const trigger = () => view.host.querySelector<HTMLButtonElement>('[data-testid="late-open"]')!;
+	try {
+		assert.equal(trigger().getAttribute("aria-expanded"), "false", "never opened during streaming");
+		await view.render(block(false));
+		assert.equal(trigger().getAttribute("aria-expanded"), "false", "arrived settled before interacting");
+		assert.equal(trigger().disabled, false);
+		await act(async () => trigger().click());
+		assert.equal(trigger().getAttribute("aria-expanded"), "true", "the settled disclosure accepted the deliberate click");
+		await act(() => new Promise(resolve => setTimeout(resolve, 1300)));
+		assert.equal(trigger().getAttribute("aria-expanded"), "true", "old stream end should not close a later explicit read");
+
+		await view.render(block(true));
+		assert.equal(trigger().getAttribute("aria-expanded"), "true", "the same mounted row stays open while streaming again");
+		await view.render(block(false));
+		await act(() => new Promise(resolve => setTimeout(resolve, 1300)));
+		assert.equal(trigger().getAttribute("aria-expanded"), "false", "a fresh streaming interval can still run the existing cleanup once");
+	} finally { await view.unmount(); }
+});
+
+it("closing and reopening before the settled cleanup preserves the latest explicit open", async () => {
+	const block = (holdOpen: boolean) => <Reasoning holdOpen={holdOpen} isStreaming={holdOpen}>
+		<ReasoningTrigger data-testid="reopen" />
+		<ReasoningContent>Plain synthetic disclosure text</ReasoningContent>
+	</Reasoning>;
+	const view = await mount({ agentThinking: false }, block(true));
+	const trigger = () => view.host.querySelector<HTMLButtonElement>('[data-testid="reopen"]')!;
+	try {
+		assert.equal(trigger().getAttribute("aria-expanded"), "true");
+		await view.render(block(false));
+		await act(async () => trigger().click());
+		assert.equal(trigger().getAttribute("aria-expanded"), "false");
+		await act(async () => trigger().click());
+		assert.equal(trigger().getAttribute("aria-expanded"), "true");
+		await act(() => new Promise(resolve => setTimeout(resolve, 1300)));
+		assert.equal(trigger().getAttribute("aria-expanded"), "true");
+	} finally { await view.unmount(); }
+});
+
+it("controlled disclosure keeps its explicit change and cleanup callbacks", async () => {
+	const changes: boolean[] = [];
+	function Controlled({ streaming }: { streaming: boolean }) {
+		const [open, toggle] = React.useState(false);
+		return <Reasoning open={open} isStreaming={streaming} onOpenChange={value => {
+			changes.push(value);
+			toggle(value);
+		}}>
+			<ReasoningTrigger data-testid="controlled" />
+			<ReasoningContent>Plain synthetic disclosure text</ReasoningContent>
+		</Reasoning>;
+	}
+	const view = await mount({ agentThinking: false }, <Controlled streaming />);
+	const trigger = () => view.host.querySelector<HTMLButtonElement>('[data-testid="controlled"]')!;
+	try {
+		await view.render(<Controlled streaming={false} />);
+		await act(async () => trigger().click());
+		assert.equal(trigger().getAttribute("aria-expanded"), "true");
+		assert.deepEqual(changes, [true]);
+		await act(() => new Promise(resolve => setTimeout(resolve, 1300)));
+		assert.equal(trigger().getAttribute("aria-expanded"), "false");
+		assert.deepEqual(changes, [true, false]);
+	} finally { await view.unmount(); }
+});
