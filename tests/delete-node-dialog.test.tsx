@@ -1,7 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createElement } from "react";
+import React, { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { parseHTML } from "linkedom";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { installModalDom } from "./modal-dom.ts";
 
 /**
  * The node-deletion confirm dialog (node interlude, Platform's 50bfcba
@@ -126,4 +130,57 @@ describe("DeleteNodeBody — the minimal screen (owner, 2026-09-30)", () => {
 		assert.match(html, /data-testid="node-delete-cancel"[^>]*disabled/);
 		assert.match(html, /data-testid="node-delete-confirm"[^>]*disabled/);
 	});
+});
+
+for (const withNodes of [false, true]) it(`mounted node confirmation describes its displayed effects (${withNodes ? "nodes and folders" : "folders only"})`, async t => {
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const globals = { React, window: dom.window, document: dom.document, Element: dom.window.Element,
+		HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+		fetch: async () => assert.fail("rendering the confirmation must not make a request") };
+	const saved = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	const restore = installModalDom(dom);
+	const root = createRoot(dom.document.getElementById("root")!);
+	t.after(async () => {
+		try {
+			await act(async () => root.unmount());
+			await new Promise(resolve => setTimeout(resolve, 5));
+		}
+		finally {
+			restore();
+			for (const [key, descriptor] of saved) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	});
+	await act(async () => root.render(createElement(InteractionLayersProvider, {
+		children: createElement(DeleteNodeDialog, {
+			nodes: withNodes ? [{ id: "fixture-node", name: "Fixture node" }] : [],
+			folders: [{ id: "fixture-folder", name: "Fixture folder" }],
+			onClose: () => assert.fail("rendering the confirmation must not close"),
+			onDeleted: () => assert.fail("rendering the confirmation must not delete"),
+		}),
+	})));
+	const frame = dom.document.querySelector('[data-testid="delete-node-dialog"]');
+	assert.ok(frame);
+	const dialog = frame.closest('[role="dialog"]');
+	assert.ok(dialog);
+	assert.equal(dialog.getAttribute("aria-label"), "Delete node");
+	assert.equal(dom.document.activeElement, frame.querySelector("h2"));
+	const references = dialog.getAttribute("aria-describedby");
+	assert.ok(references, "the semantic modal must describe the displayed effects");
+	const targets = references.trim().split(/\s+/u).map(id => {
+		const node = dom.document.getElementById(id);
+		assert.ok(node && frame.contains(node), "each description refers to displayed text in this dialog");
+		return node;
+	});
+	assert.deepEqual(targets.map(node => node.getAttribute("data-testid")), [
+		...(withNodes ? ["node-permanence-line"] : []),
+		"folder-removal-explanation",
+	]);
+	assert.deepEqual(targets.map(node => node.textContent?.trim()), [
+		...(withNodes ? ["This permanently deletes the node — this cannot be undone."] : []),
+		"Only the named empty folders are removed. Sessions, imported source records, and non-empty folders are kept.",
+	]);
 });
