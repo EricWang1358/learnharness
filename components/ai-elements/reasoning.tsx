@@ -74,6 +74,7 @@ export const Reasoning = memo(
     // must never undo a manual collapse or a keyboard disclosure choice.
     const [ownOpen, setOwnOpen] = useDisclosure("agentThinking", arriving || (holdOpen && isStreaming));
     const expandByDefault = useAppearance().appearance.expandByDefault.agentThinking;
+    const controlled = open !== undefined;
     const isOpen = open ?? ownOpen;
     const setIsOpen = useCallback(
       (next: boolean) => {
@@ -84,35 +85,42 @@ export const Reasoning = memo(
     );
     const hasEverStreamedRef = useRef(isStreaming || arriving);
     const [hasAutoClosed, setHasAutoClosed] = useState(false);
+    const openedAfterSettle = useRef(false);
 
     // Auto-close when streaming ends (once only, and only if it ever
     // streamed) tidies a row the learner opened by itself. When every row
     // of the kind is open, by the setting or a shortcut, closing this one
     // would leave the chat in mixed states, so it stays open.
     useEffect(() => {
+      if (isStreaming || holdOpen) {
+        openedAfterSettle.current = false;
+        return;
+      }
+      const manuallyReopened = () => !controlled && openedAfterSettle.current;
       if (
         !kindOpen("agentThinking", expandByDefault) &&
         hasEverStreamedRef.current &&
-        !isStreaming &&
-        !holdOpen &&
         isOpen &&
-        !hasAutoClosed
+        !hasAutoClosed &&
+        !manuallyReopened()
       ) {
         const timer = setTimeout(() => {
-          if (kindOpen("agentThinking", expandByDefault)) return;
+          if (kindOpen("agentThinking", expandByDefault) || manuallyReopened()) return;
           setIsOpen(false);
           setHasAutoClosed(true);
         }, AUTO_CLOSE_DELAY);
 
         return () => clearTimeout(timer);
       }
-    }, [expandByDefault, isStreaming, holdOpen, isOpen, setIsOpen, hasAutoClosed]);
+    }, [expandByDefault, isStreaming, holdOpen, isOpen, setIsOpen, hasAutoClosed, controlled]);
 
     const handleOpenChange = useCallback(
       (newOpen: boolean) => {
+        // End-of-stream cleanup must not close a later, explicit reading view.
+        if (!controlled && newOpen && !isStreaming && !holdOpen) openedAfterSettle.current = true;
         setIsOpen(newOpen);
       },
-      [setIsOpen]
+      [controlled, isStreaming, holdOpen, setIsOpen]
     );
 
     const contextValue = useMemo(
