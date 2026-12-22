@@ -1107,6 +1107,13 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	content-visibility: auto;
 }
 
+/* Old rows already defer their layout as a unit. Streamdown's inline
+   content-visibility adds a second, 200px estimate inside a visible row
+   or question, moving the transcript when the code's real height lands. */
+[data-page-main-body] :is([data-session-find-root], [data-attachment-composer]) [data-streamdown="code-block"] {
+	content-visibility: visible !important;
+}
+
 /* Source-message arrival: a brief, static theme-colored spotlight. */
 .lh-source-passage {
 	scroll-margin-top: 1rem;

@@ -398,8 +398,12 @@ test("packaged course switching · last click wins, history loads progressively 
 	// subsequent history prepend that could happen to fix its position.
 	const shortPath = resolve(data, "chats", slow + ".json");
 	const short = JSON.parse(await readFile(shortPath, "utf8"));
-	short.messages = [{ ...course.messages[0], content: "短课开头" }, { ...course.messages[1],
-		content: [{ type: "text", text: "观察开口方向和对称轴。\n\n".repeat(50) + "短课结尾" }] }];
+	short.messages = [{ ...course.messages[0], content: "短课开头" }, { ...course.messages[1], stopReason: "toolUse",
+		content: [{ type: "text", text: "观察开口方向和对称轴。\n\n".repeat(50) + "短课结尾" },
+			{ type: "toolCall", id: "quadratic", name: "recall", arguments: {
+				question: "这些抛物线的对称轴是什么？", correctAnswer: "x = 0",
+				details: ["~~~python", ...Array.from({ length: 12 }, (_, i) => "print(x ** 2 + " + i + ")"), "~~~"].join("\n"),
+			} }] }];
 	await writeFile(shortPath, JSON.stringify(short));
 	const { default: puppeteer } = await import("puppeteer-core");
 	const browser = await puppeteer.launch({ headless: true, channel: "chrome", defaultViewport: { width: 1280, height: 820 } });
@@ -414,23 +418,29 @@ test("packaged course switching · last click wins, history loads progressively 
 	// after navigation settles misses a flash of the first page of a chat.
 	const openAtEnd = async (id: string, text: string) => {
 		await page.evaluate(token => {
-			delete document.body.dataset.openingGap;
-			const watch = new MutationObserver(() => {
+			delete document.body.dataset.openingFrames;
+			const watch = new MutationObserver(async () => {
 				const view = document.querySelector('[role="log"]')?.firstElementChild;
 				if (!view?.querySelector("[data-session-find-root]")?.textContent?.includes(token)) return;
 				watch.disconnect();
-				requestAnimationFrame(() => {
-					if (!view.isConnected || view.scrollHeight <= view.clientHeight) return;
-					document.body.dataset.openingGap = String(view.scrollHeight - view.clientHeight - view.scrollTop);
-				});
+				const frames: { gap: number; end: number }[] = [];
+				for (let i = 0; i < 3; i++) {
+					await new Promise<number>(resolve => requestAnimationFrame(resolve));
+					const tail = view.querySelector("[data-testid=dock-spacer]")!;
+					frames.push({ gap: view.scrollHeight - view.clientHeight - view.scrollTop, end: tail.getBoundingClientRect().top });
+				}
+				document.body.dataset.openingFrames = JSON.stringify(frames);
 			});
 			watch.observe(document.body, { subtree: true, childList: true });
 		}, text);
 		await page.click(row(id));
 		await page.waitForSelector(row(id) + '[aria-current="page"]');
-		await page.waitForSelector("body[data-opening-gap]");
-		const gap = await page.evaluate(() => Number(document.body.dataset.openingGap));
-		assert.ok(gap < 5, "First frame opened " + gap + "px above the latest reply");
+		await page.waitForSelector("body[data-opening-frames]");
+		const frames: { gap: number; end: number }[] = await page.evaluate(() => JSON.parse(document.body.dataset.openingFrames!));
+		for (const { gap, end } of frames) {
+			assert.ok(gap < 5, "Opened " + gap + "px above the latest reply");
+			assert.ok(Math.abs(end - frames[0]!.end) < 5, "Latest reply moved by " + (end - frames[0]!.end) + "px on entry");
+		}
 	};
 	const shot = async (name: string) => {
 		if (process.env.LH_DSH_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, name + ".png") });
@@ -504,6 +514,7 @@ test("packaged course switching · last click wins, history loads progressively 
 		await page.waitForFunction(() => document.querySelector("[data-testid=session-find-count]")?.textContent === "1/1");
 		await page.keyboard.press("Escape");
 		await openAtEnd(slow, "短课结尾");
+		await page.waitForSelector('[data-testid="question-dock"] [data-streamdown="code-block"]', { visible: true });
 		await openAtEnd(long, "请讲例题 45");
 		await waitAtBottom();
 		// Exercise both a small gesture inside the library's near-bottom
