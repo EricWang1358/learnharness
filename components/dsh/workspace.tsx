@@ -304,7 +304,7 @@ function NativeWorkspace({ space, close, failed }: NonNullable<Workspace["native
 			<strong>{uiText("DSH 工作区")}</strong><span>{uiText("原生对话单独保存")}</span>
 			{!loading && <Suspense fallback={null}><NativeDictation close={close} /></Suspense>}
 		</header>
-		{loading && <div role="status"><LoaderCircle className="animate-spin" size={19} />{uiText("正在启动 DSH…")}</div>}
+		{loading && <div role="status"><LoaderCircle aria-hidden="true" className="ds-native-wait-icon" size={19} />{uiText("正在启动 DSH…")}</div>}
 	</HostDialog>;
 }
 

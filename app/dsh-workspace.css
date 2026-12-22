@@ -32,6 +32,16 @@
 .ds-native > header button:hover { background: var(--ds-chosen); }
 .ds-native > header span { color: var(--ds-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .ds-native > div { display: flex; gap: 10px; align-items: center; justify-content: center; height: calc(100% - 52px); color: var(--ds-muted); }
+/* A one-shot accent on the existing icon; never animate its layout or rotation. */
+@keyframes ds-native-wait-gleam {
+	from, to { stroke: currentColor; }
+	45% { stroke: color-mix(in srgb, currentColor 42%, var(--ds-active, currentColor)); }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+	.ds-native > [role="status"] > .ds-native-wait-icon {
+		animation: ds-native-wait-gleam 600ms ease-in-out 1;
+	}
+}
 .ds-native-voice {
 	display: flex; align-items: center; justify-content: flex-end; margin-left: auto; gap: 6px;
 	min-width: 0; max-width: 460px; font-size: 13px; -webkit-app-region: no-drag;
