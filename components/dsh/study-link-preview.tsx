@@ -10,7 +10,7 @@ import { errorText, workspaceRequest } from "./workspace";
 export function StudyLinkPreview({ course, proposal }: { course: string; proposal: KnowledgeLinkProposal }) {
 	const t = useUiText();
 	const [saved, setSaved] = useState<boolean>();
-	const [busy, setBusy] = useState(false);
+	const [pending, setPending] = useState<"status" | "save" | "undo" | null>(null);
 	const [error, setError] = useState("");
 	const [undone, setUndone] = useState(false);
 	const statusRequest = useRef<AbortController | null>(null);
@@ -39,15 +39,15 @@ export function StudyLinkPreview({ course, proposal }: { course: string; proposa
 		if (writing.current) return;
 		writing.current = true;
 		statusRequest.current?.abort();
-		setBusy(true);
-		setError("");
 		const operation = saved === undefined ? "status" : saved ? "undo" : "save";
+		setPending(operation);
+		setError("");
 		try {
 			const result = await workspaceRequest<{ saved: boolean }>({ action: "study-links", course, batch, operation });
 			setSaved(result.saved);
 			setUndone(operation === "undo");
 		} catch (e) { setError(errorText(e)); }
-		finally { writing.current = false; setBusy(false); }
+		finally { writing.current = false; setPending(null); }
 	}
 	return <section data-testid="study-links-preview" className="my-3 max-w-2xl overflow-hidden rounded-xl border bg-card text-sm">
 		<div className="flex flex-wrap items-center gap-2 px-4 py-3">
@@ -63,11 +63,13 @@ export function StudyLinkPreview({ course, proposal }: { course: string; proposa
 		</ol>
 		<div className="flex flex-wrap items-center gap-3 px-4 py-3">
 			<div role="status" aria-live="polite" className="min-w-0 flex-1 basis-52 text-xs leading-relaxed text-muted-foreground">
-				{error ? <span className="text-destructive">{t(error)}</span> : saved === undefined ? t("正在核对串联状态…")
+				{error ? <span className="text-destructive">{t(error)}</span>
+					: pending === "save" ? t("正在保存串联…") : pending === "undo" ? t("正在撤销串联…")
+					: saved === undefined ? t("正在核对串联状态…")
 					: saved ? <><CheckIcon aria-hidden className="mr-1 inline size-3.5" />{t("已保存。可在学习图谱中点开节点查看理由。")}</>
 					: undone ? t("已撤销本批虚线。") : t("仅供预览。保存后不改变先修关系、推理链或掌握度。")}
 			</div>
-			<Button type="button" size="sm" disabled={busy || (saved === undefined && !error)} onClick={update}
+			<Button type="button" size="sm" disabled={pending !== null || (saved === undefined && !error)} onClick={update}
 				data-testid="study-links-action" variant={saved ? "outline" : "default"}>
 				{saved && <Undo2Icon aria-hidden className="size-3.5" />}
 				{t(saved === undefined ? "Retry" : saved ? "撤销本批虚线" : "Confirm save")}
