@@ -25,7 +25,7 @@ const b = lesson("fixture-b", "Lesson B: limits", "2026-12-02T09:00:00Z", "pract
 const newerB = { ...b, updatedAt: "2026-12-04T09:00:00Z" };
 const another = lesson("fixture-c", "Lesson C: logic", "2026-12-05T09:00:00Z");
 
-async function mount(t: TestContext) {
+async function mount(t: TestContext, locale: "en" | "zh" = "en") {
 	const dom = parseHTML('<!doctype html><html><head></head><body><main id="root"></main></body></html>');
 	const routes: string[] = [], unexpected: string[] = [];
 	const events = new Map<string, (payload: string) => void>();
@@ -92,16 +92,19 @@ async function mount(t: TestContext) {
 	const connect = (): NotifySource => ({ onOpen() {}, close() {}, onEvent: (name, cb) => { events.set(name, cb); } });
 	await act(async () => root.render(
 		<AppRouterContext.Provider value={router}><PathnameContext.Provider value="/">
-			<ServerEventsProvider connect={connect}><LanguageProvider initial="en"><SidebarProvider>
+			<ServerEventsProvider connect={connect}><LanguageProvider initial={locale}><SidebarProvider>
 				<AppShell><p>Inert synthetic lesson body</p></AppShell>
 			</SidebarProvider></LanguageProvider></ServerEventsProvider>
 		</PathnameContext.Provider></AppRouterContext.Provider>,
 	));
 	const search = dom.document.querySelector<HTMLInputElement>('[data-testid="session-search"]')!;
 	assert.ok(search);
-	// LinkeDOM doesn't model native input blur. Keep assertion on the same
-	// mounted node; real Windows keyboard replay exercises browser focus.
-	search.blur = () => dom.document.body.focus();
+	// LinkeDOM does not emit native focusout on blur; simulate the event
+	// emitted to React without suggesting a browser focus result.
+	search.blur = () => {
+		dom.document.body.focus();
+		search.dispatchEvent(new dom.window.Event("focusout", { bubbles: true }));
+	};
 	const order = () => [...dom.document.querySelectorAll('[data-testid="session-rows"] button[data-session-id]')].map(row => row.getAttribute("data-session-id"));
 	const selected = () => dom.document.querySelector('[data-testid="session-row-kbd"]')?.getAttribute("data-session-id") ?? null;
 	const key = (key: string, options: { isComposing?: boolean; keyCode?: number; ctrlKey?: boolean } = {}) => act(async () => {
@@ -123,7 +126,7 @@ async function mount(t: TestContext) {
 	});
 	const focusSearch = () => act(async () => { search.focus(); });
 	await focusSearch();
-	return { routes, unexpected, order, selected, key, click, focusSearch, focused: () => dom.document.activeElement === search,
+	return { routes, unexpected, order, selected, key, click, focusSearch, status: () => dom.document.querySelector<HTMLElement>('[data-testid="session-search-selection"]'), focused: () => dom.document.activeElement === search,
 		turnSettled: () => { chats = [a, newerB, another]; return emit("turn-settled", { chatId: b.id }); },
 		removeA: () => { chats = [b, another]; return emit("chats-changed", {}); },
 		changeSpace: (id: string) => { state.active = id; return emit("workspace-changed", {}); },
@@ -202,5 +205,43 @@ test("composing keys do not confirm or abandon sidebar selection, and pointer ac
 	await f.click('[data-session-id="fixture-b"]');
 	assert.deepEqual(f.routes, ["/chat/" + b.id]);
 	assert.equal(f.selected(), null);
+	assert.deepEqual(f.unexpected, []);
+});
+
+test("quick-open exposes the exact keyboard pick and clears retired feedback without opening a session", async t => {
+	const f = await mount(t);
+	await f.key("ArrowDown");
+	assert.equal(f.selected(), a.id);
+	assert.equal(f.focused(), true);
+	const status = f.status();
+	assert.ok(status, "a stable live region identifies the visually selected session while focus remains in search");
+	assert.equal(status.getAttribute("role"), "status");
+	assert.equal(status.textContent, "Keyboard selection: Lesson A: vectors");
+	await f.turnSettled();
+	assert.equal(f.status(), status);
+	assert.equal(status.textContent, "Keyboard selection: Lesson A: vectors", "reordering does not change the announced selection");
+	await f.removeA();
+	assert.equal(status.textContent, "");
+	await f.key("Enter");
+	assert.deepEqual(f.routes, [], "the disappeared pick must not actuate the fallback");
+	assert.equal(f.focused(), true);
+	await f.key("ArrowUp");
+	assert.equal(status.textContent, "Keyboard selection: Lesson B: limits");
+	await f.key("Enter");
+	assert.equal(status.textContent, "");
+	assert.deepEqual(f.routes, ["/chat/" + b.id]);
+	assert.deepEqual(f.unexpected, []);
+});
+
+test("quick-open keyboard feedback is localized and clears when leaving search", async t => {
+	const f = await mount(t, "zh");
+	const status = f.status();
+	assert.ok(status);
+	assert.equal(status.textContent, "", "focus alone announces no selection");
+	await f.key("ArrowDown");
+	assert.equal(status.textContent, "键盘选中：Lesson A: vectors");
+	await f.key("Escape");
+	assert.equal(status.textContent, "", "Escape retires the receipt without opening the highlighted item");
+	assert.deepEqual(f.routes, []);
 	assert.deepEqual(f.unexpected, []);
 });

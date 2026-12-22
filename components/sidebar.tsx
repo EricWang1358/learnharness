@@ -508,6 +508,7 @@ function SessionsSidebar() {
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
 	const [kbdId, setKbdId] = useState<string | null>(null);
+	const [announceWalk, setAnnounceWalk] = useState(false);
 	const [movingId, setMovingId] = useState<string | null>(null);
 	const moving = movingId ? chats?.find(c => c.id === movingId) : null;
 	const [mobileId, setMobileId] = useState<string | null>(null);
@@ -690,6 +691,10 @@ function SessionsSidebar() {
 	   updates; its current index is used only to walk the visible rows.
 	   Hovering doesn't claim; a click or an open clears the selection. */
 	const kbdIndex = kbdId === null ? -1 : (shown?.findIndex(row => row.id === kbdId) ?? -1);
+	// Keep the existing visual pick and navigation rules. Retire only the
+	// spoken feedback if the picked row goes away until the next arrow key.
+	if (announceWalk && kbdIndex < 0) setAnnounceWalk(false);
+	const announcedTitle = announceWalk ? shown?.[kbdIndex]?.title : undefined;
 	// Mark a click immediately. Next owns cancellation and the real active
 	// course, so an interrupted transition cannot leave a stale selection.
 	const [opening, setOpening] = useOptimistic<string | null>(null);
@@ -1048,6 +1053,7 @@ function SessionsSidebar() {
 							ref={searchRef}
 							data-testid="session-search"
 							value={query}
+							onBlur={() => setAnnounceWalk(false)}
 							onChange={(e) => {
 								setQuery(e.target.value);
 								// A changed query starts a new walk, not a retained pick.
@@ -1079,6 +1085,7 @@ function SessionsSidebar() {
 									// The rows move, not the caret.
 									e.preventDefault();
 									const dir = e.key === "ArrowDown" ? 1 : -1;
+									setAnnounceWalk(true);
 									setKbdId(previous => {
 										const i = shown.findIndex(row => row.id === previous);
 										const n = shown.length;
@@ -1102,6 +1109,9 @@ function SessionsSidebar() {
 							className="h-6 rounded-sm border-border bg-background pl-6 text-xs placeholder:text-muted-foreground/60"
 						/>
 						<SearchIcon className="pointer-events-none absolute left-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground/70" />
+						<span role="status" aria-atomic="true" className="sr-only" data-testid="session-search-selection">
+							{announcedTitle ? uiText("Keyboard selection: {title}").replace("{title}", () => announcedTitle) : ""}
+						</span>
 					</span>
 					</Hint>
 					{organization && (
