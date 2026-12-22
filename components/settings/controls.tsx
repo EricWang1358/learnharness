@@ -136,7 +136,10 @@ export function Toggle({
 	label,
 	discIcon,
 	title,
-}: {
+	className,
+	onClick,
+	...rest
+}: Omit<ComponentPropsWithRef<"button">, "onChange" | "children" | "disabled" | "title" | "type" | "role"> & {
 	checked: boolean;
 	disabled?: boolean;
 	/** Temporary lock during a write. Native disabling here drops keyboard focus. */
@@ -153,6 +156,7 @@ export function Toggle({
 }) {
 	return (
 		<button
+			{...rest}
 			type="button"
 			role="switch"
 			aria-checked={checked}
@@ -162,7 +166,10 @@ export function Toggle({
 			{...(title ? { title } : {})}
 			disabled={disabled}
 			data-testid={`toggle-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
-			onClick={() => { if (!pending && !disabled) onChange(!checked); }}
+			onClick={(event) => {
+				onClick?.(event);
+				if (!event.defaultPrevented && !pending && !disabled) onChange(!checked);
+			}}
 			className={cn(
 				"relative h-4.5 w-8 shrink-0 rounded-full border border-border transition-colors",
 				// Owner (2026-09-20): on is a gray track with a WHITE disc (a full-white
@@ -171,6 +178,7 @@ export function Toggle({
 				checked ? "bg-(--lh-accent)" : "bg-muted",
 				disabled && "cursor-not-allowed",
 				pending && "cursor-progress",
+				className,
 			)}
 		>
 			{discIcon ? (

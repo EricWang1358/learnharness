@@ -14,6 +14,7 @@ import { CoursePhonePicker, type MobileCourse } from "./mobile-course";
 import { mobilePack, packFilename } from "./mobile-pack";
 import { readMobileTool, type MobileTool } from "./mobile-tools";
 import { errorText, workspaceRequest } from "./workspace";
+import { Hint } from "@/components/ui/hint";
 
 export function MobileBeta({ full = false }: { full?: boolean }) {
 	const t = useUiText();
@@ -152,7 +153,9 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 		frame={<div className="ds ds-mobile-export" data-testid="retest-mobile-dialog" />} backdropProps={{ className: "ds-shade" }}>
 		<header>
 			<Smartphone size={20} /><h2 ref={heading} id={id} tabIndex={-1}>{t("带到手机")}<MobileBeta full /></h2>
-			<button type="button" className="ds-icon" aria-label={t("关闭")} onClick={close}><X size={17} /></button>
+			<Hint label={t("关闭")} binding="escape" side="left">
+				<button type="button" className="ds-icon" aria-label={t("关闭")} onClick={close}><X size={17} /></button>
+			</Hint>
 		</header>
 		<div className="ds-mobile-content">
 			{course ? <CoursePhonePicker course={course} space={space} selected={picked} busy={busy}
@@ -191,8 +194,10 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 			</div>
 			{!!materials.length && <ul>{materials.map((m, i) =>
 				<li key={i}><FileText size={15} /><span>{m.title}</span>
-					<button type="button" className="ds-icon" aria-label={t("移除") + " " + m.title}
-						onClick={() => { attach(materials.filter((_, j) => j !== i)); reset(); }} disabled={busy}><X size={15} /></button>
+					<Hint label={t("移除")} side="left">
+						<button type="button" className="ds-icon" aria-label={t("移除") + " " + m.title}
+							onClick={() => { attach(materials.filter((_, j) => j !== i)); reset(); }} disabled={busy}><X size={15} /></button>
+					</Hint>
 				</li>)}</ul>}
 			<div className="ds-mobile-tip">
 				{saved && <p ref={notice} role="status" data-testid="mobile-saved"><strong>{t("已请求保存")} · {saved}</strong></p>}

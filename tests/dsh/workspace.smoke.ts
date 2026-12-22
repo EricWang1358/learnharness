@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { desktopFixture } from "./desktop-fixture.ts";
+import { desktopFixture, waitForCourseSpace } from "./desktop-fixture.ts";
 import { tutorFixture } from "./upstream.ts";
 import { synthesizeWindowsSpeech } from "./speech-fixture.ts";
 import type { CreatorTurn, MasteryEntry, LegacyCourse } from "../../src/core/dsh-workspace.ts";
@@ -101,7 +101,7 @@ test("packaged automatic notes · one file, one session and usage history across
 			void req.continue({ headers: { ...req.headers(), ...headers } });
 		});
 		await page.goto(base + "/chat/" + course);
-		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await waitForCourseSpace(page, space.root);
 		await page.waitForSelector('[data-testid="phase-chip"][data-phase="closed"]', { timeout: 10000 });
 		await page.locator("[data-testid=dsh-tasks]").click();
 		await page.waitForSelector("[data-testid=dsh-note-total]");
@@ -133,7 +133,7 @@ test("packaged automatic notes · one file, one session and usage history across
 		await writeFile(file, JSON.stringify({ ...lesson, title: "微积分入门" }));
 		await restart();
 		await page.goto(base + "/chat/" + course);
-		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await waitForCourseSpace(page, space.root);
 		await page.locator("[data-testid=settings-entry]").click();
 		await page.locator("[data-testid=settings-nav-flavor]").click();
 		await page.locator("[data-testid=dsh-preview-folders]").click();
@@ -208,7 +208,7 @@ test("packaged classroom · ask the current teacher twice, resume a draft, skip 
 			void req.continue({ headers: { ...req.headers(), ...headers } });
 		});
 		await page.goto(base + "/chat/" + id);
-		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await waitForCourseSpace(page, space.root);
 		await page.waitForSelector(draft, { visible: true });
 		await page.$$eval("[data-question-options] [data-kbdrow]", rows => (rows.find(r => r.textContent?.includes("斜率是 4")) as HTMLElement).click());
 		await page.click(draft);
@@ -322,7 +322,7 @@ test("packaged default confidence · drag in Preferences, restore a draft and st
 			void req.continue({ headers: { ...req.headers(), ...headers } }).catch(() => {});
 		});
 		await page.goto(base + "/chat/" + id);
-		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await waitForCourseSpace(page, space.root);
 		await page.locator("[data-testid=settings-entry]").click();
 		await page.locator("[data-testid=settings-nav-flavor]").click();
 		await level(pref, 50);
@@ -352,7 +352,7 @@ test("packaged default confidence · drag in Preferences, restore a draft and st
 		await page.keyboard.press("ArrowRight");
 		await level(dock, 90);
 		await page.reload();
-		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await waitForCourseSpace(page, space.root);
 		await level(dock, 90);
 		await page.locator("[data-testid=question-dock] button[type=submit]:enabled").click();
 		await page.waitForFunction(() => document.querySelector("[data-testid=question-dock]")?.textContent?.includes("第 2 题"));
@@ -378,7 +378,7 @@ test("packaged course switching · last click wins, history loads progressively 
 		api: "openai-completions", revision, models: ["tutor"], vision: false, key: "local-fixture" });
 	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
 	const create = async (title: string): Promise<string> => (await (await api("/api/chats", { title })).json()).id;
-	for (let i = 1; i <= 9; i++) await create("代数练习 " + i);
+	for (let i = 1; i <= 120; i++) await create("代数练习 " + i);
 	const long = await create("矩阵乘法与线性变换");
 	const slow = await create("二次函数的图像与性质");
 	const start = await create("等差数列与通项公式");
@@ -416,6 +416,51 @@ test("packaged course switching · last click wins, history loads progressively 
 	const gate = Promise.withResolvers<void>();
 	const row = (id: string) => '[data-session-id="' + id + '"]';
 	const input = '[data-testid=composer] [contenteditable=true]';
+	// Measure from the browser event, not from the end of Puppeteer's click.
+	// The selected class must survive to a rendering frame (hover alone does not count).
+	const clickCourse = async (id: string, blocked = false) => {
+		await page.evaluate(({ selector, blocked, input, ready, token }) => {
+			delete document.body.dataset.switchTiming;
+			let pressed: number | undefined;
+			document.addEventListener("pointerdown", event => {
+				if (event.target instanceof Element && event.target.closest(selector)) pressed = event.timeStamp;
+			}, { once: true, capture: true });
+			document.addEventListener("click", async event => {
+				if (!(event.target instanceof Element) || !event.target.closest(selector)) return;
+				const start = event.timeStamp;
+				const dispatch = performance.now() - start;
+				const previousRows = document.querySelectorAll("[data-testid=user-message]").length;
+				let selection: number | undefined;
+				while (performance.now() - start < 15000) {
+					await new Promise<number>(resolve => requestAnimationFrame(resolve));
+					const target = document.querySelector(selector);
+					const current = target?.getAttribute("aria-current") === "page";
+					if (selection === undefined && (current || target?.getAttribute("data-opening") === "true") &&
+						target?.classList.contains("bg-accent") && target.checkVisibility()) selection = performance.now() - start;
+					if (selection !== undefined && (blocked || (current && document.querySelector(ready) &&
+						(token ? document.querySelector("[data-session-find-root]")?.textContent?.includes(token) :
+							document.querySelector(input)?.textContent === "还没有发出的提问")))) {
+						document.body.dataset.switchTiming = JSON.stringify({ previousRows, dispatch, selection,
+							fromPress: pressed === undefined ? null : start - pressed + selection,
+							content: blocked ? null : performance.now() - start });
+						break;
+					}
+				}
+			}, { once: true, capture: true });
+		}, { selector: row(id), blocked, input, ready: id === slow ? "[data-testid=question-dock]" : input,
+			token: id === long ? "请讲例题 45" : id === slow ? "短课结尾" : "" });
+		await page.click(row(id));
+		await page.waitForSelector("body[data-switch-timing]");
+		const timing: { previousRows: number; dispatch: number; selection: number; fromPress: number | null; content: number | null } =
+			await page.evaluate(() => JSON.parse(document.body.dataset.switchTiming!));
+		const lesson = blocked ? "blocked" : id === long ? "long" : id === slow ? "short" : "draft";
+		assert.notEqual(timing.fromPress, null, "Expected a pointer press on the requested course");
+		t.diagnostic(`${lesson} from ${timing.previousRows} rows (ms): dispatch ${timing.dispatch.toFixed(1)}, ` +
+			`click→selected ${timing.selection.toFixed(1)}, press→selected ${timing.fromPress?.toFixed(1)}, ` +
+			`content ${timing.content?.toFixed(1) ?? "blocked"}`);
+		return timing.selection;
+	};
+	const selections: number[] = [];
 	// A constant bottom gap can still hide a one-pixel jump in the text on
 	// every prepend. Track the same reply through the last batch as well.
 	const openAtEnd = async (id: string, text: string) => {
@@ -437,7 +482,7 @@ test("packaged course switching · last click wins, history loads progressively 
 			});
 			watch.observe(document.body, { subtree: true, childList: true });
 		}, { token: text, turns: id === long ? 45 : 1 });
-		await page.click(row(id));
+		selections.push(await clickCourse(id));
 		await page.waitForSelector(row(id) + '[aria-current="page"]');
 		await page.waitForSelector("body[data-opening-frames]");
 		const frames: { gap: number; end: number }[] = await page.evaluate(() => JSON.parse(document.body.dataset.openingFrames!));
@@ -460,7 +505,7 @@ test("packaged course switching · last click wins, history loads progressively 
 		await page.goto(base + "/chat/" + start);
 		// Loading the workspace can shift the list below the pointer. Wait
 		// for its actual root before testing the right edge and dragging.
-		await page.waitForFunction(path => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === path, {}, root);
+		await waitForCourseSpace(page, root);
 		await page.waitForSelector(row(long));
 		await page.click(input);
 		await page.keyboard.sendCharacter("还没有发出的提问");
@@ -484,7 +529,7 @@ test("packaged course switching · last click wins, history loads progressively 
 		await page.mouse.up();
 		assert.ok(await page.$eval("[data-testid=session-list]", el => el.scrollTop > 0));
 		await page.$eval("[data-testid=session-list]", el => { el.scrollTop = 0; });
-		await page.click(row(slow));
+		selections.push(await clickCourse(slow, true));
 		await page.waitForSelector(row(slow) + '[data-opening="true"]');
 		await page.evaluate(() => {
 			const watch = new MutationObserver(() => {
@@ -524,7 +569,7 @@ test("packaged course switching · last click wins, history loads progressively 
 		// Exercise both a small gesture inside the library's near-bottom
 		// zone and a longer scroll during progressive mounting.
 		for (const distance of [50, 250]) {
-			await page.click(row(start));
+			selections.push(await clickCourse(start));
 			await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, {}, input, "还没有发出的提问");
 			assert.equal(new URL(page.url()).pathname, "/chat/" + start);
 			assert.ok(!await page.$("[data-testid=user-message]"));
@@ -544,7 +589,7 @@ test("packaged course switching · last click wins, history loads progressively 
 				});
 				watch.observe(document.body, { subtree: true, childList: true });
 			}, distance);
-			await page.click(row(long));
+			selections.push(await clickCourse(long));
 			await page.waitForFunction(() => document.querySelectorAll("[data-testid=user-message]").length === 45);
 			const drift = await page.$$eval("[data-testid=user-message]", rows =>
 				Math.abs(rows[rows.length - 1]!.getBoundingClientRect().top - Number(document.body.dataset.readingTop)));
@@ -562,8 +607,15 @@ test("packaged course switching · last click wins, history loads progressively 
 				});
 			}
 		}
+		// Leave while the old lesson is still prepending history, then return.
+		selections.push(await clickCourse(start));
+		selections.push(await clickCourse(long));
+		selections.push(await clickCourse(slow));
+		assert.equal(new URL(page.url()).pathname, "/chat/" + slow);
+		selections.push(await clickCourse(long));
 		await page.reload();
 		await waitAtBottom();
+		assert.ok(Math.max(...selections) <= 100, `Selection took ${Math.max(...selections)} ms (budget: 100 ms)`);
 		assert.deepEqual(errors, []);
 		assert.equal(fixture.requests.length, 0);
 	} catch (error) { await shot("course-switch-failed"); throw error; }
@@ -616,7 +668,7 @@ test("packaged classroom · a single rewrite and a visible low-evidence result a
 		await page.goto(base + "/chat/" + id);
 		// The toolbar itself can be server-rendered before its workspace has
 		// hydrated. Wait for this course's root before opening the panel.
-		await page.waitForFunction(root => document.querySelector("[data-testid=dsh-course-space]")?.getAttribute("title") === root, {}, space.root);
+		await waitForCourseSpace(page, space.root);
 		await page.locator('[data-testid="dsh-tools"]').click();
 		await page.waitForSelector(".ds-panel nav button");
 		await page.$eval(".ds-panel nav", nav => Array.from(nav.querySelectorAll("button")).find(b => b.textContent === "掌握证据")!.click());

@@ -8,6 +8,7 @@ import type { ChatListItem, LegacyCourse } from "@/src/core";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
+import { Hint } from "@/components/ui/hint";
 
 export function WorkspaceNav() {
 	const uiText = useUiText();
@@ -21,7 +22,7 @@ export function WorkspaceNav() {
 	};
 	return <div className="ds ds-nav">
 		<div className="ds-row">
-			<DshPicker variant="compact" className="ds-space" title={w.space?.root ?? uiText("选择工作区")}
+			<DshPicker variant="compact" className="ds-space" title={uiText("切换工作区")} description={w.space?.root ?? uiText("选择工作区")}
 				value={w.space?.id ?? ""} testId="dsh-space" label={uiText("切换工作区")} onChange={newSpace}
 				options={[
 					{ value: "", label: uiText("待归入工作区") },
@@ -30,9 +31,13 @@ export function WorkspaceNav() {
 				]}>
 				<FolderOpen size={17} /><span>{w.space?.name ?? (w.state?.spaces.length ? uiText("待归入工作区") : uiText("选择工作区"))}</span>
 			</DshPicker>
-			<button aria-label={uiText("打开本机工作区")} data-testid="dsh-add-space" className="ds-icon" title={uiText("打开本机文件夹")} onClick={() => void newSpace("+")}><FolderPlus size={17} /></button>
+			<Hint label={uiText("打开本机文件夹")} side="bottom">
+				<button aria-label={uiText("打开本机工作区")} data-testid="dsh-add-space" className="ds-icon" onClick={() => void newSpace("+")}><FolderPlus size={17} /></button>
+			</Hint>
 		</div>
-		{w.space && <button className="ds-path" title={uiText("打开") + " " + w.space.root} onClick={() => w.openFolder(w.space!.id)}>{w.space.root}</button>}
+		{w.space && <Hint label={uiText("打开")} description={w.space.root} side="bottom">
+			<button className="ds-path" onClick={() => w.openFolder(w.space!.id)}>{w.space.root}</button>
+		</Hint>}
 		<button className="ds-navitem" data-testid="dsh-library" onClick={() => w.manage("*")}><LibraryBig size={16} /><span className="truncate">{uiText("全局课程")}</span></button>
 		<button className="ds-navitem" data-testid="dsh-graph" onClick={() => router.push("/")}><Network size={16} /><span className="truncate">{uiText("学习图谱")}</span></button>
 		<button className="ds-navitem" data-testid="dsh-retest" disabled={!w.state} onClick={() => w.openRetest(w.state?.active ?? "")}><ListChecks size={16} /><span className="truncate">{uiText("错题复测")}</span></button>
@@ -49,9 +54,11 @@ export function WorkspaceFooter() {
 		<button className="ds-navitem" data-testid="dsh-all-tasks" onClick={() => w.show({ tab: "tasks" })}>
 			<Bot size={17} />{uiText("助教任务")}{urgent ? <em>{urgent} {uiText("待处理")}</em> : active ? <em>{active} {uiText("进行中")}</em> : null}
 		</button>
-		<button className="ds-navitem" data-testid="dsh-native" disabled={!w.state} title={uiText("使用原生 DSH 对话和工具，随时返回课堂")} onClick={w.openNative}>
-			<PanelsTopLeft size={16} />{uiText("DSH 工作区")}
-		</button>
+		<Hint label={uiText("DSH 工作区")} description={uiText("使用原生 DSH 对话和工具，随时返回课堂")} side="right">
+			<button className="ds-navitem" data-testid="dsh-native" disabled={!w.state} onClick={w.openNative}>
+				<PanelsTopLeft size={16} />{uiText("DSH 工作区")}
+			</button>
+		</Hint>
 	</div>;
 }
 
@@ -227,7 +234,9 @@ function Library({ selected }: { selected: string }) {
 		backdropProps={{ className: "ds-shade" }} frame={<div className="ds ds-library" data-testid="dsh-library-dialog" />}>
 		<header className="ds-head"><h2>{preview ? preview.title : uiText("全局课程")}</h2>
 			{preview && <button ref={backRef} className="ds-button" onClick={back}><ArrowLeft size={15} />{uiText("返回")}</button>}
-			<button className="ds-icon" title={uiText("关闭")} aria-label={uiText("关闭全局课程")} disabled={busy} onClick={close}><X size={18} /></button>
+			<Hint label={uiText("关闭")} binding="escape" side="left">
+				<button className="ds-icon" aria-label={uiText("关闭全局课程")} disabled={busy} onClick={close}><X size={18} /></button>
+			</Hint>
 		</header>
 		{preview ? <div className="ds-scroll"><p>{preview.source} {uiText("· 只读预览")}</p><pre>{preview.excerpt || uiText("这节课没有可预览的对话文字。")}</pre></div> : <>
 			<div className="ds-row ds-pad">
@@ -261,8 +270,10 @@ function Library({ selected }: { selected: string }) {
 						<button {...openAvailability} ref={isLegacyOpener && returnTo?.control === "title" ? openerRef : undefined}
 							onClick={() => void open(r, "title")}><strong>{r.title}</strong><small>{r.path || uiText("待归入工作区") + (r.origin ? " · " + r.origin.source + " " + uiText("· 只读预览") : "")}</small></button>
 						<time>{new Date(r.updated).toLocaleDateString(locale)}</time>
-						<button {...openAvailability} ref={isLegacyOpener && returnTo?.control === "icon" ? openerRef : undefined}
-							className="ds-icon" aria-label={uiText("打开") + " " + r.title} onClick={() => void open(r, "icon")}><ArrowUpRight size={16} /></button>
+						<Hint label={uiText("打开")} side="left">
+							<button {...openAvailability} ref={isLegacyOpener && returnTo?.control === "icon" ? openerRef : undefined}
+								className="ds-icon" aria-label={uiText("打开") + " " + r.title} onClick={() => void open(r, "icon")}><ArrowUpRight size={16} /></button>
+						</Hint>
 					</div>;
 				})}
 			</div>
@@ -274,7 +285,9 @@ function Library({ selected }: { selected: string }) {
 						{ value: "", label: uiText("选择目标工作区") },
 						...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.root })),
 					]} />
-					<button className="ds-icon" disabled={busy} title={uiText("选择新工作区")} onClick={() => void w.pick().then(id => { if (id) setTarget(id); })}><CirclePlus size={18} /></button>
+					<Hint label={uiText("选择新工作区")} side="top">
+						<button className="ds-icon" aria-label={uiText("选择新工作区")} disabled={busy} onClick={() => void w.pick().then(id => { if (id) setTarget(id); })}><CirclePlus size={18} /></button>
+					</Hint>
 					<button type="button" className="ds-button primary" data-testid="dsh-bind" aria-disabled={busy || reconciling || (!!picked.length && !assignCount) || undefined}
 						disabled={!busy && (!target || !picked.length)} onClick={() => void assign()}>{uiText("归入所选课程")}{assignCount ? " (" + assignCount + ")" : ""}</button>
 				</div>

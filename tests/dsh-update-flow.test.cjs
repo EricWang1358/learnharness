@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const { EventEmitter } = require("node:events");
-const { mkdtemp, mkdir, writeFile, rm } = require("node:fs/promises");
+const { gzipSync } = require("node:zlib");
+const { mkdtemp, mkdir, writeFile, rm, readdir } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
@@ -15,7 +16,7 @@ function manifest(version) {
 	return { version, path, sha512, files: [{ url: path, size: body.length, sha512 }] };
 }
 
-async function fixture(t, real = false, quick) {
+async function fixture(t, real = false, quick, request) {
 	const dir = await mkdtemp(join(tmpdir(), "lh-consent-"));
 	t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 4 }));
 	const info = manifest("1.0.2");
@@ -49,9 +50,126 @@ async function fixture(t, real = false, quick) {
 	};
 	const states = [];
 	const flow = createDshUpdateFlow(updater, (status, version, progress, details) =>
-		states.push({ status, version, progress, ...details }), () => {}, () => calls.installs++, quick);
+		states.push({ status, version, progress, ...details }), () => {}, () => calls.installs++, quick, request);
 	return { updater, flow, file, pending, info, calls, states, latest: () => states.at(-1), active: () => transfer };
 }
+
+function blockmap(first, second, sizes = [10, body.length - 10]) {
+	const checksums = [first.repeat(24), second.repeat(24)];
+	return gzipSync(JSON.stringify({ version: "2", files: [{ name: "file", offset: 0, checksums, sizes }] }));
+}
+
+test("regular checks estimate only pinned blockmaps, reuse local metadata and preserve consent", async t => {
+	const urls = [];
+	const previous = blockmap("a", "b");
+	const f = await fixture(t, true, undefined, async url => {
+		urls.push(url);
+		return new Response(url.includes("dsh-1.0.1/") ? previous : blockmap("a", "c"));
+	});
+	await f.flow.check();
+	assert.deepEqual(urls, [], "no base installer");
+	const stale = f.latest().ticket;
+	const cache = join(f.pending, "..");
+	await writeFile(join(cache, "installer.exe"), body);
+	await f.flow.check();
+	assert.deepEqual(urls.sort(), ["1.0.1", "1.0.2"].map(version =>
+		`${require("../dsh-windows.json").homepage}/releases/download/dsh-${version}/${installerName(version)}.blockmap`));
+	assert.equal(f.latest().estimatedDownloadSize, body.length - 10);
+	assert.deepEqual(await readdir(f.pending), []);
+	assert.deepEqual((await readdir(cache)).sort(), ["installer.exe", "pending"]);
+	await writeFile(join(cache, "current.blockmap"), previous);
+	await f.flow.check();
+	assert.equal(urls.length, 3);
+	assert.equal(urls[2], urls[1]);
+	assert.equal(f.latest().estimatedDownloadSize, body.length - 10);
+	await f.flow.download(stale);
+	assert.equal(f.calls.downloads, 0);
+	const transfer = f.flow.download(f.latest().ticket);
+	assert.equal(f.latest().estimatedDownloadSize, undefined);
+	f.flow.cancel(f.latest().ticket);
+	f.active().resolve([]);
+	await transfer;
+	assert.equal(f.calls.downloads, 1);
+	assert.equal(f.latest().status, "available");
+	f.updater.disableDifferentialDownload = true;
+	await f.flow.check();
+	assert.equal(f.latest().estimatedDownloadSize, undefined);
+	assert.equal(urls.length, 3);
+});
+
+test("a runtime mismatch or invalid quick descriptor still offers the regular estimate", async t => {
+	let fallback = "DSH_QUICK_RUNTIME";
+	const quick = { offer: () => ({ fallback }) };
+	const f = await fixture(t, true, quick, async () => new Response(blockmap("a", "c")));
+	await writeFile(join(f.pending, "..", "installer.exe"), body);
+	await writeFile(join(f.pending, "..", "current.blockmap"), blockmap("a", "b"));
+	for (fallback of ["DSH_QUICK_RUNTIME", "DSH_QUICK_INVALID", "DSH_QUICK_ROLLBACK"]) {
+		await f.flow.check();
+		assert.equal(f.latest().status, "available");
+		assert.equal(f.latest().fallback, fallback);
+		assert.equal(f.latest().estimatedDownloadSize, body.length - 10);
+		assert.equal(f.latest().requiresConfirmation, true);
+	}
+	assert.equal(f.calls.downloads, 0);
+});
+
+test("unusable, oversized and full-download plans still allow a regular offer", async t => {
+	let data;
+	const f = await fixture(t, true, undefined, async () => new Response(data));
+	await writeFile(join(f.pending, "..", "installer.exe"), body);
+	await writeFile(join(f.pending, "..", "current.blockmap"), blockmap("a", "b"));
+	for (data of ["bad gzip", Buffer.alloc(2 ** 21 + 1), gzipSync(Buffer.alloc(2 ** 23 + 1)),
+		blockmap("a", "c", [1, 1]), blockmap("a", "c", [-1, body.length + 1]),
+		blockmap("a", "c", [body.length]), blockmap("x", "y"), blockmap("a", "b")]) {
+		await f.flow.check();
+		assert.equal(f.latest().status, "available");
+		assert.equal(f.latest().estimatedDownloadSize, undefined);
+		assert.equal(f.latest().fullSize, body.length);
+	}
+	assert.equal(f.calls.downloads, 0);
+});
+
+test("unexpected metadata URLs and request errors never reach the offer", async t => {
+	let requests = 0;
+	const f = await fixture(t, true, undefined, async () => {
+		requests++;
+		throw new Error("private network details");
+	});
+	await writeFile(join(f.pending, "..", "installer.exe"), body);
+	await f.flow.check();
+	assert.ok(requests > 0);
+	assert.equal(f.latest().status, "available");
+	assert.doesNotMatch(JSON.stringify(f.states), /private network details/);
+	requests = 0;
+	const provider = await f.updater.clientPromise;
+	provider.getBlockMapFiles = url => [url, url];
+	await f.flow.check();
+	assert.equal(requests, 0);
+	assert.equal(f.latest().status, "available");
+	assert.equal(f.latest().estimatedDownloadSize, undefined);
+});
+
+test("a stalled metadata request cannot keep checking open or consume a download ticket", async t => {
+	const started = Promise.withResolvers();
+	const f = await fixture(t, true, undefined, (_url, { signal }) => {
+		started.resolve(signal);
+		return new Promise(() => {});
+	});
+	await writeFile(join(f.pending, "..", "installer.exe"), body);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const checking = f.flow.check();
+	const signal = await started.promise;
+	assert.equal(f.latest().status, "checking");
+	const { ticket } = f.latest();
+	await Promise.all([f.flow.check(), f.flow.download(ticket)]);
+	t.mock.timers.tick(5000);
+	await checking;
+	assert.ok(signal.aborted);
+	assert.equal(f.latest().ticket, ticket);
+	assert.equal(f.latest().status, "available");
+	assert.equal(f.latest().estimatedDownloadSize, undefined);
+	assert.deepEqual(f.calls, { checks: 1, downloads: 0, installs: 0 });
+});
 
 test("the existing provider returns version-bound plain highlights without fetching notes or downloading", async t => {
 	const f = await fixture(t, true);
@@ -85,8 +203,11 @@ test("a verified lightweight update cannot restart a busy classroom, and never i
 		},
 		idle: async () => idle, quit: () => actions.push("quit"),
 	};
-	const f = await fixture(t, true, quick);
+	let maps = 0;
+	const f = await fixture(t, true, quick, () => maps++);
+	await writeFile(join(f.pending, "..", "installer.exe"), body);
 	await f.flow.check();
+	assert.equal(maps, 0);
 	const ticket = f.latest().ticket;
 	assert.equal(f.latest().quickSize, 12);
 	await f.flow.download(ticket);
@@ -180,7 +301,8 @@ test("cancelling while preparing drops a late result without offering a restart"
 });
 
 test("real DSH checks never download; verified pending installers survive a restart without a download", async t => {
-	const f = await fixture(t, true);
+	let maps = 0;
+	const f = await fixture(t, true, undefined, () => maps++);
 	await f.flow.check();
 	assert.equal(f.latest().status, "available");
 	assert.equal(f.latest().fullSize, body.length);
@@ -191,7 +313,9 @@ test("real DSH checks never download; verified pending installers survive a rest
 	await f.flow.check();
 	assert.equal(f.latest().status, "available", "same size but incorrect digest");
 	await writeFile(f.file, body);
+	await writeFile(join(f.pending, "..", "installer.exe"), body);
 	await f.flow.check();
+	assert.equal(maps, 0);
 	assert.equal(f.latest().status, "downloaded");
 	assert.equal(f.updater.installerPath, f.file);
 	assert.equal(f.updater.downloadedUpdateHelper.downloadedFileInfo.sha512, sha512);

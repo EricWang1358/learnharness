@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { PluginIcon } from "@/components/plugin-icon";
 import type { PluginSurfaceTarget } from "@/src/core";
 import { Button } from "./ui/button";
+import { Hint } from "@/components/ui/hint";
 import { useUiText } from "./ui-language";
 import { MarkdownCopy } from "./markdown-copy";
 import { selectionToMarkdown } from "./selection-markdown";
@@ -37,19 +38,21 @@ export function SelectionToolbarButtons({ buttons, onInvoke }: {
 			const NativeIcon = typeof action.icon === "string" ? undefined : action.icon;
 			const translate = action.key.startsWith("core/") ? uiText : (label: string) => label;
 			const label = translate(disabledLabel ?? action.name);
-			return <Button key={action.key} type="button" size="xs" variant="outline"
-				disabled={disabledLabel !== null || busy} aria-busy={busy || undefined}
-				aria-label={translate(disabledLabel ?? action.ariaLabel ?? action.name)}
-				title={label}
-				className="min-w-0 max-w-full bg-popover shadow-md dark:bg-popover dark:hover:bg-accent"
-				// Keep the learner's selection alive through the click.
-				onPointerDown={event => event.preventDefault()}
-				onClick={() => onInvoke(action)}>
-				{typeof action.icon === "string" && action.icon ? <span aria-hidden="true" data-slot="button-icon"
-					className="inline-flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: action.icon }} />
-					: NativeIcon ? <NativeIcon aria-hidden="true" className="size-3.5" /> : <PluginIcon name={action.pluginIcon} className="size-3.5" />}
-				<span className="truncate">{label}</span>
-			</Button>;
+			const ariaLabel = translate(disabledLabel ?? action.ariaLabel ?? action.name);
+			return <Hint key={action.key} label={label} description={ariaLabel !== label ? ariaLabel : undefined} side="top">
+				<Button type="button" size="xs" variant="outline"
+					disabled={disabledLabel !== null || busy} aria-busy={busy || undefined}
+					aria-label={ariaLabel}
+					className="min-w-0 max-w-full bg-popover shadow-md dark:bg-popover dark:hover:bg-accent"
+					// Keep the learner's selection alive through the click.
+					onPointerDown={event => event.preventDefault()}
+					onClick={() => onInvoke(action)}>
+					{typeof action.icon === "string" && action.icon ? <span aria-hidden="true" data-slot="button-icon"
+						className="inline-flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: action.icon }} />
+						: NativeIcon ? <NativeIcon aria-hidden="true" className="size-3.5" /> : <PluginIcon name={action.pluginIcon} className="size-3.5" />}
+					<span className="truncate">{label}</span>
+				</Button>
+			</Hint>;
 		})}
 	</>;
 }

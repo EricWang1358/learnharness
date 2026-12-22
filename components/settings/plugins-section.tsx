@@ -8,6 +8,7 @@ import { usePlugins } from "@/components/plugins";
 import { PluginIdentityIcon } from "@/components/plugin-icon";
 import type { FrontendPlugin } from "@/components/plugin-manager";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
 import { SettingsRow, SettingsSection } from "./controls";
 import { PluginEnableControls } from "./plugin-enable-controls";
 import { CatalogOperationStatus, CommunityPluginBrowser } from "./community-plugin-browser";
@@ -89,14 +90,16 @@ function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) 
 		<div className="flex items-center justify-between gap-2">
 			<h3 className="text-xs uppercase tracking-widest text-muted-foreground">{uiText("Installed plugins")}</h3>
 			<div className="flex items-center gap-1">
-				<Button variant="ghost" size="icon-sm" aria-label={uiText("Refresh plugins")} title={uiText("Refresh plugins")} aria-busy={snapshot.refreshing}
-					disabled={!manager || snapshot.refreshing || snapshot.plugins.some(plugin => plugin.busy)} onClick={() => void manager?.refresh()}>
-					<RefreshCw aria-hidden="true" className={snapshot.refreshing ? "animate-spin" : undefined} />
-				</Button>
-				{openFolder && <Button variant="ghost" size="icon-sm" aria-label={uiText("Open plugins folder")} title={uiText("Open plugins folder")} onClick={() => {
+				<Hint label={uiText("Refresh plugins")}>
+					<Button variant="ghost" size="icon-sm" aria-label={uiText("Refresh plugins")} aria-busy={snapshot.refreshing}
+						disabled={!manager || snapshot.refreshing || snapshot.plugins.some(plugin => plugin.busy)} onClick={() => void manager?.refresh()}>
+						<RefreshCw aria-hidden="true" className={snapshot.refreshing ? "animate-spin" : undefined} />
+					</Button>
+				</Hint>
+				{openFolder && <Hint label={uiText("Open plugins folder")}><Button variant="ghost" size="icon-sm" aria-label={uiText("Open plugins folder")} onClick={() => {
 					setFolderError(false);
 					void openFolder().catch(() => setFolderError(true));
-				}}><FolderOpen aria-hidden="true" /></Button>}
+				}}><FolderOpen aria-hidden="true" /></Button></Hint>}
 			</div>
 		</div>
 		{folderError && <p role="alert" className="font-prose text-sm text-destructive">{uiText("Could not open the plugins folder.")}</p>}
@@ -129,10 +132,14 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 	const community = info.origin === "community";
 	const status = plugin.busy ? "Saving…" : plugin.phase === "loading" ? "Loading…" : undefined;
 	const controls = <div className="flex shrink-0 items-center gap-2">
-		{community && info.repository && <Button asChild variant="ghost" size="icon-sm">
-			<a href={communitySource(info.repository)} target="_blank" rel="noreferrer" aria-label={`Catalog source for ${name}: ${info.repository}`} title={info.repository}><ExternalLink aria-hidden="true" /></a>
-		</Button>}
-		{community && info.repository && <Button variant="outline" size="sm" aria-label={`Uninstall ${name}`} title={info.enabled ? "Disable the plugin before uninstalling" : "Uninstall the build and keep its saved data"} disabled={!manager || !snapshot.catalogUninstallableIds?.includes(info.id) || snapshot.catalogOperation?.phase === "pending" || plugin.busy} onClick={() => void manager?.uninstallFromCatalog(info)}>Uninstall</Button>}
+		{community && info.repository && <Hint label={info.repository}><Button asChild variant="ghost" size="icon-sm">
+			<a href={communitySource(info.repository)} target="_blank" rel="noreferrer" aria-label={`Catalog source for ${name}: ${info.repository}`}><ExternalLink aria-hidden="true" /></a>
+		</Button></Hint>}
+		{community && info.repository && <Hint label={uiText("Uninstall")} description={info.enabled
+			? uiText("Disable the plugin before uninstalling")
+			: !snapshot.catalogUninstallableIds?.includes(info.id)
+				? uiText("This build cannot be uninstalled from the catalog")
+				: uiText("Uninstall the build and keep its saved data")}><Button variant="outline" size="sm" aria-label={`Uninstall ${name}`} disabled={!manager || !snapshot.catalogUninstallableIds?.includes(info.id) || snapshot.catalogOperation?.phase === "pending" || plugin.busy} onClick={() => void manager?.uninstallFromCatalog(info)}>Uninstall</Button></Hint>}
 		<PluginEnableControls plugin={plugin} onSettings={onSettings} settingsWhenDisabled />
 	</div>;
 	const description = info.manifest?.description;

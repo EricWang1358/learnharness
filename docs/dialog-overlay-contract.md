@@ -56,9 +56,18 @@ existing opaque page target and page/registration signal, not a toolbar DOM anch
 
 ### Passive tooltips
 
-Tooltips do not own interaction layers or intercept Escape. They remain associated with
-their owning modal so their paint, hover/focus behavior and accessibility relationships
-remain valid above its frame.
+Use `Hint` from `@/components/ui/hint` around a single ref-capable control. Give icon
+buttons their own localized accessible name. Use `label` for the action and, when the
+consequence isn't obvious, `description` for one short sentence explaining what changes.
+Pass a registry `action` for a rebindable shortcut, or `binding` only for a key handled
+by that surface. Never append a shortcut to the label or add a second native tooltip.
+Keep native `title` for truncated content and document frames, not action help.
+
+Hints open on pointer rest or keyboard focus. Escape hides the hint without consuming
+the key, moving focus or adding a dismissal layer. The enclosing menu or dialog can
+still handle that same Escape. Tooltips remain associated with their owning modal so
+their paint, hover/focus behavior and accessibility relationships remain valid above
+its frame.
 
 ### Tab: no native navigation
 

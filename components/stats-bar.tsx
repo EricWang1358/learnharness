@@ -11,6 +11,7 @@ import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useUiText } from "./ui-language";
+import { Hint } from "@/components/ui/hint";
 
 /** Only roll the leading measurement on panel mount. Never interpolate a model
  * limit, plan name, or unknown price, and never replace the accessible text. */
@@ -192,18 +193,22 @@ export function StatsBar({
 			<div ref={barRef} style={{ anchorName }}>
 				{/* No tooltip — the numbers describe themselves and the popover
 			    speaks on click (owner, subtlety round 2026-09-25). */}
-			<button
-				type="button"
-				onClick={() => setOpen((o) => !o)}
-				aria-expanded={open}
-				data-testid="stats-summary"
-				aria-label={summary === "icon" ? uiText("Session stats") : undefined}
-				title={summary !== "full" ? uiText("Session stats") : undefined}
-				className="flex items-center gap-1.5 tabular-nums transition-colors hover:text-foreground"
-			>
-				{summary === "icon" ? <ChartNoAxesColumn size={16} aria-hidden /> : <span data-testid="stats-context">{contextLabel}</span>}
-				{summary === "full" && <><span aria-hidden>·</span><span data-testid="stats-cost">{costLabel}</span></>}
-			</button>
+			{(() => {
+				const trigger = (
+					<button
+						type="button"
+						onClick={() => setOpen((o) => !o)}
+						aria-expanded={open}
+						data-testid="stats-summary"
+						aria-label={summary === "icon" ? uiText("Session stats") : undefined}
+						className="flex items-center gap-1.5 tabular-nums transition-colors hover:text-foreground"
+					>
+						{summary === "icon" ? <ChartNoAxesColumn size={16} aria-hidden /> : <span data-testid="stats-context">{contextLabel}</span>}
+						{summary === "full" && <><span aria-hidden>·</span><span data-testid="stats-cost">{costLabel}</span></>}
+					</button>
+				);
+				return summary !== "full" ? <Hint label={uiText("Session stats")} side="top">{trigger}</Hint> : trigger;
+			})()}
 				{portal && createPortal(
 					<div
 						ref={panelRef}

@@ -1,6 +1,7 @@
 "use client";
 import { DshPicker } from "../dsh/picker";
 import { useUiText } from "../ui-language";
+import { Hint } from "@/components/ui/hint";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ProviderModels, RetryPolicy, modelDraft, modelProblem, modelValues } from "./dsh-model-editor";
 import { Download, Eye, EyeOff, Plus, RotateCw } from "lucide-react";
@@ -91,8 +92,10 @@ function Editor({ row, panel, busy, onCancel, save }: EditorProps) {
 				placeholder={oldKey ? uiText("已保存，留空则保留") : custom ? uiText("本地免密服务可留空") : uiText("输入 API 密钥")}
 				required={!custom || (oldKey && url !== row?.baseURL) || (gemini && !oldKey)}
 				onChange={e => { setKey(e.target.value); setKeyVersion(v => v + 1); }} /></label>
-				<button type="button" aria-label={uiText(showKey ? "隐藏密钥" : "显示输入的密钥")} disabled={!key} onClick={() => setShowKey(!showKey)}>
-					{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+				<Hint label={uiText(showKey ? "隐藏密钥" : "显示输入的密钥")}>
+					<button type="button" aria-label={uiText(showKey ? "隐藏密钥" : "显示输入的密钥")} disabled={!key} onClick={() => setShowKey(!showKey)}>
+						{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+				</Hint>
 			</div>
 			{oldKey && url !== row?.baseURL && custom && <p>{uiText("更换服务地址后，请输入新地址对应的密钥。")}</p>}
 		</>}
@@ -175,9 +178,9 @@ export function DshSettings({ area = "keys", defaults, onDefault }: {
 		{panel && (area === "keys" || area === "presets") && !editing && <>
 			{panel.imports ? <DesktopImport panel={panel} busy={busy} save={load} onCancel={() => setPanel({ ...panel, imports: undefined })} />
 				: <div className={styles.line}>
-					{area === "keys" && !!onDefault && !!catalog?.models.length && <label className="dsh-primary-model" title={uiText("用于新课程和 DSH 新会话。不会切换正在使用的模型。")}>
+					{area === "keys" && !!onDefault && !!catalog?.models.length && <label className="dsh-primary-model">
 						{uiText("主模型")}
-						<DshPicker label={uiText("默认主模型")} testId="dsh-default-model" disabled={busy || savingPrimary}
+						<DshPicker label={uiText("默认主模型")} description={uiText("用于新课程和 DSH 新会话。不会切换正在使用的模型。")} testId="dsh-default-model" disabled={busy || savingPrimary}
 							value={primary ? JSON.stringify([primary.provider, primary.id]) : ""} onChange={choose} options={[
 								...(!primary ? [{ value: "", disabled: true, label: current ? uiText("原模型不可用，请重新选择") : uiText("选择主模型") }] : []),
 								...catalog.models.map(m => ({ value: JSON.stringify([m.provider, m.id]), label: (m.name || m.id) + " · " + m.provider })),

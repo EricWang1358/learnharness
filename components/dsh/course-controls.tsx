@@ -7,6 +7,7 @@ import { ACCESS_NAMES, MODE_NAMES, isAccess, type AccessLevel, type DshMode, typ
 import { askAccess, useWorkspace } from "./workspace";
 import { useOptionalInteractionLayers } from "../interaction-layers";
 import { isInteractionScopeEligible } from "../plugin-input-focus";
+import { Hint } from "@/components/ui/hint";
 
 const modes = ["create", "learn", "smart"] as const;
 const glyphs = { learn: GraduationCap, create: WandSparkles, smart: Sparkles };
@@ -26,12 +27,14 @@ export function ModeChoice({ value, onChange, compact = false }: { value: DshMod
 		}}>{modes.map(mode => {
 		const Icon = glyphs[mode];
 		const name = uiText(MODE_NAMES[mode]);
-		return <button key={mode} type="button" data-testid={"dsh-mode-" + mode} aria-label={name}
-			title={name + " · " + uiText(descriptions[mode])} aria-pressed={mode === value}
-			onClick={() => {
-				if (compact) setExpanded(!expanded || mode !== value);
-				if (mode !== value) onChange(mode);
-			}}><Icon size={15} aria-hidden />{compact ? <span className="ds-mode-label"><span>{name}</span></span> : name}</button>;
+		return <Hint key={mode} label={name} description={uiText(descriptions[mode])} side="bottom">
+			<button type="button" data-testid={"dsh-mode-" + mode} aria-label={name}
+				aria-pressed={mode === value}
+				onClick={() => {
+					if (compact) setExpanded(!expanded || mode !== value);
+					if (mode !== value) onChange(mode);
+				}}><Icon size={15} aria-hidden />{compact ? <span className="ds-mode-label"><span>{name}</span></span> : name}</button>
+		</Hint>;
 	})}</div>;
 }
 
@@ -72,7 +75,8 @@ export function AccessControl({ course, global = false }: { course?: string; glo
 	return <div className="ds-access" data-level={level}>
 		<DshPicker variant={global ? "field" : "pill"} testId={global ? "dsh-default-access" : "dsh-access"} disabled={pending}
 			label={label} menuTestId="dsh-access-menu" optionPrefix="dsh-access-option-" side={global ? "down" : "up"}
-			title={selected ? [uiText(ACCESS_NAMES[level]), selected.description, uiText("沙箱") + " " + selected.sandbox, uiText("审批") + " " + selected.approval].filter(Boolean).join(" · ") : uiText(ACCESS_NAMES[level])}
+			title={uiText(ACCESS_NAMES[level])}
+			description={selected ? [selected.description, uiText("沙箱") + " " + selected.sandbox, uiText("审批") + " " + selected.approval].filter(Boolean).join(" · ") : undefined}
 			value={level} onChange={change} options={choices.flatMap(({ value, description }) => {
 				if (!isAccess(value)) return [];
 				const Icon = value === "read-only" ? LockKeyhole : Shield;
@@ -87,8 +91,10 @@ export function CourseActions({ course }: { course?: string }) {
 	const uiText = useUiText();
 	const w = useWorkspace();
 	if (!w) return null;
-	return <div className="ds ds-actions"><AccessControl course={course} />{course && <button type="button" title={uiText("交给助教，不打断当前进度")}
-		data-testid="dsh-ask-assistant" aria-label={uiText("派发助教任务")} onClick={() => w.show({ tab: "tasks", course, focus: true })}><Bot size={17} /></button>}</div>;
+	return <div className="ds ds-actions"><AccessControl course={course} />{course && <Hint label={uiText("派发助教任务")} description={uiText("交给助教，不打断当前进度")} side="top">
+		<button type="button" data-testid="dsh-ask-assistant" aria-label={uiText("派发助教任务")}
+			onClick={() => w.show({ tab: "tasks", course, focus: true })}><Bot size={17} /></button>
+	</Hint>}</div>;
 }
 
 export function Approval({ approval }: { approval: WorkspaceApproval }) {
@@ -172,13 +178,15 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 	const latest = tasks.find(t => t.file && !t.unchanged && t.status === "completed");
 	return <>
 		<div className={"ds ds-toolbar lh-no-drag" + (!course ? " draft" : "")} data-testid="dsh-toolbar">
-			<button type="button" className="ds-crumb" data-testid="dsh-course-space" title={space?.root ?? uiText("选择本机文件夹")}
-				onClick={() => space ? w.openFolder(space.id) : course ? w.manage(course) : void w.pick()}>
-				<Folder size={16} /><span>{space?.name ?? (course ? uiText("归入工作区") : uiText("选择工作区"))}</span>
-			</button>
+			<Hint label={space ? uiText("打开工作区") : uiText("选择本机文件夹")} description={space?.root} side="bottom">
+				<button type="button" className="ds-crumb" data-testid="dsh-course-space"
+					onClick={() => space ? w.openFolder(space.id) : course ? w.manage(course) : void w.pick()}>
+					<Folder size={16} /><span>{space?.name ?? (course ? uiText("归入工作区") : uiText("选择工作区"))}</span>
+				</button>
+			</Hint>
 			<ModeChoice compact value={mode} onChange={change} />
 			{mode === "smart" && course && <DshPicker variant="compact" className="ds-lane" testId="dsh-lane"
-				label={uiText("纠正下一轮分工")} title={uiText("可以为下一轮指定分工，之后继续自动判断")}
+				label={uiText("纠正下一轮分工")} title={uiText("纠正下一轮分工")} description={uiText("可以为下一轮指定分工，之后继续自动判断")}
 				value={prefs?.nextLane ?? ""} options={[
 					{ value: "", label: uiText("自动判断"), icon: <Sparkles size={15} /> },
 					{ value: "learn", label: uiText("下轮由主讲带学"), icon: <GraduationCap size={15} /> },
@@ -193,20 +201,32 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 			</DshPicker>}
 			<div className="ds-row ds-right">
 				{course && <>
-					{parked && mode !== "learn" && <button className="ds-tool" data-testid="dsh-park" title={uiText("保留原题和草稿，另开本课工作栏")} onClick={() => w.show({ tab: "create", course, focus: true })}><Columns2 size={16} /><span>{uiText("临时工作")}</span></button>}
-					{latest?.file && <button className="ds-tool ds-completed" title={uiText("打开") + " " + latest.file} data-testid="dsh-result"
-						onClick={() => w.show({ tab: "files", course, path: latest.file })}><FileText size={16} /><span>{latest.kind === "notes" ? uiText("笔记") : uiText("成果")}</span></button>}
-					<button ref={toolsButton} className="ds-tool" data-testid="dsh-tools" title={toolsLabel} aria-label={toolsLabel}
-						aria-describedby={working.length > 0 ? toolCountId : undefined} onClick={() => w.show({ course, tab: "tools" })}>
-						<Workflow size={16} aria-hidden />{working.length > 0 && <span aria-hidden="true">{working.length}</span>}
-					</button>
+					{parked && mode !== "learn" && <Hint label={uiText("临时工作")} description={uiText("保留原题和草稿，另开本课工作栏")} side="bottom">
+						<button className="ds-tool" data-testid="dsh-park" onClick={() => w.show({ tab: "create", course, focus: true })}><Columns2 size={16} /><span>{uiText("临时工作")}</span></button>
+					</Hint>}
+					{latest?.file && <Hint label={uiText("打开")} description={latest.file} side="bottom">
+						<button className="ds-tool ds-completed" data-testid="dsh-result"
+							onClick={() => w.show({ tab: "files", course, path: latest.file })}><FileText size={16} /><span>{latest.kind === "notes" ? uiText("笔记") : uiText("成果")}</span></button>
+					</Hint>}
+					<Hint label={toolsLabel} side="bottom">
+						<button ref={toolsButton} className="ds-tool" data-testid="dsh-tools" aria-label={toolsLabel}
+							aria-describedby={working.length > 0 ? toolCountId : undefined} onClick={() => w.show({ course, tab: "tools" })}>
+							<Workflow size={16} aria-hidden />{working.length > 0 && <span aria-hidden="true">{working.length}</span>}
+						</button>
+					</Hint>
 					{working.length > 0 && <span id={toolCountId} className="sr-only">
 						{uiText("运行中的工具：{count}").replace("{count}", String(working.length))}
 					</span>}
-					<button className="ds-tool" data-testid="dsh-tasks" title={uiText("后台助教")} onClick={() => w.show({ course, tab: "tasks" })}><Bot size={17} /><span>{uiText("助教")}</span>{waiting > 0 && <em>{waiting}</em>}</button>
-					<button className="ds-tool" data-testid="dsh-files" title={uiText("工作区文件")} onClick={() => w.show({ course, tab: "files" })}><FolderOpen size={17} /><span>{uiText("文件")}</span></button>
+					<Hint label={uiText("后台助教")} side="bottom">
+						<button className="ds-tool" data-testid="dsh-tasks" onClick={() => w.show({ course, tab: "tasks" })}><Bot size={17} /><span>{uiText("助教")}</span>{waiting > 0 && <em>{waiting}</em>}</button>
+					</Hint>
+					<Hint label={uiText("工作区文件")} side="bottom">
+						<button className="ds-tool" data-testid="dsh-files" onClick={() => w.show({ course, tab: "files" })}><FolderOpen size={17} /><span>{uiText("文件")}</span></button>
+					</Hint>
 				</>}
-				{!course && <button className="ds-tool" title={uiText("掌握证据")} onClick={event => w.show({ tab: "mastery", returnFocus: practice ? event.currentTarget : undefined })}><Waypoints size={16} /><span>{practice ? uiText("练习记录") : uiText("掌握证据")}</span></button>}
+				{!course && <Hint label={practice ? uiText("练习记录") : uiText("掌握证据")} side="bottom">
+					<button className="ds-tool" onClick={event => w.show({ tab: "mastery", returnFocus: practice ? event.currentTarget : undefined })}><Waypoints size={16} /><span>{practice ? uiText("练习记录") : uiText("掌握证据")}</span></button>
+				</Hint>}
 			</div>
 		</div>
 		{main?.map(a => <Approval key={a.requestId} approval={a} />)}
@@ -225,6 +245,8 @@ export function GraphScope() {
 				...w.state.spaces.map(s => ({ value: s.id, label: s.name, hint: s.root }))]}>
 			<Network size={15} /><span className="ds-access-label">{w.state.spaces.find(s => s.id === w.graphSpace)?.name ?? uiText("全局图谱")}</span>
 		</DshPicker>
-		<button className="ds-tool" title={uiText("掌握证据")} onClick={event => w.show({ tab: "mastery", returnFocus: event.currentTarget })}><Check size={15} /><span>{uiText("掌握证据")}</span></button>
+		<Hint label={uiText("掌握证据")} side="bottom">
+			<button className="ds-tool" onClick={event => w.show({ tab: "mastery", returnFocus: event.currentTarget })}><Check size={15} /><span>{uiText("掌握证据")}</span></button>
+		</Hint>
 	</div>;
 }

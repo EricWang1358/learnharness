@@ -233,4 +233,111 @@ describe("private turn preparation ownership", () => {
 		unregisterTurn(id);
 		assert.equal(runningTurn(id), undefined);
 	});
+
+	it("handoff with untilSettled stays pinned past 30 minutes, rejects races, forwards abort, and releases on finish", async (t) => {
+		const id = chatId();
+		let now = 1_000;
+		t.mock.method(Date, "now", () => now);
+		const events: string[] = [];
+		const off = subscribe((event) => {
+			if ((event.type === "turn-started" || event.type === "turn-settled") && event.chatId === id) {
+				events.push(event.type);
+			}
+		});
+		const prep = claimPreparingTurn(id)!;
+		const outer = runningTurn(id)!;
+		const real = teacher();
+		const second = teacher();
+		try {
+			const waiting = new Response(outer.subscribe()).text();
+			prep.handoff(real.handle, { untilSettled: true });
+			assert.deepEqual(events, ["turn-started"], "handoff emits no extra lifecycle event");
+			now += 39 * 60_000;
+			assert.equal(isTurnRunning(id), true, "pinned handed-off turn survives 39-minute wait");
+			assert.equal(prep.isCurrent(), true);
+			assert.equal(runningTurn(id), outer);
+			assert.equal(claimPreparingTurn(id), null);
+			assert.equal(beginTurn(id), false);
+			assert.deepEqual(events, ["turn-started"], "rejected competing begins stay silent");
+
+			// Second handoff is rejected and aborts the incoming handle without disturbing ownership.
+			assert.throws(() => prep.handoff(second.handle, { untilSettled: true }), Error);
+			assert.equal(second.aborted, 1);
+			assert.equal(real.aborted, 0);
+			assert.equal(prep.isCurrent(), true);
+
+			// View cancel detaches only the subscriber; abortTurn delegates without releasing ownership.
+			const view = outer.subscribe();
+			await view.cancel();
+			assert.equal(real.cancellations, 1);
+			assert.equal(real.aborted, 0);
+			assert.deepEqual(abortTurn(id), { ok: true });
+			assert.equal(real.aborted, 1);
+			assert.equal(prep.signal.aborted, false, "post-handoff abort targets the real handle");
+			assert.equal(isTurnRunning(id), true, "abort does not release until finish");
+			assert.equal(beginTurn(id), false);
+
+			real.send("data: [DONE]\n\n");
+			real.settle();
+			prep.finish();
+			prep.finish();
+			assert.equal(await waiting, real.replayText());
+			assert.deepEqual(events, ["turn-started", "turn-settled"], "finish settles exactly once");
+			assert.equal(prep.isCurrent(), false);
+			assert.equal(isTurnRunning(id), false);
+			assert.equal(runningTurn(id), undefined);
+			assert.equal(beginTurn(id), true, "successor can claim after finish");
+			endTurn(id);
+		} finally {
+			off();
+			prep.finish();
+			endTurn(id);
+		}
+	});
+
+	it("untilSettled handoff keeps ordinary TTL unchanged when option is false or omitted, and stays owner-fenced", (t) => {
+		const id = chatId();
+		let now = 1_000;
+		t.mock.method(Date, "now", () => now);
+		const ordinary = claimPreparingTurn(id)!;
+		try {
+			ordinary.handoff(teacher().handle, { untilSettled: false });
+			now += 29 * 60_000;
+			assert.equal(isTurnRunning(id), true);
+			now += 2 * 60_000;
+			assert.equal(isTurnRunning(id), false, "explicit false preserves 30-minute teacher TTL");
+		} finally { ordinary.finish(); }
+
+		const pinned = claimPreparingTurn(id)!;
+		let successor: ReturnType<typeof claimPreparingTurn> = null;
+		try {
+			pinned.handoff(teacher().handle, { untilSettled: true });
+			now += 45 * 60_000;
+			assert.equal(isTurnRunning(id), true);
+			endTurn(id);
+			successor = claimPreparingTurn(id)!;
+			assert.ok(successor);
+			const nextHandle = runningTurn(id);
+			assert.equal(pinned.isCurrent(), false);
+			pinned.finish();
+			pinned.finish();
+			assert.equal(runningTurn(id), nextHandle, "stale pinned writer cannot unregister successor");
+			assert.equal(successor.isCurrent(), true);
+			assert.equal(isTurnRunning(id), true);
+		} finally {
+			pinned.finish();
+			successor?.finish();
+		}
+
+		// Aborted preparation rejects untilSettled handoff and aborts incoming handle.
+		const aborted = claimPreparingTurn(id)!;
+		const incoming = teacher();
+		try {
+			abortTurn(id);
+			assert.throws(() => aborted.handoff(incoming.handle, { untilSettled: true }), Error);
+			assert.equal(incoming.aborted, 1);
+		} finally {
+			aborted.finish();
+		}
+	});
 });

@@ -1,5 +1,6 @@
 "use client";
 import { useUiText } from "../ui-language";
+import { Hint } from "@/components/ui/hint";
 import { DshPicker } from "../dsh/picker";
 import { AlertCircle, Settings2 } from "lucide-react";
 import { LOCAL_DICTATION_ENGINES, isDictationEngineId, isLocalDictationEngine, type DictationEngineId } from "@/src/core";
@@ -34,11 +35,11 @@ export function VoiceSourcePicker({ openSettings, compact = false }: { openSetti
 	if (!local.length && !cloud.length) {
 		if (!openSettings) return null;
 		const label = error ? uiText("请检查语音设置") : uiText("配置语音输入");
-		return <button type="button" data-testid="dsh-voice-setup" className="inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-xs hover:bg-accent"
-			aria-label={label} title={label} onClick={openSettings}>
+		return <Hint label={label}><button type="button" data-testid="dsh-voice-setup" className="inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-xs hover:bg-accent"
+			aria-label={label} onClick={openSettings}>
 			{error && <AlertCircle className="size-3.5 text-destructive" aria-hidden />}
 			{uiText("设置语音")}
-		</button>;
+		</button></Hint>;
 	}
 	const selected = selectedEngine && availableEngines.includes(selectedEngine) ? sources[selectedEngine] : null;
 	return <span className="inline-flex min-w-0 items-center gap-1">
@@ -53,7 +54,7 @@ export function VoiceSourcePicker({ openSettings, compact = false }: { openSetti
 			<span className="truncate">{selected && selectedEngine ? (isLocalDictationEngine(selectedEngine) ? uiText("本机") : uiText("上传")) : uiText("语音")}
 				{!compact && selected && <span className="ds-voice-model"> · {uiText(selected.label)}</span>}</span>
 		</DshPicker>
-		{openSettings && <button type="button" className="ds-voice-settings inline-flex items-center justify-center rounded p-1 hover:bg-accent" aria-label={uiText("语音输入设置")} title={uiText("语音输入设置")} onClick={openSettings}><Settings2 size={14}/></button>}
+		{openSettings && <Hint label={uiText("语音输入设置")}><button type="button" className="ds-voice-settings inline-flex items-center justify-center rounded p-1 hover:bg-accent" aria-label={uiText("语音输入设置")} onClick={openSettings}><Settings2 size={14}/></button></Hint>}
 		{error && openSettings && <span role="alert" title={uiText("请检查语音设置")}>
 			<AlertCircle className="size-3.5 text-destructive" aria-hidden /><span className="sr-only">{uiText("请检查语音设置")}</span>
 		</span>}

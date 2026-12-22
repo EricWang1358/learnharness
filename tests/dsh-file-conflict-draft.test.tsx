@@ -326,7 +326,7 @@ for (const [locale, reload, synced, stale, missing] of [
 	test(`the file editor reports a stale read honestly in ${locale}`, async t => {
 		const v = await mount(t, "fixture-stale-" + locale, false, locale);
 		const status = () => v.query(".ds-editor + small")?.textContent;
-		const reread = () => v.click(v.query<HTMLButtonElement>('.ds-doc button[title="' + reload + '"]'));
+		const reread = () => v.click(v.query<HTMLButtonElement>('.ds-doc button[aria-label="' + reload + '"]'));
 		await v.click(v.id("fixture-main"));
 		await v.click(v.id("dsh-edit"));
 		assert.equal(v.editor()?.value, base);
@@ -364,7 +364,7 @@ test("directory rows stay current across unrelated shared workspace updates and 
 	assert.equal(v.query('button.ds-file[title="Fixture"]'), row);
 	assert.deepEqual(v.directoryReads, [""], "unrelated metadata refresh does not refetch the displayed directory");
 	directory.set("", [folder, refreshed]);
-	await v.click(v.query<HTMLButtonElement>('button[title="刷新目录"]'));
+	await v.click(v.query<HTMLButtonElement>('button[aria-label="刷新目录"]'));
 	assert.equal(v.query('button.ds-file[title="course-0.md"]'), null);
 	assert.equal(v.query('button.ds-file[title="course-new.md"] small')?.textContent, "3 KB");
 	assert.deepEqual(v.directoryReads, ["", ""]);
@@ -382,7 +382,7 @@ test("folder refresh announces loading, read failure and empty recovery without 
 	const v = await mount(t, "fixture-directory-announcement", false, "en", directory);
 	await v.click(v.id("fixture-directory"));
 	assert.ok(v.query('button.ds-file[title="' + main + '"]'));
-	const refresh = v.query<HTMLButtonElement>('button[title="Refresh folder"]');
+	const refresh = v.query<HTMLButtonElement>('button[aria-label="Refresh folder"]');
 	assert.ok(refresh);
 	const status = () => v.query(".ds-filebar + [role=status]");
 	const live = status();

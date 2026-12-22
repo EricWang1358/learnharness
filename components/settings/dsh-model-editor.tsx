@@ -6,6 +6,7 @@ import type { DshProviderModel, DshRetryPolicy } from "@/src/core";
 import { DshPicker } from "../dsh/picker";
 import { composingQuestionKey } from "../plugin-question-keys";
 import { useUiText } from "../ui-language";
+import { Hint } from "@/components/ui/hint";
 
 type Model = DshProviderModel;
 type Draft = Omit<Model, "contextWindow" | "maxTokens"> & { contextWindow?: string; maxTokens?: string };
@@ -230,8 +231,10 @@ export function ProviderModels({ rows, update, gemini, api = "openai-completions
 						value={row.id} onChange={e => change({ id: e.target.value, reasoningOffer: undefined, reasoningDisabled: undefined })} />
 					<button type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? -1 : i)}>
 						{t("参数")}<ChevronDown size={15} /></button>
-					<button type="button" aria-label={t("删除模型") + " " + row.id}
-						onClick={() => { setOpen(-1); update(rows.filter((_, j) => j !== i)); }}><Trash2 size={16} /></button>
+					<Hint label={t("删除模型")}>
+						<button type="button" aria-label={t("删除模型") + " " + row.id}
+							onClick={() => { setOpen(-1); update(rows.filter((_, j) => j !== i)); }}><Trash2 size={16} /></button>
+					</Hint>
 				</div>
 				{expanded && <ModelOptions row={row} change={change} gemini={gemini} api={api} />}
 			</div>;

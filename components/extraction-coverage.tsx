@@ -389,18 +389,19 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	if (graph === null || !graph.enabled || coverage === null) return null;
 
 	const fill = ringFill(coverage.uncoveredTokens, graph.chunkTokens);
+	const coverageLabel = uiText("How much of this session isn't mapped yet");
 	return (
 		<div ref={rootRef} className="lh-no-drag relative shrink-0">
 			<Hint
 				// Trimmed (owner, subtlety round 2026-09-25).
-				label="How much of this session isn't mapped yet"
+				label={coverageLabel}
 				side="bottom"
 			>
 				<button
 					ref={anchorRef}
 					type="button"
 					data-testid="coverage-ring"
-					aria-label="How much of this session isn't mapped yet"
+					aria-label={coverageLabel}
 					onClick={() => setOpen((o) => !o)}
 					aria-expanded={open}
 					className="relative flex size-5 cursor-pointer items-center justify-center transition-opacity hover:opacity-80"

@@ -12,6 +12,7 @@ import type { CatalogOperation, FrontendPlugin } from "@/components/plugin-manag
 import { usePlugins } from "@/components/plugins";
 import { CatalogReadmeMarkdown } from "@/components/passive-markdown";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, communityListingReport, communityReadmeBase, communityReadmeImagePath, communitySource, type CommunityOffer, type CommunityReadme } from "@/src/core";
 import { ThinSelect } from "./controls";
@@ -173,7 +174,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 				</div>
 				<ThinSelect ariaLabel="Sort plugins" value={sort} options={[{ value: "name", label: "A–Z" }, { value: "downloads", label: "Most downloaded" }]} onChange={setSort}
 					className="order-last col-span-2 @xs/catalog-list:order-none @xs/catalog-list:col-span-1" />
-				{selected ? <Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" title="Back to catalog" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={back}><PanelRightClose aria-hidden="true" className="size-4" /></Button> : <CloseBrowse onClose={onClose} />}
+				{selected ? <Hint label={uiText("Back to catalog")} side="bottom"><Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={back}><PanelRightClose aria-hidden="true" className="size-4" /></Button></Hint> : <CloseBrowse onClose={onClose} />}
 			</div>
 			<div ref={listRef} style={scrollPadding} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4" data-testid="community-plugin-list">
 				{problem && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{problem}</p><Button type="button" variant="outline" size="sm" onClick={() => { setProblem(null); setCatalog(null); retry(n => n + 1); }}>Refresh Browse</Button></div>}
@@ -225,14 +226,21 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 }
 
 function CloseBrowse({ onClose }: { onClose: () => void }) {
-	return <Button type="button" size="icon-xs" variant="ghost" aria-label="Close Browse" title="Close" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={onClose}><X aria-hidden="true" className="size-3.5" /></Button>;
+	const uiText = useUiText();
+	return <Hint label={uiText("Close")} binding="escape" side="left"><Button type="button" size="icon-xs" variant="ghost" aria-label="Close Browse" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={onClose}><X aria-hidden="true" className="size-3.5" /></Button></Hint>;
 }
 
 function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onUninstall, onOpenSettings }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onUninstall: (plugin: FrontendPlugin) => void; onOpenSettings: (id: string) => void }) {
 	const { listing, release, action, uninstallable } = offer;
 	const { snapshot } = usePlugins();
+	const uiText = useUiText();
 	const source = communitySource(listing.repository);
 	const busy = operation?.phase === "pending";
+	const uninstallDescription = plugin?.info.enabled
+		? uiText("Disable the plugin before uninstalling")
+		: !uninstallable || !snapshot.catalogUninstallableIds?.includes(listing.id)
+			? uiText("This build cannot be uninstalled from the catalog")
+			: uiText("Uninstall the build and keep its saved data");
 	return <>
 		<header className="space-y-3 border-b border-border pb-4">
 			<div className="space-y-1">
@@ -245,10 +253,9 @@ function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onU
 			<p className="break-words font-prose text-base text-muted-foreground">{listing.description}</p>
 			<div className="flex flex-wrap items-center gap-3">
 				{action && actionCurrent && <Button type="button" aria-label={`${action} ${listing.name}`} disabled={busy || plugin?.busy} onClick={() => onInstall(offer)}>{busy && operation.id === listing.id ? `${action === "Update" ? "Updating" : "Installing"}…` : action}</Button>}
-				{plugin?.info.repository === listing.repository && <Button type="button" variant="outline" aria-label={`Uninstall ${listing.name}`}
-					title={plugin.info.enabled ? "Disable the plugin before uninstalling" : !uninstallable ? "This build cannot be uninstalled from the catalog" : "Uninstall the build and keep its saved data"}
+				{plugin?.info.repository === listing.repository && <Hint label={uiText("Uninstall")} description={uninstallDescription}><Button type="button" variant="outline" aria-label={`Uninstall ${listing.name}`}
 					disabled={!actionCurrent || !uninstallable || !snapshot.catalogUninstallableIds?.includes(listing.id) || busy || plugin.busy || plugin.info.enabled || plugin.info.status !== "disabled"}
-					onClick={() => onUninstall(plugin)}>Uninstall</Button>}
+					onClick={() => onUninstall(plugin)}>Uninstall</Button></Hint>}
 				{plugin && <div className="flex flex-wrap items-center gap-2">
 					<span className="font-prose text-sm text-muted-foreground">Installed{plugin.info.manifest ? ` v${plugin.info.manifest.version}` : ""}{plugin.info.repository !== listing.repository ? " (not from this catalog source)" : ""}</span>
 					<span className="font-prose text-sm text-muted-foreground">{plugin.busy ? "Saving…" : plugin.info.enabled ? "Enabled" : "Disabled"}</span>

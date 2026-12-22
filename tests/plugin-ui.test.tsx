@@ -164,7 +164,9 @@ describe("controlled plugin UI", () => {
 				assert.ok(button.className.includes("[data-slot=button-icon]"), "native icon padding also recognizes the host icon wrapper");
 			}
 			const gear = buttons[4]!;
-			assert.equal(gear.getAttribute("aria-label"), "Settings"); assert.equal(gear.getAttribute("title"), "Open settings");
+			assert.equal(gear.getAttribute("aria-label"), "Settings");
+			assert.equal(gear.getAttribute("title"), null, "mounted plugin buttons use the application Hint, not a native title");
+			assert.equal(gear.dataset.slot, "tooltip-trigger");
 			assert.equal(gear.dataset.size, "icon-sm"); assert.equal(gear.childNodes.length, 1, "no visible label in icon-only mode");
 			assert.equal(gear.firstElementChild!.getAttribute("aria-hidden"), "true");
 			assert.equal(buttons[5]!.textContent, "Still visible", "icon size alone never hides a legacy label");

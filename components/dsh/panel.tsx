@@ -13,6 +13,7 @@ import { AccessControl, Approval } from "./course-controls";
 import { Tasks, Traces } from "./task-list";
 import { Files } from "./files";
 import { DictationBar, isDictationActive, useDictation, joinDictation } from "../dictation";
+import { Hint } from "@/components/ui/hint";
 
 const tabs = {
 	tasks: { name: "助教任务", icon: Bot }, files: { name: "文件", icon: FolderOpen },
@@ -298,12 +299,14 @@ function Mastery() {
 		{!error && !visible?.length && <p>{visible ? uiText("暂无匹配的知识点或作答记录。") : uiText("读取中…")}</p>}
 		{visible?.map(e => <section className="ds-evidence" data-testid="dsh-evidence" key={e.id}>
 			<div className="ds-row"><h3>{e.name}</h3><small>{e.attempts.length ? e.id.startsWith("course/") ? uiText("课堂练习") : uiText("关联练习") : uiText("未测")}</small></div>
-			{e.attempts.map((a,i) => <button className="ds-attempt" key={i} onClick={() => void open(a.course)} title={uiText("打开对应课程")}>
-				{a.correct ? <Check size={15} /> : a.correct === null ? <CircleHelp size={15}/> : <X size={15} />}
-				{a.practice ? practiceLabel(a.practice) : a.correct === null ? uiText("不会") : a.correct ? uiText("正确") : uiText("错误")}{a.confidence && <span>{uiText("自评")} {a.confidence}</span>}
-				{a.weakEvidence && <span>{uiText("选项有提示，仅供参考")}</span>}
-				<time>{new Date(a.time).toLocaleString(english ? "en" : "zh-CN", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}</time><ArrowUpRight size={14} />
-			</button>)}
+			{e.attempts.map((a,i) => <Hint key={i} label={uiText("打开对应课程")} side="left">
+				<button className="ds-attempt" onClick={() => void open(a.course)}>
+					{a.correct ? <Check size={15} /> : a.correct === null ? <CircleHelp size={15}/> : <X size={15} />}
+					{a.practice ? practiceLabel(a.practice) : a.correct === null ? uiText("不会") : a.correct ? uiText("正确") : uiText("错误")}{a.confidence && <span>{uiText("自评")} {a.confidence}</span>}
+					{a.weakEvidence && <span>{uiText("选项有提示，仅供参考")}</span>}
+					<time>{new Date(a.time).toLocaleString(english ? "en" : "zh-CN", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}</time><ArrowUpRight size={14} />
+				</button>
+			</Hint>)}
 		</section>)}
 	</>;
 }
@@ -336,12 +339,14 @@ export function WorkspacePanel() {
 			if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(Math.min(window.innerWidth * .62, Math.max(330, window.innerWidth - e.clientX)));
 		}} />
 		<header className="ds-head"><Icon size={17} /><h2>{uiText(tabs[tab].name)}</h2>
-			<button className="ds-icon" onClick={event => {
-				const opener = w.panel?.tab === "mastery" ? w.panel.returnFocus : undefined;
-				if (opener && event.currentTarget.ownerDocument.activeElement === event.currentTarget &&
-					isInteractionScopeEligible(opener, layers)) opener.focus({ preventScroll: true });
-				w.show();
-			}} title={uiText("关闭右栏")} aria-label={uiText("关闭右栏")} data-testid="dsh-close-panel"><X size={18} /></button>
+			<Hint label={uiText("关闭右栏")} binding={tab === "question" ? "escape" : undefined} side="left">
+				<button className="ds-icon" onClick={event => {
+					const opener = w.panel?.tab === "mastery" ? w.panel.returnFocus : undefined;
+					if (opener && event.currentTarget.ownerDocument.activeElement === event.currentTarget &&
+						isInteractionScopeEligible(opener, layers)) opener.focus({ preventScroll: true });
+					w.show();
+				}} aria-label={uiText("关闭右栏")} data-testid="dsh-close-panel"><X size={18} /></button>
+			</Hint>
 		</header>
 		{session && tab !== "question" && <nav>{(["tasks","files","tools","mastery"] as const).map(v => <button key={v} onClick={() => jump(v)} aria-pressed={tab === v}>{uiText(tabs[v].name)}</button>)}</nav>}
 		<div className="ds-scroll">

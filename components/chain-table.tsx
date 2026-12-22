@@ -76,6 +76,7 @@ import { TopBar } from "@/components/top-bar";
 import { InteractionLayerOwner } from "./interaction-layers";
 import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
 import { HostCloseButton } from "./host-close-button";
+import { Hint } from "@/components/ui/hint";
 import { DeleteSourceDialog } from "@/components/delete-source-dialog";
 import { LatexGlyph } from "@/components/latex-glyph";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -333,8 +334,8 @@ export function ChainTableBody({
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
 					{chains.length} {chains.length === 1 ? uiText("chain") : uiText("chains")} · {nodes.length} {nodes.length === 1 ? uiText("node") : uiText("nodes")}
 				</span>
-				{onOrganizationChange && <button type="button" aria-label={uiText("Add folder")} data-testid="add-source-folder"
-					onClick={() => setCreatingFolder(true)} className="lh-no-drag rounded-lg p-2 text-muted-foreground hover:bg-accent"><FolderPlusIcon className="size-4" /></button>}
+				{onOrganizationChange && <Hint label={uiText("Add folder")} side="bottom"><button type="button" aria-label={uiText("Add folder")} data-testid="add-source-folder"
+					onClick={() => setCreatingFolder(true)} className="lh-no-drag rounded-lg p-2 text-muted-foreground hover:bg-accent"><FolderPlusIcon className="size-4" /></button></Hint>}
 				<div className="relative shrink-0">
 					<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
 					<input
@@ -348,7 +349,7 @@ export function ChainTableBody({
 						className="lh-no-drag h-8 w-56 rounded-lg border bg-background pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 					/>
 				</div>
-				<HostCloseButton data-testid="chain-table-close" aria-label={uiText("Close chains")} title={uiText("Close chains")} onClick={onClose} />
+				<Hint label={uiText("Close chains")} binding="escape" side="bottom"><HostCloseButton data-testid="chain-table-close" aria-label={uiText("Close chains")} onClick={onClose} /></Hint>
 			</TopBar>
 
 			{/* The list: NO per-row lines (owner ruling) — the ONLY horizontal
@@ -455,7 +456,7 @@ export function ChainTableBody({
 									testid={`cluster-checkbox-${group.key}`}
 									label={selectMode ? `Select everything born in ${group.label ?? "unlabeled"}` : `Select source ${group.label ?? "unlabeled"}`}
 								/>
-								<Expander open={open} onClick={() => toggleCluster(group.key)} testid={`cluster-toggle-${group.key}`} label={`Expand cluster ${group.label ?? "unlabeled"}`} />
+								<Expander open={open} onClick={() => toggleCluster(group.key)} testid={`cluster-toggle-${group.key}`} label={`${open ? "Collapse" : "Expand"} cluster ${group.label ?? "unlabeled"}`} />
 								<button type="button" data-source-icon data-testid={`source-icon-${group.key}`} aria-expanded={open} aria-label={`Expand source ${group.label ?? "unlabeled"}`}
 									onClick={() => toggleCluster(group.key)} className={`flex h-5 w-3.5 shrink-0 items-center justify-center rounded ${empty ? "text-muted-foreground/60" : "text-muted-foreground"} transition-colors hover:bg-accent hover:text-foreground`}>
 									{open ? <BookOpenIcon className="size-3.5 shrink-0" /> : <BookIcon className="size-3.5 shrink-0" />}
@@ -505,7 +506,7 @@ export function ChainTableBody({
 													testid={`chain-checkbox-${chain.id}`}
 													label={`Select chain ${nameOf(chain.conclusion)}`}
 												/> : <TreeSelectionSpacer />}
-												<Expander open={chainOpen} onClick={() => onToggleChain(chain.id)} testid={`chain-toggle-${chain.id}`} label={`Expand chain ${nameOf(chain.conclusion)}`} />
+												<Expander open={chainOpen} onClick={() => onToggleChain(chain.id)} testid={`chain-toggle-${chain.id}`} label={`${chainOpen ? "Collapse" : "Expand"} chain ${nameOf(chain.conclusion)}`} />
 												{/* The chain line: proposition names as faint-outlined
 												    chips. THE LOGIC IS THE PAYLOAD (owner rulings,
 												    2026-09-30): premises join with the LaTeX LAND (∧),

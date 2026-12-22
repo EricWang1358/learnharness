@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginPopoverProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import { PluginToggle, PluginSelect, PluginSlider, PluginSegmentedControl, PluginCheckbox, PluginInput, PluginTextarea, PluginDisclosure,
@@ -13,6 +13,9 @@ import { PluginModelPicker, PluginThinkingPicker } from "@/components/plugin-mod
 import { PluginKnowledgePicker } from "@/components/plugin-knowledge-picker";
 import { PluginSettingsRows } from "@/components/plugin-settings-rows";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useHasTooltipProvider } from "@/components/ui/tooltip";
+import { useUiText } from "@/components/ui-language";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { validateBadge } from "./plugin-badge";
 import { PluginWorkerResultSurface } from "@/components/plugin-worker-result";
@@ -267,12 +270,8 @@ export function createPluginUiStore() {
 						dispose: () => { actions.current?.cancel(); actions.current = null; handle.dispose(); },
 					};
 				},
-				mountButton: (target, props, options) => mount(target, props, options, (props, runtime) => <Button type="button"
-					variant={props.variant} colors={props.colors} size={props.size} disabled={props.disabled} title={props.title}
-					aria-label={props.iconOnly ? props.label : undefined} onClick={() => invoke(props.onClick, runtime.report)}>
-					{props.icon && <span data-slot="button-icon" aria-hidden="true" className="inline-flex shrink-0 items-center justify-center" dangerouslySetInnerHTML={{ __html: props.icon }} />}
-					{!props.iconOnly && props.label}
-				</Button>, undefined, false, validateButton),
+				mountButton: (target, props, options) => mount(target, props, options, (props, runtime) =>
+					<PluginButton props={props} runtime={runtime} />, undefined, false, validateButton),
 				mountBadge: (target, props, options) => mount(target, props, options, props => <StatusBadge {...props} />, undefined, false, validateBadge),
 				mountToggle: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginToggle {...props} report={runtime.report} />, validateToggle, 'button[role="switch"]'),
 				mountSelect: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSelect {...props} report={runtime.report} />, validateSelect, "button[data-thin-select]", RANGE_KEYS, undefined, (props, value) => props.options.some(option => option.value === value && !option.disabled)),
@@ -476,7 +475,30 @@ function PluginContent({ content, runtime, className }: Pick<PluginDialogProps, 
 	return <div ref={root} className={className} />;
 }
 
+function PluginButton({ props, runtime }: { props: PluginButtonProps; runtime: Runtime }) {
+	const [open, setOpen] = useState(false);
+	const hintLabel = props.title ?? (props.iconOnly ? props.label : undefined);
+	// Keep the Tooltip wrapper mounted across updates so toggling title/iconOnly
+	// never replaces the underlying <button> DOM node.
+	const hasProvider = useHasTooltipProvider();
+	const tooltip = (
+		<Tooltip open={hintLabel ? open : false} onOpenChange={(next) => setOpen(hintLabel ? next : false)}>
+			<TooltipTrigger asChild data-slot={hintLabel ? "tooltip-trigger" : "button"}>
+				<Button type="button"
+					variant={props.variant} colors={props.colors} size={props.size} disabled={props.disabled}
+					aria-label={props.iconOnly ? props.label : undefined} onClick={() => invoke(props.onClick, runtime.report)}>
+					{props.icon && <span data-slot="button-icon" aria-hidden="true" className="inline-flex shrink-0 items-center justify-center" dangerouslySetInnerHTML={{ __html: props.icon }} />}
+					{!props.iconOnly && props.label}
+				</Button>
+			</TooltipTrigger>
+			{hintLabel ? <TooltipContent>{hintLabel}</TooltipContent> : null}
+		</Tooltip>
+	);
+	return hasProvider ? tooltip : <TooltipProvider>{tooltip}</TooltipProvider>;
+}
+
 function PluginDialog({ title, content, onClose, runtime, opener }: PluginDialogProps & { runtime: Runtime; opener: HTMLElement | null }) {
+	const uiText = useUiText();
 	const controller = useInteractionLayers();
 	const ownerId = useRef(controller.ownerOf(opener)?.id ?? null);
 	const closing = useRef(false);
@@ -495,11 +517,13 @@ function PluginDialog({ title, content, onClose, runtime, opener }: PluginDialog
 		<div data-plugin-ui-dialog-scroll="" className="min-h-0 overflow-y-auto p-5">
 			<PluginContent content={content} runtime={runtime} />
 		</div>
-		<button type="button" aria-label="Close dialog" title="Close" onClick={close}
-			className="absolute right-2 top-2 z-10 size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-			<svg viewBox="0 0 16 16" className="mx-auto size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-				<path d="M4 4l8 8M12 4l-8 8" />
-			</svg>
-		</button>
+		<Hint label={uiText("Close")} binding="escape" side="left">
+			<button type="button" aria-label="Close dialog" onClick={close}
+				className="absolute right-2 top-2 z-10 size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+				<svg viewBox="0 0 16 16" className="mx-auto size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+					<path d="M4 4l8 8M12 4l-8 8" />
+				</svg>
+			</button>
+		</Hint>
 	</HostDialog>;
 }

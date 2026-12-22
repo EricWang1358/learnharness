@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Search, X } from "lucide-react";
 import { useUiLanguage, useUiText } from "../ui-language";
+import { Hint } from "@/components/ui/hint";
 import { searchSettings, type SettingsMatch } from "./settings-search";
 
 const focusable = "button:not(:disabled), input:not(:disabled), [tabindex='0']";
@@ -107,8 +108,8 @@ export function useSettingsFinder<K extends string>(
 					}
 				}} />
 			<span className="sr-only" id={id + "-help"}>{t("用上下键选择，回车打开。")}</span>
-			{query ? <button type="button" aria-label={t("清空搜索")} data-testid="settings-search-clear"
-				onClick={() => { edit(""); input.current?.focus(); }}><X size={15} aria-hidden /></button>
+			{query ? <Hint label={t("清空搜索")}><button type="button" aria-label={t("清空搜索")} data-testid="settings-search-clear"
+				onClick={() => { edit(""); input.current?.focus(); }}><X size={15} aria-hidden /></button></Hint>
 				: <kbd aria-hidden>Ctrl F</kbd>}
 		</div>,
 		list: expanded ? <div className="ds-search-results" data-testid="settings-results">

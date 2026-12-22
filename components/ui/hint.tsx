@@ -1,27 +1,38 @@
 "use client"
 
 import * as React from "react"
-import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
-import { bindingForAction, formatBinding, type KeyAction } from "@/src/core"
+import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent, useHasTooltipProvider } from "@/components/ui/tooltip"
+import {
+	KEYBOARD_ACTIONS,
+	KEYMAP_CHANGED_EVENT,
+	bindingForAction,
+	formatBinding,
+	type KeyAction,
+} from "@/src/core"
 
 /**
- * The tooltip composition for icon and pill controls (tooltip wave, owner
- * 2026-09-25; subtlety round same day). The styled passive tooltip carries
- * the label, with the control's shortcut appended in parentheses when
- * it has one ("Dictate (⌘D)") — the owner call: the em-dash suffix read
- * as too much air.
+ * The canonical tooltip composition for application actions and controls.
  *
- * The binding is override-aware: pass `action` for registry shortcuts (a
- * user rebind in Settings → Keyboard changes the suffix live), or
- * `binding` for surface-owned keys with no registry entry ("escape" for a
- * dialog close, "enter" for a form submit).
- *
- * children must be a single element able to take a ref (TooltipTrigger
- * asChild merges onto it — no wrapper DOM, no layout shift).
+ * Future controls should follow this contract (no second tooltip skin):
+ * - Wrap a single ref-capable element directly in `<Hint>` (uses `asChild`:
+ *   no wrapper DOM, no layout shift, preserves child `aria-describedby` tokens).
+ * - Keep `label` concise for simple actions; add `description` for complex
+ *   actions to explain effects, scope, or boundaries.
+ * - Pass `action` for registry shortcuts (live rebind-aware via
+ *   `lh:keymap-changed`), or `binding` for surface-owned keys ("escape",
+ *   "enter"). Shortcuts render inline in muted ink with no parentheses.
+ * - Never hand-format or parenthesize shortcuts inside `label`, and never
+ *   duplicate action `title` attributes on the child. Keep `aria-label` on
+ *   icon-only controls and keep native `title` strictly for non-action
+ *   semantics (e.g. `iframe`, truncated file paths/labels, ellipsis reveals).
+ * - Reuse `<Tooltip>` / `<TooltipContent>` directly only for non-`Hint`
+ *   passive tooltips (e.g. worker outcomes); they share the same pill skin.
  */
 
-interface HintProps {
+export interface HintProps {
 	label: string
+	/** Optional concise detail describing effects or boundaries for complex actions. */
+	description?: string
 	/** Registry action whose LIVE binding is shown (override-aware). */
 	action?: KeyAction
 	/** Surface-owned binding ("escape", "enter") — keys the registry
@@ -32,24 +43,85 @@ interface HintProps {
 	children: React.ReactElement
 }
 
-/** The composition itself, pure — "Dictate" + ⌘D → "Dictate (⌘D)". Exported
- *  for the mechanism pins (tests/tooltip-mechanism.test.tsx). */
-export function hintText(label: string, action?: KeyAction, binding?: string): string {
-	const live = action
-		? formatBinding(bindingForAction(action))
-		: binding
-			? formatBinding(binding)
-			: ""
-	return live ? `${label} (${live})` : label
+const noSubscribe = () => () => {}
+
+function subscribeKeymap(listener: () => void): () => void {
+	if (typeof window === "undefined") return () => {}
+	window.addEventListener(KEYMAP_CHANGED_EVENT, listener)
+	window.addEventListener("storage", listener)
+	return () => {
+		window.removeEventListener(KEYMAP_CHANGED_EVENT, listener)
+		window.removeEventListener("storage", listener)
+	}
 }
 
-export function Hint({ label, action, binding, side = "top", children }: HintProps) {
-	return (
-		<TooltipProvider>
-			<Tooltip>
-				<TooltipTrigger asChild>{children}</TooltipTrigger>
-				<TooltipContent side={side}>{hintText(label, action, binding)}</TooltipContent>
-			</Tooltip>
-		</TooltipProvider>
+function defaultBindingForAction(action?: KeyAction, binding?: string): string {
+	if (action) return formatBinding(KEYBOARD_ACTIONS.find((a) => a.id === action)?.binding ?? "")
+	if (binding) return formatBinding(binding)
+	return ""
+}
+
+/** Formatted shortcut key only, pure (override-aware when `action` is passed). */
+export function hintKey(action?: KeyAction, binding?: string): string {
+	if (action) return formatBinding(bindingForAction(action))
+	if (binding) return formatBinding(binding)
+	return ""
+}
+
+/** Plain-text hint composition without parentheses —
+ *  "Dictate" + ⌘D → "Dictate ⌘D" (or "Dictate Ctrl+D" off macOS).
+ *  Exported for mechanism pins (tests/tooltip-mechanism.test.tsx). */
+export function hintText(label: string, action?: KeyAction, binding?: string, description?: string): string {
+	const live = hintKey(action, binding)
+	const head = live ? `${label} ${live}` : label
+	const detail = description?.trim()
+	return detail ? `${head}\n${detail}` : head
+}
+
+export function Hint({ label, description, action, binding, side = "top", children }: HintProps) {
+	const hasProvider = useHasTooltipProvider()
+	const key = React.useSyncExternalStore(
+		action ? subscribeKeymap : noSubscribe,
+		() => hintKey(action, binding),
+		() => defaultBindingForAction(action, binding),
 	)
+	const detail = description?.trim()
+	const heading = (
+		<span className="min-w-0">
+			<span>{label}</span>
+			{key && (
+				<>
+					{" "}
+					<span data-slot="tooltip-key" className="lh-tooltip-key">
+						{key}
+					</span>
+				</>
+			)}
+		</span>
+	)
+
+	const tooltip = (
+		<Tooltip>
+			<TooltipTrigger asChild>{children}</TooltipTrigger>
+			<TooltipContent
+				side={side}
+				data-hint-layout={detail ? "detailed" : undefined}
+				className={detail ? "rounded-lg px-3 py-1.5 text-left" : undefined}
+			>
+				{detail ? (
+					<span className="flex flex-col gap-0.5">
+						{heading}
+						{" "}
+						<span data-slot="tooltip-description" className="lh-tooltip-description">
+							{detail}
+						</span>
+					</span>
+				) : (
+					heading
+				)}
+			</TooltipContent>
+		</Tooltip>
+	)
+
+	return hasProvider ? tooltip : <TooltipProvider>{tooltip}</TooltipProvider>
 }

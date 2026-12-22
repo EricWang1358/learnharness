@@ -6,6 +6,7 @@ const { lstat, readFile } = require("node:fs/promises");
 const { basename, join } = require("node:path");
 const { CancellationToken } = require("builder-util-runtime");
 const { validateManifest } = require("./dsh-windows-updates.cjs");
+const { estimateDownloadSize } = require("./dsh-update-estimate.cjs");
 const { readHighlights } = require("./dsh-highlights.cjs");
 const codes = require("./dsh-update-codes.json");
 
@@ -72,7 +73,8 @@ async function restoreInstaller(updater, info) {
 // ticket, so a late click from another window cannot accept a newer offer.
 // Use promises for terminal transitions: NSIS can emit update-downloaded
 // before finishing cache writes and even after a late cancellation.
-function createDshUpdateFlow(updater, report, log, install, quick) {
+function createDshUpdateFlow(updater, report, log, install, quick, request) {
+	let estimatedDownloadSize;
 	let phase = "idle";
 	let info = null;
 	let highlights;
@@ -84,6 +86,7 @@ function createDshUpdateFlow(updater, report, log, install, quick) {
 		phase = status;
 		report(status, info?.version, extra.progress, {
 			...(highlights && { highlights }),
+			...(status === "available" && estimatedDownloadSize && { estimatedDownloadSize }),
 			requiresConfirmation: true, ticket, fullSize: info?.files[0].size, ...route, ...extra,
 		});
 	}
@@ -105,6 +108,7 @@ function createDshUpdateFlow(updater, report, log, install, quick) {
 		ticket++;
 		info = null;
 		highlights = undefined;
+		estimatedDownloadSize = undefined;
 		route = {};
 		show("checking");
 		try {
@@ -119,6 +123,7 @@ function createDshUpdateFlow(updater, report, log, install, quick) {
 			// next explicit download will validate the on-disk cache again.
 			if (!restored && updater.downloadedUpdateHelper?.file) updater.downloadedUpdateHelper = null;
 			if (!restored && quick) route = quick.offer(info);
+			if (!restored && !route.quick) estimatedDownloadSize = await estimateDownloadSize(updater, info, request);
 			show(restored ? "downloaded" : "available");
 		} catch (error) {
 			fail("check", error);

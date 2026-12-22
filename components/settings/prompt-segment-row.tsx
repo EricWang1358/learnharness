@@ -2,6 +2,8 @@
 
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
+import { useUiText } from "../ui-language";
 import { cn } from "@/lib/utils";
 import { Toggle } from "./controls";
 
@@ -23,6 +25,7 @@ export function PromptSegmentRow({ path, usageHint, hasOverride, enabled, busy, 
 	onToggle: (enabled: boolean) => void;
 }) {
 	const name = promptSegmentName(path);
+	const uiText = useUiText();
 	const row = useRef<HTMLDivElement>(null);
 	return <div ref={row} role="group" aria-label={name} tabIndex={-1} data-testid={`prompt-segment-${path}`} className="border-t border-border/50 py-2 font-ui focus-visible:outline-1 focus-visible:outline-ring">
 		<div data-testid={`prompt-row-${path}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -38,7 +41,9 @@ export function PromptSegmentRow({ path, usageHint, hasOverride, enabled, busy, 
 				<div className="flex items-center gap-2 sm:ml-2">
 					<span className="w-[20ch] text-xs text-muted-foreground">In use: <span className="text-foreground">{enabled ? "Your version" : "Default"}</span></span>
 					<span className={cn("flex", !hasOverride && "opacity-40")}>
-						<Toggle label={`Use your override for ${name}`} title="Use your override instead of the default" checked={enabled} disabled={!hasOverride || busy || switching} onChange={onToggle} />
+						<Hint label={uiText("Use your override instead of the default")}>
+							<Toggle label={`Use your override for ${name}`} checked={enabled} disabled={!hasOverride || busy || switching} onChange={onToggle} />
+						</Hint>
 					</span>
 				</div>
 			</div>

@@ -5,6 +5,8 @@ import { ChatActionsContext } from "@/components/chat";
 import { DownloadIcon, MaximizeIcon } from "lucide-react";
 import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { Toggle } from "@/components/settings/controls";
+import { Hint } from "@/components/ui/hint";
+import { useUiText } from "@/components/ui-language";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile } from "@/components/artifacts/download";
 import { DispatchCard, showsToolDispatch } from "@/components/artifacts/dispatch-card";
@@ -51,6 +53,7 @@ export function VisualOutputCard({
 	messageId?: string;
 	initialInverted?: boolean;
 }) {
+	const uiText = useUiText();
 	const result = output as VisualResult | undefined;
 	const snapshot = useImageSnapshot(result?.image?.snapshotId);
 	const svg = result?.image && snapshot.image ? embedLearnerImage(result.svg, snapshot.image) : result?.svg ?? "";
@@ -145,35 +148,38 @@ export function VisualOutputCard({
 					{/* The invert affordance (owner round, 2026-10-07): the disc IS
 					    the half-filled contrast circle; the tooltip names it. */}
 					{invertible && (
-						<Toggle
-							checked={inverted}
-							onChange={toggleInverted}
-							label="Invert figure brightness"
-							title="Invert colors"
-							discIcon={<InvertDiscIcon className="size-3" />}
-						/>
+						<Hint label={uiText("Invert colors")} side="top">
+							<Toggle
+								checked={inverted}
+								onChange={toggleInverted}
+								label="Invert figure brightness"
+								discIcon={<InvertDiscIcon className="size-3" />}
+							/>
+						</Hint>
 					)}
-					<button
-						type="button"
-						aria-label="Download figure as SVG"
-						title="Download as SVG"
-						onClick={() => downloadFile("figure.svg", svg, "image/svg+xml")}
-						data-testid="visual-download"
-						className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<DownloadIcon className="size-3.5" />
-					</button>
-					{overlay && (
+					<Hint label={uiText("Download as SVG")} side="top">
 						<button
 							type="button"
-							aria-label="Open figure fullscreen"
-							title="Open fullscreen"
-							onClick={() => overlay.openFigure(svg, shownInverted)}
-							data-testid="visual-open"
+							aria-label={uiText("Download figure as SVG")}
+							onClick={() => downloadFile("figure.svg", svg, "image/svg+xml")}
+							data-testid="visual-download"
 							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
-							<MaximizeIcon className="size-3.5" />
+							<DownloadIcon className="size-3.5" />
 						</button>
+					</Hint>
+					{overlay && (
+						<Hint label={uiText("Open fullscreen")} side="top">
+							<button
+								type="button"
+								aria-label={uiText("Open figure fullscreen")}
+								onClick={() => overlay.openFigure(svg, shownInverted)}
+								data-testid="visual-open"
+								className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<MaximizeIcon className="size-3.5" />
+							</button>
+						</Hint>
 					)}
 				</div>
 			</div>

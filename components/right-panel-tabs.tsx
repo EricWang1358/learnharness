@@ -3,7 +3,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { EllipsisIcon, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
 import { MenuShell } from "./menu-shell";
+import { useUiText } from "./ui-language";
 import { useInteractionLayers } from "./interaction-layers";
 import { rootRem } from "./question-layout";
 import { fitRightPanelTabs, NATIVE_SIDE_PANEL, type RightPanelEntry, type RightPanelState } from "./right-panel-state";
@@ -15,6 +17,7 @@ const initialLayout: Layout = { available: Infinity, rem: 16, natural: [] };
 /** The active tab never overflows. Other entries retain their original order
  * and mounted content; the More menu is just another way to select one. */
 export function RightPanelTabs({ state, entries, active }: { state: RightPanelState; entries: readonly RightPanelEntry[]; active: string | null }) {
+	const uiText = useUiText();
 	const interaction = useInteractionLayers();
 	const strip = useRef<HTMLDivElement>(null);
 	const probes = useRef<HTMLDivElement>(null);
@@ -95,15 +98,15 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 							if (next < 0) return;
 							event.preventDefault(); event.stopPropagation(); state.select(entries[next]!.id, true);
 						}}><span className="min-w-0 truncate">{entry.title}</span></button>
-					<button type="button" aria-label={labelForClose(entry)} title="Close" data-right-panel-tab-close={entry.id}
+					<Hint label={uiText("Close")} action="close-right-panel-tab" side="bottom"><button type="button" aria-label={labelForClose(entry)} data-right-panel-tab-close={entry.id}
 						className={`absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-current transition-[opacity,background-color] hover:bg-muted-foreground/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${selected ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"}`}
-						onClick={entry.close}><X className="size-3.5" aria-hidden="true" /></button>
+						onClick={entry.close}><X className="size-3.5" aria-hidden="true" /></button></Hint>
 				</div>;
 			})}
 		</div>
 		{fit.hidden.length > 0 && <>
-			<Button ref={more} type="button" size="icon" variant="ghost" data-right-panel-more="" aria-label="More right panel tabs" title="More right panel tabs"
-				aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><EllipsisIcon className="size-4" aria-hidden="true" /></Button>
+			<Hint label={uiText("More right panel tabs")} side="bottom"><Button ref={more} type="button" size="icon" variant="ghost" data-right-panel-more="" aria-label="More right panel tabs"
+				aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><EllipsisIcon className="size-4" aria-hidden="true" /></Button></Hint>
 			{menuOpen && <MenuShell anchorRef={more} preferredSide="down" align="right" testid="right-panel-more-menu" menuClass="lh-no-drag w-64 rounded-xl border border-border bg-popover p-1 shadow-lg"
 				onClose={reason => { setMenuOpen(false); if (reason === "escape") more.current?.focus(); return "closed"; }}>
 				<div role="menu" aria-label="More right panel tabs">

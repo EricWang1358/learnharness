@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Play, Square, X } from "lucide-react";
 import { HostDialog } from "../host-dialog";
 import { useUiText } from "../ui-language";
+import { Hint } from "@/components/ui/hint";
 
 // The web client has no desktop bridge. Use an opaque-origin frame with no
 // parent messaging API. Neither document loads remote scripts or styles.
@@ -83,7 +84,9 @@ export function HtmlPreview({ filename, html }: { filename: string; html: string
 			<div className="ds-row shrink-0 border-b border-(--ds-line) px-4 py-2">
 				<strong className="shrink-0">{t("交互预览")}</strong>
 				<span id={title} className="flex-1 truncate" title={filename}>{filename}</span>
-				<button type="button" ref={close} className="ds-icon" data-testid="stop-html-preview" onClick={stop} aria-label={t("停止交互")}><X size={17} /></button>
+				<Hint label={t("停止交互")} binding="escape" side="left">
+					<button type="button" ref={close} className="ds-icon" data-testid="stop-html-preview" onClick={stop} aria-label={t("停止交互")}><X size={17} /></button>
+				</Hint>
 			</div>
 			<iframe title={t("交互预览")} className="min-h-0 w-full flex-1 bg-white" sandbox="allow-scripts"
 				allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"

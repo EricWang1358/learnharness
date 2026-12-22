@@ -5,6 +5,7 @@ import { Check, CornerDownLeft, Folder, Layers, Search, X } from "lucide-react";
 import { placementOf, type SourceFolder, type SourceOrganization } from "@/src/core";
 import { HostDialog } from "./host-dialog";
 import { useUiText } from "./ui-language";
+import { Hint } from "@/components/ui/hint";
 
 /** A flat index also exposes collapsed subfolders. Keep ids separate from
  * their names, which can be repeated in different branches or contain "/". */
@@ -96,9 +97,9 @@ export function SessionDestinationDialog({ chat, organization, onMove, onClose }
 					<h2 id={title} className="font-semibold">{t("Move to folder")}</h2>
 					<p className="mt-1 truncate text-xs text-muted-foreground" title={chat.title}>{chat.title}</p>
 				</div>
-				<button type="button" aria-label={t("Cancel")} disabled={busy} onClick={onClose} className="rounded-lg p-1.5 text-muted-foreground hover:bg-accent">
+				<Hint label={t("Cancel")} binding="escape" side="left"><button type="button" aria-label={t("Cancel")} disabled={busy} onClick={onClose} className="rounded-lg p-1.5 text-muted-foreground hover:bg-accent">
 					<X aria-hidden size={16} />
-				</button>
+				</button></Hint>
 			</div>
 			<div className="mx-5 my-3 flex shrink-0 items-center gap-2 rounded-lg border bg-background px-3 focus-within:border-primary">
 				<Search aria-hidden size={15} className="shrink-0 text-muted-foreground" />

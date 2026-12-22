@@ -24,14 +24,14 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh", no
  const handlers = new Map(), claims=[];
  const simulateUpdater = mode === "aborted-replacement";
  const quickUpdater = {offer:denied("release lookup"),prepare:denied("update download")};
- let navigationObservers = 0, fakeCreateCount = 0, pendingLoad;
+ let navigationObservers = 0, fakeCreateCount = 0, pendingLoad, applicationMenu;
  const app=Object.assign(new EventEmitter(),{
   isPackaged:true, setAppUserModelId:nop,setName:nop,setPath:nop,
   getPath:key=>{assert.ok(["userData","appData","desktop"].includes(key),key);return profileRoot;},
   getVersion:()=>"0.0.0-fixture",whenReady:async()=>{},
   requestSingleInstanceLock(){if (lock.held) return false;lock.held=true;trace.push("lock");return true;},
   releaseSingleInstanceLock(){lock.held=false;trace.push("unlock");},
-  quit(){trace.push("quit");},exit(n){trace.push("exit "+n);},
+  quit(){trace.push("quit");app.emit("before-quit");},exit(n){trace.push("exit "+n);},
  });
  const child=Object.assign(new EventEmitter(),{
   exitCode:null,signalCode:null,connected:false,stdout:new EventEmitter(),stderr:new EventEmitter(),
@@ -42,15 +42,37 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh", no
    super();
    assert.equal(options.show,false);
    this.webContents=Object.assign(new EventEmitter(),{setWindowOpenHandler:nop,send:nop,getZoomFactor:()=>1});
+   this.splash=options.webPreferences.javascript===false;
+   if(this.splash){
+    assert.equal(options.webPreferences.sandbox,true);
+    assert.equal(options.webPreferences.contextIsolation,true);
+    assert.equal(options.webPreferences.nodeIntegration,false);
+    assert.equal(options.webPreferences.preload,undefined);
+    trace.push("splash created");
+    return;
+   }
+   if(options.webPreferences.additionalArguments?.includes("--lh-dsh-main-tray"))trace.push("tray bridge");
    windows.push(this);
    trace.push("window constructed hidden");
   }
   isDestroyed(){return Boolean(this.destroyed);}
   isMinimized(){return false;}
-  focus(){trace.push("focus existing window");}
-  show(){trace.push("show successful paint");}
+  focus(){trace.push(this.splash?"focus splash":"focus existing window");}
+  show(){trace.push(this.splash?"show splash":"show successful paint");}
+  setBackgroundColor(){}
+  setTitleBarOverlay(){}
+  destroy(){this.destroyed=true;trace.push("destroy splash");this.emit("closed");}
   loadURL(url){
-   assert.equal(url,name==="learnharness-dsh"?fakePage:fakeURL,"only the ordinary owned page");
+   if(this.splash){
+    assert.match(url,/^data:text\/html/);
+    queueMicrotask(()=>{
+     this.emit("ready-to-show");
+     app.emit("second-instance");
+     if(mode==="cancel-splash")this.destroy();
+    });
+    return Promise.resolve();
+   }
+   assert.equal(url,name!=="learnharness"?fakePage:fakeURL,"only the ordinary owned page");
    trace.push("initial navigation attempted");
    if(mode==="quit-during-load"||mode==="quit-with-cleanup-error"||mode==="close-during-load"||mode==="aborted-replacement") {
     pendingLoad=Promise.withResolvers();
@@ -67,16 +89,31 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh", no
     queueMicrotask(()=>{trace.push("main-frame navigation rejected");this.webContents.emit("did-fail-load",{},mode==="aborted"?-3:-102,error.code,url,true);});
     return promise;
    }
-   queueMicrotask(()=>{this.webContents.emit("did-finish-load");this.emit("ready-to-show");});
+   queueMicrotask(()=>{
+    this.webContents.emit("did-finish-load");
+    if(mode!=="mounted-first")this.emit("ready-to-show");
+    electron.ipcMain.emit("lh:appearance",{sender:this.webContents,trusted:false},{});
+    trace.push("React mount");
+    electron.ipcMain.emit("lh:appearance",{sender:this.webContents,trusted:true},{});
+    if(mode==="mounted-first")this.emit("ready-to-show");
+   });
    return Promise.resolve();
   }
  }
  const electron={
-  app,BrowserWindow:FakeWindow,nativeTheme:{themeSource:"system"}, screen:{},
-  dialog:{showErrorBox:(title,message)=>trace.push({dialog:title,message})},
+  // Replay navigation without wall-clock delays; dsh-splash.test.cjs covers the motion clock.
+  systemPreferences:{getAnimationSettings:()=>({prefersReducedMotion:true})},
+  app,BrowserWindow:Object.assign(FakeWindow,{fromWebContents:sender=>windows.find(w=>w.webContents===sender)}),nativeTheme:{themeSource:"system"}, screen:{},
+  dialog:{showErrorBox:(title,message)=>trace.push({dialog:title,message}),
+   async showMessageBox(win,options){
+    assert.equal(win,windows[0]);assert.equal(options.defaultId,options.cancelId);assert.equal(options.cancelId,1);
+    assert.match(options.detail,/托盘暂不可用.*中断/);
+    trace.push("fallback exit warning");
+    return {response:trace.filter(step=>step==="fallback exit warning").length===1 ? 1 : 0};
+   }},
   shell:{openExternal:denied("browser shell"),openPath:denied("external path")},
   ipcMain:Object.assign(new EventEmitter(),{handle:(key,fn)=>handlers.set(key,fn)}),
-  Menu:{buildFromTemplate:nop,setApplicationMenu:nop},
+  Menu:{buildFromTemplate:template=>template,setApplicationMenu:menu=>{applicationMenu=menu;}},
   session:{defaultSession:{webRequest:{onBeforeSendHeaders:nop},setPermissionRequestHandler:nop,setPermissionCheckHandler:nop}},
  };
  const buildID=Buffer.from("realistic-synthetic-ready-build");
@@ -122,6 +159,13 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh", no
   "./dsh-window.cjs":{createDshWindow:()=>({dispose:nop})},
   "./dsh-workspace.cjs":{registerWorkspace:nop},
   "./dsh-startup.cjs":startupModule.exports,
+  "./dsh-main-tray.cjs":{installMainTray({win,origin,isQuitting}){
+   assert.equal(win,windows[0]);assert.equal(origin,fakeURL);assert.equal(isQuitting(),false);
+   if(mode==="tray-unavailable")throw Error("synthetic tray initialization failure");
+   trace.push("tray installed");
+   return {restore(){trace.push("tray restore");return true;},requestExit(){trace.push("tray exit warning");},dispose(){trace.push("tray disposed");}};
+  }},
+  "./dsh-splash.cjs":require("../electron/dsh-splash.cjs"),
   "./dsh-windows-updates.cjs":{createUpdater:()=>new EventEmitter(),cleanInstalledCopy:async()=>0},
   "./dsh-quick-update.cjs":{createQuickUpdater(options){
    assert.equal(options.exe,"fixture-only.exe");
@@ -170,6 +214,22 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh", no
  });
  vm.runInContext("(function(){\n"+mainSource+"\nglobalThis.inspectFixture=()=>trustedAppWindows.size;\n})();",sandbox,{filename:"fixture/electron/main.cjs"});
  await new Promise(setImmediate);
+ if (mode==="tray-unavailable") {
+  windows[0].emit("close",{preventDefault(){trace.push("close prevented");}});
+  const exit=applicationMenu[0].submenu.at(-1);
+  exit.click(); // simultaneous menu action must not open a second prompt
+  await new Promise(setImmediate);
+  assert.equal(trace.includes("quit"),false);
+  exit.click();
+  await new Promise(setImmediate);
+ }
+ if (mode==="menu-exit") {
+  const exit=applicationMenu[0].submenu.at(-1);
+  if(name==="learnharness-dsh-main") {
+   assert.equal(exit.label,"彻底退出");
+   exit.click();
+  } else assert.equal(exit.role,"quit");
+ }
  if (mode==="ready") {
   app.emit("second-instance",{},[]);
   await new Promise(setImmediate);
@@ -192,6 +252,7 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh", no
   pendingLoad.reject(Object.assign(Error("synthetic superseded navigation"),{errno:-3}));
   await new Promise(setImmediate);
   const win=windows[0];win.webContents.emit("did-finish-load");win.emit("ready-to-show");
+  electron.ipcMain.emit("lh:appearance",{sender:win.webContents,trusted:true},{});
   app.emit("second-instance",{},[]);
  }
  const result={
@@ -232,6 +293,12 @@ test("only a trusted first Release window can claim offline highlights after an 
  }
 });
 
+test("Main tray initialization failure still warns on X and menu exit, with cancel as default",async()=>{
+ const result=await run("tray-unavailable",{name:"learnharness-dsh-main"});
+ assert.deepEqual(result.trace.filter(step=>["close prevented","fallback exit warning","quit"].includes(step)),
+  ["close prevented","fallback exit warning","fallback exit warning","quit"]);
+});
+
 const dialog = result => result.trace.find(event => typeof event === "object" && event.dialog);
 const checkedNoError = result => {
  assert.equal(dialog(result), undefined);
@@ -259,6 +326,15 @@ test("a first DSH window navigation failure after health releases the lock for a
  assert.ok(restarted.trace.includes("show successful paint"));
  assert.ok(restarted.trace.includes("focus existing window"), "later shortcuts still focus an opened classroom");
  checkedNoError(restarted);
+});
+
+test("only packaged Windows Main routes menu quit through the task interruption warning", async () => {
+ for (const name of ["learnharness-dsh-main", "learnharness-dsh", "learnharness"]) {
+  const r=await run("menu-exit", { name });
+  checkedNoError(r);
+  assert.deepEqual(r.trace.filter(value=>value==="tray exit warning"||value==="quit"),
+   name==="learnharness-dsh-main" ? ["tray exit warning"] : []);
+ }
 });
 
 test("before-quitting or closing the first DSH window does not report the late navigation error", async () => {
@@ -305,3 +381,33 @@ test("the existing pre-window readiness recovery and the default desktop shell k
  checkedNoError(ordinary);
  assert.equal(ordinary.navigationObservers, 0);
 });
+
+for (const name of ["learnharness-dsh", "learnharness-dsh-main"]) {
+ test(name+" hands the local splash to only the painted, mounted classroom",async()=>{
+  for(const mode of ["ready","mounted-first"]) {
+   const r=await run(mode,{name});
+   checkedNoError(r);
+   assert.equal(r.windows,1);
+   assert.equal(r.owned,1);
+   assert.deepEqual(r.trace.filter(value=>String(value).startsWith("tray ")),name==="learnharness-dsh-main"
+    ? ["tray bridge","tray installed",...(mode==="ready"?["tray restore"]:[])] : []);
+   assert.deepEqual(r.trace.filter(value=>/splash|React mount|successful paint|mock child/.test(value)),[
+    "splash created","show splash","focus splash","mock child created","React mount","show successful paint","destroy splash",
+   ]);
+   assert.equal(r.trace.includes("quit"),false);
+  }
+ });
+ test(name+" cancels on splash close and cleans up before startup errors",async()=>{
+  const cancelled=await run("cancel-splash",{name});
+  checkedNoError(cancelled);
+  assert.ok(cancelled.trace.includes("quit"));
+  assert.equal(cancelled.fakeCreateCount,0);
+  for(const mode of ["server-failure","load-failure"]) {
+   const failed=await run(mode,{name});
+   assert.ok(dialog(failed));
+   assert.equal(failed.trace.includes("tray disposed"),name==="learnharness-dsh-main" && mode==="load-failure");
+   assert.ok(failed.trace.includes("destroy splash"));
+   assert.ok(failed.trace.indexOf("destroy splash")<failed.trace.indexOf(dialog(failed)));
+  }
+ });
+}

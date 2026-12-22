@@ -20,6 +20,7 @@
  */
 
 import { useUiLanguage, useUiText } from "../ui-language";
+import { Hint } from "@/components/ui/hint";
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import type { ModelCatalogEntry } from "@/src/core";
@@ -143,18 +144,20 @@ export function ModelMenuList({
 				loading={dsh ? uiText("正在加载模型…") : "Loading models…"}
 				empty={dsh ? uiText("没有匹配的模型") : uiText("No models match.")}
 				emptyAction={(buttonRef, focusSearch) => <div className="mt-2 flex flex-col items-center gap-1">
-					<button ref={buttonRef} type="button" data-testid="model-catalog-refresh" aria-label={uiText("Refresh model catalog")} title={uiText("Refresh model catalog")} aria-busy={pending} disabled={pending}
-						onClick={() => { focusSearch(); void refresh(); }}
-						onKeyDown={(event) => {
-							if (event.key !== "ArrowUp") return;
-							event.preventDefault();
-							event.stopPropagation();
-							focusSearch();
-						}}
-						className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent focus-visible:bg-accent disabled:opacity-60">
-						<RefreshCw aria-hidden="true" className={`size-3 ${pending ? "animate-spin" : ""}`} />
-						{dsh ? uiText("刷新") : uiText("Refresh")}
-					</button>
+					<Hint label={uiText("Refresh model catalog")}>
+						<button ref={buttonRef} type="button" data-testid="model-catalog-refresh" aria-label={uiText("Refresh model catalog")} aria-busy={pending} disabled={pending}
+							onClick={() => { focusSearch(); void refresh(); }}
+							onKeyDown={(event) => {
+								if (event.key !== "ArrowUp") return;
+								event.preventDefault();
+								event.stopPropagation();
+								focusSearch();
+							}}
+							className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent focus-visible:bg-accent disabled:opacity-60">
+							<RefreshCw aria-hidden="true" className={`size-3 ${pending ? "animate-spin" : ""}`} />
+							{dsh ? uiText("刷新") : uiText("Refresh")}
+						</button>
+					</Hint>
 					{refreshState && <span role="status" className={`text-xs ${refreshState === "failed" ? "text-destructive" : ""}`}>{CATALOG_REFRESH_MESSAGES[refreshState]}</span>}
 				</div>}
 				renderItem={(m) => {

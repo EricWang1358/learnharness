@@ -40,7 +40,13 @@ app.on("browser-window-created", (_event, win) => {
 	win.webContents.setBackgroundThrottling(false);
 	win.webContents.once("did-finish-load", async () => {
 		try {
-			assert.equal(new URL(win.webContents.getURL()).pathname, "/chat/new");
+			const location = new URL(win.webContents.getURL());
+			if (location.protocol === "data:") {
+				assert.equal(win.webContents.getTitle(), "LearnHarness × DSH");
+				assert.match(decodeURIComponent(location.href), /default-src 'none'/);
+				return;
+			}
+			assert.equal(location.pathname, "/chat/new");
 			assert.equal(app.hasSingleInstanceLock(), true);
 			assert.equal(app.getPath("userData"), dirname(data));
 			const page = await win.webContents.executeJavaScript(`(async () => {

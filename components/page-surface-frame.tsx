@@ -3,6 +3,7 @@
 import type { ComponentProps, ReactElement } from "react";
 import { cn } from "@/lib/utils";
 import { HostCloseButton } from "./host-close-button";
+import { Hint } from "@/components/ui/hint";
 import { useInteractionLayer, type UseInteractionLayerOptions } from "./interaction-layers";
 
 /** One local paint stratum, below global modal chrome. No separate stack. */
@@ -35,12 +36,12 @@ export function PageSurfaceFrame({ background = "dimmed", zIndex, cornerClose, c
 	// A split/reveal transition changes the safe corner immediately; animate
 	// colors only, not the close button's native-window clearance.
 	const close = cornerClose && <HostCloseButton onClick={cornerClose.onClose} data-testid={cornerClose.testId}
-		data-page-surface-corner-close="" title={cornerClose.title} className="absolute right-2 top-2 z-10 transition-colors" />;
+		data-page-surface-corner-close="" className="absolute right-2 top-2 z-10 transition-colors" />;
 	return <div {...props} data-page-surface-frame="" className={cn("pointer-events-auto absolute inset-0 z-40 flex min-h-0 flex-col",
 		background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm", className)}
 		style={zIndex === undefined ? undefined : { zIndex }}
 		onClick={closeOnBackdrop && cornerClose ? event => { if (event.target === event.currentTarget) cornerClose.onClose(); } : undefined}>
 		{children}
-		{close && (cornerClose?.wrap ? cornerClose.wrap(close) : close)}
+		{close && (cornerClose?.wrap ? cornerClose.wrap(close) : cornerClose?.title ? <Hint label={cornerClose.title} side="left">{close}</Hint> : close)}
 	</div>;
 }

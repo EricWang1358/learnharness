@@ -6,12 +6,8 @@ import {
   ButtonGroup,
   ButtonGroupText,
 } from "@/components/ui/button-group";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Hint } from "@/components/ui/hint";
+import { useUiText } from "@/components/ui-language";
 import { cn } from "@/lib/utils";
 import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
@@ -108,16 +104,7 @@ export const MessageAction = ({
   );
 
   if (tooltip) {
-    return (
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>{button}</TooltipTrigger>
-          <TooltipContent>
-            <p>{tooltip}</p>
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    );
+    return <Hint label={tooltip}>{button}</Hint>;
   }
 
   return button;
@@ -266,22 +253,27 @@ export type MessageBranchPreviousProps = ComponentProps<typeof Button>;
 
 export const MessageBranchPrevious = ({
   children,
+  "aria-label": ariaLabel,
   ...props
 }: MessageBranchPreviousProps) => {
   const { goToPrevious, totalBranches } = useMessageBranch();
+  const uiText = useUiText();
+  const label = ariaLabel ?? uiText("Previous branch");
 
   return (
-    <Button
-      aria-label="Previous branch"
-      disabled={totalBranches <= 1}
-      onClick={goToPrevious}
-      size="icon-sm"
-      type="button"
-      variant="ghost"
-      {...props}
-    >
-      {children ?? <ChevronLeftIcon size={14} />}
-    </Button>
+    <Hint label={label} side="top">
+      <Button
+        aria-label={label}
+        disabled={totalBranches <= 1}
+        onClick={goToPrevious}
+        size="icon-sm"
+        type="button"
+        variant="ghost"
+        {...props}
+      >
+        {children ?? <ChevronLeftIcon size={14} />}
+      </Button>
+    </Hint>
   );
 };
 
@@ -289,22 +281,27 @@ export type MessageBranchNextProps = ComponentProps<typeof Button>;
 
 export const MessageBranchNext = ({
   children,
+  "aria-label": ariaLabel,
   ...props
 }: MessageBranchNextProps) => {
   const { goToNext, totalBranches } = useMessageBranch();
+  const uiText = useUiText();
+  const label = ariaLabel ?? uiText("Next branch");
 
   return (
-    <Button
-      aria-label="Next branch"
-      disabled={totalBranches <= 1}
-      onClick={goToNext}
-      size="icon-sm"
-      type="button"
-      variant="ghost"
-      {...props}
-    >
-      {children ?? <ChevronRightIcon size={14} />}
-    </Button>
+    <Hint label={label} side="top">
+      <Button
+        aria-label={label}
+        disabled={totalBranches <= 1}
+        onClick={goToNext}
+        size="icon-sm"
+        type="button"
+        variant="ghost"
+        {...props}
+      >
+        {children ?? <ChevronRightIcon size={14} />}
+      </Button>
+    </Hint>
   );
 };
 

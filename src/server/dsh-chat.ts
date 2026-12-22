@@ -14,7 +14,7 @@ import { sideConversationEntries } from "../core/side-chat.ts";
 import type { SideChatService } from "./side-chat.ts";
 import { currentLessonReply, isLessonSave, type LessonSave } from "../core/dsh-lesson-save.ts";
 import { ChatInputError, dismissAppends, inputAppends, type TurnInput } from "../core/input-events.ts";
-import { asAgentMessages, isNeutralTailMarker, hasProbeDone, nativeInlineImageContent, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, pendingQuestionOf, type LhMessage } from "../core/native-messages.ts";
+import { asAgentMessages, isNeutralTailMarker, hasProbeDone, nativeInlineImageContent, newHandoffMessage, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, pendingQuestionOf, type LhMessage } from "../core/native-messages.ts";
 import { toolQuestionKind } from "../core/pending.ts";
 import { dismissedAnswer } from "../core/question-core.ts";
 import { isCourseAnswer } from "../core/dsh-workspace.ts";
@@ -233,9 +233,29 @@ export function dshLegacyGateHeld(chatId: string) {
 	return bindings.get(chatId)?.legacyProvisioning === true;
 }
 
+function validHandoff(chatId: string, before: LhMessage[], marker: LhMessage | undefined) {
+	return marker?.role === "custom" && marker.customType === "probe-handoff" &&
+		Number.isSafeInteger(marker.timestamp) && marker.timestamp >= 0 &&
+		isDeepStrictEqual(marker, { ...newHandoffMessage(chatId), timestamp: marker.timestamp }) &&
+		!before.some(m => m.id === marker.id || (m.role === "custom" && m.customType === "probe-handoff")) &&
+		probeHandoffOwed(before) && !hasUnresolvedQuestion(before);
+}
+
+/** A wake is not learner input. Only the app's exact, still-unanswered
+ * separator can identify a committed teaching turn on an ordinary reopen. */
+export function pendingDshHandoff(record: ChatRecord) {
+	const { messages } = record;
+	const index = messages.findLastIndex(m => !isNeutralTailMarker(m));
+	const marker = messages[index];
+	if (marker?.role !== "custom" || marker.customType !== "probe-handoff" || record.kind === "practice" ||
+		privateDshBetaRequested() || !dshOwned(record) || pendingLegacyDshInput(record) ||
+		!validHandoff(record.id, messages.slice(0, index), marker) || messages.slice(index + 1).some(m => m.id === marker.id)) return;
+	return marker.id;
+}
+
 export async function bindDshChat(classroom: Classroom, chatId: string, model: LessonSpec["model"], forkFrom?: string, legacy?: LegacyDshHandoff, privatePractice = false, desktop?: DesktopLesson) {
 	const record = stores.chatStore.getChat(chatId);
-	if (!record || bindings.has(chatId) || (legacy ? !legacy.claim.isCurrent() || legacy.claim.signal.aborted : isTurnRunning(chatId))) {
+	if (!record || record.id !== chatId || bindings.has(chatId) || (legacy ? !legacy.claim.isCurrent() || legacy.claim.signal.aborted : isTurnRunning(chatId))) {
 		throw new Error("Chat unavailable");
 	}
 	if (legacy ? !legacy.isCurrent() || !!forkFrom || pendingLegacyDshInput(record) !== legacy.reservation.inputId
@@ -261,14 +281,24 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 			: await openPhase(binding, chatId, hasProbeDone(record.messages), forkFrom ? { forkFrom } : dshOwned(record));
 		opened = true;
 		const current = stores.chatStore.getChat(chatId);
-		if (!current || current.createdAt !== record.createdAt || !isDeepStrictEqual(current.messages, record.messages) ||
+		if (!current || current.id !== chatId || current.createdAt !== record.createdAt || !isDeepStrictEqual(current.messages, record.messages) ||
 			(legacy && !legacy.isCurrent())) {
 			throw new Error("Chat changed during recovery");
 		}
-		if (!legacy) reconcileLesson(chatId, current.messages, result, privatePractice);
-		else if (result.receipt || result.steps.length || result.batch.questions.length || result.nativeInputs?.length) {
-			throw new Error("The legacy lesson cannot use an existing DSH conversation");
-		}
+		const tail = current.messages.findLast(m => !isNeutralTailMarker(m));
+		if (legacy) {
+			if (result.receipt || result.steps.length || result.batch.questions.length || result.nativeInputs?.length) {
+				throw new Error("The legacy lesson cannot use an existing DSH conversation");
+			}
+		} else if (!privatePractice && !privateDshBetaRequested() && tail?.role === "custom" && tail.customType === "probe-handoff") {
+			// Never let a different receipt (including a native dismissal) consume the wake.
+			if (result.receipt || result.batch.questions.length || result.steps.length || result.skippedOwnerId || result.nativeInputs?.length) {
+				const id = pendingDshHandoff(current);
+				if (!id || forkFrom || result.nativeInputs?.length) throw new Error("Unexpected DSH handoff history");
+				persistLesson(chatId, current.messages, result, false, id);
+				emit("record-changed", { chatId });
+			}
+		} else reconcileLesson(chatId, current.messages, result, privatePractice);
 		binding.imageInput = desktop?.imageInput ?? (privatePractice ? result.practiceImageInput : undefined);
 		if (desktop && result.suspendedOwnerId) recoverCreator(chatId, result);
 		binding.ready = true;
@@ -372,8 +402,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	}
 	if (input.type === "steers") {
 		const [marker] = input.steers;
-		if (input.steers.length !== 1 || marker?.role !== "custom" || marker.customType !== "probe-handoff" ||
-			!probeHandoffOwed(record.messages)) return failure("Unexpected classroom wake", 409);
+		if (input.steers.length !== 1 || !dshOwned(record) || !validHandoff(chatId, record.messages, marker)) return failure("Unexpected classroom wake", 409);
 	}
 	if (save && (practice || !currentLessonReply(record.messages, save.replyId))) return failure("The classroom reply changed", 409);
 	if (input.type === "text" && hasUnresolvedQuestion(record.messages)) return failure("A question is pending", 409);
@@ -403,7 +432,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	const claim = legacy?.claim ?? claimPreparingTurn(chatId);
 	if (!claim) return failure("A turn is already running for this session", 409);
 	try {
-		if (!legacy) stores.chatStore.saveMessages(chatId, merged, practice || save ? { requireAtomic: true } : undefined);
+		if (!legacy) stores.chatStore.saveMessages(chatId, merged, practice || save || input.type === "steers" ? { requireAtomic: true } : undefined);
 		if (input.type === "steers") noteSteersDurable(chatId, merged);
 		if (hasUnresolvedQuestion(merged)) {
 			// In a batch the first answers settle without a teacher request.
@@ -438,7 +467,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			cancelled = true;
 			void classroom.cancel(chatId).catch(() => undefined);
 		},
-	});
+	}, { untilSettled: true });
 	const startDraft = () => {
 		const draft = dshResponse({ ...model, parts: [], id: newMessageId(), timestamp: Date.now() });
 		draft.stopReason = "pending";
@@ -478,7 +507,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			text: input.text, inputId: merged.at(-1)?.id, saveMarkdown: { courseId: chatId, replyId: save.replyId },
 		} : practice && isPracticeInput(input) ? practicePrompt(record, input, merged.at(-1)) : input.type === "text" ? {
 			text: input.text, images: input.images, graphContext: legacy?.context ?? initialGraphContext(record), inputId: merged.at(-1)?.id, sideUpdates,
-		} : { text: input.type === "steers" ? HANDOFF_TEXT : "", sideUpdates };
+		} : input.type === "steers" ? { text: HANDOFF_TEXT, inputId: input.steers[0]!.id, sideUpdates } : { text: "", sideUpdates };
 		const reports = !save && input.type !== "steers" ? activeBinding.desktop?.tasks.pendingReports(chatId) : undefined;
 		if (!save && activeBinding.desktop && input.type !== "steers") {
 			let evidence = "";
@@ -502,7 +531,12 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		if (legacy && (!legacy.isCurrent() || !result.receipt || !("inputId" in result.receipt) ||
 			result.receipt.inputId !== legacy.reservation.inputId || !result.steps.length ||
 			result.nativeInputs?.length || result.skippedOwnerId)) throw new Error("First legacy reply does not match the saved request");
-		const { replies, snapshots } = persistLesson(chatId, merged, result, !!practice);
+		if (input.type === "steers") {
+			const latest = stores.chatStore.getChat(chatId);
+			if (!latest || latest.id !== chatId || latest.createdAt !== record.createdAt || bindings.get(chatId) !== activeBinding ||
+				!isDeepStrictEqual(latest.messages, merged)) throw new Error("Lesson changed during DSH handoff");
+		}
+		const { replies, snapshots } = persistLesson(chatId, merged, result, !!practice, input.type === "steers" ? input.steers[0]!.id : undefined);
 		reports?.acknowledge();
 		if (legacy) {
 			activeBinding.legacyProvisioning = false;
@@ -662,7 +696,21 @@ function reconcileLesson(chatId: string, messages: LhMessage[], result: LessonRe
 	else if (hasUnresolvedQuestion(messages)) throw new Error("Question history requires reconciliation");
 }
 
-function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult, practice = false) {
+function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult, practice = false, handoffId?: string) {
+	if (handoffId) {
+		const { batch, steps } = result;
+		const last = steps.at(-1);
+		if (!last || !isDeepStrictEqual(result.receipt, { inputId: handoffId }) || result.skippedOwnerId ||
+			result.suspendedOwnerId || result.suspendedPractice || batch.practiceOwnerId) {
+			throw new Error("DSH teaching receipt does not match the handoff");
+		}
+		// questionStep uses the batch's own owner, so compare it against the
+		// actual committed step before reconstructing or validating the projection.
+		if (batch.questions.some(q => !isDeepStrictEqual(q.owner, last.response)) ||
+			!isDeepStrictEqual(batch.companions, batch.questions.length ? last.tools : [])) {
+			throw new Error("DSH handoff question does not match the final step");
+		}
+	}
 	const replies: LhMessage[] = (result.sideUpdates ?? []).map(({ id, timestamp, content, details }) => ({
 		id, timestamp, content, details, role: "custom", customType: "side-question", display: false,
 	}));
@@ -683,8 +731,22 @@ function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult
 		snapshots.push(snapshot);
 		replies.push(snapshot.message, ...snapshot.results);
 	}
-	const messages = asAgentMessages([...merged, ...replies]);
-	persistTurn(stores.chatStore, chatId, merged.length, messages, false);
+	const candidate = [...merged, ...replies];
+	if (handoffId) {
+		const ids = new Set(merged.map(m => m.id));
+		for (const { response } of result.steps) {
+			if (!response.id?.trim() || ids.has(response.id)) throw new Error("Duplicate DSH handoff response");
+			ids.add(response.id);
+		}
+		if (!snapshots.length || candidate.some(m => !m.id?.trim()) || new Set(candidate.map(m => m.id)).size !== candidate.length) {
+			throw new Error("Invalid DSH handoff messages");
+		}
+		if (result.batch.questions.length) {
+			const { grades } = reconcileBatch(result.batch, candidate);
+			if (grades.length) throw new Error("Unexpected grades for the DSH handoff");
+		} else if (hasUnresolvedQuestion(candidate)) throw new Error("Question history requires reconciliation");
+	}
+	persistTurn(stores.chatStore, chatId, merged.length, asAgentMessages(candidate), false, handoffId ? { requireAtomic: true } : undefined);
 	if (practice && classroomDesktop() && replies.some(m => m.role === "toolResult" && m.toolName === "conclude" && !m.isError)) {
 		try {
 			const saved = stores.chatStore.getChat(chatId);

@@ -117,10 +117,17 @@ async function boot(resourcesPath: string, port: number, mode: "ready" | "error"
 	});
 	class FakeWindow extends EventEmitter {
 		webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, send() {} });
-		loadURL() { trace.push("window"); finish(); }
+		isDestroyed() { return false; }
+		destroy() { this.emit("closed"); }
+		async loadURL(url: string) {
+			if (url.startsWith("data:")) return;
+			trace.push("window");
+			finish();
+		}
 	}
 	const electron = {
 		app, BrowserWindow: FakeWindow, nativeTheme: { themeSource: "system" },
+		systemPreferences: { getAnimationSettings: () => ({ prefersReducedMotion: false }) },
 		dialog: { showErrorBox: (_title: string, message: string) => trace.push(message) },
 		ipcMain: Object.assign(new EventEmitter(), { handle() {} }),
 		Menu: { buildFromTemplate() {}, setApplicationMenu() {} },

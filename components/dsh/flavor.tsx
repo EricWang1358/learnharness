@@ -8,6 +8,7 @@ import { CONFIDENCE_STOPS, DEFAULT_CONFIDENCE_INDEX, workspaceNotePath, type Ass
 import { ConfidenceControl, confidenceForKey } from "../confidence-rail";
 import { AccessControl, ModeChoice } from "./course-controls";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
+import { Hint } from "@/components/ui/hint";
 
 import { SubagentSettings, type AssistantCatalog as Models } from "./subagent-settings";
 const roles = [["assistant","默认助教"], ["notes","笔记助教"], ["handout","讲义助教"], ["work","其他交付"]] as const;
@@ -58,7 +59,7 @@ function OutputDirectory({ space }: { space: LearningSpace }) {
 		edit(value => value?.trim().replaceAll("\\", "/") === space.output ? undefined : value);
 	}, [space.output]);
 	return <div className="ds-group" data-testid="dsh-note-location">
-		<div className="ds-row"><strong>{uiText("笔记与讲义位置")}</strong><button className="ds-icon" title={uiText("打开工作区")} onClick={() => w.openFolder(space.id)}><FolderOpen size={17} /></button></div>
+		<div className="ds-row"><strong>{uiText("笔记与讲义位置")}</strong><Hint label={uiText("打开工作区")} side="top"><button className="ds-icon" aria-label={uiText("打开工作区")} onClick={() => w.openFolder(space.id)}><FolderOpen size={17} /></button></Hint></div>
 		<p>{space.root}</p>
 		<div className="ds-row"><input aria-label={uiText("工作区笔记目录")} value={output} onChange={e => edit(e.target.value)} placeholder="DSHLearn" />
 			<button className="ds-button" onClick={() => edit("DSHLearn")}>{uiText("恢复默认")}</button>

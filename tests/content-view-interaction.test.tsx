@@ -81,7 +81,8 @@ for (const kind of ["chains", "diagram", "plan"] as const) {
 		assert.equal(button.getAttribute("data-size"), "icon-xs");
 		assert.ok(button.querySelector('svg.lucide-x[aria-hidden="true"]'));
 		if (kind === "chains") {
-			assert.equal(button.getAttribute("title"), "Close chains");
+			assert.equal(button.hasAttribute("title"), false, "action close uses Hint instead of native title");
+			assert.equal(button.getAttribute("data-slot"), "tooltip-trigger");
 			assert.equal(button.closest("header")?.lastElementChild, button, "close remains at the end of the native TopBar");
 			assert.equal(button.hasAttribute("data-page-surface-corner-close"), false);
 		} else {

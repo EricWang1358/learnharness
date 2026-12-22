@@ -24,7 +24,8 @@ describe("floating/docked raw side conversation", () => {
 		assert.ok(doc.querySelector('[data-testid="side-learner-message"]')!.classList.contains("ml-auto"));
 		assert.equal(doc.querySelector('[data-testid="side-helper-message"]')!.classList.contains("bg-muted"), false);
 		assert.ok(doc.querySelector('[aria-label="Send side question"]')!.classList.contains("bg-primary"));
-		assert.ok(doc.querySelector('[title="Pin to side"] svg.lucide-pin'));
+		assert.ok(doc.querySelector('[aria-label="Dock side conversation"] svg.lucide-pin'));
+		assert.equal(doc.querySelector('[title="Pin to side"]'), null);
 		assert.ok(doc.querySelector('[aria-label="Close side conversation"]'));
 		assert.ok(doc.querySelector('[aria-label="Dock side conversation"]'));
 		assert.equal(doc.querySelector('[data-testid="side-note"]'), null);
@@ -58,7 +59,8 @@ describe("floating/docked raw side conversation", () => {
 	it("can return a docked conversation to its floating window", () => {
 		const doc = render({ ...state, mode: "panel" });
 		assert.ok(doc.querySelector('[aria-label="Float side conversation"]'));
-		assert.ok(doc.querySelector('[title="Unpin to float"] svg.lucide-pin-off'));
+		assert.ok(doc.querySelector('[aria-label="Float side conversation"] svg.lucide-pin-off'));
+		assert.equal(doc.querySelector('[title="Unpin to float"]'), null);
 	});
 	it("places the side microphone inside the input and uses the error token while recording", () => {
 		const dictation = { phase: "idle" as const, active: false, blocked: false, error: null, toggle() {}, finish: async () => {} };

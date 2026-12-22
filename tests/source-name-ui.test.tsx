@@ -57,7 +57,7 @@ it("one Escape cancels inline source/folder editing without closing the overlay 
 			assert.equal(document.querySelector('[data-testid="source-name-input"]'), null);
 			assert.equal(closed, 0); assert.equal(writes, 0); assert.equal(windowEscapes, 0);
 		};
-		await act(async () => { (document.querySelector('button[title="Rename"]') as HTMLElement).click(); });
+		await act(async () => { (document.querySelector('button[data-source-rename]') as HTMLElement).click(); });
 		await escape();
 		await act(async () => { (document.querySelector('[data-testid="add-source-folder"]') as HTMLElement).click(); });
 		await escape();
@@ -188,7 +188,7 @@ for (const { outcome, reopen } of [
 	const root = createRoot(document);
 	const row = () => document.querySelector('[data-testid="cluster-group-ref-note"]');
 	const editor = () => row()?.querySelector<HTMLInputElement>('[data-testid="source-name-input"]') ?? null;
-	const rename = () => row()?.querySelector<HTMLButtonElement>('button[title="Rename"]') ?? null;
+	const rename = () => row()?.querySelector<HTMLButtonElement>('button[data-source-rename]') ?? null;
 	const open = async () => {
 		const button = rename(); assert.ok(button);
 		await act(async () => { button.click(); });

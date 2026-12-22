@@ -1183,3 +1183,73 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+/* Unified passive tooltip / Hint surface (components/ui/tooltip.tsx + hint.tsx).
+   Compact hairline-bordered pill with soft elevation, crisp primary text, and
+   muted inline shortcut (no parentheses, no arrow). Scoped directly to the
+   tooltip class so :root theme-literal tests stay untouched. Works across
+   dark, light, and custom themes with WCAG AA (>=4.5:1) contrast verified
+   across all 11 built-in themes; honors prefers-reduced-motion. */
+.lh-tooltip-content {
+	--lh-tooltip-bg: color-mix(in oklab, var(--accent) 25%, var(--popover));
+	--lh-tooltip-border: color-mix(in oklab, var(--foreground) 14%, var(--border) 60%);
+	--lh-tooltip-shadow: 0 4px 16px rgb(0 0 0 / 0.42), 0 1px 3px rgb(0 0 0 / 0.28);
+	--lh-tooltip-key: color-mix(in oklab, var(--popover-foreground) 83%, var(--lh-tooltip-bg));
+	--lh-tooltip-description: color-mix(in oklab, var(--popover-foreground) 90%, var(--lh-tooltip-bg));
+	background-color: var(--lh-tooltip-bg);
+	border: 1px solid var(--lh-tooltip-border);
+	color: var(--popover-foreground);
+	box-shadow: var(--lh-tooltip-shadow);
+	max-width: min(20rem, var(--radix-tooltip-content-available-width, var(--radix-popper-available-width, calc(100vw - 1rem))), calc(100vw - 1rem));
+	overflow-wrap: anywhere;
+	pointer-events: none;
+}
+.light .lh-tooltip-content {
+	--lh-tooltip-bg: color-mix(in oklab, var(--popover) 45%, white);
+	--lh-tooltip-border: color-mix(in oklab, var(--foreground) 12%, var(--border) 75%);
+	--lh-tooltip-shadow: 0 4px 14px rgb(0 0 0 / 0.10), 0 1px 3px rgb(0 0 0 / 0.06);
+	--lh-tooltip-key: color-mix(in oklab, var(--popover-foreground) 81%, var(--lh-tooltip-bg));
+	--lh-tooltip-description: color-mix(in oklab, var(--popover-foreground) 90%, var(--lh-tooltip-bg));
+}
+.lh-tooltip-content[data-hoverable="true"] {
+	pointer-events: auto;
+}
+.lh-tooltip-key {
+	color: var(--lh-tooltip-key);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+	max-width: 100%;
+}
+.lh-tooltip-description {
+	color: var(--lh-tooltip-description);
+	line-height: 1.4;
+}
+@keyframes lh-tooltip-in {
+	from {
+		opacity: 0;
+		transform: scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: scale(1);
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	.lh-tooltip-content[data-state="delayed-open"],
+	.lh-tooltip-content[data-state="instant-open"] {
+		animation: lh-tooltip-in 100ms ease-out;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-tooltip-content {
+		animation: none;
+		transition: none;
+	}
+}
+/* Let hinted native disabled controls receive pointermove/hover for tooltip
+   explanations (Button ships disabled:pointer-events-none) without enabling
+   click activation, keyboard focus, or adding layout wrappers. */
+:is(button, input, select, textarea)[data-slot="tooltip-trigger"]:disabled {
+	pointer-events: auto;
+	cursor: not-allowed;
+}

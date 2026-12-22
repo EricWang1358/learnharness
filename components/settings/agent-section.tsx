@@ -109,10 +109,12 @@ function ModelCatalogRefreshRow() {
 			{state ? CATALOG_REFRESH_MESSAGES[state] : uiText("Check Pi for new models")}
 		</span>
 	}>
-		<Button type="button" variant="outline" size="icon-sm" aria-label={uiText("Refresh model catalog")} title={uiText("Refresh model catalog")} aria-busy={pending}
-			disabled={pending} onClick={() => void refresh()}>
-			<RefreshCw aria-hidden="true" className={pending ? "animate-spin" : undefined} />
-		</Button>
+		<Hint label={uiText("Refresh model catalog")}>
+			<Button type="button" variant="outline" size="icon-sm" aria-label={uiText("Refresh model catalog")} aria-busy={pending}
+				disabled={pending} onClick={() => void refresh()}>
+				<RefreshCw aria-hidden="true" className={pending ? "animate-spin" : undefined} />
+			</Button>
+		</Hint>
 	</SettingsRow>;
 }
 

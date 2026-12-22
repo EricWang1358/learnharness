@@ -11,7 +11,7 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import { installModalDom } from "./modal-dom.ts";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { UpdateSettings, updateStatusText, MANUAL_UPDATE_HINT, AUTO_UPDATE_HINT, type UpdateState } from "../components/settings/update-settings.tsx";
+import { UpdateSettings, offerHint, updateStatusText, MANUAL_UPDATE_HINT, AUTO_UPDATE_HINT, type UpdateState } from "../components/settings/update-settings.tsx";
 import UpdateBanner from "../components/update-banner.tsx";
 import { LanguageProvider } from "../components/ui-language.tsx";
 import { updatePrompt } from "../components/settings/update-diagnostics.ts";
@@ -579,5 +579,178 @@ describe("DSH update consent", () => {
 		assert.match(updateStatusText({ ...download, progress: { transferred: 20, total: 20 } }, true)!, /正在校验/);
 		assert.match(updateStatusText({ ...offer, status: "cancelling" }, true)!, /正在取消/);
 		assert.match(updateStatusText({ ...offer, status: "downloaded" }, true)!, /正常退出不会安装/);
+	});
+
+	it("shows a validated delta estimate and full-installer fallback in both Settings and banner (zh/en)", async () => {
+		const fullSize = Math.round(321.4 * 1048576);
+		const estimatedDownloadSize = Math.round(44.9 * 1048576);
+		const offer = state({ requiresConfirmation: true, status: "available", version: "1.0.7", ticket: 11,
+			highlights: notes, fullSize, estimatedDownloadSize });
+		assert.equal(updateStatusText(offer, true), "发现新版本 1.0.7 · 预计下载 44.9 MiB");
+		assert.equal(updateStatusText(offer, false), "Version 1.0.7 available · Estimated 44.9 MiB");
+		assert.equal(offerHint(offer, true), "若差分不可用，需下载完整包 321.4 MiB。");
+		assert.equal(offerHint(offer, false), "If a delta update isn’t available, the full installer is 321.4 MiB.");
+
+		const tiny = { ...offer, estimatedDownloadSize: 1024 };
+		assert.equal(updateStatusText(tiny, true), "发现新版本 1.0.7 · 预计下载 不足 0.1 MiB");
+		assert.equal(updateStatusText(tiny, false), "Version 1.0.7 available · Estimated < 0.1 MiB");
+
+		const bZh = bridge(offer);
+		const zhHost = await mount(<LanguageProvider initial="zh"><UpdateSettings {...props} /><UpdateBanner /></LanguageProvider>);
+		for (const id of ["row-version", "update-banner"]) {
+			const parent = q(zhHost, id)!;
+			assert.ok(parent.textContent!.includes("发现新版本 1.0.7 · 预计下载 44.9 MiB"));
+			assert.ok(parent.textContent!.includes("若差分不可用，需下载完整包 321.4 MiB。"));
+			assert.doesNotMatch(parent.textContent!, /实际流量可能更小|暂时无法估算/);
+			assert.ok(q(parent, "release-highlights"));
+			assert.equal((q(parent, "update-download") as HTMLButtonElement).disabled, false);
+		}
+		assert.equal(bZh.calls.check + bZh.calls.install, 0);
+
+		const bEn = bridge({ ...offer, highlights: undefined });
+		const enHost = await mount(<LanguageProvider initial="en"><UpdateSettings {...props} /><UpdateBanner /></LanguageProvider>);
+		for (const id of ["row-version", "update-banner"]) {
+			const parent = q(enHost, id)!;
+			assert.ok(parent.textContent!.includes("Version 1.0.7 available · Estimated 44.9 MiB"));
+			assert.ok(parent.textContent!.includes("If a delta update isn’t available, the full installer is 321.4 MiB."));
+			assert.doesNotMatch(parent.textContent!, /may use less data|Can’t estimate/);
+			assert.equal((q(parent, "update-download") as HTMLButtonElement).disabled, false);
+		}
+		assert.equal(bEn.calls.check + bEn.calls.install, 0);
+	});
+
+	it("falls back to unavailable estimate copy when missing or invalid and still allows downloading", async () => {
+		const fullSize = Math.round(321.4 * 1048576);
+		const invalidEstimates: Array<number | undefined> = [
+			undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1234.5, fullSize, fullSize + 1,
+		];
+		for (const estimatedDownloadSize of invalidEstimates) {
+			const offer = state({ requiresConfirmation: true, status: "available", version: "1.0.7", ticket: 12, fullSize, estimatedDownloadSize });
+			assert.equal(updateStatusText(offer, true), "发现新版本 1.0.7 · 完整包 321.4 MiB");
+			assert.equal(updateStatusText(offer, false), "Version 1.0.7 available · Full installer 321.4 MiB");
+			assert.equal(offerHint(offer, true), "暂时无法估算下载量，仍可直接下载。");
+			assert.equal(offerHint(offer, false), "Can’t estimate the download size right now. You can still download.");
+			assert.doesNotMatch(updateStatusText(offer, true)! + offerHint(offer, true), /预计下载/);
+		}
+		const noFull = state({ requiresConfirmation: true, status: "available", version: "1.0.7", estimatedDownloadSize: 1024 });
+		assert.equal(updateStatusText(noFull, true), "发现新版本 1.0.7");
+		assert.equal(offerHint(noFull, true), "暂时无法估算下载量，仍可直接下载。");
+
+		const b = bridge(state({ requiresConfirmation: true, status: "available", version: "1.0.7", ticket: 12, fullSize }));
+		const downloads: number[] = [];
+		window.lh!.downloadUpdate = async id => { downloads.push(id!); };
+		const host = await mount(<LanguageProvider initial="zh"><UpdateSettings {...props} /><UpdateBanner /></LanguageProvider>);
+		for (const id of ["row-version", "update-banner"]) {
+			const parent = q(host, id)!;
+			assert.ok(parent.textContent!.includes("发现新版本 1.0.7 · 完整包 321.4 MiB"));
+			assert.ok(parent.textContent!.includes("暂时无法估算下载量，仍可直接下载。"));
+			assert.doesNotMatch(parent.textContent!, /预计下载|实际流量可能更小/);
+		}
+		await click(q(q(host, "update-banner")!, "update-download"));
+		assert.deepEqual(downloads, [12]);
+		assert.equal(b.calls.check + b.calls.install, 0);
+	});
+
+	it("replaces pre-download estimate with actual progress and ignores stray estimates only on quick offers", async () => {
+		const fullSize = Math.round(321.4 * 1048576);
+		const estimatedDownloadSize = Math.round(44.9 * 1048576);
+		const offer = state({ requiresConfirmation: true, status: "available", version: "1.0.7", ticket: 15, fullSize, estimatedDownloadSize });
+		const b = bridge(offer);
+		const host = await mount(<LanguageProvider initial="zh"><UpdateSettings {...props} /><UpdateBanner /></LanguageProvider>);
+		assert.ok(q(host, "update-banner")!.textContent!.includes("预计下载 44.9 MiB"));
+		await b.push({ ...offer, status: "downloading", revision: 1, ticket: 16 });
+		for (const id of ["row-version", "update-banner"]) {
+			const text = q(host, id)!.textContent!;
+			assert.match(text, /正在准备下载 1\.0\.7…/);
+			assert.doesNotMatch(text, /预计下载 44\.9 MiB|若差分不可用/);
+		}
+		await b.push({ ...offer, status: "downloading", revision: 2, ticket: 16,
+			progress: { transferred: 10 * 1048576, total: 40 * 1048576, bytesPerSecond: 2 * 1048576 } });
+		for (const id of ["row-version", "update-banner"]) {
+			const text = q(host, id)!.textContent!;
+			assert.ok(text.includes("差分下载 25% · 10 / 40 MiB · 2 MiB/s"));
+			assert.doesNotMatch(text, /预计下载 44\.9 MiB|若差分不可用/);
+		}
+		assert.equal(updateStatusText({ ...offer, status: "downloading",
+			progress: { transferred: 10 * 1048576, total: 40 * 1048576, bytesPerSecond: 2 * 1048576 } }, false),
+			"Delta download 25% · 10 / 40 MiB · 2 MiB/s");
+
+		const quick = { ...offer, quick: true, quickSize: 6 * 1048576 };
+		assert.equal(updateStatusText(quick, true), "发现新版本 1.0.7 · 轻量更新约 6 MiB");
+		assert.match(offerHint(quick, true), /沿用本机 DSH/);
+		const fallback = { ...offer, fallback: "DSH_QUICK_LOCAL" };
+		assert.equal(updateStatusText(fallback, true), "发现新版本 1.0.7 · 预计下载 44.9 MiB");
+		assert.match(offerHint(fallback, true), /程序文件与当前版本不一致.*若差分不可用，需下载完整包 321\.4 MiB。/);
+	});
+
+	it("shows estimate, unavailable fallback and full size on DSH_QUICK_RUNTIME and DSH_QUICK_INVALID while keeping diagnostics and confirmation", async () => {
+		const fullSize = Math.round(321.4 * 1048576);
+		const estimatedDownloadSize = Math.round(44.9 * 1048576);
+		const cases = [
+			{
+				fallback: "DSH_QUICK_RUNTIME",
+				help: false,
+				zhTip: "新版需要更新 DSH 底层或桌面运行环境，请选择常规安装。",
+				enTip: "This release needs a newer DSH or desktop runtime. Use the regular installer.",
+			},
+			{
+				fallback: "DSH_QUICK_INVALID",
+				help: true,
+				zhTip: "轻量包不兼容或未通过校验。请重新检查或选择常规安装。",
+				enTip: "The lightweight package is incompatible or failed verification. Check again or use the regular installer.",
+			},
+		] as const;
+
+		for (const item of cases) {
+			const withEstimate = state({
+				requiresConfirmation: true, status: "available", version: "1.0.7", ticket: 21,
+				highlights: notes, fullSize, estimatedDownloadSize, fallback: item.fallback,
+			});
+			const withoutEstimate = { ...withEstimate, estimatedDownloadSize: undefined, ticket: 22 };
+			const bZh = bridge(withEstimate);
+			const downloads: number[] = [];
+			window.lh!.downloadUpdate = async id => { downloads.push(id!); };
+			const zhHost = await mount(<LanguageProvider initial="zh"><UpdateSettings {...props} /><UpdateBanner /></LanguageProvider>);
+			for (const id of ["row-version", "update-banner"]) {
+				const parent = q(zhHost, id)!;
+				const text = parent.textContent!;
+				assert.ok(text.includes(item.zhTip), `${item.fallback} zh tip in ${id}`);
+				assert.ok(text.includes("发现新版本 1.0.7 · 预计下载 44.9 MiB"), `${item.fallback} zh estimate in ${id}`);
+				assert.ok(text.includes("若差分不可用，需下载完整包 321.4 MiB。"), `${item.fallback} zh full fallback in ${id}`);
+				assert.equal(q(parent, "update-download")!.textContent, "下载常规更新");
+			}
+			assert.equal(q(zhHost, "row-version")!.querySelectorAll("[data-testid='update-status']").length, 1);
+			assert.equal(q(zhHost, "row-version")!.textContent!.split(item.zhTip).length - 1, 1);
+			if (item.help) {
+				assert.ok(q(q(zhHost, "row-version")!, "copy-diagnostic"));
+				assert.ok(q(q(zhHost, "row-version")!, "update-check"));
+				assert.ok(q(zhHost, "row-version")!.textContent!.includes(item.fallback));
+			} else {
+				assert.equal(q(q(zhHost, "row-version")!, "copy-diagnostic"), null);
+			}
+			await bZh.push({ ...withoutEstimate, revision: 1 });
+			for (const id of ["row-version", "update-banner"]) {
+				const text = q(zhHost, id)!.textContent!;
+				assert.ok(text.includes(item.zhTip), `${item.fallback} zh unavailable tip in ${id}`);
+				assert.ok(text.includes("发现新版本 1.0.7 · 完整包 321.4 MiB"), `${item.fallback} zh full size in ${id}`);
+				assert.ok(text.includes("暂时无法估算下载量，仍可直接下载。"), `${item.fallback} zh unavailable hint in ${id}`);
+				assert.doesNotMatch(text, /预计下载/);
+			}
+			await click(q(q(zhHost, "row-version")!, "update-download"));
+			assert.deepEqual(downloads, [22]);
+			assert.equal(bZh.calls.check + bZh.calls.install, 0);
+
+			bridge(withEstimate);
+			const enHost = await mount(<LanguageProvider initial="en"><UpdateSettings {...props} /><UpdateBanner /></LanguageProvider>);
+			for (const id of ["row-version", "update-banner"]) {
+				const text = q(enHost, id)!.textContent!;
+				assert.ok(text.includes(item.enTip), `${item.fallback} en tip in ${id}`);
+				assert.ok(text.includes("Version 1.0.7 available · Estimated 44.9 MiB"), `${item.fallback} en estimate in ${id}`);
+				assert.ok(text.includes("If a delta update isn’t available, the full installer is 321.4 MiB."), `${item.fallback} en full fallback in ${id}`);
+				assert.equal(q(q(enHost, id)!, "update-download")!.textContent, "Download regular update");
+			}
+			assert.equal(updateStatusText(withoutEstimate, false), "Version 1.0.7 available · Full installer 321.4 MiB");
+			assert.equal(offerHint(withoutEstimate, false), item.enTip + " Can’t estimate the download size right now. You can still download.");
+		}
 	});
 });

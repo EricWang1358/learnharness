@@ -4,6 +4,7 @@ import { useUiText } from "./ui-language";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react";
 import { FolderIcon, FolderOpenIcon, FolderPlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Hint } from "@/components/ui/hint";
 import { canMoveFolder, folderIsEmpty, fuzzyScore, placementOf, folderEntryCheck, type SourceEntrySelection, type OrganizationAction, type SourceDirectory } from "@/src/core";
 import type { ChainSort } from "./chain-table";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -111,8 +112,8 @@ export function EditableSourceName({ name, onSave, onCancel, onDraftChange, init
 				if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelled.current = true; editRevision.current++; setEditing(false); setFailure(""); onCancel?.(); }
 				if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); void commit(); }
 			}} onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }} />
-			: <button type="button" className={`block max-w-full truncate rounded-sm text-left text-sm font-medium leading-5 transition-colors hover:bg-accent${muted ? " text-muted-foreground/60" : ""}`} title={uiText("Rename")}
-				onClick={() => { cancelled.current = false; editRevision.current++; setDraft(name); setEditing(true); }}>{name}</button>}
+			: <Hint label={uiText("Rename")} side="bottom"><button type="button" data-source-rename="" className={`block max-w-full truncate rounded-sm text-left text-sm font-medium leading-5 transition-colors hover:bg-accent${muted ? " text-muted-foreground/60" : ""}`}
+				onClick={() => { cancelled.current = false; editRevision.current++; setDraft(name); setEditing(true); }}>{name}</button></Hint>}
 		{failure && <span role="alert" className="block text-xs text-error">{failure}</span>}
 	</span>;
 }
@@ -204,7 +205,7 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 			if (item.kind === "source") return <div key={item.id} {...dropProps(parentId)}>{renderSource(item.source, depth)}</div>;
 			const folder = item.folder;
 			const activeCreate = creation?.parentId === folder.id ? creation : null;
-		const creatingHere = activeCreate !== null;
+			const creatingHere = activeCreate !== null;
 			const open = creatingHere || (search ? !collapsedForSearch?.has(folder.id) : expanded.has(folder.id));
 			const members = nodeIds(folder.id);
 			const empty = folderIsEmpty(state, folder.id, ids);
@@ -227,7 +228,7 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 						checked={entryCheck?.checked ?? (empty ? selectedFolders.has(folder.id) : members.length > 0 && selectedCount === members.length)}
 						indeterminate={entryCheck?.indeterminate ?? (!empty && selectedCount > 0 && selectedCount < members.length)}
 						onChange={(e) => { if (entryCheck || empty) onToggleFolder(folder.id, e.target.checked); else onToggleNodes(members, e.target.checked); }} />
-					<TreeDisclosure plain open={open} aria-label={`Expand folder ${folder.name}`} data-testid={`folder-toggle-${folder.id}`}
+					<TreeDisclosure plain open={open} aria-label={`${open ? "Collapse" : "Expand"} folder ${folder.name}`} data-testid={`folder-toggle-${folder.id}`}
 						onClick={() => onToggleExpanded(folder.id)} />
 					<button type="button" data-source-icon data-testid={`folder-icon-${folder.id}`} aria-expanded={open} aria-label={`Expand folder ${folder.name}`}
 						onClick={() => onToggleExpanded(folder.id)} className="flex h-5 w-3.5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
@@ -235,15 +236,15 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 					</button>
 					{onAction ? <EditableSourceName name={folder.name} onSave={(name) => onAction({ action: "rename-folder", id: folder.id, name })} />
 						: <span className="min-w-0 flex-1 truncate text-sm font-medium">{folder.name}</span>}
-					{onAction && <button type="button" data-testid={`folder-new-subfolder-${folder.id}`}
-						aria-label={`New subfolder in ${folder.name}`} title={uiText("New subfolder")}
+					{onAction && <Hint label={uiText("New subfolder")} side="bottom"><button type="button" data-testid={`folder-new-subfolder-${folder.id}`}
+						aria-label={`New subfolder in ${folder.name}`}
 						onClick={() => {
 							if (!open) onToggleExpanded(folder.id);
 							if (creationRef.current?.parentId !== folder.id) replaceCreation({ parentId: folder.id });
 						}}
 						className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring">
 						<FolderPlusIcon aria-hidden="true" className="size-3.5" />
-					</button>}
+					</button></Hint>}
 					<TreeCell widthClassName="w-14" align="right" className="text-xs tabular-nums text-muted-foreground">{members.length}</TreeCell>
 					<TreeCell widthClassName="w-20" align="right" className="text-xs tabular-nums text-muted-foreground">{folder.createdAt.slice(0, 10)}</TreeCell>
 				</SourceDragRow>

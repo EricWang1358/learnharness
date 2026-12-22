@@ -12,6 +12,7 @@ import { useUiLanguage, useUiText } from "../ui-language";
 import { matchPhoneReview, phoneReview, type ReviewMatch } from "./mobile-pack";
 import { MobileBeta } from "./retest-mobile";
 import { errorText, workspaceRequest } from "./workspace";
+import { Hint } from "@/components/ui/hint";
 
 type Preview = { title: string; matches: ReviewMatch[]; missing: number };
 
@@ -97,7 +98,9 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 		backdropProps={{ className: "ds-shade" }}>
 		<header>
 			<Smartphone size={20} /><h2 ref={heading} id={id} tabIndex={-1}>{t("按手机清单选题")}<MobileBeta full /></h2>
-			<button type="button" className="ds-icon" aria-label={t("关闭")} onClick={close}><X size={17} /></button>
+			<Hint label={t("关闭")} binding="escape" side="left">
+				<button type="button" className="ds-icon" aria-label={t("关闭")} onClick={close}><X size={17} /></button>
+			</Hint>
 		</header>
 		{preview ? <div className="ds-mobile-content" data-testid="mobile-preview">
 			<div role="status"><strong>{preview.title}</strong>

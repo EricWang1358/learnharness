@@ -129,6 +129,12 @@ contextBridge.exposeInMainWorld("lh", {
 		cancelUpdate: ticket => ipcRenderer.invoke("lh:update:cancel", ticket),
 		installUpdate: ticket => ipcRenderer.send("lh:update-install", ticket),
 	} : { installUpdate: () => ipcRenderer.send("lh:update-install") }),
+	...(process.argv?.includes("--lh-dsh-main-tray") ? {
+		mainCloseBehavior: {
+			get: () => ipcRenderer.invoke("lh:main-close:get"),
+			set: value => ipcRenderer.invoke("lh:main-close:set", value),
+		},
+	} : {}),
 	mainUpdate: op => ipcRenderer.invoke("lh:main:update", op),
 	getUpdateState: () => ipcRenderer.invoke("lh:update:get"),
 	checkForUpdates: () => ipcRenderer.invoke("lh:update:check"),

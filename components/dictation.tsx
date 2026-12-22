@@ -441,10 +441,12 @@ export function DictationStatus({ phase, clock, onCancel, cancelId }: Pick<Dicta
 			{phase === "stopping" ? uiText("转写中") : phase === "connecting" ? uiText("准备中")
 				: clock && <DictationClock clock={clock} />}
 		</span>
-		<button type="button" data-testid={cancelId} onClick={onCancel} title={uiText("取消本次录音，不填入草稿")}
-			className="-my-1 inline-flex h-6 items-center rounded-md px-1.5 hover:bg-accent hover:text-foreground">
-			{uiText("取消")}
-		</button>
+		<Hint label={uiText("取消本次录音，不填入草稿")} side="top">
+			<button type="button" data-testid={cancelId} onClick={onCancel}
+				className="-my-1 inline-flex h-6 items-center rounded-md px-1.5 hover:bg-accent hover:text-foreground">
+				{uiText("取消")}
+			</button>
+		</Hint>
 	</>;
 }
 
@@ -468,8 +470,10 @@ function DictationNotice({ error, dismiss }: { error: string; dismiss: () => voi
 	const uiText = useUiText();
 	return <div data-testid="dictation-notice" className="flex min-w-0 items-start gap-2 rounded-lg bg-destructive/5 px-2 py-1">
 		<span role="alert" className="max-h-[68px] min-w-0 flex-1 overflow-y-auto py-1 leading-5 whitespace-normal [overflow-wrap:anywhere]">{error}</span>
-		<button type="button" aria-label={uiText("关闭提示")} title={uiText("关闭提示")} onClick={dismiss}
-			className="inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-destructive/10"><XIcon className="size-3.5" /></button>
+		<Hint label={uiText("关闭提示")} side="top">
+			<button type="button" aria-label={uiText("关闭提示")} onClick={dismiss}
+				className="inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-destructive/10"><XIcon className="size-3.5" /></button>
+		</Hint>
 	</div>;
 }
 
@@ -510,11 +514,13 @@ export function DictationBar({ dictation, disabled = false, compact = false, sep
 		const settings = () => { clearError(); beforeSettings?.(); openSettings("voice"); };
 		const label = error || uiText("语音输入");
 		return <div data-voice-toolbar={dictation.controls?.toolbar ?? "compact"} className="inline-flex h-7 min-w-0 items-center justify-center gap-2 text-muted-foreground">
-			<button type="button" title={label} aria-label={label} data-testid="dictation-toggle" data-error={error ? "true" : undefined} disabled={disabled || blocked}
-				onClick={row ? settings : toggle} className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-accent disabled:opacity-50">
-				<MicIcon className="size-4 shrink-0"/>{(!compact || (error && !separateError)) && <span className="truncate">{label}</span>}
-				{compact && (!error || separateError) && dictation.controls?.toolbar === "labeled" && <span className="ds-voice-label">{uiText("语音输入")}</span>}
-			</button>
+			<Hint label={label} action={error ? undefined : "toggle-dictation"} side="top">
+				<button type="button" aria-label={label} data-testid="dictation-toggle" data-error={error ? "true" : undefined} disabled={disabled || blocked}
+					onClick={row ? settings : toggle} className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-accent disabled:opacity-50">
+					<MicIcon className="size-4 shrink-0"/>{(!compact || (error && !separateError)) && <span className="truncate">{label}</span>}
+					{compact && (!error || separateError) && dictation.controls?.toolbar === "labeled" && <span className="ds-voice-label">{uiText("语音输入")}</span>}
+				</button>
+			</Hint>
 			<VoiceSourcePicker openSettings={settings} compact={compact}/>
 		</div>;
 	}
@@ -529,7 +535,7 @@ export function DictationBar({ dictation, disabled = false, compact = false, sep
 		</Hint>;
 	}
 	return <div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar">
-		<Hint label={dshVoice ? uiText("停止并插入草稿") : uiText("Stop dictation (Esc)")} side="top">
+		<Hint label={dshVoice ? uiText("停止并插入草稿") : uiText("Stop dictation")} binding={dshVoice ? undefined : "escape"} side="top">
 			<button type="button" onClick={toggle} disabled={phase === "stopping"} aria-label={dshVoice ? uiText("停止并插入草稿") : uiText("Stop dictation")} data-testid="dictation-toggle"
 				className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20">
 				{phase === "stopping" ? <Loader2Icon className="size-3.5 animate-spin" /> : <MicIcon className="size-3.5" />}
@@ -537,8 +543,10 @@ export function DictationBar({ dictation, disabled = false, compact = false, sep
 					: <span>{uiText("停止 ·")} {dictation.clock && <DictationClock clock={dictation.clock} />}</span> : uiText("Stop")}
 			</button>
 		</Hint>
-		{dshVoice && <button type="button" data-testid="dictation-cancel" className="shrink-0 text-xs"
-			title={uiText("取消本次录音，不填入草稿")} onClick={dictation.cancel}>{uiText("取消")}</button>}
+		{dshVoice && <Hint label={uiText("取消本次录音，不填入草稿")} binding="escape" side="top">
+			<button type="button" data-testid="dictation-cancel" className="shrink-0 text-xs"
+				onClick={dictation.cancel}>{uiText("取消")}</button>
+		</Hint>}
 		<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
 		<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
 			{levels.slice(-cellCount).map((v, i) => <span key={i} className="min-w-0 flex-1 rounded-full bg-foreground/40" style={{ height: `${2 + Math.round(v * 14)}px` }} />)}

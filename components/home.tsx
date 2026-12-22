@@ -14,6 +14,7 @@ import { MinimalHome } from "@/components/minimal-home";
 import { NotesImportPolicy } from "@/components/notes-import";
 import type { GraphContextPick, ImportConcurrency } from "@/src/core";
 import { SetupDialog } from "@/components/setup-dialog";
+import { Hint } from "@/components/ui/hint";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { dictationStrip, joinDictation, useDictation } from "@/components/dictation";
@@ -368,16 +369,16 @@ export function Home({
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>
 					{!busy && <AttachFilesButton editorRef={topicInputRef} />}
-					{/* No tooltip on the start square — the ↵ glyph is the
-					    affordance (owner, subtlety round 2026-09-25). */}
-					<button
-						type="submit"
-						aria-label={uiText("Start session")}
-						disabled={(!topic.trim() && !dictation.active && !clipboard?.images.length) || busy}
-						className="lh-composer-send flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
-					>
-						{workspace ? <ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
-					</button>
+					<Hint label={uiText("Start session")} binding="enter" side="top">
+						<button
+							type="submit"
+							aria-label={uiText("Start session")}
+							disabled={(!topic.trim() && !dictation.active && !clipboard?.images.length) || busy}
+							className="lh-composer-send flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
+						>
+							{workspace ? <ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
+						</button>
+					</Hint>
 					</form>
 					{/* Same as the chat view's under-composer stats bar (owner) — no
 					    session yet, so the LEFT side renders nothing (wave 7 sweep)

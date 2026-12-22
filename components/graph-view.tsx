@@ -461,6 +461,7 @@ function GraphSettingsControl({
 			>
 				<button
 				type="button"
+				aria-label={uiText("Graph display settings")}
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
 				className={`flex size-9 items-center justify-center rounded-xl border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
@@ -1745,10 +1746,10 @@ export function GraphView({
 				/>
 			</div>
 
-			{(snapshot?.courseTopics || !!snapshot?.studyLinks?.length) && <button type="button" onClick={() => rendererRef.current?.fit()} title={uiText("缩放至全部节点")} data-testid="course-graph-summary" className="rounded-lg border bg-card/90 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
+			{(snapshot?.courseTopics || !!snapshot?.studyLinks?.length) && <Hint label={uiText("缩放至全部节点")} side="bottom"><button type="button" onClick={() => rendererRef.current?.fit()} data-testid="course-graph-summary" className="rounded-lg border bg-card/90 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
 				{snapshot.courseTopics && <>{uiText("课程节点")} {Object.keys(snapshot.courseTopics).length} · {uiText("已测")} {Object.values(snapshot.courseTopics).filter(attempts => attempts.length > 0).length} · {uiText("箭头表示课程先修关系")}</>}
 				{!!snapshot.studyLinks?.length && <span data-testid="study-link-count">{snapshot.courseTopics && " · "}{uiText("串联虚线")} {snapshot.studyLinks.length}</span>}
-			</button>}
+			</button></Hint>}
 			<NotesImportFeedback state={notesImport} />
 			{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
 			    just a number, hover-highlighted, dropdown breakdown — then

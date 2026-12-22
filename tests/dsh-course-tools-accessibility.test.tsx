@@ -10,6 +10,10 @@ import { LanguageProvider } from "../components/ui-language.tsx";
 import type { WorkspaceTrace, WorkspaceView } from "../src/core/dsh-workspace.ts";
 import { installModalDom } from "./modal-dom.ts";
 
+// Radix Presence selects its browser layout effect once, at import time.
+const bootstrap = parseHTML("<html><body></body></html>");
+const bootstrapGlobals = new Map(["window", "document"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+Object.assign(globalThis, { window: bootstrap.window, document: bootstrap.document });
 const prefix = process.env.LH_RELEASE_PREFIX;
 process.env.LH_RELEASE_PREFIX = "dsh-";
 const { NativeWorkspaceLayer, WorkspaceProvider, useWorkspace } = await import("../components/dsh/workspace.tsx");
@@ -17,6 +21,10 @@ const { CourseToolbar } = await import("../components/dsh/course-controls.tsx");
 const { WorkspacePanel } = await import("../components/dsh/panel.tsx");
 if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
 else process.env.LH_RELEASE_PREFIX = prefix;
+for (const [key, descriptor] of bootstrapGlobals) {
+	if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+	else Reflect.deleteProperty(globalThis, key);
+}
 
 const trace = (callId: string, phase: WorkspaceTrace["phase"]): WorkspaceTrace => ({
 	callId, phase, tool: "Fixture tool", text: "", timestamp: Date.parse("2026-12-18T00:00:00Z"),
@@ -46,6 +54,8 @@ async function mount(t: TestContext, locale: "en" | "zh", native?: { pending: Pr
 	const reads: string[] = [], unexpected: string[] = [], routes: string[] = [];
 	const globals = {
 		React, window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
+		SVGElement: dom.window.SVGElement, ShadowRoot: dom.window.ShadowRoot,
+		ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
 		Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true, localStorage: { getItem: () => null, setItem() {} },
 		fetch: async (input: RequestInfo | URL, options?: RequestInit) => {
 			const method = options?.method ?? "GET", url = String(input);
@@ -118,7 +128,10 @@ for (const [lang, label, count] of [
 	test("Tools retains a descriptive name, with the changing active count described separately (" + lang + ")", async t => {
 		const f = await mount(t, lang);
 		const button = f.primary();
-		const described = () => f.dom.document.getElementById(button.getAttribute("aria-describedby") ?? "");
+		const descriptions = () => (button.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+		const [countId] = descriptions();
+		assert.ok(countId);
+		const described = () => descriptions().includes(countId) ? f.dom.document.getElementById(countId) : null;
 		assert.equal(button.getAttribute("aria-label"), label);
 		assert.equal(described()?.textContent, count + "1");
 		assert.equal(button.textContent, "1", "visible numeric badge is unchanged");
@@ -131,7 +144,9 @@ for (const [lang, label, count] of [
 		assert.equal(f.dom.document.activeElement, button);
 		await f.setTraces(done);
 		assert.equal(button.getAttribute("aria-label"), label);
-		assert.equal(button.getAttribute("aria-describedby"), null);
+		assert.ok(!descriptions().includes(countId));
+		assert.equal(f.dom.document.getElementById(countId), null);
+		assert.deepEqual(descriptions().map(id => f.dom.document.getElementById(id)?.getAttribute("role")), ["tooltip"]);
 		assert.equal(button.textContent, "");
 		assert.equal(f.dom.document.activeElement, button);
 	});

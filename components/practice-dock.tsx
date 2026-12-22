@@ -6,6 +6,7 @@ import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon, LoaderCircleIcon, RefreshCwIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
 import { joinDictation, useDictationTarget, type DraftAppender } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useQuestionSubmitBinding } from "@/components/settings/appearance";
@@ -242,13 +243,18 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 								title={uiText("主讲记录本题结果后，会显示“下一题”。")}>
 								{grading.state === "submitted" ? uiText("已提交，仍可补充") : uiText("批改未完成，作答已保存")}
 							</span>
-							<button type="button" data-testid="practice-resume-grading" disabled={!grading.resume || preparing || compactionRunning}
-								className="inline-flex min-h-6 items-center gap-1 rounded px-1 text-primary hover:bg-primary/10 disabled:opacity-50"
-								title={uiText("请主讲检查上次作答并记录结果，不提交当前草稿。")}
-								onClick={() => { focusInput(); grading.resume?.(); }}>
-								<RefreshCwIcon aria-hidden className="size-3" />
-								{grading.includesImages ? uiText("继续批改（含图片）") : uiText("继续批改")}
-							</button>
+							<Hint
+								label={grading.includesImages ? uiText("继续批改（含图片）") : uiText("继续批改")}
+								description={uiText("请主讲检查上次作答并记录结果，不提交当前草稿。")}
+								side="top"
+							>
+								<button type="button" data-testid="practice-resume-grading" disabled={!grading.resume || preparing || compactionRunning}
+									className="inline-flex min-h-6 items-center gap-1 rounded px-1 text-primary hover:bg-primary/10 disabled:opacity-50"
+									onClick={() => { focusInput(); grading.resume?.(); }}>
+									<RefreshCwIcon aria-hidden className="size-3" />
+									{grading.includesImages ? uiText("继续批改（含图片）") : uiText("继续批改")}
+								</button>
+							</Hint>
 						</div>
 					))}
 				</div>

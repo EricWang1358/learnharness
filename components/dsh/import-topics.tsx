@@ -7,6 +7,7 @@ import { MAX_GRAPH_CONTEXT_PICKS, type GraphContextPick, type GraphSnapshot } fr
 import { ToolContentResponse } from "../ai-elements/message";
 import { HostDialog } from "../host-dialog";
 import { useUiText } from "../ui-language";
+import { Hint } from "@/components/ui/hint";
 
 /** null opens the file browser, a path goes straight to its topics. */
 export const OpenImportTopics = createContext<((filePath: string | null) => void) | null>(null);
@@ -115,10 +116,14 @@ export function ImportTopics({ filePath, onClose, initialSelection, onStudy, bus
 		frame={<div data-testid="import-topics" className="ds flex h-[min(80dvh,44rem)] max-h-[calc(100dvh-56px)] w-full max-w-[44rem] flex-col overflow-hidden rounded-[18px] border border-(--ds-line) bg-(--ds-surface) shadow-(--ds-shadow)" />}>
 		<header className="shrink-0 border-b border-(--ds-line) px-5 pt-4 pb-3">
 			<div className="flex items-center gap-2">
-				{!filePath && !listing ? <button type="button" className="ds-icon" onClick={() => browse(null)}
-					aria-label={t("Back")}><ArrowLeft size={17} aria-hidden /></button> : <FileText size={18} aria-hidden />}
+				{!filePath && !listing ? <Hint label={t("Back")} side="bottom">
+					<button type="button" className="ds-icon" onClick={() => browse(null)}
+						aria-label={t("Back")}><ArrowLeft size={17} aria-hidden /></button>
+				</Hint> : <FileText size={18} aria-hidden />}
 				<h2 id={title} className="min-w-0 flex-1">{listing ? t("Learn from imported files") : t("Topics from this file")}</h2>
-				<button type="button" className="ds-icon" aria-label={t("Close")} onClick={onClose}><X size={17} aria-hidden /></button>
+				<Hint label={t("Close")} binding="escape" side="left">
+					<button type="button" className="ds-icon" aria-label={t("Close")} onClick={onClose}><X size={17} aria-hidden /></button>
+				</Hint>
 			</div>
 			{source && <p title={source} className="mt-1 truncate">{t("全局图谱")} · {source}</p>}
 			<p className="mt-1">{t("Use extracted topics in this workspace. Attach the original file for exact wording or questions.")}</p>

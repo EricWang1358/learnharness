@@ -4,8 +4,10 @@ import { createContext, useContext, useId, useLayoutEffect, useRef, useState, us
 import { PanelRightCloseIcon, PanelRightOpenIcon, PinOff } from "lucide-react";
 import type { PluginSurfaceTarget } from "@/src/core";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
 import { TopBar } from "./top-bar";
 import { RightPanelTabs } from "./right-panel-tabs";
+import { useUiText } from "./ui-language";
 import { useInteractionLayers } from "./interaction-layers";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { rootRem } from "./question-layout";
@@ -17,16 +19,18 @@ const NativePanelChrome = createContext(false);
 export const useRightPanelChrome = () => useContext(NativePanelChrome);
 
 export function RightPanelHideButton({ onHide }: { onHide(): void }) {
-	return <Button type="button" size="icon" variant="ghost" className="shrink-0" aria-label="Hide right panel" title="Hide right panel" onClick={onHide}><PanelRightCloseIcon className="size-4" aria-hidden="true" /></Button>;
+	const uiText = useUiText();
+	return <Hint label={uiText("Hide right panel")} action="toggle-right-panel" side="bottom"><Button type="button" size="icon" variant="ghost" className="shrink-0" aria-label="Hide right panel" onClick={onHide}><PanelRightCloseIcon className="size-4" aria-hidden="true" /></Button></Hint>;
 }
 
 /** One main-chrome reveal button, present only while entries are hidden. */
 export function RightPanelRevealButton({ target, floating = false }: { target: PluginSurfaceTarget | undefined; floating?: boolean }) {
+	const uiText = useUiText();
 	const state = findSurfaceBoundary(target)?.rightPanel;
 	const button = useRef<HTMLButtonElement>(null);
 	useLayoutEffect(() => { if (state && button.current) return state.bindRevealButton(button.current); }, [state]);
-	return <Button ref={button} type="button" size="icon" variant="ghost" aria-label="Show right panel" title="Show right panel" data-right-panel-reveal=""
-		hidden className={`lh-no-drag pointer-events-auto shrink-0 transition-colors ${floating ? "relative z-30 ml-auto bg-background lh-wco-reveal" : ""}`} onClick={() => state?.show()}><PanelRightOpenIcon className="size-4" aria-hidden="true" /></Button>;
+	return <Hint label={uiText("Show right panel")} action="toggle-right-panel" side="bottom"><Button ref={button} type="button" size="icon" variant="ghost" aria-label="Show right panel" data-right-panel-reveal=""
+		hidden className={`lh-no-drag pointer-events-auto shrink-0 transition-colors ${floating ? "relative z-30 ml-auto bg-background lh-wco-reveal" : ""}`} onClick={() => state?.show()}><PanelRightOpenIcon className="size-4" aria-hidden="true" /></Button></Hint>;
 }
 
 const empty = () => INITIAL;
@@ -43,6 +47,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 	nativeThread?: { threadId: string; segmentId: string }; nativeRestored?: boolean; nativeTarget?: PluginSurfaceTarget;
 	onNativeClose?: () => void; onNativeFloat?: () => void;
 }) {
+	const uiText = useUiText();
 	const interaction = useInteractionLayers();
 	const { requestedOpen: sidebarRequested } = useSidebar();
 	const id = useId();
@@ -163,7 +168,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 			{state && snapshot.entries.length > 0 && <div data-right-panel-header="" className="shrink-0"><TopBar sidebarToggle={false}>
 				<RightPanelHideButton onHide={state.hide} />
 				<RightPanelTabs state={state} entries={snapshot.entries} active={snapshot.active} />
-				{active?.id === NATIVE_SIDE_PANEL && <Button type="button" size="icon-xs" variant="ghost" className="shrink-0" data-right-panel-native-pin="" aria-label="Float side conversation" title="Unpin to float" onClick={onNativeFloat}><PinOff aria-hidden="true" /></Button>}
+				{active?.id === NATIVE_SIDE_PANEL && <Hint label={uiText("Unpin to float")} side="bottom"><Button type="button" size="icon-xs" variant="ghost" className="shrink-0" data-right-panel-native-pin="" aria-label="Float side conversation" onClick={onNativeFloat}><PinOff aria-hidden="true" /></Button></Hint>}
 			</TopBar></div>}
 			{hasNative && <div ref={nativeRoot} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" data-right-panel-entry=""><NativePanelChrome.Provider value>{native}</NativePanelChrome.Provider></div>}
 			<div data-right-panel-mounts="" style={{ display: "contents" }} />

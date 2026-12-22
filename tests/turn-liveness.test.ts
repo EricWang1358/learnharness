@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { beginTurn, endTurn, isTurnRunning, reserveIdleRestart, restartPending } from "../src/server/turn-liveness.ts";
+import { beginTurn, endTurn, handoffTurn, isTurnOwner, isTurnRunning, reserveIdleRestart, restartPending } from "../src/server/turn-liveness.ts";
 import { subscribe, type ServerEvent } from "../src/core/events.ts";
 import { rememberTurnFailure, settledTurnResponse } from "../src/server/turn-runs.ts";
 
@@ -50,6 +50,31 @@ describe("turn liveness registry", () => {
 		assert.equal(isTurnRunning(id), false, "cleared at finish");
 		assert.equal(beginTurn(id), true, "a new turn may start after the last ended");
 		endTurn(id);
+	});
+
+	it("handoffTurn keeps untilSettled owners pinned past 30 minutes without changing default TTL", (t) => {
+		const id = "chat_handoff_lease_unit";
+		const owner = {};
+		const wrongOwner = {};
+		let now = 1_000;
+		t.mock.method(Date, "now", () => now);
+		assert.equal(beginTurn(id, owner), true);
+		assert.equal(handoffTurn(id, wrongOwner, { untilSettled: true }), false);
+		assert.equal(handoffTurn(id, owner, { untilSettled: true }), true);
+		now += 39 * 60_000;
+		assert.equal(isTurnRunning(id), true);
+		assert.equal(isTurnOwner(id, owner), true);
+		assert.equal(reserveIdleRestart(), false);
+		assert.equal(beginTurn(id), false);
+		endTurn(id, wrongOwner);
+		assert.equal(isTurnRunning(id), true, "wrong owner cannot end a pinned turn");
+		endTurn(id, owner);
+		assert.equal(isTurnRunning(id), false);
+
+		assert.equal(beginTurn(id, owner), true);
+		assert.equal(handoffTurn(id, owner), true);
+		now += 31 * 60_000;
+		assert.equal(isTurnRunning(id), false, "default handoff still expires after 30 minutes");
 	});
 });
 

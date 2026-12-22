@@ -5,13 +5,15 @@
  * never aborts preparation or another view.
  */
 import type { PiTurnHandle } from "./pi/ui-stream.ts";
-import { beginTurn, endTurn, handoffTurn, isTurnOwner } from "./turn-liveness.ts";
+import { beginTurn, endTurn, handoffTurn, isTurnOwner, type TurnHandoffOptions } from "./turn-liveness.ts";
 import { registerTurn, runningTurn, settledTurnResponse, unregisterTurn } from "./turn-runs.ts";
+
+export type { TurnHandoffOptions };
 
 export interface TurnPreparation {
 	readonly signal: AbortSignal;
 	isCurrent(): boolean;
-	handoff(realHandle: PiTurnHandle): void;
+	handoff(realHandle: PiTurnHandle, options?: TurnHandoffOptions): void;
 	finish(): void;
 }
 
@@ -100,13 +102,16 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 	return {
 		signal: preparation.signal,
 		isCurrent,
-		handoff(realHandle) {
+		handoff(realHandle, options) {
 			if (real || preparation.signal.aborted || !isCurrent()) {
 				realHandle.abort();
 				throw new Error("Turn preparation is no longer eligible for teacher handoff");
 			}
 			// No await between the ownership check, timestamp reset, and transfer.
-			handoffTurn(chatId, owner);
+			if (!handoffTurn(chatId, owner, options)) {
+				realHandle.abort();
+				throw new Error("Turn preparation is no longer eligible for teacher handoff");
+			}
 			real = realHandle;
 			connectWaiting();
 		},

@@ -19,6 +19,13 @@ import importPlugin from "eslint-plugin-import";
  * tests/ and scripts/ are internal — unrestricted.
  */
 
+// Action help belongs in Hint. A dynamic file path or a truncated name can
+// still use a native title; iframe titles and dialog props are unrelated.
+const actionHint = {
+	selector: "JSXOpeningElement[name.name=/^(button|Button|HostCloseButton)$/] > JSXAttribute[name.name='title']:matches([value.type='Literal'], [value.expression.callee.name=/^(uiText|t)$/])",
+	message: "Use Hint for action help, with a separate accessible name for icon buttons. Reserve native titles for truncated content.",
+};
+
 export default defineConfig([
 	// electron/** — the desktop shell: plain Node, no framework, outside the
 // import law (same rationale as scripts/).
@@ -72,9 +79,13 @@ export default defineConfig([
 		},
 	},
 	{
+		files: ["components/**/*.tsx", "app/**/*.tsx"],
+		rules: { "no-restricted-syntax": ["error", actionHint] },
+	},
+	{
 		files: ["components/dsh/**/*.tsx", "components/settings/dsh*.tsx"],
 		rules: {
-			"no-restricted-syntax": ["error", {
+			"no-restricted-syntax": ["error", actionHint, {
 				selector: "JSXOpeningElement[name.name='select']",
 				message: "Use DshPicker or a shared MenuShell picker so DSH menus follow the desktop theme and keyboard controls.",
 			}],

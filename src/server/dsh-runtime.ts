@@ -18,7 +18,7 @@ import { hasUnresolvedQuestion, isNeutralTailMarker } from "../core/native-messa
 import type { ModelCatalogEntry } from "../core/contracts/models.ts";
 import { modelsNotConfigured, ModelsNotConfiguredError, ROLE_SLOT, THINKING_LEVELS } from "../core/settings.ts";
 import { graphToolsEnabled, resolveConversationSpec, resolveModelSpec, resolveRoleSpec, type EffectiveModelSpec } from "../core/settings-resolution.ts";
-import { bindDshChat, dshLegacyGateHeld, dshOwned, handleDshChat, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, pendingLegacyDshInput, releaseDshBindings, repairLegacyDshReply, supportsDshCourse, unconfirmedLegacyReply, writeLegacyInput, type LegacyDshHandoff } from "./dsh-chat.ts";
+import { bindDshChat, dshLegacyGateHeld, dshOwned, handleDshChat, nativeTurnChanged, nativeTurnRunning, peerCheckpoint, pendingDshHandoff, pendingLegacyDshInput, releaseDshBindings, repairLegacyDshReply, supportsDshCourse, unconfirmedLegacyReply, writeLegacyInput, type LegacyDshHandoff } from "./dsh-chat.ts";
 import { boundedDshLegacyContext, dshTextInputId } from "./dsh-legacy-history.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
@@ -641,7 +641,7 @@ export function recoverDshReply(record: ChatRecord) {
 	const dir = process.env.LH_DSH_RUNTIME_DIR;
 	if (!dir || isTurnRunning(record.id)) return;
 	const last = record.messages.findLast(message => !isNeutralTailMarker(message));
-	if (!last?.dshInput || hasUnresolvedQuestion(record.messages) || tauriDshCourseRefusal(record)) return;
+	if ((!last?.dshInput && !pendingDshHandoff(record)) || hasUnresolvedQuestion(record.messages) || tauriDshCourseRefusal(record)) return;
 	const pending = pendingLegacyDshInput(record);
 	if (pending) return recoverFirstLegacyReply(record, pending, dir);
 	return prepareDshChat(record);
@@ -942,7 +942,9 @@ async function activate(
 			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 		}
 		const prior = runtime.sessions.get(id);
-		if (prior?.key === key && !dshLegacyGateHeld(id)) { prepared?.commit(); return; }
+		// A failed application write can leave the worker one committed turn ahead.
+		// Reopen that exact wake even if no settings changed; never resend it.
+		if (prior?.key === key && !dshLegacyGateHeld(id) && !pendingDshHandoff(record)) { prepared?.commit(); return; }
 		runtime.opening.add(id);
 		try {
 			if (prior) {

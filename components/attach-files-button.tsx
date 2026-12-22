@@ -91,7 +91,7 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 	const pickerRef = useRef<HTMLInputElement>(null);
 	const desktop = useDesktopPaths();
 	const dsh = process.env.LH_RELEASE_PREFIX === "dsh-";
-	const hint = dsh ? uiText("添加文件或文件夹") : "Attach files or a folder";
+	const hint = dsh ? uiText("添加文件或文件夹") : uiText("Attach files or a folder");
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const popupRef = useRef<HTMLDivElement>(null);
 	const choosingFolder = useRef(false);
@@ -144,7 +144,7 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 		}
 		setOpen(false);
 		setNotice("");
-		if (!choose) { setNotice(BROWSER_NOTICE); return; }
+		if (!choose) { setNotice(uiText(BROWSER_NOTICE)); return; }
 		choosingFolder.current = true;
 		try {
 			const chosen = await choose();
@@ -174,7 +174,7 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 					e.currentTarget.value = ""; // allow re-picking the same file
 				}}
 			/>
-			<Hint label={desktop ? hint : BROWSER_NOTICE}>
+			<Hint label={desktop ? hint : uiText("Attach files")} description={desktop ? undefined : uiText(BROWSER_NOTICE)}>
 				<button
 					ref={buttonRef}
 					type="button"

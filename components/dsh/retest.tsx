@@ -12,6 +12,7 @@ import { RetestLaunch, RetestPreview } from "./retest-selection";
 import { MobileBeta, MobileExport } from "./retest-mobile";
 import { RetestMobileReturn } from "./retest-mobile-return";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
+import { Hint } from "@/components/ui/hint";
 
 const statuses = { pending: "待复测", passed: "已通过", skipped: "已跳过" } satisfies Record<RetestStatus, string>;
 const reasons = {
@@ -46,7 +47,9 @@ export function RetestDialog({ initialSpace, initialGoal, close }: { initialSpac
 				{ value: "", label: t("全部工作区") },
 				...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.name, hint: s.root })),
 			]} />
-			<button type="button" className="ds-icon" data-testid="retest-close" aria-label={t("关闭")} disabled={locked} onClick={close}><X size={18} /></button>
+			<Hint label={t("关闭")} binding="escape" side="left">
+				<button type="button" className="ds-icon" data-testid="retest-close" aria-label={t("关闭")} disabled={locked} onClick={close}><X size={18} /></button>
+			</Hint>
 		</header>
 		<Board key={space} space={space || undefined} close={close} locked={locked} setLocked={setLocked} offline={offline}
 			asking={asking} goal={goal} setGoal={setGoal} />
@@ -151,8 +154,10 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 				<input type="search" aria-label={t("搜索题目或课程")} placeholder={t("搜索题目或课程，如 中等 简答")}
 					value={query} maxLength={500} disabled={locked} onChange={e => { filter(e.target.value); move(0, status, true); }} />
 			</label>
-				<button ref={dateToggle} className="ds-icon" data-testid="retest-dates" aria-label={t("按作答日期筛选")} title={t("按作答日期筛选")}
-					aria-expanded={dates} disabled={locked} data-active={!!(from || to)} onClick={() => setDates(!dates)}><CalendarDays size={17} /></button>
+				<Hint label={t("按作答日期筛选")} side="bottom">
+					<button ref={dateToggle} className="ds-icon" data-testid="retest-dates" aria-label={t("按作答日期筛选")}
+						aria-expanded={dates} disabled={locked} data-active={!!(from || to)} onClick={() => setDates(!dates)}><CalendarDays size={17} /></button>
+				</Hint>
 			</div>
 			{dates && <div className="ds-retest-dates">
 				<label>{t("开始日期")}<input type="date" data-testid="retest-from" value={from} max={to || undefined} disabled={locked}
@@ -196,9 +201,13 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 						</button></div>)}
 			</div>
 			{page && (offset > 0 || more) && <div className="ds-row ds-retest-pages">
-				<button className="ds-icon" aria-label={t("上一页")} disabled={!offset || locked} onClick={() => move(offset - limit)}><ArrowLeft size={16} /></button>
+				<Hint label={t("上一页")} side="top">
+					<button className="ds-icon" aria-label={t("上一页")} disabled={!offset || locked} onClick={() => move(offset - limit)}><ArrowLeft size={16} /></button>
+				</Hint>
 				<small>{offset + 1}–{offset + items.length} / {page.total}</small>
-				<button className="ds-icon" aria-label={t("下一页")} disabled={!more || locked} onClick={() => move(offset + limit)}><ArrowRight size={16} /></button>
+				<Hint label={t("下一页")} side="top">
+					<button className="ds-icon" aria-label={t("下一页")} disabled={!more || locked} onClick={() => move(offset + limit)}><ArrowRight size={16} /></button>
+				</Hint>
 			</div>}
 		</aside>
 		{!offline ? <section className="ds-retest-main">

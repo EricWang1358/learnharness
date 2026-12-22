@@ -26,6 +26,21 @@ const openObservers = new Set<(identity: object) => void>()
 const noSubscribe = () => () => {}
 const emptySnapshot = () => null
 
+function useHasTooltipProvider(): boolean {
+  return React.useContext(ProviderContext) !== null
+}
+
+function mergeDescribedBy(...values: Array<string | undefined>): string | undefined {
+  const tokens: string[] = []
+  for (const value of values) {
+    if (!value) continue
+    for (const token of value.trim().split(/\s+/)) {
+      if (token && !tokens.includes(token)) tokens.push(token)
+    }
+  }
+  return tokens.length ? tokens.join(" ") : undefined
+}
+
 function TooltipProvider({ delayDuration = TOOLTIP_DELAY_MS, skipDelayDuration = 300, children }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
   const delayed = React.useRef(true)
   const inTransit = React.useRef(false)
@@ -49,6 +64,7 @@ type TooltipState = {
   open: boolean
   state: "closed" | "delayed-open" | "instant-open"
   identity: object
+  disableHoverableContent: boolean
   trigger: HTMLElement | null
   setTrigger: React.Dispatch<React.SetStateAction<HTMLElement | null>>
   setContent: React.Dispatch<React.SetStateAction<HTMLElement | null>>
@@ -109,7 +125,10 @@ function Tooltip({ children, open: openProp, defaultOpen, onOpenChange, delayDur
   const identity = React.useRef({}).current
   const delayedOpen = React.useRef(false)
   const openTimer = React.useRef<Timer | null>(null)
+  const pendingCleanup = React.useRef<(() => void) | null>(null)
   const [trigger, setTrigger] = React.useState<HTMLElement | null>(null)
+  const triggerRef = React.useRef<HTMLElement | null>(null)
+  React.useLayoutEffect(() => { triggerRef.current = trigger }, [trigger])
   const [content, setContent] = React.useState<HTMLElement | null>(null)
   const generatedId = React.useId()
   const [contentId, setId] = React.useState(generatedId)
@@ -125,18 +144,44 @@ function Tooltip({ children, open: openProp, defaultOpen, onOpenChange, delayDur
       onOpenChange?.(next)
     },
   })
-  const cancelTimer = React.useCallback(() => {
-    if (openTimer.current !== null) clearTimeout(openTimer.current)
-    openTimer.current = null
+  const clearPendingListeners = React.useCallback(() => {
+    pendingCleanup.current?.()
+    pendingCleanup.current = null
   }, [])
+  const cancelTimer = React.useCallback(() => {
+    if (openTimer.current !== null) {
+      clearTimeout(openTimer.current)
+      openTimer.current = null
+    }
+    clearPendingListeners()
+  }, [clearPendingListeners])
   const clearTransit = React.useCallback(() => { setCorridor(null); if (!disableHoverableContent) provider.inTransit.current = false }, [provider.inTransit, disableHoverableContent])
   const close = React.useCallback(() => { cancelTimer(); setOpen(false) }, [cancelTimer, setOpen])
   const immediate = React.useCallback(() => { cancelTimer(); delayedOpen.current = false; setOpen(true) }, [cancelTimer, setOpen])
   const enter = React.useCallback(() => {
     if (!provider.delayed.current) { immediate(); return }
     cancelTimer()
-    openTimer.current = setTimeout(() => { delayedOpen.current = true; setOpen(true); openTimer.current = null }, delayDuration ?? provider.delay)
-  }, [provider.delayed, provider.delay, delayDuration, immediate, cancelTimer, setOpen])
+    if (typeof window !== "undefined") {
+      // Attached only during the cold hover delay — never a permanent global listener.
+      const onScroll = (event: Event) => {
+        const node = triggerRef.current
+        if (node && event.target instanceof Node && event.target.contains(node)) cancelTimer()
+      }
+      const onPointerDown = () => { cancelTimer() }
+      window.addEventListener("scroll", onScroll, true)
+      document.addEventListener("pointerdown", onPointerDown, true)
+      pendingCleanup.current = () => {
+        window.removeEventListener("scroll", onScroll, true)
+        document.removeEventListener("pointerdown", onPointerDown, true)
+      }
+    }
+    openTimer.current = setTimeout(() => {
+      openTimer.current = null
+      clearPendingListeners()
+      delayedOpen.current = true
+      setOpen(true)
+    }, delayDuration ?? provider.delay)
+  }, [provider.delayed, provider.delay, delayDuration, immediate, cancelTimer, clearPendingListeners, setOpen])
   const createTransit = React.useCallback((event: React.PointerEvent<HTMLElement>, destination: HTMLElement | null) => {
     if (disableHoverableContent || !destination) return
     setCorridor(transitArea(event, destination))
@@ -160,7 +205,7 @@ function Tooltip({ children, open: openProp, defaultOpen, onOpenChange, delayDur
   }, [corridor, trigger, content, clearTransit, close])
   React.useEffect(() => () => { if (!disableHoverableContent) provider.inTransit.current = false }, [provider.inTransit, disableHoverableContent])
   const value: TooltipState = { open, state: open ? delayedOpen.current ? "delayed-open" : "instant-open" : "closed", identity,
-    trigger, setTrigger, setContent, contentId, setContentId, provider, enter, leave, contentLeave, clearTransit, immediate, close }
+    disableHoverableContent, trigger, setTrigger, setContent, contentId, setContentId, provider, enter, leave, contentLeave, clearTransit, immediate, close }
   return <Popper.Root><TooltipContext.Provider value={value}>{children}</TooltipContext.Provider></Popper.Root>
 }
 
@@ -168,7 +213,7 @@ function setRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
   if (typeof ref === "function") return ref(node)
   if (ref) ref.current = node
 }
-const TooltipTrigger = React.forwardRef<HTMLButtonElement, React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>>(function TooltipTrigger({ asChild, onPointerMove, onPointerLeave, onPointerDown, onFocus, onBlur, onClick, ...props }, forwardedRef) {
+const TooltipTrigger = React.forwardRef<HTMLButtonElement, React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>>(function TooltipTrigger({ asChild, onPointerMove, onPointerLeave, onPointerDown, onFocus, onBlur, onClick, "aria-describedby": ariaDescribedBy, ...props }, forwardedRef) {
   const context = useTooltip()
   const pointerDown = React.useRef(false)
   const pointerMoved = React.useRef(false)
@@ -178,11 +223,26 @@ const TooltipTrigger = React.forwardRef<HTMLButtonElement, React.ComponentPropsW
     const cleanup = setRef(forwardedRef, node)
     if (typeof cleanup === "function") return () => { setTrigger(null); cleanup() }
   }, [forwardedRef, setTrigger])
-  const pointerUp = React.useCallback(() => { pointerDown.current = false }, [])
-  React.useEffect(() => () => document.removeEventListener("pointerup", pointerUp), [pointerUp])
+  const clearPointerDown = React.useCallback(() => {
+    pointerDown.current = false
+    document.removeEventListener("pointerup", clearPointerDown)
+    document.removeEventListener("pointercancel", clearPointerDown)
+  }, [])
+  React.useEffect(() => clearPointerDown, [clearPointerDown])
+  const childDescribedBy = asChild && React.isValidElement<{ "aria-describedby"?: string }>(props.children)
+    ? props.children.props["aria-describedby"]
+    : undefined
+  const describedBy = mergeDescribedBy(
+    ariaDescribedBy,
+    childDescribedBy,
+    context.open ? context.contentId : undefined,
+  )
   const Trigger = asChild ? Slot.Root : "button"
+  const triggerChild = asChild && React.isValidElement<{ "aria-describedby"?: string }>(props.children)
+    ? React.cloneElement(props.children, { "aria-describedby": describedBy })
+    : props.children
   return <Popper.Anchor asChild><Trigger
-    data-slot="tooltip-trigger" aria-describedby={context.open ? context.contentId : undefined} data-state={context.state}
+    data-slot="tooltip-trigger" aria-describedby={describedBy} data-state={context.state}
     {...props} ref={ref}
     onPointerMove={event => {
       onPointerMove?.(event)
@@ -193,24 +253,27 @@ const TooltipTrigger = React.forwardRef<HTMLButtonElement, React.ComponentPropsW
     onPointerDown={event => {
       onPointerDown?.(event)
       if (event.defaultPrevented) return
-      if (context.open) context.close()
+      // Call close() unconditionally so a same-batch onFocus->setOpen(true)
+      // cannot survive before commit; useControllableState skips no-op changes.
+      context.close()
       pointerDown.current = true
-      document.addEventListener("pointerup", pointerUp, { once: true })
+      document.addEventListener("pointerup", clearPointerDown, { once: true })
+      document.addEventListener("pointercancel", clearPointerDown, { once: true })
     }}
     onFocus={event => { onFocus?.(event); if (!event.defaultPrevented && !pointerDown.current) context.immediate() }}
     onBlur={event => { onBlur?.(event); if (!event.defaultPrevented) context.close() }}
     onClick={event => { onClick?.(event); if (!event.defaultPrevented) context.close() }}
-  /></Popper.Anchor>
+  >{triggerChild}</Trigger></Popper.Anchor>
 })
 
 type ContentProps = React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content>
 const ContentSlottable = Slot.createSlottable("PassiveTooltipContent")
 const PositionedContent = React.forwardRef<HTMLDivElement, ContentProps>(function PositionedContent({
-  className, side = "top", sideOffset = 6, children, "aria-label": ariaLabel, id, style,
+  className, side = "top", sideOffset = 6, collisionPadding = 8, children, "aria-label": ariaLabel, id, style,
   onEscapeKeyDown, onPointerDownOutside, onPointerLeave, forceMount, ...props
 }, forwardedRef) {
   const context = useTooltip()
-  const { setContent, setContentId, close, identity, trigger, clearTransit } = context
+  const { setContent, setContentId, close, identity, trigger, clearTransit, open, disableHoverableContent } = context
   const contentRef = React.useRef<HTMLDivElement | null>(null)
   const latest = React.useRef({ close, onPointerDownOutside })
   React.useLayoutEffect(() => { latest.current = { close, onPointerDownOutside } }, [close, onPointerDownOutside])
@@ -219,8 +282,9 @@ const PositionedContent = React.forwardRef<HTMLDivElement, ContentProps>(functio
     const cleanup = setRef(forwardedRef, node)
     if (typeof cleanup === "function") return () => { contentRef.current = null; setContent(null); cleanup() }
   }, [forwardedRef, setContent])
-  // Retain the source-compatible prop type, but passive tooltips never observe
-  // Escape. In particular there is no dismissal primitive or keyboard listener.
+  // Retain the source-compatible prop type without allowing callbacks to veto
+  // or consume Escape. Passive tooltips dismiss themselves without calling
+  // preventDefault, stopPropagation, or taking focus from dialogs/menus/inputs.
   void onEscapeKeyDown
   void forceMount
   React.useLayoutEffect(() => { setContentId(id); return () => setContentId() }, [id, setContentId])
@@ -230,12 +294,23 @@ const PositionedContent = React.forwardRef<HTMLDivElement, ContentProps>(functio
     return () => { openObservers.delete(observer) }
   }, [identity])
   React.useEffect(() => {
-    if (!trigger) return
+    if (!open) return
+    const keyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return
+      // Passive dismissal: never preventDefault, stopPropagation, or steal focus.
+      latest.current.close()
+    }
+    document.addEventListener("keydown", keyDown, { capture: true })
+    return () => document.removeEventListener("keydown", keyDown, { capture: true })
+  }, [open])
+  React.useEffect(() => {
+    if (!open || !trigger) return
     const scroll = (event: Event) => { if (event.target instanceof Node && event.target.contains(trigger)) latest.current.close() }
     window.addEventListener("scroll", scroll, true)
     return () => window.removeEventListener("scroll", scroll, true)
-  }, [trigger])
+  }, [open, trigger])
   React.useEffect(() => {
+    if (!open) return
     let click: (() => void) | null = null
     const removeClick = () => { if (click) document.removeEventListener("click", click); click = null }
     const pointer = (originalEvent: PointerEvent) => {
@@ -256,12 +331,13 @@ const PositionedContent = React.forwardRef<HTMLDivElement, ContentProps>(functio
     }
     const timer = setTimeout(() => document.addEventListener("pointerdown", pointer), 0)
     return () => { clearTimeout(timer); document.removeEventListener("pointerdown", pointer); removeClick() }
-  }, [])
+  }, [open])
   React.useEffect(() => clearTransit, [clearTransit])
   return <Popper.Content role={ariaLabel ? undefined : "tooltip"} id={ariaLabel ? undefined : context.contentId}
-    data-slot="tooltip-content" data-state={context.state} side={side} sideOffset={sideOffset}
+    data-slot="tooltip-content" data-state={context.state} data-hoverable={disableHoverableContent ? undefined : "true"}
+    side={side} sideOffset={sideOffset} collisionPadding={collisionPadding}
     className={cn(
-      "z-50 w-fit origin-(--radix-tooltip-content-transform-origin) animate-in rounded-md bg-accent px-2 py-1 text-[11px] text-foreground/85 text-balance fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
+      "lh-tooltip-content z-50 w-fit origin-(--radix-tooltip-content-transform-origin) rounded-[14px] px-2.5 py-1 font-ui text-xs text-popover-foreground",
       className
     )}
     {...props} ref={ref} onPointerLeave={event => { onPointerLeave?.(event); context.contentLeave(event) }}
@@ -289,4 +365,4 @@ const TooltipContent = React.forwardRef<HTMLDivElement, ContentProps>(function T
   return createPortal(<Presence present={!!forceMount || context.open}><PositionedContent {...props} ref={forwardedRef} /></Presence>, container)
 })
 
-export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider }
+export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, useHasTooltipProvider }

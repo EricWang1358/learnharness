@@ -11,6 +11,7 @@ import { useSettingsDialog } from "../settings/settings-dialog";
 import { useUiText } from "../ui-language";
 import { DiagnosticCopy, safeDiagnosticText } from "./diagnostic-copy";
 import { OpenImportTopics } from "./import-topics";
+import { Hint } from "@/components/ui/hint";
 
 type ImportState = ReturnType<typeof useNotesImport>;
 type Feedback = NonNullable<ImportState["feedback"]>;
@@ -198,10 +199,12 @@ export function DshImportFeedback({ reports, dismiss, recognize, retry, work, ca
 			<div className="ds-row flex-wrap justify-end border-b border-(--ds-line) py-1 pr-1.5 pl-3.5">
 				<strong className="text-[13px]">{t("File extraction")}</strong>
 				{diagnostics.length > 0 && <DiagnosticCopy text={copyText} />}
-				{reports.length > 0 && <button type="button" aria-label={t("Close")} data-testid="dismiss-import-feedback" onClick={dismiss}
-					className="ds-icon">
-					<X className="size-4" aria-hidden />
-				</button>}
+				{reports.length > 0 && <Hint label={t("Close")} side="bottom">
+					<button type="button" aria-label={t("Close")} data-testid="dismiss-import-feedback" onClick={dismiss}
+						className="ds-icon">
+						<X className="size-4" aria-hidden />
+					</button>
+				</Hint>}
 			</div>
 			{work && <FileQueue work={work} cancelWaiting={cancelWaiting} />}
 			{reports.length > 0 && <div data-testid="import-report-list" tabIndex={0} role="region" aria-label={t("Error details")}

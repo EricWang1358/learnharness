@@ -6,6 +6,7 @@ import { useUiLanguage, useUiText } from "./ui-language";
 import { useEffect, useRef, useState } from "react";
 import { Package, Sparkles, XIcon } from "lucide-react";
 import { DshUpdateAction, ReleaseHighlights, UpdateProgress, offerHint, updateStatusText, useUpdateState, type UpdateHighlights } from "@/components/settings/update-settings.tsx";
+import { Hint } from "@/components/ui/hint";
 
 const panel = "fixed right-4 bottom-4 z-50 w-[min(23rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-lg";
 
@@ -30,10 +31,10 @@ function InstalledNotice({ zh }: { zh: boolean }) {
 		<div className="flex items-center gap-2 text-sm font-medium">
 			<Sparkles size={16} aria-hidden />
 			{zh ? "已更新至 " : "Updated to "}{notes.version}
-			<button type="button" aria-label={zh ? "关闭更新亮点" : "Dismiss highlights"} onClick={() => setNotes(null)}
+			<Hint label={zh ? "关闭更新亮点" : "Dismiss highlights"} side="left"><button type="button" aria-label={zh ? "关闭更新亮点" : "Dismiss highlights"} onClick={() => setNotes(null)}
 				className="ml-auto cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
 				<XIcon size={15} aria-hidden />
-			</button>
+			</button></Hint>
 		</div>
 		<ReleaseHighlights notes={notes} version={notes.version} zh={zh} />
 	</section>;
@@ -93,14 +94,14 @@ export default function UpdateBanner() {
 			>
 				{uiText("Restart")}
 			</button>
-			<button
+			<Hint label={uiText("Dismiss update notification")} side="left"><button
 				type="button"
 				aria-label={uiText("Dismiss update notification")}
 				onClick={() => setDismissedVersion(ready.version)}
 				className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				<XIcon className="size-4" aria-hidden="true" />
-			</button>
+			</button></Hint>
 		</div>
 	);
 }

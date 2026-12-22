@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode
 import { Check, ChevronDown } from "lucide-react";
 import { MenuShell } from "../menu-shell";
 import { ModelPickerPill } from "../model-picker-pill";
+import { Hint } from "@/components/ui/hint";
 
 type Choice = {
 	value: string;
@@ -25,6 +26,7 @@ type PickerProps = {
 	/** A transient save lock keeps the trigger in the keyboard tab order. */
 	busy?: boolean;
 	title?: string;
+	description?: string;
 	testId?: string;
 	menuTestId?: string;
 	optionPrefix?: string;
@@ -36,7 +38,7 @@ type PickerProps = {
 
 /** All classroom choices use the app's menu layer, including inside dialogs.
  * Empty strings are real choices (automatic routing, inherited model, etc.). */
-export function DshPicker({ label, options, value, onChange, name, disabled, busy, title, testId,
+export function DshPicker({ label, options, value, onChange, name, disabled, busy, title, description, testId,
 	menuTestId, optionPrefix, side = "down", variant = "field", className = "", children }: PickerProps) {
 	const anchor = useRef<HTMLButtonElement>(null);
 	const menuId = useId();
@@ -61,7 +63,7 @@ export function DshPicker({ label, options, value, onChange, name, disabled, bus
 	};
 	const expanded = open && !locked && !busy;
 	const trigger: ComponentProps<"button"> = {
-		ref: anchor, type: "button", disabled: locked, value: current, title: title ?? selected?.label ?? label,
+		ref: anchor, type: "button", disabled: locked, value: current,
 		"aria-disabled": busy || undefined,
 		"aria-label": selected ? label + " · " + selected.label : label, "aria-haspopup": "menu",
 		"aria-expanded": expanded, "aria-controls": expanded ? menuId : undefined,
@@ -71,22 +73,23 @@ export function DshPicker({ label, options, value, onChange, name, disabled, bus
 		},
 	};
 	const id = menuTestId ?? (testId ?? "dsh-picker") + "-menu";
+	const triggerControl = variant === "pill"
+		? <ModelPickerPill {...trigger} data-testid={testId}>{children ?? selected?.label}</ModelPickerPill>
+		: <button {...trigger} data-testid={testId} className={"ds-picker ds-picker-" + variant + " " + className}>
+			{children ?? <span className="truncate">{selected?.label ?? label}</span>}<ChevronDown size={13} aria-hidden/>
+		</button>;
 	return <>
 		{name && <input type="hidden" name={name} value={current} disabled={disabled} />}
-		{variant === "pill"
-			? <ModelPickerPill {...trigger} data-testid={testId}>{children ?? selected?.label}</ModelPickerPill>
-			: <button {...trigger} data-testid={testId} className={"ds-picker ds-picker-" + variant + " " + className}>
-				{children ?? <span className="truncate">{selected?.label ?? label}</span>}<ChevronDown size={13} aria-hidden/>
-			</button>}
+		<Hint label={title ?? label} description={description} side={side === "up" ? "top" : "bottom"}>
+			{triggerControl}
+		</Hint>
 		{expanded && <MenuShell anchorRef={anchor} menuId={menuId} menuLabel={label} testid={id}
 			preferredSide={side} align="left" fitViewport onClose={close} onTab={close}
 			menuClass="ds-picker-menu flex flex-col rounded-xl border bg-card p-1.5 font-ui text-xs text-card-foreground shadow-xl">
-			{options.map((o, i) => <div key={o.value}>
-				{o.group && o.group !== options[i - 1]?.group &&
-					<div className="px-2.5 pt-2 pb-1 font-medium text-muted-foreground">{o.group}</div>}
-				<button type="button" role="menuitemradio" aria-checked={o.value === current}
+			{options.map((o, i) => {
+				const optionButton = <button type="button" role="menuitemradio" aria-checked={o.value === current}
 					data-testid={optionPrefix ? optionPrefix + o.value : undefined} disabled={o.disabled}
-					title={o.title ?? o.label} value={o.value}
+					value={o.value}
 					onClick={() => {
 						close();
 						if (o.value === current) return;
@@ -99,8 +102,15 @@ export function DshPicker({ label, options, value, onChange, name, disabled, bus
 						{o.hint && <span className="mt-0.5 block font-normal text-muted-foreground">{o.hint}</span>}
 					</span>
 					{o.value === current && <Check size={14} aria-hidden />}
-				</button>
-			</div>)}
+				</button>;
+				return <div key={o.value}>
+					{o.group && o.group !== options[i - 1]?.group &&
+						<div className="px-2.5 pt-2 pb-1 font-medium text-muted-foreground">{o.group}</div>}
+					{o.title && o.title !== o.label
+						? <Hint label={o.label} description={o.title} side="right">{optionButton}</Hint>
+						: optionButton}
+				</div>;
+			})}
 		</MenuShell>}
 	</>;
 }

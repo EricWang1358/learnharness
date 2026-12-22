@@ -3,6 +3,8 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { DownloadIcon } from "lucide-react";
 import { Toggle } from "@/components/settings/controls";
+import { Hint } from "@/components/ui/hint";
+import { useUiText } from "@/components/ui-language";
 import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { ChatActionsContext } from "@/components/chat";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
@@ -136,6 +138,7 @@ function DemoFrame({
 	messageId?: string;
 	initialInverted?: boolean;
 }) {
+	const uiText = useUiText();
 	const actions = useContext(ChatActionsContext);
 	const iframeRef = useRef<HTMLIFrameElement | null>(null);
 	const [state, setState] = useState<DemoBridgeState>(INITIAL_DEMO_BRIDGE_STATE);
@@ -182,23 +185,25 @@ function DemoFrame({
 					<span className="truncate text-xs font-medium tracking-wide text-foreground">{title}</span>
 				</div>
 				<div className="flex shrink-0 items-center gap-1.5">
-					<Toggle
-						checked={inverted}
-						onChange={toggleInverted}
-						label="Invert demo brightness"
-						title="Invert colors"
-						discIcon={<InvertDiscIcon className="size-3" />}
-					/>
-					<button
-						type="button"
-						aria-label="Download demo as HTML"
-						title="Download as HTML"
-						onClick={() => downloadFile(`${slugFilename(title)}.html`, html, "text/html")}
-						data-testid="demo-download"
-						className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<DownloadIcon className="size-3.5" />
-					</button>
+					<Hint label={uiText("Invert colors")} side="top">
+						<Toggle
+							checked={inverted}
+							onChange={toggleInverted}
+							label="Invert demo brightness"
+							discIcon={<InvertDiscIcon className="size-3" />}
+						/>
+					</Hint>
+					<Hint label={uiText("Download as HTML")} side="top">
+						<button
+							type="button"
+							aria-label={uiText("Download demo as HTML")}
+							onClick={() => downloadFile(`${slugFilename(title)}.html`, html, "text/html")}
+							data-testid="demo-download"
+							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							<DownloadIcon className="size-3.5" />
+						</button>
+					</Hint>
 				</div>
 			</div>
 			{state.error && (

@@ -31,8 +31,10 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { TriangleAlert, X } from "lucide-react";
 import {
 	BUILTIN_THEMES,
+	clampProseFontSize,
 	DISCLOSURE_KINDS,
 	effectiveColors,
 	FACTORY_SETTINGS,
@@ -43,8 +45,24 @@ import {
 	type RenderedMode,
 	type Theme,
 	type ThemeColors,
+	type UserSettings,
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
+import { notifySettingsSaved } from "@/components/settings-signal";
+import { useUiText } from "../ui-language";
+import {
+	isConfirmedSettingsSection,
+	newWriteOrder,
+	settingsCompletion,
+	SettingsWriteOrderContext,
+} from "./write-order.ts";
+
+/** Trailing debounce window for coalescing Ctrl+wheel prose font size saves. */
+export const PROSE_ZOOM_DEBOUNCE_MS = 300;
+
+type ZoomSaveError =
+	| { kind: "http"; status: number }
+	| { kind: "unconfirmed" };
 
 /** The resolved, fully-concrete appearance view (delta + factory merged). */
 export function resolveAppearance(delta: AppearanceSettings | undefined) {
@@ -150,6 +168,9 @@ interface AppearanceContextValue {
 	refreshThemes: () => Promise<void>;
 	/** Called by the settings page after a successful section PUT. */
 	onAppearanceChange: (delta: AppearanceSettings | undefined) => void;
+	/** Immediately preview a relative reading-font step change (positive zooms
+	 *  in) and persist the coalesced target via the shared settings queue. */
+	adjustProseFontSize: (steps: number) => void;
 }
 
 const DEFAULT_CONTEXT_THEME = resolveTheme(undefined);
@@ -163,6 +184,7 @@ const AppearanceContext = createContext<AppearanceContextValue>({
 	themes: [...BUILTIN_THEMES],
 	refreshThemes: async () => {},
 	onAppearanceChange: () => {},
+	adjustProseFontSize: () => {},
 });
 
 export function useAppearance() {
@@ -190,12 +212,26 @@ export function AppearanceProvider({
 	/** The active theme the layout resolved (a custom one included). */
 	initialTheme: Theme;
 }) {
+	const uiText = useUiText();
 	const [delta, setDelta] = useState<AppearanceSettings | undefined>(initialAppearance);
+	const [previewProseSize, setPreviewProseSize] = useState<number | null>(null);
+	const [zoomError, setZoomError] = useState<ZoomSaveError | null>(null);
 	const [themes, setThemes] = useState<Theme[]>(() =>
 		initialTheme.builtin ? [...BUILTIN_THEMES] : [...BUILTIN_THEMES, initialTheme],
 	);
+	const writeOrder = useRef(newWriteOrder());
+	const canonicalAppearanceRef = useRef<AppearanceSettings | undefined>(initialAppearance);
+	const previewSizeRef = useRef<number | null>(null);
+	const zoomTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const zoomIntentRef = useRef(0);
+	const zoomInFlightRef = useRef(0);
+	const mountedRef = useRef(true);
 	const appliedRef = useRef<string>("");
-	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
+	const effectiveDelta = useMemo(
+		() => (previewProseSize === null ? delta : { ...delta, proseFontSize: previewProseSize }),
+		[delta, previewProseSize],
+	);
+	const appearance = useMemo(() => resolveAppearance(effectiveDelta), [effectiveDelta]);
 	const activeTheme = useMemo(
 		() => resolveTheme(appearance.theme, themes.filter((t) => !t.builtin)),
 		[appearance.theme, themes],
@@ -278,15 +314,188 @@ export function AppearanceProvider({
 		if (!skipCatalog) void refreshThemes();
 	}, [refreshThemes, skipCatalog]);
 
+	const cancelPendingZoom = useCallback(() => {
+		if (zoomTimerRef.current !== null) {
+			clearTimeout(zoomTimerRef.current);
+			zoomTimerRef.current = null;
+		}
+		zoomIntentRef.current++;
+		previewSizeRef.current = null;
+		if (mountedRef.current) {
+			setPreviewProseSize(null);
+			setZoomError(null);
+		}
+	}, []);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		const authority = writeOrder.current;
+		authority.cancelPendingZoom = cancelPendingZoom;
+		return () => {
+			mountedRef.current = false;
+			if (zoomTimerRef.current !== null) {
+				clearTimeout(zoomTimerRef.current);
+				zoomTimerRef.current = null;
+			}
+			zoomIntentRef.current++;
+			if (authority.cancelPendingZoom === cancelPendingZoom) {
+				authority.cancelPendingZoom = undefined;
+			}
+		};
+	}, [cancelPendingZoom]);
+
+	const flushZoom = useCallback(async (targetSize: number, intentSeq: number) => {
+		const authority = writeOrder.current;
+		while (authority.promptDeletion) await authority.promptDeletion;
+		const previousTail = authority.dshSave;
+		const priorInFlight = [...authority.inFlight];
+		const done = settingsCompletion();
+		authority.dshSave = done.promise;
+		const ticket = ++authority.issued;
+		authority.pendingWrites++;
+		zoomInFlightRef.current++;
+		try {
+			if (previousTail) await previousTail;
+			if (priorInFlight.length) await Promise.allSettled(priorInFlight);
+			if (!mountedRef.current || zoomIntentRef.current !== intentSeq) return;
+			const base = authority.record ? authority.record.appearance : canonicalAppearanceRef.current;
+			const payload: AppearanceSettings = { ...base, proseFontSize: targetSize };
+			const res = await fetch("/api/settings/appearance", {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(payload),
+			});
+			if (!res.ok) {
+				if (mountedRef.current && zoomIntentRef.current === intentSeq) {
+					previewSizeRef.current = null;
+					setPreviewProseSize(null);
+					setZoomError({ kind: "http", status: res.status });
+				}
+				return;
+			}
+			const reply = (await res.json().catch(() => null)) as {
+				settings?: UserSettings;
+				fileAccessError?: string;
+			} | null;
+			if (!isConfirmedSettingsSection(reply, "appearance")) {
+				if (mountedRef.current && zoomIntentRef.current === intentSeq) {
+					previewSizeRef.current = null;
+					setPreviewProseSize(null);
+					setZoomError({ kind: "unconfirmed" });
+				}
+				return;
+			}
+			const stored = reply.settings;
+			if (ticket >= authority.acknowledged) {
+				authority.acknowledged = ticket;
+				authority.record = stored;
+				if (reply.fileAccessError !== undefined) authority.fileAccessError = reply.fileAccessError;
+				for (const apply of authority.listeners) apply(stored, authority.fileAccessError ?? null);
+				canonicalAppearanceRef.current = stored.appearance;
+				if (mountedRef.current) setDelta(stored.appearance);
+				if (typeof window !== "undefined") notifySettingsSaved("appearance");
+			}
+			if (mountedRef.current && zoomIntentRef.current === intentSeq) {
+				previewSizeRef.current = null;
+				setPreviewProseSize(null);
+				setZoomError(null);
+			}
+		} catch {
+			if (mountedRef.current && zoomIntentRef.current === intentSeq) {
+				previewSizeRef.current = null;
+				setPreviewProseSize(null);
+				setZoomError({ kind: "unconfirmed" });
+			}
+		} finally {
+			zoomInFlightRef.current--;
+			authority.pendingWrites--;
+			if (authority.dshSave === done.promise) authority.dshSave = undefined;
+			done.resolve();
+		}
+	}, []);
+
+	const adjustProseFontSize = useCallback((steps: number) => {
+		if (!Number.isFinite(steps) || steps === 0) return;
+		const confirmedBase = writeOrder.current.record
+			? writeOrder.current.record.appearance
+			: canonicalAppearanceRef.current;
+		const confirmedSize = confirmedBase?.proseFontSize ?? FACTORY_SETTINGS.appearance.proseFontSize;
+		const currentSize = previewSizeRef.current ?? confirmedSize;
+		const nextSize = clampProseFontSize(currentSize + steps);
+		if (nextSize === currentSize) return;
+		if (zoomTimerRef.current !== null) {
+			clearTimeout(zoomTimerRef.current);
+			zoomTimerRef.current = null;
+		}
+		setZoomError(null);
+		if (nextSize === confirmedSize && zoomInFlightRef.current === 0) {
+			zoomIntentRef.current++;
+			previewSizeRef.current = null;
+			setPreviewProseSize(null);
+			return;
+		}
+		const intentSeq = ++zoomIntentRef.current;
+		previewSizeRef.current = nextSize;
+		setPreviewProseSize(nextSize);
+		zoomTimerRef.current = setTimeout(() => {
+			zoomTimerRef.current = null;
+			void flushZoom(nextSize, intentSeq);
+		}, PROSE_ZOOM_DEBOUNCE_MS);
+	}, [flushZoom]);
+
 	const onAppearanceChange = useCallback((next: AppearanceSettings | undefined) => {
 		// There is no startup settings GET to race this save: the layout
 		// seeds the record synchronously into the provider's initial state.
+		canonicalAppearanceRef.current = next;
 		setDelta(next);
 	}, []);
 
 	const value = useMemo(
-		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange }),
-		[appearance, delta, mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange],
+		() => ({
+			appearance,
+			delta: effectiveDelta,
+			resolvedMode: mode,
+			activeTheme,
+			colors,
+			themes,
+			refreshThemes,
+			onAppearanceChange,
+			adjustProseFontSize,
+		}),
+		[appearance, effectiveDelta, mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange, adjustProseFontSize],
 	);
-	return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
+	const zoomErrorText = zoomError
+		? `${uiText("Reading font size")} · ${zoomError.kind === "http" ? uiText("未能保存，请重试。") : uiText("未能确认保存。请重新打开设置，核对刚才的更改。")}`
+		: null;
+	return (
+		<SettingsWriteOrderContext.Provider value={writeOrder}>
+			<AppearanceContext.Provider value={value}>
+				{children}
+				{zoomError && zoomErrorText && (
+					<div
+						role="alert"
+						data-testid="appearance-zoom-error"
+						className="fixed right-4 bottom-4 z-50 flex w-[min(23rem,calc(100vw-2rem))] items-start gap-2.5 rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg"
+					>
+						<TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+						<div className="min-w-0 flex-1 space-y-0.5">
+							<p className="font-medium leading-snug">{zoomErrorText}</p>
+							{zoomError.kind === "http" && (
+								<p className="text-muted-foreground">HTTP {zoomError.status}</p>
+							)}
+						</div>
+						<button
+							type="button"
+							aria-label={uiText("关闭提示")}
+							data-testid="appearance-zoom-error-dismiss"
+							onClick={() => setZoomError(null)}
+							className="shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						>
+							<X aria-hidden="true" className="size-3.5" />
+						</button>
+					</div>
+				)}
+			</AppearanceContext.Provider>
+		</SettingsWriteOrderContext.Provider>
+	);
 }

@@ -7,6 +7,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useSessionMermaid, type SessionImage } from "./session-overlay";
 import { useUiText } from "./ui-language";
+import { Hint } from "@/components/ui/hint";
 
 /** Native field owners choose the draft lifetime; the hook only binds the
  * eligible editor, rendering and acknowledgment to that draft. */
@@ -40,14 +41,14 @@ function ClipboardThumbnail({ image, label, remove, open }: { image: ClipboardIm
 	// eslint-disable-next-line @next/next/no-img-element -- An unsent local object URL is only available in this browser.
 	const thumbnail = url && <img src={url} alt={label} className="size-full object-contain" draggable={false} />;
 	return <li className="relative h-16 w-20 shrink-0 overflow-hidden rounded-lg border bg-background">
-		{preview ? <button type="button" className="block size-full cursor-zoom-in" aria-label={`${uiText("Preview")} ${label}`} onClick={event => {
+		{preview ? <Hint label={uiText("Preview")} side="bottom"><button type="button" className="block size-full cursor-zoom-in" aria-label={`${uiText("Preview")} ${label}`} onClick={event => {
 			const image = event.currentTarget.querySelector("img");
 			if (image?.naturalWidth && image.naturalHeight) preview({ src: url, width: image.naturalWidth, height: image.naturalHeight });
-		}}>{thumbnail}</button> : thumbnail}
-		<button type="button" aria-label={`${uiText("Remove")} ${label}`} onClick={remove}
+		}}>{thumbnail}</button></Hint> : thumbnail}
+		<Hint label={uiText("Remove")} side="bottom"><button type="button" aria-label={`${uiText("Remove")} ${label}`} onClick={remove}
 			className="absolute top-0.5 right-0.5 grid size-6 place-items-center rounded-md border bg-card hover:bg-accent">
 			<XIcon className="size-3.5" aria-hidden="true" />
-		</button>
+		</button></Hint>
 	</li>;
 }
 

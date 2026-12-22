@@ -79,7 +79,7 @@ function ActionButton({ item, context, captureContext, className, iconOnly = fal
 	const { manager, snapshot } = usePlugins();
 	const name = actionName(item, snapshot.plugins, useUiText());
 	return <Hint label={name} side={context.placement === "graph" ? "right" : "bottom"}>
-		<button type="button" role={menuItem ? "menuitem" : undefined} data-plugin-action={item.key} title={name} aria-label={name}
+		<button type="button" role={menuItem ? "menuitem" : undefined} data-plugin-action={item.key} aria-label={name}
 			disabled={item.busy || pluginActionDisabled(item.action, context)} aria-busy={item.busy || undefined}
 			className={`${className} disabled:pointer-events-none disabled:opacity-40`}
 			onClick={() => { void manager?.runAction(item.pluginId, item.action, () => { const captured = captureContext ? captureContext() : context; if (captured) onRun?.(); return captured; }); }}>
@@ -289,7 +289,7 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 		{actions.slice(0, actionCount).map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
 			iconOnly={item.iconOnlyInTopBar} className={topButtonClass(item)} />)}
 		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={readContext} />)}
-		{hasOverflow && <Hint label={uiText("More plugin actions")} side="bottom"><button ref={trigger} type="button" title={uiText("More plugin actions")} aria-label={uiText("More plugin actions")}
+		{hasOverflow && <Hint label={uiText("More plugin actions")} side="bottom"><button ref={trigger} type="button" aria-label={uiText("More plugin actions")}
 			aria-haspopup={mixed ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}
 			className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"><EllipsisIcon className="size-4" /></button></Hint>}
 		{menuOpen && mixed && page && <AnchoredPopover anchorRef={trigger} title={uiText("More plugin actions")} testid="plugin-top-bar-popover"

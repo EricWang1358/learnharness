@@ -8,6 +8,7 @@ import { moveDrafts } from "./file-drafts";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { ACCESS_NAMES, isAccess, movedPath, type AccessLevel, type DshMode, type LearningSpace, type WorkspaceView } from "@/src/core";
+import { Hint } from "@/components/ui/hint";
 
 // Dictation imports the settings dialog, which imports this workspace.
 // Keep that cycle out of the first server render. The native window is
@@ -238,7 +239,9 @@ function Desktop({ children }: { children: ReactNode }) {
 				<button type="button" className="ds-button shrink-0 self-start" data-testid="dsh-entry-recovery" onClick={() => manage("*")}>{uiText("打开全局课程")}</button>
 			</> : feedback?.text || loadError}
 			{loadError && <button onClick={() => void reload()}>{uiText("重试")}</button>}
-			{(feedback || showEntryRecovery) && <button aria-label={uiText("关闭提示")} onClick={() => showEntryRecovery ? setEntryRefusal(undefined) : setFeedback(undefined)}>×</button>}
+			{(feedback || showEntryRecovery) && <Hint label={uiText("关闭提示")} side="top">
+				<button aria-label={uiText("关闭提示")} onClick={() => showEntryRecovery ? setEntryRefusal(undefined) : setFeedback(undefined)}>×</button>
+			</Hint>}
 		</div>}
 	</Context.Provider>;
 }

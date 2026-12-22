@@ -365,7 +365,7 @@ it("lazily loads the real Chains interface as one nonmodal main-pane view, prese
 		assert.equal(overlay()!.querySelector('[aria-label="Open sidebar"]'), null);
 		assert.ok(overlay()!.querySelector('header.lh-native-window-clearance'));
 		assert.ok(overlay()!.querySelector('[data-testid="add-source-folder"]'));
-		assert.ok(overlay()!.querySelector('button[title="Rename"]'));
+		assert.ok(overlay()!.querySelector('button[data-source-rename]'));
 		assert.equal(overlay()!.querySelector("[data-source-drag-row]")?.getAttribute("draggable"), "true");
 		assert.equal(document.querySelector('[data-testid="chain-delete"]'), null);
 	} finally { await f.dispose(); }

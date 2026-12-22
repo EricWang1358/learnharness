@@ -10,6 +10,7 @@ import { VoiceDraftButton, joinDictation } from "../dictation";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 import { AccessControl, Approval } from "./course-controls";
 import { Conflict } from "./files";
+import { Hint } from "@/components/ui/hint";
 
 type JobDetail = { request: string; summary?: string; current?: WorkspaceFile; incoming?: string; model?: AssistantModel; tools: WorkspaceTrace[] };
 const kinds = { notes: "课堂笔记", handout: "复习讲义", work: "其他任务" };
@@ -79,10 +80,13 @@ function CourseLink({ task: t }: { task: AssistantInfo }) {
 }
 
 function Artifact({ task: t }: { task: AssistantInfo }) {
+	const uiText = useUiText();
 	const w = useWorkspace()!;
 	if (!t.file) return null;
-	return <button className="ds-artifact" data-testid="dsh-task-output" title={t.file}
-		onClick={() => w.show({ tab: "files", course: t.course, path: t.file })}><FileText size={16} /><span>{t.file.split("/").at(-1)}</span><ArrowUpRight size={15} /></button>;
+	return <Hint label={uiText("打开")} description={t.file} side="left">
+		<button className="ds-artifact" data-testid="dsh-task-output"
+			onClick={() => w.show({ tab: "files", course: t.course, path: t.file })}><FileText size={16} /><span>{t.file.split("/").at(-1)}</span><ArrowUpRight size={15} /></button>
+	</Hint>;
 }
 
 function TaskReport({ task }: { task: AssistantInfo }) {
@@ -147,7 +151,9 @@ function Job({ task: t, showCourse, compact = false }: { task: AssistantInfo; sh
 				<button className="ds-button" disabled={busy} onClick={() => void resolve("resume")}><RotateCw size={14} />{t.status === "review" ? uiText("确认继续") : uiText("重试")}</button>}
 			{t.status === "conflict" && !open && <button className="ds-button" onClick={() => set(true)}>{uiText("查看差异")}</button>}
 			{cancellable && <button className="ds-button" disabled={busy} onClick={() => void resolve("cancel")}><Square size={11} />{uiText("取消")}</button>}
-			{open && <button className="ds-icon" title={uiText("刷新详情")} onClick={() => refresh(n => n + 1)}><RotateCw size={14} /></button>}
+			{open && <Hint label={uiText("刷新详情")} side="top">
+				<button className="ds-icon" aria-label={uiText("刷新详情")} onClick={() => refresh(n => n + 1)}><RotateCw size={14} /></button>
+			</Hint>}
 		</div>}
 	</div>;
 }
@@ -222,8 +228,10 @@ function Delegate({ course }: { course: string }) {
 		<div className="ds-row"><DshPicker label={uiText("助教任务类型")} value={kind} onChange={v => select(v as AssistantKind | "auto")}
 			options={[{ value: "auto", label: uiText("按要求判断") }, ...Object.entries(kinds).map(([value, label]) => ({ value, label: uiText(label) }))]} />
 			<VoiceDraftButton disabled={busy} onText={s => change(joinDictation(taskDrafts.get(course)?.text ?? "", s))} />
-			<button type="button" className="ds-button primary" data-testid="dsh-task-send" aria-label={uiText("派发任务")} title={uiText("派发任务 · Ctrl + Enter")}
-				disabled={busy || (!request.trim() && (kind === "auto" || kind === "work"))} onClick={() => void send()}><ArrowUp size={16} />{uiText("派发")}</button>
+			<Hint label={uiText("派发任务")} binding="mod+enter" side="top">
+				<button type="button" className="ds-button primary" data-testid="dsh-task-send" aria-label={uiText("派发任务")}
+					disabled={busy || (!request.trim() && (kind === "auto" || kind === "work"))} onClick={() => void send()}><ArrowUp size={16} />{uiText("派发")}</button>
+			</Hint>
 		</div>
 		{!request && <div className="ds-row ds-quick"><button className="ds-button" data-testid="dsh-take-notes" disabled={busy} onClick={() => void send("notes")}><FileText size={14} />{prefs.notes ? uiText("更新笔记") : uiText("开始记笔记")}</button>
 			<button className="ds-button" data-testid="dsh-wrap-up-notes" disabled={busy} onClick={() => void wrapUp()}>{uiText("结课整理")}</button>

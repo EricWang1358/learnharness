@@ -1,6 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
+import { Hint } from "@/components/ui/hint";
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
 import { DictationStatus, joinDictation, useDictationTarget, type Dictation, type DraftAppender } from "@/components/dictation";
@@ -133,14 +134,16 @@ export function ReadingThinkingField({
 				placeholder={uiText("Whatever comes to mind as you read.")}
 				className={`field-sizing-content lh-input max-h-40 w-full resize-none bg-transparent py-0.5 outline-none placeholder:text-muted-foreground/70${dictation ? " pr-8" : ""}`}
 			/>
-			{dictation && <button type="button" data-testid="reading-dictation-toggle"
-				title={label} aria-label={label} aria-pressed={active}
-				disabled={stopping || (dictation.active && !owns)}
-				onClick={() => dictation.toggleFor({ id: "reading", append })}
-				className="absolute right-2 bottom-1.5 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-destructive/10 aria-pressed:text-destructive disabled:opacity-50">
-				{stopping ? <Loader2Icon className="size-4 animate-spin" /> : active
-					? <SquareIcon className="size-3.5 fill-current" /> : <MicIcon className="size-4" />}
-			</button>}
+			{dictation && <Hint label={label} side="top">
+				<button type="button" data-testid="reading-dictation-toggle"
+					aria-label={label} aria-pressed={active}
+					disabled={stopping || (dictation.active && !owns)}
+					onClick={() => dictation.toggleFor({ id: "reading", append })}
+					className="absolute right-2 bottom-1.5 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-destructive/10 aria-pressed:text-destructive disabled:opacity-50">
+					{stopping ? <Loader2Icon className="size-4 animate-spin" /> : active
+						? <SquareIcon className="size-3.5 fill-current" /> : <MicIcon className="size-4" />}
+				</button>
+			</Hint>}
 			{owns && dictation.error && <div role="alert" className="mt-1 pr-8 text-xs text-destructive">{dictation.error}</div>}
 		</div>
 	);

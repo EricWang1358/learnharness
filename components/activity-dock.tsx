@@ -1,6 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
+import { Hint } from "@/components/ui/hint";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIcon, BotIcon, FileTextIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -557,17 +558,18 @@ function ActivityBlobRow({
 				</button>
 				{/* Keep the control focused during a request, but guard activation.
 				    Failure is retryable; success still waits for the feed. */}
-				<button
-					type="button"
-					data-testid="activity-abort"
-					onClick={abortBlocked ? undefined : onAbort}
-					aria-disabled={abortBlocked || undefined}
-					title={feedback || (abortBlocked ? uiText('Stopping…') : actionLabel)}
-					aria-label={actionName}
-					className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive aria-disabled:opacity-50"
-				>
-					<SquareIcon className="size-3" />
-				</button>
+				<Hint label={feedback || (abortBlocked ? uiText('Stopping…') : actionLabel)} side="left">
+					<button
+						type="button"
+						data-testid="activity-abort"
+						onClick={abortBlocked ? undefined : onAbort}
+						aria-disabled={abortBlocked || undefined}
+						aria-label={actionName}
+						className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive aria-disabled:opacity-50"
+					>
+						<SquareIcon className="size-3" />
+					</button>
+				</Hint>
 			</div>
 			<p role="status" aria-atomic="true" className={feedback ? "mt-1 text-muted-foreground" : "sr-only"}>{feedback}</p>
 

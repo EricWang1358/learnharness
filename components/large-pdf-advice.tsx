@@ -8,6 +8,7 @@ import { HostDialog } from "./host-dialog";
 import { hiddenInFolder, notesPath } from "./notes-import-queue";
 import { useUiLanguage } from "./ui-language";
 import { LARGE_PDF_ADVICE_KEY, uiPreference } from "./ui-preferences";
+import { Hint } from "@/components/ui/hint";
 
 const MIB = 1024 * 1024;
 const ADVICE_THRESHOLD = 8 * MIB;
@@ -88,7 +89,7 @@ function LargePdfAdvice({ request, finish }: { request: Request; finish: (procee
 		frame={<section data-testid="large-pdf-advice" className="ds flex max-h-[calc(100dvh-60px)] w-full max-w-[450px] flex-col overflow-y-auto overscroll-contain rounded-[18px] border border-(--ds-line) bg-(--ds-surface) p-5 shadow-(--ds-shadow) max-[400px]:p-4" />}>
 		<header className="ds-row shrink-0">
 			<h2 id={heading} className="flex-1">{zh ? "PDF 文件较大" : count === 1 ? "Large PDF selected" : "Large PDFs selected"}</h2>
-			<button type="button" className="ds-icon" aria-label={zh ? "本次关闭" : "Close for now"} onClick={() => close()}><XIcon size={17} aria-hidden /></button>
+			<Hint label={zh ? "本次关闭" : "Close for now"} binding="escape" side="left"><button type="button" className="ds-icon" aria-label={zh ? "本次关闭" : "Close for now"} onClick={() => close()}><XIcon size={17} aria-hidden /></button></Hint>
 		</header>
 		<div id={description} className="min-h-12 overflow-y-auto overscroll-contain">
 			<div className="ds-row my-3 rounded-xl bg-(--ds-side) px-3 py-2.5">

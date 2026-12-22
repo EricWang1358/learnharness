@@ -1,6 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
+import { Hint } from "@/components/ui/hint";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRightIcon, ArrowUpIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -251,23 +252,29 @@ export function Composer({
 						<ArrowRightIcon className="size-4" />
 					</button>
 				) : (
-					<button
-						type="submit"
-						aria-label={busy && !starting && !canSend ? uiText("Stop") : uiText("Send")}
-						aria-disabled={starting || undefined}
-						aria-describedby={starting ? startingStatusId : undefined}
-						disabled={!starting && !busy && !canSend}
-						className={cn(
-							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
-							starting && "aria-disabled:cursor-wait aria-disabled:opacity-40",
-							busy && !starting && !canSend
-								? "bg-secondary text-foreground hover:bg-accent"
-								: "lh-composer-send bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
-						)}
+					<Hint
+						label={busy && !starting && !canSend ? uiText("Stop") : uiText("Send")}
+						binding={busy && !starting && !canSend ? undefined : !starting ? "enter" : undefined}
+						side="top"
 					>
-						{busy && !starting && !canSend ? <SquareIcon className="size-4" /> : process.env.LH_RELEASE_PREFIX === "dsh-" ?
-							<ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
-					</button>
+						<button
+							type="submit"
+							aria-label={busy && !starting && !canSend ? uiText("Stop") : uiText("Send")}
+							aria-disabled={starting || undefined}
+							aria-describedby={starting ? startingStatusId : undefined}
+							disabled={!starting && !busy && !canSend}
+							className={cn(
+								"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
+								starting && "aria-disabled:cursor-wait aria-disabled:opacity-40",
+								busy && !starting && !canSend
+									? "bg-secondary text-foreground hover:bg-accent"
+									: "lh-composer-send bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
+							)}
+						>
+							{busy && !starting && !canSend ? <SquareIcon className="size-4" /> : process.env.LH_RELEASE_PREFIX === "dsh-" ?
+								<ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
+						</button>
+					</Hint>
 				)}
 			</div>
 		</form>

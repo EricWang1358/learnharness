@@ -32,7 +32,6 @@ import {
 	useState,
 	type ReactElement,
 	type ReactNode,
-	type RefObject,
 } from "react";
 import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, type LucideIcon } from "lucide-react";
 import { LanguagePicker, useChangeLanguage } from "../ui-language";
@@ -50,6 +49,12 @@ import {
 	type UserSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
+import {
+	isConfirmedSettingsSection,
+	newWriteOrder,
+	settingsCompletion,
+	SettingsWriteOrderContext,
+} from "./write-order.ts";
 import { SettingsSection } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
 import { LegacyArchive } from "@/components/legacy-archive";
@@ -61,6 +66,7 @@ import { KeysSection } from "./keys-section.tsx";
 import { MicIcon } from "lucide-react";
 import { DshVoiceSettings } from "./dsh-voice.tsx";
 import { DshSettings, DshOpenFile, dshWindows, dshFrame } from "./dsh-panel.tsx";
+import { MainCloseBehaviorSetting } from "./close-behavior-setting.tsx";
 import { FlavorSettings, PermissionSetting } from "../dsh/flavor";
 import { SlidersHorizontal } from "lucide-react";
 import { UserRound, DatabaseZap, Workflow, FileCode, BookOpenText, GraduationCap, RotateCcw } from "lucide-react";
@@ -114,27 +120,7 @@ const dshSections = [
  *  name, e.g. DEEPGRAM_API_KEY — KeysSection's openRow state), not the
  *  row's testid. */
 const DialogContext = createContext<{ open: (section?: string, row?: string) => void }>({ open: () => {} });
-// Authority belongs to the persistent Settings host, not a particular field or
-// open/close lifetime: a delayed response must not roll back a newer ACK.
-interface SettingsWriteOrder {
-	issued: number;
-	acknowledged: number;
-	disclosureSave?: Promise<void>;
-	record?: UserSettings;
-	fileAccessError?: string | null;
-	pendingWrites: number;
-	dshSave?: Promise<void>;
-	promptDeletion?: Promise<void>;
-	listeners: Set<(record: UserSettings, fileAccessError: string | null) => void>;
-}
-const newWriteOrder = (): SettingsWriteOrder => ({ issued: 0, acknowledged: 0, pendingWrites: 0, listeners: new Set() });
-// Settings runs on supported browsers that predate Promise.withResolvers.
-function settingsCompletion() {
-	let resolve!: () => void;
-	const promise = new Promise<void>(done => { resolve = done; });
-	return { promise, resolve };
-}
-const WriteOrderContext = createContext<RefObject<SettingsWriteOrder> | null>(null);
+const WriteOrderContext = SettingsWriteOrderContext;
 
 /** AppShell-level mount: the sidebar row and the mod+, chord call this.
  *  `open(section)` lands the dialog on a specific section (the first-run
@@ -146,7 +132,9 @@ export function SettingsDialogProvider({
 }) {
 	const interactions = useInteractionLayers();
 	const layerId = useId();
-	const writeOrder = useRef(newWriteOrder());
+	const parentWriteOrder = useContext(WriteOrderContext);
+	const localWriteOrder = useRef(newWriteOrder());
+	const writeOrder = parentWriteOrder ?? localWriteOrder;
 	const [show, setShow] = useState(false);
 	const [landOn, setLandOn] = useState<SectionId>("keys");
 	const [landOnRow, setLandOnRow] = useState<string | null>(null);
@@ -367,13 +355,24 @@ export function SettingsDialogBody({
 		): Promise<boolean> => {
 			const authority = writeOrder.current;
 			const seen = authority.record?.[section];
+			if (section === "appearance" && (
+				explicitField === "proseFontSize" ||
+				!Object.is((seen as AppearanceSettings | undefined)?.proseFontSize, (body as AppearanceSettings).proseFontSize)
+			)) {
+				authority.cancelPendingZoom?.();
+			}
 			while (authority.promptDeletion) await authority.promptDeletion;
 			// Classroom and Appearance (also Learning and Agent) share
 			// whole-section PUTs. Order the requests across page changes
 			// and dialog reopen, not just their visible acknowledgements.
-			const previous = authority.dshSave;
-			const done = dshWindows ? settingsCompletion() : undefined;
-			if (done) authority.dshSave = done.promise;
+			// In DSH every write shares one FIFO queue. In non-DSH, keep
+			// existing concurrent ticket ordering unless a zoom queue is
+			// active — then serialize every Settings write behind the tail.
+			const queued = dshWindows || authority.dshSave !== undefined;
+			const previous = queued ? authority.dshSave : undefined;
+			const done = settingsCompletion();
+			if (queued) authority.dshSave = done.promise;
+			else authority.inFlight.add(done.promise);
 			const ticket = ++authority.issued;
 			authority.pendingWrites++;
 			setError(null);
@@ -383,7 +382,7 @@ export function SettingsDialogBody({
 				// every other key from the canonical record that just settled.
 				const payload = dshWindows && section === "graph"
 					? replaySettingsEdit(undefined, body, authority.record?.graph)
-					: dshWindows && (section === "agent" || section === "appearance")
+					: (dshWindows && section === "agent") || section === "appearance"
 						? replaySettingsEdit(seen, body, authority.record?.[section], explicitField)
 						: body;
 				const res = await fetch(`/api/settings/${section}`, {
@@ -403,14 +402,13 @@ export function SettingsDialogBody({
 				// Only the acknowledged record is canonical: never substitute the
 				// request body, including when normalization leaves the old value.
 				const reply = (await res.json().catch(() => null)) as { settings?: UserSettings; fileAccessError?: string; primaryWarning?: string } | null;
-				const stored = reply?.settings;
-				if (!stored || typeof stored !== "object" || Array.isArray(stored) || stored.version !== 1 ||
-					!stored[section] || typeof stored[section] !== "object" || Array.isArray(stored[section])) {
+				if (!isConfirmedSettingsSection(reply, section)) {
 					if (ticket === writeOrder.current.issued) setError({
 						kind: "unconfirmed", section, message: `${section}: Could not confirm saved settings. Your input has been kept.`,
 					});
 					return false;
 				}
+				const stored = reply.settings;
 				if (ticket >= writeOrder.current.acknowledged) {
 					writeOrder.current.acknowledged = ticket;
 					writeOrder.current.record = stored;
@@ -431,10 +429,9 @@ export function SettingsDialogBody({
 				return false;
 			} finally {
 				authority.pendingWrites--;
-				if (done) {
-					if (authority.dshSave === done.promise) authority.dshSave = undefined;
-					done.resolve();
-				}
+				if (authority.dshSave === done.promise) authority.dshSave = undefined;
+				authority.inFlight.delete(done.promise);
+				done.resolve();
 			}
 		},
 		[changeLanguage, onAppearanceChange, writeOrder],
@@ -598,6 +595,7 @@ export function SettingsDialogBody({
 									<LanguagePicker save={uiLanguage => write("general", { ...record.general, uiLanguage },
 										stored => stored.general?.uiLanguage === uiLanguage)} />
 									{dshWindows && <PermissionSetting />}
+									{dshWindows && <MainCloseBehaviorSetting />}
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
 										onAutoUpdateChange={(on) =>

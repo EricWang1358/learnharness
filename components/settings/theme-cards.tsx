@@ -18,6 +18,7 @@ import { CheckIcon, DownloadIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { exportThemeFile, type AppearanceSettings, type Theme } from "@/src/core";
 import { useUiText } from "../ui-language";
+import { Hint } from "@/components/ui/hint";
 
 /** The selected card's frame: a 2px gap in the dialog surface, then a 1px
  *  ring in the theme accent (the check by the name does the rest). */
@@ -159,7 +160,6 @@ export function ThemeCards({
 							<button
 								type="button"
 								data-testid={`theme-card-${theme.id}`}
-								title={theme.name}
 								aria-pressed={selected}
 								onClick={() => onSelect(theme.id)}
 								className={cn(
@@ -171,7 +171,7 @@ export function ThemeCards({
 								<span className={cn("flex items-center justify-between gap-2", !theme.builtin && "pr-6")}>
 									<span className="flex min-w-0 items-center gap-1.5 font-prose text-base">
 										{selected && <CheckIcon className="size-3.5 shrink-0" strokeWidth={2.5} />}
-										<span className="truncate">{theme.name}</span>
+										<span className="truncate" title={theme.name}>{theme.name}</span>
 									</span>
 									<span className="shrink-0 rounded-sm border border-border px-1.5 font-ui text-xs uppercase tracking-wider text-muted-foreground">
 										{t(theme.builtin ? theme.mode : "custom")}
@@ -179,15 +179,17 @@ export function ThemeCards({
 								</span>
 							</button>
 							{!theme.builtin && (
-								<button
-									type="button"
-									aria-label={t("Remove") + " " + theme.name}
-									data-testid={`theme-remove-${theme.id}`}
-									onClick={() => void remove(theme)}
-									className="absolute right-3 bottom-3 flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-error"
-								>
-									<Trash2Icon className="size-3.5" />
-								</button>
+								<Hint label={t("Remove")}>
+									<button
+										type="button"
+										aria-label={t("Remove") + " " + theme.name}
+										data-testid={`theme-remove-${theme.id}`}
+										onClick={() => void remove(theme)}
+										className="absolute right-3 bottom-3 flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-error"
+									>
+										<Trash2Icon className="size-3.5" />
+									</button>
+								</Hint>
 							)}
 						</div>
 					);

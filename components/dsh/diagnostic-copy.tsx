@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "../ui/button";
+import { Hint } from "@/components/ui/hint";
 import { useUiText } from "../ui-language";
 
 /** Use only public error fields as input. Remove incidental credentials,
@@ -47,10 +48,11 @@ export function CopyTextButton({ text, label, title }: { text: string; label?: s
 		}
 	};
 	const Icon = current?.copied ? Check : Copy;
+	const button = <Button type="button" data-testid="copy-diagnostic" variant="outline" size={label ? "sm" : "xs"} onClick={copy}>
+		<Icon aria-hidden size={13} />{current?.copied ? t("Copied") : label ?? t("Copy details")}
+	</Button>;
 	return <span className={current?.copied === false && label ? "inline-flex w-full min-w-0 flex-col items-start gap-1" : "inline-flex min-w-0 max-w-full flex-col items-start gap-1"}>
-		<Button type="button" data-testid="copy-diagnostic" variant="outline" size={label ? "sm" : "xs"} onClick={copy} title={title}>
-			<Icon aria-hidden size={13} />{current?.copied ? t("Copied") : label ?? t("Copy details")}
-		</Button>
+		{title ? <Hint label={title} side="top">{button}</Hint> : button}
 		<span role="status" aria-atomic="true" className={current?.copied === false ? "text-xs" : "sr-only"}>
 			{current && t(current.copied ? "Copied" : "Select the text to copy it.")}
 		</span>

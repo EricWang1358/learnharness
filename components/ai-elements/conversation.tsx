@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
 import { useUiText } from "@/components/ui-language";
 import { cn } from "@/lib/utils";
 import type { LhViewMessage, LhViewPart } from "@/src/core";
@@ -97,20 +98,22 @@ export const ConversationScrollButton = ({
 
   return (
     !followingLatest && (
-      <Button
-        className={cn(
-          "absolute bottom-4 left-[50%] translate-x-[-50%] rounded-full dark:bg-background dark:hover:bg-muted",
-          className
-        )}
-        onClick={handleScrollToBottom}
-        size="icon"
-        type="button"
-        variant="outline"
-        aria-label={uiText("Scroll to bottom")}
-        {...props}
-      >
-        <ArrowDownIcon className="size-4" />
-      </Button>
+      <Hint label={uiText("Scroll to bottom")} side="top">
+        <Button
+          className={cn(
+            "absolute bottom-4 left-[50%] translate-x-[-50%] rounded-full dark:bg-background dark:hover:bg-muted",
+            className
+          )}
+          onClick={handleScrollToBottom}
+          size="icon"
+          type="button"
+          variant="outline"
+          aria-label={uiText("Scroll to bottom")}
+          {...props}
+        >
+          <ArrowDownIcon className="size-4" />
+        </Button>
+      </Hint>
     )
   );
 };
@@ -150,8 +153,11 @@ export const ConversationDownload = ({
   formatMessage = defaultFormatMessage,
   className,
   children,
+  "aria-label": ariaLabel,
   ...props
 }: ConversationDownloadProps) => {
+  const uiText = useUiText();
+  const label = ariaLabel ?? uiText("Download conversation");
   const handleDownload = useCallback(() => {
     const markdown = messagesToMarkdown(messages, formatMessage);
     const blob = new Blob([markdown], { type: "text/markdown" });
@@ -166,18 +172,21 @@ export const ConversationDownload = ({
   }, [messages, filename, formatMessage]);
 
   return (
-    <Button
-      className={cn(
-        "absolute top-4 right-4 rounded-full dark:bg-background dark:hover:bg-muted",
-        className
-      )}
-      onClick={handleDownload}
-      size="icon"
-      type="button"
-      variant="outline"
-      {...props}
-    >
-      {children ?? <DownloadIcon className="size-4" />}
-    </Button>
+    <Hint label={label} side="bottom">
+      <Button
+        className={cn(
+          "absolute top-4 right-4 rounded-full dark:bg-background dark:hover:bg-muted",
+          className
+        )}
+        onClick={handleDownload}
+        size="icon"
+        type="button"
+        variant="outline"
+        aria-label={label}
+        {...props}
+      >
+        {children ?? <DownloadIcon className="size-4" />}
+      </Button>
+    </Hint>
   );
 };

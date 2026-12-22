@@ -306,7 +306,8 @@ for (const language of ["en", "zh"] as const) test("stable DSH New Session freez
 	assert.equal(editor.textContent, submitted, "pre-commit events cannot make a shadow draft");
 	assert.equal(editor.getAttribute("aria-describedby"), status.id);
 	assert.equal(send.getAttribute("aria-disabled"), "true");
-	assert.equal(send.getAttribute("aria-describedby"), status.id);
+	const sendDescriptions = () => (send.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+	assert.ok(status.id && sendDescriptions().includes(status.id));
 	assert.equal(send.getAttribute("aria-label"), language === "en" ? "Send" : "发送");
 	assert.equal(send.disabled, false, "the initiating button is still focusable");
 	assert.equal(f.query('[data-testid="attach-files"]'), null);
@@ -328,6 +329,7 @@ for (const language of ["en", "zh"] as const) test("stable DSH New Session freez
 	assert.equal(editor.getAttribute("aria-readonly"), null);
 	assert.equal(editor.getAttribute("aria-describedby"), null);
 	assert.equal(send.getAttribute("aria-disabled"), null);
+	assert.ok(!sendDescriptions().includes(status.id));
 	assert.ok(f.query('[data-testid="attach-files"]'));
 	assert.equal(editor.textContent, submitted);
 	assert.equal(f.query('[role="alert"]')?.textContent, language === "en"

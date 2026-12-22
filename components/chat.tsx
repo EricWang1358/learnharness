@@ -59,6 +59,7 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
+import { useSessionTextZoom } from "@/components/session-text-zoom";
 import { reducedDockMotion, createDockMorph, createDockWidthMorph, moveTranscript, questionScrollOrigin } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, requestedCardWidth, rootRem, type QuestionLayout } from "@/components/question-layout";
@@ -1360,6 +1361,7 @@ export function Chat({
 	// composer, then its comment popover. The transcript's scroll element
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
+	const zoomAtRef = useRef(0);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1481,13 +1483,14 @@ export function Chat({
 						return !!open && [...open].some(el => el.dataset.openExplanation === JSON.stringify([id, index]));
 					},
 				})} />}
-			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
-				data-has-history={hasHistory} aria-label={hasHistory ? uiText("Open side conversation") : uiText("Ask a side question")}
-				title={hasHistory ? uiText("Open side conversation") : uiText("Ask a side question")}
-				className={hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
-				onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
-				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
-			</Button>
+			<Hint label={hasHistory ? uiText("Open side conversation") : uiText("Ask a side question")} side="top">
+				<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
+					data-has-history={hasHistory} aria-label={hasHistory ? uiText("Open side conversation") : uiText("Ask a side question")}
+					className={hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
+					onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
+					<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
+				</Button>
+			</Hint>
 		</div>;
 	};
 	const sideThreadOpenRef = useRef(false);
@@ -2241,7 +2244,6 @@ export function Chat({
 								spellCheck={false}
 								data-plugin-chrome-title
 								aria-label={uiText("Session title")}
-								title={uiText("Rename this session")}
 								className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
 							/>
 							{/* flex-1 spacer during rename too, so the chips stay at
@@ -2312,6 +2314,7 @@ export function Chat({
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" targetScrollTop={transcriptScrollTarget} contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
+					<SessionTextZoom transcriptElement={transcriptElement} columnRef={transcriptColumnRef} zoomAtRef={zoomAtRef} />
 					<LessonTranscript reserve={dockReporter} transcriptColumnRef={transcriptColumnRef}
 						scrollContextRef={scrollContextRef} transcriptElement={transcriptElement}
 						reclaimDockExit={(!localStream && !turnInFlight) || status === "error"}>
@@ -2534,6 +2537,7 @@ export function Chat({
 				    fold) and NEVER overlaps the composer. */}
 				<DockOverlay
 					statsPortalHostRef={sessionFindScopeRef}
+					zoomAtRef={zoomAtRef}
 					viewReader={inputViewReader}
 					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 					pending={pending}
@@ -2894,6 +2898,39 @@ export function shouldStampGeometryMute(nextH: number, prevH: number, pending: b
 	return pending && nextH > prevH + 1;
 }
 
+/** Attaches capture-phase Ctrl+wheel prose zoom to the Conversation root so
+ *  it runs before stick-to-bottom, dock forwarding, and browser page zoom. */
+function SessionTextZoom({
+	transcriptElement,
+	columnRef,
+	zoomAtRef,
+}: {
+	transcriptElement: HTMLElement | null;
+	columnRef: RefObject<HTMLDivElement | null>;
+	zoomAtRef: RefObject<number>;
+}) {
+	const scrollContext = useStickToBottomContext();
+	const rootRef = useRef<HTMLElement | null>(null);
+	rootRef.current = scrollContext.scrollRef.current?.parentElement ?? transcriptElement?.parentElement ?? null;
+	const allowTarget = useCallback(
+		(el: Element) => {
+			if (scrollContext.scrollRef.current?.contains(el)) return true;
+			const dock = el.closest("[data-dock-viewport]");
+			return !!dock && !!rootRef.current?.contains(dock);
+		},
+		[scrollContext.scrollRef],
+	);
+	useSessionTextZoom({
+		rootRef,
+		allowTarget,
+		scrollContext,
+		columnRef,
+		zoomAtRef,
+		bindKey: transcriptElement,
+	});
+	return null;
+}
+
 /** Reports the transcript's scroll element once StickToBottom attaches it
  *  (its ref lands after first render, like SessionMessageNavigation's). */
 function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLElement | null) => void }) {
@@ -2943,7 +2980,7 @@ function SessionSyncNotice({ reconciliation, onRetry }: {
 
 /** Host-only composition/test seam; never part of the plugin SDK. */
 export function DockOverlay({
-	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef,
+	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef, zoomAtRef,
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
 	answerImageDraft, practiceDraftKey,
@@ -2985,6 +3022,8 @@ export function DockOverlay({
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
 	/** The local session body, outside the transcript's clipping container. */
 	statsPortalHostRef?: React.RefObject<HTMLElement | null>;
+	/** Stamps Ctrl+wheel zoom ticks so reflow scroll events never fold the dock. */
+	zoomAtRef?: RefObject<number>;
 	pending: ReturnType<typeof pendingQuestionOf>;
 	onPrepareBuiltin: PrepareBuiltinSubmission;
 	answerImageDraft?: ClipboardImageDraft;
@@ -3443,6 +3482,8 @@ export function DockOverlay({
 			// Growth mute (owner round, 2026-10-05): the transcript growing
 			// under a live turn is not the learner leaving.
 			if (Date.now() - growthAtRef.current < 400) return;
+			// Zoom mute: Ctrl+wheel font-size reflow is not the learner leaving.
+			if (zoomAtRef && Date.now() - zoomAtRef.current < 400) return;
 			const d = el.scrollHeight - el.clientHeight - el.scrollTop;
 			if (expandedRef.current) {
 				// INTENT-GATED FOLD (owner ruling, 2026-10-05): distance alone
@@ -3460,7 +3501,7 @@ export function DockOverlay({
 		};
 		el.addEventListener("scroll", onScroll, { passive: true });
 		return () => el.removeEventListener("scroll", onScroll);
-	}, [scrollRef, scrollToBottom]);
+	}, [scrollRef, scrollToBottom, zoomAtRef]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
 	// Only ever called with NATURAL heights — never the animated mid-morph

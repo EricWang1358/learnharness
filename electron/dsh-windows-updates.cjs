@@ -21,6 +21,10 @@ function installerName(version) {
 	return "LearnHarness-DSH-" + version + "-x64-Setup.exe";
 }
 
+function installerUrl(version) {
+	return new URL(release.homepage + "/releases/download/dsh-" + version + "/" + installerName(version));
+}
+
 function quickName(version) {
 	return installerName(version).replace("-Setup.exe", "-Update.lhp");
 }
@@ -88,7 +92,7 @@ function createUpdater(app) {
 			// This also keeps the EXE stable when a new release lands mid-download.
 			const { version } = validateManifest(info);
 			return super.resolveFiles(info).map(file => ({
-				...file, url: new URL(release.homepage + "/releases/download/dsh-" + version + "/" + installerName(version)),
+				...file, url: installerUrl(version),
 			}));
 		}
 	}
@@ -102,4 +106,4 @@ function createUpdater(app) {
 	return updater;
 }
 
-module.exports = { cleanInstalledCopy, createUpdater, feed, installerName, quickName, validateManifest };
+module.exports = { cleanInstalledCopy, createUpdater, feed, installerName, installerUrl, quickName, validateManifest };

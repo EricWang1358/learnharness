@@ -156,21 +156,21 @@ it("empty sources in the management table stay editable with muted names and boo
 		const { document } = parseHTML(render({ selectMode, nodes, expandedClusters: new Set(["f1", "f2", ...(open ? ["chat", "notes"] : [])]) }));
 		const empty = document.querySelector('[data-testid="cluster-checkbox-chat"]')!.closest('[data-chain-nav-row]')!;
 		const populated = document.querySelector('[data-testid="cluster-checkbox-notes"]')!.closest('[data-chain-nav-row]')!;
-		assert.match(empty.querySelector('[title="Rename"]')!.className, /text-muted-foreground\/60/);
+		assert.match(empty.querySelector('[data-source-rename]')!.className, /text-muted-foreground\/60/);
 		const emptyIcon = empty.querySelector('[data-source-icon]')!;
 		assert.equal(emptyIcon.classList.contains("text-muted-foreground/60"), true);
 		assert.equal(emptyIcon.getAttribute("aria-expanded"), String(open));
 		assert.equal(emptyIcon.querySelector("svg")!.classList.contains("lucide-book-open"), open);
 		assert.equal(populated.querySelector('[data-source-icon]')!.classList.contains("text-muted-foreground/60"), false);
-		assert.doesNotMatch(populated.querySelector('[title="Rename"]')!.className, /text-muted-foreground/);
+		assert.doesNotMatch(populated.querySelector('[data-source-rename]')!.className, /text-muted-foreground/);
 		assert.doesNotMatch(empty.className, /opacity-|text-muted-foreground/);
 		assert.equal(empty.getAttribute("draggable"), "true");
 		if (!selectMode) assert.equal(empty.querySelector("input")!.hasAttribute("disabled"), false);
-		const folderName = document.querySelector('[data-testid="folder-row-f1"] [title="Rename"]')!;
+		const folderName = document.querySelector('[data-testid="folder-row-f1"] [data-source-rename]')!;
 		assert.doesNotMatch(folderName.className, /text-muted-foreground/);
 		assert.equal(document.querySelector('[data-testid="folder-icon-f1"]')!.classList.contains("text-muted-foreground/60"), false);
 		const filtered = parseHTML(render({ selectMode, nodes, query: "Named book" })).document;
-		const name = filtered.querySelector('[data-testid="cluster-checkbox-notes"]')!.closest('[data-chain-nav-row]')!.querySelector('[title="Rename"]')!;
+		const name = filtered.querySelector('[data-testid="cluster-checkbox-notes"]')!.closest('[data-chain-nav-row]')!.querySelector('[data-source-rename]')!;
 		assert.doesNotMatch(name.className, /text-muted-foreground/);
 	}
 	const readOnly = parseHTML(render({ onOrganizationChange: undefined })).document;

@@ -86,7 +86,8 @@ test("a no-match search offers an explicit keyboard-accessible refresh that surf
 	const button = q<HTMLButtonElement>('[data-testid="model-catalog-refresh"]')!;
 	assert.equal(button.textContent!.trim(), "Refresh");
 	assert.equal(button.getAttribute("aria-label"), "Refresh model catalog");
-	assert.equal(button.getAttribute("title"), "Refresh model catalog");
+	assert.equal(button.getAttribute("title"), null, "refresh uses the application Hint, not a native title");
+	assert.equal(button.dataset.slot, "tooltip-trigger");
 	assert.equal(button.querySelector("svg")?.getAttribute("aria-hidden"), "true");
 
 	const input = q<HTMLInputElement>('[data-testid="model-search"]')!;

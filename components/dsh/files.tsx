@@ -9,6 +9,7 @@ import { useLargePdfAdvice } from "../large-pdf-advice";
 import { drafts, reconciliationDrafts, type Edit } from "./file-drafts";
 import { HtmlPreview } from "./html-preview";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
+import { Hint } from "@/components/ui/hint";
 
 const parent = (path: string) => path.split("/").slice(0, -1).join("/");
 const md = (path: string) => /\.(?:md|markdown)$/iu.test(path);
@@ -114,10 +115,16 @@ function Editor({ course, path }: { course: string; path: string }) {
 	return <div className="ds-doc">
 		<div className="ds-row">
 			<span className="ds-filename" title={path}>{path.split("/").at(-1)}{dirty ? " " + uiText("· 未保存") : ""}</span>
-			<button className="ds-icon" title={uiText("重新读取原件")} onClick={() => void read()}><RefreshCw size={15} /></button>
+			<Hint label={uiText("重新读取原件")} side="bottom">
+				<button className="ds-icon" aria-label={uiText("重新读取原件")} onClick={() => void read()}><RefreshCw size={15} /></button>
+			</Hint>
 			{md(path) && !conflict && <>
-				<button className="ds-icon" data-testid="dsh-edit" title={edit ? uiText("预览") : uiText("编辑原件")} onClick={() => setEdit(!edit)}>{edit ? <Eye size={16} /> : <Pencil size={15} />}</button>
-				{(edit || dirty) && <button className="ds-button" data-testid="dsh-save" disabled={!doc || readOnly || busy || !dirty} onClick={() => doc && void save(doc.base, doc.text)}><Save size={15} />{uiText("保存")}</button>}
+				<Hint label={edit ? uiText("预览") : uiText("编辑原件")} side="bottom">
+					<button className="ds-icon" data-testid="dsh-edit" aria-label={edit ? uiText("预览") : uiText("编辑原件")} onClick={() => setEdit(!edit)}>{edit ? <Eye size={16} /> : <Pencil size={15} />}</button>
+				</Hint>
+				{(edit || dirty) && <Hint label={uiText("保存")} binding="mod+s" side="bottom">
+					<button className="ds-button" data-testid="dsh-save" disabled={!doc || readOnly || busy || !dirty} onClick={() => doc && void save(doc.base, doc.text)}><Save size={15} />{uiText("保存")}</button>
+				</Hint>}
 			</>}
 		</div>
 		{error && <p className="ds-error">{error.message}</p>}
@@ -230,12 +237,24 @@ export function Files({ course }: { course: string }) {
 	const listStatus = error || (!items ? uiText("读取中…") : !items.length ? uiText("这个文件夹还是空的。") : "");
 	return <>
 		<div className="ds-row ds-filebar">
-			{path ? <button className="ds-icon" onClick={() => open()} title={uiText("返回目录")}><ArrowLeft size={16} /></button>
-				: <button className="ds-icon" title={uiText("上一级")} disabled={!at} onClick={() => setAt(parent(at))}><ArrowUp size={16} /></button>}
-			<button className="ds-filename" title={space.root} onClick={() => { setAt(""); open(); }}>{space.name}{at ? "/" + at : ""}</button>
-			{path && course === w.current && <button className="ds-button" title={uiText("仅将相对路径插入对话草稿，手动发送后再读文件")} data-testid="dsh-reference" onClick={() => reference(path)}><AtSign size={14} />{uiText("引用")}</button>}
-			{!path && <button className="ds-icon" onClick={() => reload(n => n + 1)} title={uiText("刷新目录")}><RefreshCw size={15} /></button>}
-			<button className="ds-icon" onClick={() => w.openFolder(space.id, at)} title={uiText("打开此文件夹")}><FolderOpen size={17} /></button>
+			{path ? <Hint label={uiText("返回目录")} side="bottom">
+				<button className="ds-icon" aria-label={uiText("返回目录")} onClick={() => open()}><ArrowLeft size={16} /></button>
+			</Hint>
+				: <Hint label={uiText("上一级")} side="bottom">
+					<button className="ds-icon" aria-label={uiText("上一级")} disabled={!at} onClick={() => setAt(parent(at))}><ArrowUp size={16} /></button>
+				</Hint>}
+			<Hint label={uiText("返回目录")} description={space.root} side="bottom">
+				<button className="ds-filename" onClick={() => { setAt(""); open(); }}>{space.name}{at ? "/" + at : ""}</button>
+			</Hint>
+			{path && course === w.current && <Hint label={uiText("引用")} description={uiText("仅将相对路径插入对话草稿，手动发送后再读文件")} side="bottom">
+				<button className="ds-button" data-testid="dsh-reference" onClick={() => reference(path)}><AtSign size={14} />{uiText("引用")}</button>
+			</Hint>}
+			{!path && <Hint label={uiText("刷新目录")} side="bottom">
+				<button className="ds-icon" aria-label={uiText("刷新目录")} onClick={() => reload(n => n + 1)}><RefreshCw size={15} /></button>
+			</Hint>}
+			<Hint label={uiText("打开此文件夹")} side="bottom">
+				<button className="ds-icon" aria-label={uiText("打开此文件夹")} onClick={() => w.openFolder(space.id, at)}><FolderOpen size={17} /></button>
+			</Hint>
 		</div>
 		{path ? preview(path) ? <Media key={course + "/" + path} course={course} path={path} previewSize={previewSize} /> : <Editor key={space.id + "/" + course + "/" + path} course={course} path={path} /> : <>
 			{results.length > 0 && !at && <div className="ds-recent"><h3>{uiText("本课成果")}</h3>

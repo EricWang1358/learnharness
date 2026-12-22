@@ -69,6 +69,7 @@ const STORAGE_KEY = "lh:sidebar-open";
  */
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
 import type { MainUpdateState, UpdateState } from "@/components/settings/update-settings.tsx";
+import type { MainCloseBehaviorBridge } from "@/components/settings/close-behavior-setting.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
 import { LargePdfAdviceProvider } from "@/components/large-pdf-advice";
 import type { DesktopUIPreferences } from "@/components/ui-preferences";
@@ -126,6 +127,8 @@ declare global {
 			onOpenSettings?: (cb: (section: string) => void) => () => void;
 			takeStartupMessage?: () => Promise<StartupMessageOffer | null>;
 			dismissStartupMessage?: (id: string) => Promise<boolean>;
+			/** Windows Main close-window preference bridge (Main tray enabled only). */
+			mainCloseBehavior?: MainCloseBehaviorBridge;
 		};
 	}
 }
@@ -1034,10 +1037,10 @@ function SessionsSidebar() {
 				<WorkspaceNav />
 				{/* Core doors always lead explicit plugin sidebar placements. */}
 				<PluginSidebarActions>
+					<Hint label={w ? uiText("新建课程") : uiText("Teaching")} action="new-session" side="right">
 					<button
 						type="button"
 						data-testid="new-session"
-						title={w ? uiText("新建课程") : uiText("Teaching")}
 						onClick={() => void newSession()}
 						className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
@@ -1045,10 +1048,11 @@ function SessionsSidebar() {
 						<span className="min-w-0 truncate">{w ? uiText("新建课程") : uiText("Teaching")}</span>
 						<span className="sr-only">{uiText("create a new teaching session")}</span>
 					</button>
+					</Hint>
+					<Hint label={w ? uiText("新建练习") : uiText("Practice")} side="right">
 					<button
 						type="button"
 						data-testid="new-session-practice"
-						title={w ? uiText("新建练习") : uiText("Practice")}
 						onClick={() => router.push("/chat/new?mode=practice")}
 						className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
@@ -1056,6 +1060,7 @@ function SessionsSidebar() {
 						<span className="min-w-0 truncate">{w ? uiText("新建练习") : uiText("Practice")}</span>
 						<span className="sr-only">{uiText("create a new practice session")}</span>
 					</button>
+					</Hint>
 				</PluginSidebarActions>
 
 				<div className="mx-3 mb-2 flex items-center gap-2">

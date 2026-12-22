@@ -79,7 +79,11 @@ let stdoutMirror = "unused";
 
 const dshMain = packagedMetadata.name === "learnharness-dsh-main" && process.platform === "win32";
 const dshDesktop = dshMain || (packagedMetadata.name === "learnharness-dsh" && process.platform === "win32");
-const dshRelease = dshDesktop && !dshMain && app.isPackaged;
+const packagedDsh = dshDesktop && app.isPackaged;
+const dshRelease = packagedDsh && !dshMain;
+let splash;
+let mainTray;
+let quitting = false;
 const quickStart = dshRelease && /^\.dsh-quick-[a-zA-Z0-9]{6}$/.test(process.env.LH_DSH_QUICK_START) && process.env.LH_DSH_QUICK_START;
 const rolledBack = dshRelease && /^\d+\.\d+\.\d+$/.test(process.env.LH_DSH_ROLLED_BACK) && process.env.LH_DSH_ROLLED_BACK;
 delete process.env.LH_DSH_QUICK_START;
@@ -191,7 +195,8 @@ if (process.argv.includes("--browser-service")) {
 		app.quit();
 	} else {
 		app.on("second-instance", () => {
-			const win = trustedAppWindows.values().next().value ?? reopenWindow?.();
+			if (quitting || mainTray?.restore()) return;
+			const win = splash?.window ?? trustedAppWindows.values().next().value ?? reopenWindow?.();
 			if (win) {
 				if (win.isMinimized()) win.restore();
 				win.focus();
@@ -421,7 +426,9 @@ function createWindow(url, beforeLoad, { deferLoad = false } = {}) {
 			sandbox: true,
 			nodeIntegration: false,
 			...(process.env.LH_DEV_URL ? { additionalArguments: ["--lh-web-subscriptions"] } :
-				dshDesktop && desktopAPISecret ? { additionalArguments: ["--lh-dsh-workspace", ...(!dshMain ? ["--lh-dsh-release-updates"] : [])] } : {}),
+				dshDesktop && desktopAPISecret ? { additionalArguments: ["--lh-dsh-workspace",
+					...(!dshMain ? ["--lh-dsh-release-updates"] : []),
+					...(packagedDsh && dshMain && deferLoad ? ["--lh-dsh-main-tray"] : [])] } : {}),
 			preload: path.join(__dirname, "preload.cjs"),
 		},
 		// Live-resize + first-paint flash (owner, 2026-09-17): during a resize
@@ -497,7 +504,8 @@ function createWindow(url, beforeLoad, { deferLoad = false } = {}) {
 		event.preventDefault();
 	});
 
-	win.once("ready-to-show", () => win.show());
+	if (deferLoad && splash) splash.attach(win);
+	else win.once("ready-to-show", () => win.show());
 	return win;
 }
 
@@ -725,6 +733,7 @@ function setupAutoUpdater(origin) {
  * request until React subscribes, including when all macOS windows closed. */
 function checkForUpdatesFromMenu() {
 	try {
+		mainTray?.restore();
 		const win = trustedAppWindows.values().next().value ?? reopenWindow?.();
 		if (win) {
 			if (win.isMinimized()) win.restore();
@@ -773,7 +782,7 @@ function installMenu() {
 				{ role: "hide" },
 				{ role: "hideOthers" },
 				{ type: "separator" },
-				{ role: "quit" },
+				packagedDsh && dshMain ? { label: "彻底退出", click: () => { void mainTray?.requestExit(); } } : { role: "quit" },
 			],
 		},
 		{ label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
@@ -813,14 +822,20 @@ function installMenu() {
 }
 
 async function main() {
-	if (!dshRelease) return startDesktop();
+	if (!packagedDsh) return startDesktop();
 	try {
 		await startDesktop();
 	} catch (error) {
+		if (quitting) return;
 		log("DSH startup failed: " + (error?.message ?? error));
 		// A startup failure can leave the single-instance lock with no window
 		// to focus. Never shut down a classroom that has already opened.
-		if (trustedAppWindows.size) return;
+		if (trustedAppWindows.size) return void splash?.reveal();
+		// Remove the splash before the error, without an ordinary quit
+		// racing the dialog when it was the only window.
+		quitting = true;
+		mainTray?.dispose();
+		splash?.finish();
 		try {
 			try { killServer(); } catch (cleanup) { log("DSH startup cleanup failed: " + cleanup.message); }
 			app.releaseSingleInstanceLock();
@@ -842,15 +857,16 @@ async function startDesktop() {
 		chatgpt?.pause();
 		subscriptions?.pause();
 		// macOS convention: the app stays resident, reactivated from the Dock.
-		if (process.platform !== "darwin") app.quit();
+		if (!quitting && process.platform !== "darwin") app.quit();
 	});
 
 	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", killServer);
+	app.on("before-quit", () => { quitting = true; killServer(); });
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 
 	await app.whenReady();
+	if (quitting) return;
 	if (dshRelease) require("./dsh-startup.cjs").checkDshInstallation(path.join(process.resourcesPath, "server"));
 	// A manual upgrade from an older Release has no updater flag. Check the
 	// Release profile before the classroom server creates data on first run.
@@ -865,12 +881,19 @@ async function startDesktop() {
 	});
 	appearance = readAppearance(dataDir);
 	nativeTheme.themeSource = themeSourceFor(appearance.mode);
+	if (packagedDsh) {
+		splash = require("./dsh-splash.cjs").openSplash({
+			app, BrowserWindow, colors: chromeColors(appearance), log,
+			reducedMotion: electron.systemPreferences.getAnimationSettings().prefersReducedMotion,
+		});
+	}
 
 	// Dev mode: point at a running `next dev` server (LH_DEV_URL) — no
 	// spawn, no packaging, full HMR. The rest of this shell still applies
 	// (guards, menu, single instance).
 	const devUrl = process.env.LH_DEV_URL;
 	const url = devUrl ?? `http://127.0.0.1:${await freePort()}`;
+	if (quitting) return;
 	if (!devUrl) {
 		desktopAPISecret = randomBytes(32).toString("hex");
 		const ownedOrigin = new URL(url).origin;
@@ -896,16 +919,18 @@ async function startDesktop() {
 			},
 		});
 		await subscriptions.ready;
+		if (quitting) return;
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
 		const port = new URL(url).port;
-		if (dshRelease) {
+		if (packagedDsh) {
 			const { waitForDshServer } = require("./dsh-startup.cjs");
 			if (!await startServer(port, child => waitForDshServer(app, child, url))) return;
 		} else {
 			await startServer(port);
 			await waitUntilUp(url);
 		}
+		if (quitting) return;
 		log(`server up: ${url}`);
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
@@ -1045,6 +1070,7 @@ async function startDesktop() {
 		appearance = normalizeAppearance(next);
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);
 		for (const win of trustedAppWindows) applyChrome(win);
+		splash?.onAppearance(event.sender);
 	});
 	// Open in the current DSH workspace. The graph remains at / and
 	// switching to it must not create an empty course on disk.
@@ -1054,6 +1080,43 @@ async function startDesktop() {
 		if (!trustedAppWindows.size) reopenWindow();
 	});
 	const initialWindow = createWindow(startPage, firstWindow => {
+		if (packagedDsh && dshMain) {
+			try {
+				mainTray = require("./dsh-main-tray.cjs").installMainTray({
+					electron, win: firstWindow, origin: new URL(url).origin,
+					getIcon: () => app.getFileIcon(process.execPath), isQuitting: () => quitting,
+				});
+			} catch (error) {
+				// An unavailable tray must never leave startup with an invisible window.
+				log("Main tray unavailable: " + error.message);
+				// Even if the tray module cannot load, X and the menu must not
+				// silently interrupt an active class. Never hide without a tray.
+				let confirming = false;
+				const requestExit = async () => {
+					if (confirming || quitting || firstWindow.isDestroyed()) return;
+					confirming = true;
+					try {
+						const { response } = await dialog.showMessageBox(firstWindow, {
+							title: PRODUCT_NAME, type: "warning", message: `彻底退出 ${PRODUCT_NAME}？`,
+							detail: "托盘暂不可用。彻底退出可能会中断正在执行的任务。",
+							buttons: ["彻底退出", "取消"], cancelId: 1, defaultId: 1,
+						});
+						if (response === 0 && !quitting && !firstWindow.isDestroyed()) app.quit();
+					} catch {
+						if (!quitting && !firstWindow.isDestroyed()) dialog.showErrorBox(PRODUCT_NAME, "无法显示关闭提示。");
+					} finally { confirming = false; }
+				};
+				const onClose = event => {
+					if (quitting) return;
+					event.preventDefault();
+					void requestExit();
+				};
+				const dispose = () => firstWindow.removeListener("close", onClose);
+				firstWindow.on("close", onClose);
+				firstWindow.once("session-end", dispose);
+				mainTray = { requestExit, dispose, restore: () => false };
+			}
+		}
 		const fromFirstWindow = event => !firstWindow.isDestroyed() && event.sender === firstWindow.webContents &&
 			trustedSender(event, new URL(url).origin, BrowserWindow);
 		if (dshRelease) ipcMain.handle("lh:update:highlights", event => {
@@ -1067,8 +1130,8 @@ async function startDesktop() {
 		}
 		ipcMain.handle("lh:startup-message:take", event => messages && fromFirstWindow(event) ? messages.take() : null);
 		ipcMain.handle("lh:startup-message:dismiss", (event, id) => !!messages && fromFirstWindow(event) && messages.dismiss(id));
-	}, { deferLoad: dshRelease });
-	const dshInitialLoad = dshRelease
+	}, { deferLoad: packagedDsh });
+	const dshInitialLoad = packagedDsh
 		? require("./dsh-startup.cjs").loadDshInitialWindow(app, initialWindow, startPage)
 		: null;
 	if (!dshInitialLoad) log(`window open: ${url}`);

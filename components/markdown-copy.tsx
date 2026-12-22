@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { Hint } from "@/components/ui/hint";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { useUiText } from "@/components/ui-language";
@@ -80,44 +81,45 @@ export function MarkdownCopy({
 	}, []);
 	return (
 		<span className={cn("relative inline-flex", className)}>
-			<button
-				type="button"
-				aria-label={uiText(label)}
-				title={toolbar || turn ? uiText(label) : undefined}
-				data-testid={turn ? "copy-lesson-turn" : toolbar ? "copy-selection-markdown" : "md-copy"}
-				onPointerDown={toolbar ? e => e.preventDefault() : undefined}
-				className={toolbar
-					? "inline-flex h-6 items-center gap-1 rounded-md border bg-popover px-2 text-xs font-medium shadow-md hover:bg-accent"
-					: turn ? "flex size-6 items-center justify-center rounded-md text-muted-foreground/50 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-					: "flex size-6 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/md:opacity-100"}
-				onClick={(e) => {
-					blurAfterPointerClick(e);
-					const button = e.currentTarget;
-					const doc = button.ownerDocument;
-					const origin = e.detail === 0 && doc.activeElement === button ? button : undefined;
-					const owner = origin && layers?.ownerOf(origin);
-					const foreground = origin && layers?.getTopLayerFor(origin);
-					const attempt = ++attemptRef.current;
-					window.clearTimeout(timerRef.current);
-					setFeedback("idle");
-					const text = getText();
-					if (text === undefined) { setFeedback("failed"); return; }
-					void copyText(text, origin).then(({ ok, lostOrigin }) => {
-						if (attempt !== attemptRef.current) return;
-						// Only undo focus displacement caused by this copy's own temporary selection.
-						if (origin && lostOrigin && doc.activeElement === doc.body && doc.hasFocus?.() !== false &&
-							owner === layers?.ownerOf(origin) && foreground === layers?.getTopLayerFor(origin) &&
-							isInteractionScopeEligible(origin, layers)) origin.focus({ preventScroll: true });
-						setFeedback(ok ? "copied" : "failed");
-						if (ok) timerRef.current = window.setTimeout(() => {
-							if (attempt === attemptRef.current) setFeedback("idle");
-						}, 1500);
-					});
-				}}
-			>
-				{feedback === "copied" ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-				{toolbar && <span>{uiText(feedback === "failed" ? "Copy failed. Try again." : label)}</span>}
-			</button>
+			<Hint label={uiText(label)} side="top">
+				<button
+					type="button"
+					aria-label={uiText(label)}
+					data-testid={turn ? "copy-lesson-turn" : toolbar ? "copy-selection-markdown" : "md-copy"}
+					onPointerDown={toolbar ? e => e.preventDefault() : undefined}
+					className={toolbar
+						? "inline-flex h-6 items-center gap-1 rounded-md border bg-popover px-2 text-xs font-medium shadow-md hover:bg-accent"
+						: turn ? "flex size-6 items-center justify-center rounded-md text-muted-foreground/50 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+						: "flex size-6 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/md:opacity-100"}
+					onClick={(e) => {
+						blurAfterPointerClick(e);
+						const button = e.currentTarget;
+						const doc = button.ownerDocument;
+						const origin = e.detail === 0 && doc.activeElement === button ? button : undefined;
+						const owner = origin && layers?.ownerOf(origin);
+						const foreground = origin && layers?.getTopLayerFor(origin);
+						const attempt = ++attemptRef.current;
+						window.clearTimeout(timerRef.current);
+						setFeedback("idle");
+						const text = getText();
+						if (text === undefined) { setFeedback("failed"); return; }
+						void copyText(text, origin).then(({ ok, lostOrigin }) => {
+							if (attempt !== attemptRef.current) return;
+							// Only undo focus displacement caused by this copy's own temporary selection.
+							if (origin && lostOrigin && doc.activeElement === doc.body && doc.hasFocus?.() !== false &&
+								owner === layers?.ownerOf(origin) && foreground === layers?.getTopLayerFor(origin) &&
+								isInteractionScopeEligible(origin, layers)) origin.focus({ preventScroll: true });
+							setFeedback(ok ? "copied" : "failed");
+							if (ok) timerRef.current = window.setTimeout(() => {
+								if (attempt === attemptRef.current) setFeedback("idle");
+							}, 1500);
+						});
+					}}
+				>
+					{feedback === "copied" ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+					{toolbar && <span>{uiText(feedback === "failed" ? "Copy failed. Try again." : label)}</span>}
+				</button>
+			</Hint>
 			<span role="status" aria-atomic="true" className={!toolbar && feedback === "failed"
 				? "pointer-events-none absolute right-0 top-full z-20 mt-1 w-max max-w-40 rounded-md border border-destructive/30 bg-card px-2 py-1 text-xs text-destructive shadow-sm"
 				: "sr-only"}>

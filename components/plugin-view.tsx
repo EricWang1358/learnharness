@@ -43,7 +43,7 @@ export function PluginViewScreen({ pluginId, viewId }: { pluginId: string; viewI
 			<PluginTopBarActions context={{ placement: "top-bar", surface: "plugin-view", pluginId, viewId }}
 				surfaceTarget={!loading && view && plugin?.info.enabled ? surfaceTarget : undefined} />
 			<Hint label={uiText("Plugin settings")} side="bottom">
-				<Button variant="ghost" size="icon" aria-label={uiText("Plugin settings")} title={uiText("Plugin settings")} className="shrink-0" onClick={() => open(`plugin:${pluginId}`)}><SettingsIcon className="size-4" /></Button>
+				<Button variant="ghost" size="icon" aria-label={uiText("Plugin settings")} className="shrink-0" onClick={() => open(`plugin:${pluginId}`)}><SettingsIcon className="size-4" /></Button>
 			</Hint>
 		</TopBar>
 		<div ref={bodyRef} data-page-main-body="" className="relative flex min-h-0 min-w-0 flex-1">

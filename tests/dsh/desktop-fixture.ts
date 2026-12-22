@@ -10,6 +10,25 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { tutorFixture } from "./upstream.ts";
 import type { WorkspaceView } from "../../src/core/dsh-workspace.ts";
 
+// The toolbar can receive focus before React attaches the handler. Retry focus
+// only until the hint opens, then wait for the workspace request to fill it.
+export async function waitForCourseSpace(page: import("puppeteer-core").Page, root: string) {
+	await page.waitForFunction(expected => {
+		const button = document.querySelector<HTMLButtonElement>('[data-testid="dsh-course-space"]');
+		if (!button) return false;
+		const ids = (button.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+		const hint = ids.map(id => document.getElementById(id)).find(el => el?.getAttribute("role") === "tooltip");
+		if (!hint) {
+			if (document.activeElement === button) button.blur();
+			button.focus();
+			return false;
+		}
+		if (!hint.textContent?.includes(expected)) return false;
+		button.blur();
+		return true;
+	}, { polling: 100 }, root);
+}
+
 export async function desktopFixture(t: TestContext, fixture: Awaited<ReturnType<typeof tutorFixture>>, profile = "LearnHarness DSH Main/data", patch = "") {
 	const { home, env, trackChild } = fixture;
 	const root = resolve(process.env.LH_DSH_SMOKE_SERVER ?? ".next");

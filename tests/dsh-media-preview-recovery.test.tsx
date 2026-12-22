@@ -112,7 +112,7 @@ async function mount(t: TestContext, lang: "en" | "zh" = "en", pdfBytes = 64) {
 		pdf: () => node<HTMLIFrameElement>(pane + "iframe"),
 		openImage: () => click(node<HTMLButtonElement>('[data-testid="fixture-image"]')),
 		openPdf: () => click(node<HTMLButtonElement>('[data-testid="fixture-pdf"]')),
-		back: () => click(node<HTMLButtonElement>(pane + 'button[title="' + (lang === "en" ? "Back to folder" : "返回目录") + '"]')),
+		back: () => click(node<HTMLButtonElement>(pane + 'button[aria-label="' + (lang === "en" ? "Back to folder" : "返回目录") + '"]')),
 		reopenImage: () => click(node<HTMLButtonElement>(pane + 'button[title="' + imagePath + '"]')),
 		reopenPdf: () => click(node<HTMLButtonElement>(pane + 'button[title="' + pdfPath + '"]')),
 		reference: () => click(node<HTMLButtonElement>('[data-testid="dsh-reference"]')),

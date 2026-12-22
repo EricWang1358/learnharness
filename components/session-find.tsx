@@ -11,6 +11,8 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "./plugin-input-focus";
 import { composingQuestionKey } from "./plugin-question-keys";
 import { rightPanelOrigin } from "./right-panel-state";
+import { Hint } from "@/components/ui/hint";
+import { useUiText } from "./ui-language";
 
 export const SESSION_FIND_HIGHLIGHT = "lh-session-find";
 export const SESSION_FIND_ACTIVE_HIGHLIGHT = "lh-session-find-active";
@@ -62,6 +64,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 	scopeRef: RefObject<HTMLDivElement | null>;
 	scrollContextRef: RefObject<SessionScrollContext | null>;
 }) {
+	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
@@ -192,17 +195,23 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			<output aria-live="polite" data-testid="session-find-count" className="shrink-0 text-xs tabular-nums text-muted-foreground">
 				{query ? `${result.index + 1}/${result.count}` : ""}
 			</output>
-			<button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" className={buttonClass}
+			<Hint label={uiText("Previous match")} binding="shift+enter" side="bottom">
+			<button type="button" aria-label="Previous match" className={buttonClass}
 				disabled={!result.count} onMouseDown={(event) => event.preventDefault()} onClick={() => step(-1)}>
 				<ChevronUpIcon className="size-4" aria-hidden />
 			</button>
-			<button type="button" aria-label="Next match" title="Next match (Enter)" className={buttonClass}
+			</Hint>
+			<Hint label={uiText("Next match")} binding="enter" side="bottom">
+			<button type="button" aria-label="Next match" className={buttonClass}
 				disabled={!result.count} onMouseDown={(event) => event.preventDefault()} onClick={() => step(1)}>
 				<ChevronDownIcon className="size-4" aria-hidden />
 			</button>
-			<button type="button" aria-label="Close Find" title="Close Find (Esc)" className={buttonClass} onClick={close}>
+			</Hint>
+			<Hint label={uiText("Close Find")} binding="escape" side="bottom">
+			<button type="button" aria-label="Close Find" className={buttonClass} onClick={close}>
 				<XIcon className="size-4" aria-hidden />
 			</button>
+			</Hint>
 		</div>
 	);
 }

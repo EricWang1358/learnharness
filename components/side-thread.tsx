@@ -9,6 +9,7 @@ import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
 import { Button } from "./ui/button";
+import { Hint } from "@/components/ui/hint";
 import { HostCloseButton } from "./host-close-button";
 import { Textarea } from "./ui/textarea";
 import { fitResizableSideThreadFrame, placeSideThread, resizeSideThread, type SideThreadFrame, type SideThreadResizeEdge, type SideThreadPlacement, type SideThreadViewport } from "./side-thread-float";
@@ -56,8 +57,10 @@ function Passage({ text, chatId, sourceMessageId, selector, citation: savedCitat
 	if (!actions?.openSource || (!savedCitation && (!chatId || !sourceMessageId))) return quote;
 	const citation: TutorCitation = savedCitation ?? { version: 1, chatId: chatId!, messageId: sourceMessageId!, text,
 		...(selector ?? { start: 0, end: text.length, prefix: "", suffix: "" }) };
-	return <button type="button" data-testid="side-passage-link" aria-label={uiText("Show the quoted tutor text")} title={uiText("Show in the lesson")}
-		className="cursor-pointer rounded-sm text-left hover:bg-accent/50" onClick={(event) => actions.openSource!(citation, event.currentTarget)}>{quote}</button>;
+	return <Hint label={uiText("Show in the lesson")} side="top">
+		<button type="button" data-testid="side-passage-link" aria-label={uiText("Show the quoted tutor text")}
+			className="cursor-pointer rounded-sm text-left hover:bg-accent/50" onClick={(event) => actions.openSource!(citation, event.currentTarget)}>{quote}</button>
+	</Hint>;
 }
 
 /** Sample locally: microphone frames must not rerender the chat/composer. */
@@ -148,11 +151,15 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				{onDragStart && <GripVertical aria-hidden="true" className="-ml-1 size-3.5 text-muted-foreground" />}
 				<MessageCircleQuestion aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 				<span className="min-w-0 flex-1 truncate font-ui text-xs text-muted-foreground">{uiText("Side question")}</span>
-				<Button type="button" size="icon-xs" variant="ghost" aria-label={state.mode === "popover" ? uiText("Dock side conversation") : uiText("Float side conversation")}
-					title={state.mode === "popover" ? uiText("Pin to side") : uiText("Unpin to float")} onClick={state.mode === "popover" ? onExpand : onFloat}>
-					{state.mode === "popover" ? <Pin aria-hidden="true" /> : <PinOff aria-hidden="true" />}
-				</Button>
-				<HostCloseButton aria-label={uiText("Close side conversation")} title={uiText("Close")} onClick={onClose} />
+				<Hint label={state.mode === "popover" ? uiText("Pin to side") : uiText("Unpin to float")} side="bottom">
+					<Button type="button" size="icon-xs" variant="ghost" aria-label={state.mode === "popover" ? uiText("Dock side conversation") : uiText("Float side conversation")}
+						onClick={state.mode === "popover" ? onExpand : onFloat}>
+						{state.mode === "popover" ? <Pin aria-hidden="true" /> : <PinOff aria-hidden="true" />}
+					</Button>
+				</Hint>
+				<Hint label={uiText("Close")} binding="escape" side="bottom">
+					<HostCloseButton aria-label={uiText("Close side conversation")} onClick={onClose} />
+				</Hint>
 			</div>}
 			<div ref={scrollRef} data-side-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose">
 				{state.messages.map((message) => (
@@ -194,19 +201,23 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 						}} />
 					{dictation && <div className="absolute right-1 bottom-1 flex h-7 items-center gap-1">
 						{dictation.phase === "recording" && <SideInputMeter levelRef={dictation.levelRef} />}
-						<button type="button" data-testid="side-dictation-toggle"
-						aria-label={dictation.active ? uiText("Stop side dictation") : uiText("Start side dictation")} aria-pressed={dictation.active}
-						title={dictation.error ?? (dictation.active ? uiText("Stop side dictation") : uiText("Dictate side question"))}
-						disabled={dictation.blocked || dictation.phase === "stopping"} onClick={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.toggle(); }}
-						className={`flex size-7 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
-						{dictation.active && dictation.cancel ? <Square aria-hidden="true" className="size-3.5" /> : <Mic aria-hidden="true" className="size-3.5" />}
-					</button></div>}
+						<Hint label={dictation.error ?? (dictation.active ? uiText("Stop side dictation") : uiText("Dictate side question"))} action={dictation.error ? undefined : "toggle-dictation"} side="top">
+							<button type="button" data-testid="side-dictation-toggle"
+								aria-label={dictation.active ? uiText("Stop side dictation") : uiText("Start side dictation")} aria-pressed={dictation.active}
+								disabled={dictation.blocked || dictation.phase === "stopping"} onClick={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.toggle(); }}
+								className={`flex size-7 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
+								{dictation.active && dictation.cancel ? <Square aria-hidden="true" className="size-3.5" /> : <Mic aria-hidden="true" className="size-3.5" />}
+							</button>
+						</Hint>
+					</div>}
 					</div>
-					<button type="button" aria-label={state.answering ? uiText("Stop side answer") : uiText("Send side question")}
-						disabled={!state.answering && !question.trim() && !dictation?.active} onClick={state.answering ? onStop : () => void submit()}
-						className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>
-						{state.answering ? <Square aria-hidden="true" className="size-4" /> : <CornerDownLeft aria-hidden="true" className="size-5" />}
-					</button>
+					<Hint label={state.answering ? uiText("Stop side answer") : uiText("Send side question")} binding={state.answering ? undefined : "enter"} side="top">
+						<button type="button" aria-label={state.answering ? uiText("Stop side answer") : uiText("Send side question")}
+							disabled={!state.answering && !question.trim() && !dictation?.active} onClick={state.answering ? onStop : () => void submit()}
+							className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>
+							{state.answering ? <Square aria-hidden="true" className="size-4" /> : <CornerDownLeft aria-hidden="true" className="size-5" />}
+						</button>
+					</Hint>
 				</div>
 			</div>
 		</div>

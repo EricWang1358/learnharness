@@ -330,7 +330,10 @@ test("packaged Windows DSH · an open teaching check keeps reading and answer di
 		const picker = sel("dsh-voice-picker");
 		await page.waitForSelector(picker, { visible: true });
 		assert.equal((await read(picker))?.trim(), "本机");
-		assert.match(await page.$eval(picker, el => el.getAttribute("title") ?? ""), /SenseVoice/);
+		assert.equal(await page.$eval(picker, el => el.getAttribute("title")), null);
+		await page.locator(picker).hover();
+		await page.waitForSelector('[data-slot="tooltip-content"]', { visible: true });
+		assert.match(await page.$eval('[data-slot="tooltip-content"]', el => el.textContent ?? ""), /SenseVoice/);
 		// A disconnected device remains selected until an explicit change.
 		// Opening the page to inspect that state must not capture any audio.
 		const deviceKey = "dsh.voice.inputDevice";

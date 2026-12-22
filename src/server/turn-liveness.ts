@@ -18,15 +18,22 @@
  * record + mount continuation on the next visit. The TTL is a leak guard for
  * teacher turns whose onFinish never fires. Preparation owners are pinned
  * until their callback settles: expiring an executing grader would admit a
- * second writer. Handoff restores the teacher TTL with a fresh timestamp.
+ * second writer. Handoff restores the teacher TTL with a fresh timestamp by
+ * default, or keeps ownership pinned until explicit endTurn when requested.
  */
 
 import { emit } from "../core/events.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 
+export interface TurnHandoffOptions {
+	/** Keep ownership pinned until explicit endTurn instead of the ordinary teacher TTL. */
+	untilSettled?: boolean;
+}
+
 interface TurnOwner {
 	token: object;
 	preparing: boolean;
+	untilSettled?: boolean;
 }
 
 interface LhGlobal {
@@ -99,11 +106,14 @@ export function isTurnOwner(chatId: string, owner: object): boolean {
 	return isTurnRunning(chatId) && owners().get(chatId)?.token === owner;
 }
 
-/** Transfer the pinned preparation to the ordinary teacher TTL, without
- * ending/restarting the turn or emitting another lifecycle event. */
-export function handoffTurn(chatId: string, owner: object): boolean {
+/** Transfer the pinned preparation without ending/restarting the turn or
+ * emitting another lifecycle event. Defaults to the ordinary teacher TTL;
+ * `{ untilSettled: true }` keeps ownership pinned until explicit endTurn. */
+export function handoffTurn(chatId: string, owner: object, options?: TurnHandoffOptions): boolean {
 	if (!isTurnOwner(chatId, owner)) return false;
-	owners().get(chatId)!.preparing = false;
+	const entry = owners().get(chatId)!;
+	entry.preparing = false;
+	entry.untilSettled = Boolean(options?.untilSettled);
 	inFlight.set(chatId, Date.now());
 	return true;
 }
@@ -116,7 +126,8 @@ export function handoffTurn(chatId: string, owner: object): boolean {
 export function isTurnRunning(chatId: string): boolean {
 	const since = inFlight.get(chatId);
 	if (since === undefined) return false;
-	if (!owners().get(chatId)?.preparing && Date.now() - since > MAX_TURN_MS) {
+	const entry = owners().get(chatId);
+	if (!entry?.preparing && !entry?.untilSettled && Date.now() - since > MAX_TURN_MS) {
 		inFlight.delete(chatId);
 		owners().delete(chatId);
 		return false;

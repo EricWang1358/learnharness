@@ -12,6 +12,7 @@ import { usePluginMenuDismiss } from "./plugin-model-picker";
 import { ThinkingMenuList } from "./settings/model-menu";
 import { SearchMenuList } from "./settings/search-menu-list";
 import { Button } from "./ui/button";
+import { Hint } from "@/components/ui/hint";
 
 type Status = ProductDshModelStatus | { status: "checking" | "unavailable" | "cold" };
 type Picker = { choices: ProductDshChoice[]; choice?: ProductDshChoice };
@@ -122,12 +123,14 @@ export function ProductDshModelNotice({ disabled, required, onSaved }: {
 					{selected.effort !== undefined && <> ({selected.effort})</>}</span> {uiText("· Connection not checked.")}</>}
 		</p>
 		<div className="flex items-center gap-1">
-			<Button type="button" size="icon-sm" variant="ghost" aria-label={uiText("Refresh")} title={uiText("Refresh saved model")}
-				disabled={disabled || status.status === "checking" || open} onClick={() => {
-					setError(undefined);
-					setStatus({ status: "checking" });
-					setRevision(revision + 1);
-				}}><RefreshCw className="size-3.5" aria-hidden /></Button>
+			<Hint label={uiText("Refresh saved model")} side="top">
+				<Button type="button" size="icon-sm" variant="ghost" aria-label={uiText("Refresh")}
+					disabled={disabled || status.status === "checking" || open} onClick={() => {
+						setError(undefined);
+						setStatus({ status: "checking" });
+						setRevision(revision + 1);
+					}}><RefreshCw className="size-3.5" aria-hidden /></Button>
+			</Hint>
 			<div ref={anchor} className="relative inline-flex">
 				<ModelPickerPill aria-label={uiText("DSH model")} aria-expanded={open} disabled={disabled || status.status === "checking" || busy === "saving"}
 					onClick={() => open ? close() : void edit()}>{selected ? uiText("Change model") : uiText("Choose model")}</ModelPickerPill>

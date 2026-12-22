@@ -21,6 +21,7 @@ export type UpdateState = {
 	installedHighlights?: UpdateHighlights;
 	ticket?: number;
 	fullSize?: number;
+	estimatedDownloadSize?: number;
 	quick?: boolean;
 	quickSize?: number;
 	preparing?: boolean;
@@ -84,12 +85,25 @@ function transferRate(bytes?: number | null) {
 	return " · " + (bytes >= 1048576 ? mib(bytes) + " MiB/s" : Math.max(1, Math.round(bytes / 1024)) + " KiB/s");
 }
 
+function validDeltaEstimate(state: UpdateState) {
+	if (state.quick) return undefined;
+	const { estimatedDownloadSize: estimate, fullSize } = state;
+	if (typeof estimate !== "number" || !Number.isSafeInteger(estimate) || estimate <= 0) return undefined;
+	if (typeof fullSize !== "number" || !Number.isSafeInteger(fullSize) || estimate >= fullSize) return undefined;
+	return { estimate, fullSize };
+}
+
 function dshStatusText(state: UpdateState, zh: boolean) {
 	const version = state.version;
 	switch (state.status) {
 		case "available": {
 			const label = zh ? "发现新版本 " + version : "Version " + version + " available";
 			if (state.quick && state.quickSize) return label + (zh ? " · 轻量更新约 " : " · Lightweight update ~") + mib(state.quickSize) + " MiB";
+			const delta = validDeltaEstimate(state);
+			if (delta) {
+				const size = mib(delta.estimate) > 0 ? mib(delta.estimate) + " MiB" : zh ? "不足 0.1 MiB" : "< 0.1 MiB";
+				return label + (zh ? " · 预计下载 " : " · Estimated ") + size;
+			}
 			if (!state.fullSize) return label;
 			return label + (zh ? " · 完整包 " : " · Full installer ") + mib(state.fullSize) + " MiB";
 		}
@@ -119,10 +133,22 @@ function dshStatusText(state: UpdateState, zh: boolean) {
 	}
 }
 
+function deltaEstimateHint(state: UpdateState, zh: boolean) {
+	const delta = validDeltaEstimate(state);
+	if (delta) {
+		const full = mib(delta.fullSize);
+		return zh
+			? `若差分不可用，需下载完整包 ${full} MiB。`
+			: `If a delta update isn’t available, the full installer is ${full} MiB.`;
+	}
+	return zh ? "暂时无法估算下载量，仍可直接下载。" : "Can’t estimate the download size right now. You can still download.";
+}
+
 export function offerHint(state: UpdateState, zh: boolean) {
 	if (state.quick) return zh ? "沿用本机 DSH 和依赖。准备期间可继续学习，由你决定何时重启。" : "Reuses DSH and its dependencies. Keep studying and choose when to restart.";
-	if (state.fallback) return updateFailure(state.failed ?? "download", state.fallback, zh).tip;
-	return zh ? "优先下载差分，实际流量可能更小。" : "Delta updates may use less data.";
+	const estimate = deltaEstimateHint(state, zh);
+	if (state.fallback) return updateFailure(state.failed ?? "download", state.fallback, zh).tip + (zh ? "" : " ") + estimate;
+	return estimate;
 }
 
 function UpdateTroubleshooting({ stage, code, version, target, retry }: {
@@ -289,6 +315,12 @@ export function UpdateSettings({
 							retry={(!keepAction || quickFailure) && !busy ? check : undefined}
 							code={ipcStage ? "DSH_UPDATE_IPC" : state?.errorCode ?? state?.fallback} version={version} target={state?.version ?? null} />
 							: status && <span className="block" role="status" data-testid="update-status">{uiText(status)}</span>}
+						{consent && showHelp && quickFailure && !ipcStage && status && (
+							<span className="mt-1.5 block">
+								<span className="block">{uiText(status)}</span>
+								<span className="block">{deltaEstimateHint(state, chinese)}</span>
+							</span>
+						)}
 						{mainBuild && <span className="dsh-build-id">{mainBuild}</span>}
 						{mainBuild && <span className="block">{uiText("跟随本机 main 最新成功构建，独立于 Release 更新。")}</span>}
 						{active && !consent && <span className="block">{uiText(MANUAL_UPDATE_HINT)}</span>}

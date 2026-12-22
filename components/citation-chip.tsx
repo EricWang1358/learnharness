@@ -2,6 +2,8 @@
 
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Pencil, Quote } from "lucide-react";
+import { Hint } from "@/components/ui/hint";
+import { useUiText } from "@/components/ui-language";
 import { MenuShell } from "./menu-shell";
 import { citationLabel, type TutorCitation } from "@/src/core";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -41,6 +43,7 @@ export function CitationQuoteCard({ citation, onOpenSource }: { citation: TutorC
 }
 
 export function CitationChip({ citation, variant, contentEditable, source }: CitationChipProps) {
+	const uiText = useUiText();
 	const actions = useContext(CitationActionsContext);
 	const controller = useOptionalInteractionLayers();
 	const label = citationLabel(citation);
@@ -79,23 +82,25 @@ export function CitationChip({ citation, variant, contentEditable, source }: Cit
 				<span className="min-w-0 truncate">{label}</span>
 			</button>
 			{variant === "composer" ? (
-				<button
-					type="button"
-					aria-label={citation.comment ? "Edit citation comment" : "Add comment to citation"}
-					className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
-					onPointerDown={(event) => event.preventDefault()}
-					onClick={(event) => {
-						const input = event.currentTarget.closest("[data-file-path-input]");
-						const popup = controller?.getTopLayerFor(event.currentTarget);
-						// Outside dismissal may have refused to drop an over-limit draft.
-						// Don't replace that same input's citation editor with this chip.
-						if (input && popup?.kind === "popup" && input.contains(popup.anchorRef?.current ?? null) &&
-							popup.rootRef.current?.querySelector("[data-citation-comment-over-limit]")) return;
-						if (source) actions?.editComment?.(citation, source);
-					}}
-				>
-					<Pencil aria-hidden="true" className="size-3" />
-				</button>
+				<Hint label={uiText(citation.comment ? "Edit citation comment" : "Add comment to citation")} side="top">
+					<button
+						type="button"
+						aria-label={uiText(citation.comment ? "Edit citation comment" : "Add comment to citation")}
+						className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+						onPointerDown={(event) => event.preventDefault()}
+						onClick={(event) => {
+							const input = event.currentTarget.closest("[data-file-path-input]");
+							const popup = controller?.getTopLayerFor(event.currentTarget);
+							// Outside dismissal may have refused to drop an over-limit draft.
+							// Don't replace that same input's citation editor with this chip.
+							if (input && popup?.kind === "popup" && input.contains(popup.anchorRef?.current ?? null) &&
+								popup.rootRef.current?.querySelector("[data-citation-comment-over-limit]")) return;
+							if (source) actions?.editComment?.(citation, source);
+						}}
+					>
+						<Pencil aria-hidden="true" className="size-3" />
+					</button>
+				</Hint>
 			) : null}
 			{cardOpen ? (
 				<MenuShell highlightOptions={false} anchorRef={labelRef} onClose={() => { setCardOpen(false); return "closed"; }} testid="citation-quote-card" preferredSide="up" align="left" menuClass="w-80 rounded-xl border bg-popover p-3 text-sm shadow-xl">

@@ -1,4 +1,5 @@
 import type { CSSProperties, HTMLAttributes, KeyboardEventHandler } from "react";
+import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
 import { CONFIDENCE_STOPS } from "@/src/core";
 
@@ -85,6 +86,17 @@ export function ConfidenceControl({ label, ariaLabel, title, value, disabled, on
 	label: string; ariaLabel?: string; title?: string; value: number; disabled?: boolean;
 	onChange: (value: number) => void; onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
 }) {
+	const slider = <input type="range" min={0} max={100} step={1} value={value} disabled={disabled}
+		aria-label={ariaLabel ?? label} aria-valuetext={`${value} percent`} data-testid="confidence-slider"
+		onChange={event => onChange(nearestConfidenceStop(Number(event.target.value)))} onKeyDown={onKeyDown}
+		style={{ color: CONFIDENCE_COLORS[CONFIDENCE_STOPS.indexOf(value)] }}
+		className={cn(
+			"absolute inset-0 h-4 w-full cursor-pointer appearance-none bg-transparent outline-none",
+			"[&::-webkit-slider-runnable-track]:h-4 [&::-webkit-slider-runnable-track]:bg-transparent",
+			"[&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-current",
+			"[&::-moz-range-track]:h-4 [&::-moz-range-track]:bg-transparent",
+			"[&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-current",
+		)} />;
 	return <div className={QC_CONFIDENCE_ROW}>
 		<span className={cn(QC_CONFIDENCE_LABEL, disabled ? "text-muted-foreground/50" : "text-muted-foreground")}>{label}</span>
 		<div className={cn(QC_CONFIDENCE_TRACK, disabled && "opacity-40")} data-testid="confidence-track">
@@ -93,17 +105,7 @@ export function ConfidenceControl({ label, ariaLabel, title, value, disabled, on
 			<div aria-hidden data-testid="confidence-rail"
 				className="pointer-events-none absolute top-1/2 left-2 right-2 h-1.5 -translate-y-1/2 rounded-full border border-border"
 				style={confidenceRailStyle(value)} />
-			<input type="range" min={0} max={100} step={1} value={value} disabled={disabled}
-				aria-label={ariaLabel ?? label} aria-valuetext={`${value} percent`} title={title} data-testid="confidence-slider"
-				onChange={event => onChange(nearestConfidenceStop(Number(event.target.value)))} onKeyDown={onKeyDown}
-				style={{ color: CONFIDENCE_COLORS[CONFIDENCE_STOPS.indexOf(value)] }}
-				className={cn(
-					"absolute inset-0 h-4 w-full cursor-pointer appearance-none bg-transparent outline-none",
-					"[&::-webkit-slider-runnable-track]:h-4 [&::-webkit-slider-runnable-track]:bg-transparent",
-					"[&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-current",
-					"[&::-moz-range-track]:h-4 [&::-moz-range-track]:bg-transparent",
-					"[&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-current",
-				)} />
+			{title ? <Hint label={label} description={title} side="top">{slider}</Hint> : slider}
 		</div>
 		<span data-testid="confidence-value" className={cn(QC_CONFIDENCE_VALUE, disabled && "text-muted-foreground/50")}>
 			{disabled ? "—" : `${value}%`}

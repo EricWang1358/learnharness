@@ -1,6 +1,7 @@
 "use client";
 
 import { DownloadIcon, MaximizeIcon } from "lucide-react";
+import { Hint } from "@/components/ui/hint";
 import { useUiText } from "@/components/ui-language";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile } from "@/components/artifacts/download";
@@ -65,6 +66,7 @@ function StoredImageCard({ details }: { details: ShowImageDetails }) {
 
 /** Resolved presentation shared by inline display, download and fullscreen. */
 export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowImageDetails, "path" | "caption"> }) {
+	const t = useUiText();
 	const overlay = useSessionMermaid();
 	const save = () => {
 		const bytes = Uint8Array.from(atob(image.data), (c) => c.charCodeAt(0));
@@ -97,27 +99,29 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 					)}
 				</div>
 				<div className="flex shrink-0 items-center gap-1.5">
-					<button
-						type="button"
-						aria-label="Download image"
-						title="Download image"
-						onClick={save}
-						data-testid="image-download"
-						className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<DownloadIcon className="size-3.5" />
-					</button>
-					{overlay && (
+					<Hint label={t("Download image")} side="top">
 						<button
 							type="button"
-							aria-label="Open image fullscreen"
-							title="Open fullscreen"
-							onClick={() => overlay.openFigure(imageSvgDocument(image), false)}
-							data-testid="image-open"
+							aria-label={t("Download image")}
+							onClick={save}
+							data-testid="image-download"
 							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
-							<MaximizeIcon className="size-3.5" />
+							<DownloadIcon className="size-3.5" />
 						</button>
+					</Hint>
+					{overlay && (
+						<Hint label={t("Open fullscreen")} side="top">
+							<button
+								type="button"
+								aria-label={t("Open image fullscreen")}
+								onClick={() => overlay.openFigure(imageSvgDocument(image), false)}
+								data-testid="image-open"
+								className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<MaximizeIcon className="size-3.5" />
+							</button>
+						</Hint>
 					)}
 				</div>
 			</figcaption>

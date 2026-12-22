@@ -6,6 +6,7 @@ import { CopyTextButton, safeDiagnosticText } from "../dsh/diagnostic-copy";
 import { useDictationLanguage } from "../dictation-preference";
 import { useDictationActivity } from "../dictation-state";
 import { useUiText } from "../ui-language";
+import { Hint } from "@/components/ui/hint";
 
 export type SettingsIssue =
 	| { kind: "http"; message: string; status: number }
@@ -54,9 +55,11 @@ export function SettingsNotice({ issue, dismiss }: { issue: SettingsIssue; dismi
 			<div className="ds-settings-detail" tabIndex={0}>{detail}</div>
 		</div>
 		<CopyTextButton text={heading + "\n" + detail} />
-		<button type="button" className="ds-dismiss" onClick={dismiss} aria-label={t("关闭提示")}>
-			<X size={15} aria-hidden />
-		</button>
+		<Hint label={t("关闭提示")}>
+			<button type="button" className="ds-dismiss" onClick={dismiss} aria-label={t("关闭提示")}>
+				<X size={15} aria-hidden />
+			</button>
+		</Hint>
 	</div>;
 }
 

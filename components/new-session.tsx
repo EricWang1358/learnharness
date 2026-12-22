@@ -8,6 +8,7 @@ import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Composer } from "@/components/composer";
+import { useSessionTextZoom } from "@/components/session-text-zoom";
 import { dictationStrip, joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -210,6 +211,8 @@ function DraftSurface({
 	/* Run end focuses the composer (owner, 2026-10-01): the hands are on
 	 * the keyboard from the stop — falling edge of `active` only. */
 	const composerInputRef = useRef<HTMLDivElement>(null);
+	const composerShellRef = useRef<HTMLDivElement>(null);
+	useSessionTextZoom({ rootRef: composerShellRef });
 	const dictationWasActiveRef = useRef(false);
 	useEffect(() => {
 		if (dictation?.active) {
@@ -270,7 +273,7 @@ function DraftSurface({
 								{imageNotice}
 								{desktopDraft && <p id={statusId} role="status" aria-atomic="true" data-testid="dsh-starting-lesson"
 									className={starting ? "mb-2 text-sm text-muted-foreground" : "sr-only"}>{starting ? uiText("正在创建课程…") : ""}</p>}
-								<div data-attachment-composer="" data-working={busy || undefined} className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
+								<div ref={composerShellRef} data-attachment-composer="" data-working={busy || undefined} className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
 										busy={busy}
 										clipboard={clipboard}
