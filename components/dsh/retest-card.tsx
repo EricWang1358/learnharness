@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, ArrowUpRight, CheckCircle2, Eye, Lightbulb, PencilLine, RotateCcw, Shuffle } from "lucide-react";
 import type { RetestDetail, RetestItem, RetestOutcome } from "@/src/core";
@@ -63,6 +63,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	const [variant, edit] = useState<string>();
 	const [error, fail] = useState("");
 	const input = useRef<HTMLTextAreaElement>(null);
+	const lengthWarningId = useId();
 	const feedback = useRef<HTMLDivElement>(null);
 	const panel = useRef<HTMLDivElement>(null);
 	const saving = useRef(false);
@@ -72,6 +73,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	const showChoices = !thinkFirst || draft.revealed;
 	const selected = showChoices ? picks : [];
 	const response = retestResponse(problem, selected, answer);
+	const answerTooLong = response.length > 32000;
 	const assisted = draft.helped || draft.hint;
 	const voice = useDictation({
 		destination: "explicit", enabled: !reading && !reviewing && detail.kind !== "plugin",
@@ -191,6 +193,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 						{draft.hint && hint && stage !== "revise" && <p className="ds-retest-cue">{t(hint)}</p>}
 						<div className="ds-retest-entry">
 							<textarea ref={input} data-testid="retest-answer" id="retest-answer"
+								aria-describedby={answerTooLong ? lengthWarningId : undefined}
 								placeholder={t(selected.length ? "写下判断的依据…" : "写下你的答案或思路…")}
 								rows={3} value={answer} disabled={locked && !voice.active}
 								onChange={e => patch({ answer: e.target.value })} onKeyDown={e => {
@@ -200,7 +203,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 								}} />
 							<DictationBar dictation={voice} disabled={locked && !voice.active} compact />
 						</div>
-						{response.length > 32000 && <p className="ds-error">{t("作答内容过长，请缩短后再核对。")}</p>}
+						{answerTooLong && <p id={lengthWarningId} className="ds-error">{t("作答内容过长，请缩短后再核对。")}</p>}
 						{stage === "revise" && <div className="ds-retest-cue" ref={feedback} data-testid="retest-revise" role="status">
 							{t(hint ?? (problem.multiple ? "再核对每个选项是否都满足条件，留意漏选或多选。" : "还差一步。再看题目问的是什么，检查所选答案是否满足全部条件。"))}
 						</div>}

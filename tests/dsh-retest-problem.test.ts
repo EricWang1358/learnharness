@@ -278,3 +278,102 @@ for (const ownsFocus of [true, false]) test(`Retest Clear dates ${ownsFocus ? "k
 		}
 	}
 });
+
+test("Retest long answer describes the same textarea only while checking is unavailable", async t => {
+	const React = await import("react");
+	const { act, createElement: e } = React;
+	const { parseHTML } = await import("linkedom");
+	const bootstrap = parseHTML("<!doctype html><html><body></body></html>");
+	Object.defineProperty(bootstrap.document, "oninput", { value: null, configurable: true });
+	Object.defineProperty(bootstrap.document, "compatMode", { value: "CSS1Compat", configurable: true });
+	const priorGlobals = new Map(["window", "document", "React", "getSelection"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: bootstrap.window });
+	Object.defineProperty(globalThis, "document", { configurable: true, writable: true, value: bootstrap.document });
+	// React detects textarea input support when its renderer first loads.
+	const { mountPluginChrome } = await import("./helpers/plugin-chrome.tsx");
+	const prefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	Object.defineProperty(globalThis, "React", { configurable: true, value: React.default });
+	let closeFixture: (() => Promise<void>) | undefined;
+	t.after(async () => {
+		try { await closeFixture?.(); }
+		finally {
+			if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+			else process.env.LH_RELEASE_PREFIX = prefix;
+			for (const [key, descriptor] of priorGlobals) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	});
+	const { RetestCard } = await import("../components/dsh/retest-card.tsx");
+	const { WorkspaceProvider } = await import("../components/dsh/workspace.tsx");
+	const { LanguageProvider } = await import("../components/ui-language.tsx");
+	const detail: RetestDetail = { ...sample, kind: "practice", question: "Explain this result.", options: undefined, correct: undefined };
+	const unexpected: string[] = [];
+	const f = await mountPluginChrome({ activate() {} }, e(LanguageProvider, { initial: "en", children:
+		e(WorkspaceProvider, { children: e(RetestCard, {
+			detail, drafts: new Map(), locked: false, focusAnswer: 0,
+			setLocked() { assert.fail("An overlong answer does not start an action"); },
+			close() { assert.fail("The reader stays open"); }, reload() { assert.fail("Do not reload"); },
+			commit() { assert.fail("The existing length guard does not record an answer"); },
+		}) }),
+	}), {
+		pathname: "/",
+		prepareDom(dom) {
+			Object.defineProperty(dom.document, "oninput", { value: null, configurable: true });
+			Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTo", { value() {}, configurable: true });
+			Object.assign(dom.window, { getSelection: () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 }) });
+		},
+		catalogFetch: async () => Response.json({ plugins: [], directory: "fixture:/empty" }),
+		async fetch(input, init) {
+			const url = String(input), method = init?.method ?? "GET";
+			if (url === "/api/settings" && method === "GET") return Response.json({ settings: { version: 1 } });
+			if (url === "/api/dsh-workspace" && method === "GET") return Response.json({
+				spaces: [], active: null, courses: {}, flavor: { mode: "learn", autoNotes: false },
+				tasks: [], approvals: [], permissions: [], defaultPermissions: [], traces: {}, creator: {},
+			});
+			unexpected.push(method + " " + url);
+			throw new Error("Unexpected fixture request");
+		},
+	});
+	closeFixture = f.close;
+	const field = f.document.querySelector<HTMLTextAreaElement>('[data-testid="retest-answer"]')!;
+	const check = f.document.querySelector<HTMLButtonElement>('[data-testid="retest-check"]')!;
+	const warning = () => f.document.querySelector(".ds-retest-main .ds-error");
+	const set = (value: string) => act(async () => {
+		Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+		field.dispatchEvent(new window.Event("input", { bubbles: true }));
+		assert.equal(field.value, value);
+	});
+	await act(async () => field.focus());
+	const boundary = "a".repeat(32000);
+	await set(boundary);
+	assert.equal(field.getAttribute("aria-describedby"), null);
+	assert.equal(warning(), null);
+	assert.equal(check.disabled, false);
+	await set(boundary + "b");
+	assert.equal(check.disabled, true);
+	assert.equal(warning()?.textContent, "Shorten your answer before checking it.");
+	const description = field.getAttribute("aria-describedby");
+	assert.ok(description, "the visible length warning describes the exact focused answer textarea");
+	assert.equal(f.document.getElementById(description), warning());
+	assert.equal(warning()?.hasAttribute("aria-live"), false);
+	assert.equal(warning()?.hasAttribute("role"), false);
+	assert.equal(f.document.activeElement, field);
+	await act(async () => {
+		const key = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), {
+			key: "Enter", keyCode: 13, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, repeat: false, isComposing: false,
+		});
+		field.dispatchEvent(key);
+		assert.equal(key.defaultPrevented, true);
+	});
+	assert.deepEqual(unexpected, []);
+	await set(boundary);
+	assert.equal(check.disabled, false);
+	assert.equal(field.getAttribute("aria-describedby"), null);
+	assert.equal(warning(), null);
+	assert.equal(f.document.activeElement, field);
+	await set(boundary + "b");
+	assert.equal(field.getAttribute("aria-describedby"), description, "shortening and later exceeding the limit use the same local warning ID");
+});

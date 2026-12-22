@@ -1,9 +1,11 @@
 import React from "react";
 (globalThis as Record<string, unknown>).React = React;
+import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
+import { LanguageProvider } from "../components/ui-language.tsx";
 
 describe("the reading-thinking field (owner round, 2026-10-07)", () => {
 	it("carries vertical padding — the 1px-scrollbar absorption", () => {
@@ -20,4 +22,28 @@ describe("the reading-thinking field (owner round, 2026-10-07)", () => {
 		// The cap survives: growth past max-h-40 still scrolls honestly.
 		assert.ok(html.includes("max-h-40"), "the 160px growth cap stays");
 	});
+
+	for (const scenario of [
+		{ locale: "en", caption: "Thinking while reading", hint: "Whatever comes to mind as you read." },
+		{ locale: "zh", caption: "阅读思路", hint: "写下阅读时想到的内容。" },
+	] as const) {
+		it(`uses the visible caption as the textbox name (${scenario.locale})`, () => {
+			for (const value of ["", "A draft"]) {
+				const html = renderToStaticMarkup(
+					<LanguageProvider initial={scenario.locale}>
+						<ReadingThinkingField value={value} revision={0} onChange={() => {}} claim={false} />
+					</LanguageProvider>,
+				);
+				const { document } = parseHTML(html);
+				const container = document.querySelector('[data-testid="reading-thinking-field"]');
+				assert.ok(container);
+				assert.equal(container.querySelector("span")?.textContent, scenario.caption);
+				const textbox = container.querySelector('[role="textbox"]');
+				assert.ok(textbox);
+				assert.equal(textbox.getAttribute("aria-label"), scenario.caption);
+				assert.equal(textbox.getAttribute("aria-placeholder"), scenario.hint);
+				assert.equal(textbox.textContent, value);
+			}
+		});
+	}
 });
