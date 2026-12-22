@@ -394,6 +394,13 @@ test("packaged course switching · last click wins, history loads progressively 
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
 	}
 	await writeFile(path, JSON.stringify(course));
+	// A single tall turn also needs to open at its end. It never gets a
+	// subsequent history prepend that could happen to fix its position.
+	const shortPath = resolve(data, "chats", slow + ".json");
+	const short = JSON.parse(await readFile(shortPath, "utf8"));
+	short.messages = [{ ...course.messages[0], content: "短课开头" }, { ...course.messages[1],
+		content: [{ type: "text", text: "观察开口方向和对称轴。\n\n".repeat(50) + "短课结尾" }] }];
+	await writeFile(shortPath, JSON.stringify(short));
 	const { default: puppeteer } = await import("puppeteer-core");
 	const browser = await puppeteer.launch({ headless: true, channel: "chrome", defaultViewport: { width: 1280, height: 820 } });
 	const page = await browser.newPage();
@@ -403,6 +410,28 @@ test("packaged course switching · last click wins, history loads progressively 
 	const gate = Promise.withResolvers<void>();
 	const row = (id: string) => '[data-session-id="' + id + '"]';
 	const input = '[data-testid=composer] [contenteditable=true]';
+	// Sample from the first frame containing the requested lesson. A check
+	// after navigation settles misses a flash of the first page of a chat.
+	const openAtEnd = async (id: string, text: string) => {
+		await page.evaluate(token => {
+			delete document.body.dataset.openingGap;
+			const watch = new MutationObserver(() => {
+				const view = document.querySelector('[role="log"]')?.firstElementChild;
+				if (!view?.querySelector("[data-session-find-root]")?.textContent?.includes(token)) return;
+				watch.disconnect();
+				requestAnimationFrame(() => {
+					if (!view.isConnected || view.scrollHeight <= view.clientHeight) return;
+					document.body.dataset.openingGap = String(view.scrollHeight - view.clientHeight - view.scrollTop);
+				});
+			});
+			watch.observe(document.body, { subtree: true, childList: true });
+		}, text);
+		await page.click(row(id));
+		await page.waitForSelector(row(id) + '[aria-current="page"]');
+		await page.waitForSelector("body[data-opening-gap]");
+		const gap = await page.evaluate(() => Number(document.body.dataset.openingGap));
+		assert.ok(gap < 5, "First frame opened " + gap + "px above the latest reply");
+	};
 	const shot = async (name: string) => {
 		if (process.env.LH_DSH_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LH_DSH_SCREENSHOTS, name + ".png") });
 	};
@@ -451,8 +480,7 @@ test("packaged course switching · last click wins, history loads progressively 
 			});
 			watch.observe(document.body, { subtree: true, childList: true });
 		});
-		await page.click(row(long));
-		await page.waitForSelector(row(long) + '[aria-current="page"]');
+		await openAtEnd(long, "请讲例题 45");
 		gate.resolve();
 		await page.waitForSelector("body[data-first-batch]");
 		const initial = await page.evaluate(() => Number(document.body.dataset.firstBatch));
@@ -475,6 +503,9 @@ test("packaged course switching · last click wins, history loads progressively 
 		await page.locator("[data-testid=session-find] input").fill("首条定位词");
 		await page.waitForFunction(() => document.querySelector("[data-testid=session-find-count]")?.textContent === "1/1");
 		await page.keyboard.press("Escape");
+		await openAtEnd(slow, "短课结尾");
+		await openAtEnd(long, "请讲例题 45");
+		await waitAtBottom();
 		// Exercise both a small gesture inside the library's near-bottom
 		// zone and a longer scroll during progressive mounting.
 		for (const distance of [50, 250]) {

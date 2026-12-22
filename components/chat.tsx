@@ -303,14 +303,41 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 
 // While following the latest message, history prepends already restore
 // the bottom. Native anchoring takes over as soon as the learner scrolls up.
-function useTranscriptAnchoring() {
+function useTranscriptAnchoring(dockReserve: number) {
 	const { isAtBottom, escapedFromLock, scrollRef, contentRef, state, stopScroll } = useStickToBottomContext();
+	const opening = useRef(true);
 	useIsoLayoutEffect(() => {
 		const viewport = scrollRef.current;
 		if (!viewport || !isAtBottom || escapedFromLock) return;
 		viewport.style.setProperty("overflow-anchor", "none");
 		return () => { viewport.style.removeProperty("overflow-anchor"); };
 	}, [scrollRef, isAtBottom, escapedFromLock]);
+
+	// Even "instant" starts in a later frame in use-stick-to-bottom. Place
+	// the tail before paint, including the opening dock's measured reserve.
+	// Once the first layout has landed, leave live turns to the usual spring.
+	useIsoLayoutEffect(() => {
+		const content = contentRef.current;
+		if (!opening.current || !content || !scrollRef.current) return;
+		const align = () => {
+			if (!opening.current || !state.isAtBottom || state.escapedFromLock || window.location.hash) return;
+			if (state.scrollDifference > 0) state.scrollTop = state.calculatedTargetScrollTop;
+		};
+		align();
+		let frame = 0;
+		const initialLayout = new ResizeObserver(() => {
+			align();
+			if (!frame) frame = requestAnimationFrame(() => {
+				opening.current = false;
+				initialLayout.disconnect();
+			});
+		});
+		initialLayout.observe(content);
+		return () => {
+			cancelAnimationFrame(frame);
+			initialLayout.disconnect();
+		};
+	}, [contentRef, scrollRef, state, dockReserve]);
 
 	useIsoLayoutEffect(() => {
 		const viewport = scrollRef.current;
@@ -325,6 +352,7 @@ function useTranscriptAnchoring() {
 		const onWheel = (event: WheelEvent) => {
 			if (event.deltaY > 0) reader.disconnect();
 			if (event.deltaY >= 0 || !state.escapedFromLock) return;
+			opening.current = false;
 			// Its live flag changes before React commits. Waiting for the
 			// next render can already clamp the viewport on this frame.
 			viewport.style.removeProperty("overflow-anchor");
@@ -354,7 +382,7 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 	// guess so the static paint has a sane tail. The first layout effect
 	// replaces it with the measured truth before paint.
 	const [dockReserve, setDockReserve] = useState(208);
-	useTranscriptAnchoring();
+	useTranscriptAnchoring(dockReserve);
 	const [dockExitFloor, setDockExitFloor] = useState(0);
 	const previousDock = useRef<{ height: number; question?: string } | null>(null);
 	const dockGrowth = useRef(0);
@@ -436,7 +464,7 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 		};
 	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement, transcriptColumnRef, scrollContextRef]);
 	return (
-		<ConversationContent className="min-h-full gap-0 p-0"
+		<ConversationContent scrollClassName="overflow-auto" className="min-h-full gap-0 p-0"
 			style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 			<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
 				{children}
