@@ -1440,6 +1440,8 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"知识点串联": "Topic connections",
 		"串联虚线": "Dashed links",
 		"正在核对串联状态…": "Checking saved links…",
+		"正在保存串联…": "Saving links…",
+		"正在撤销串联…": "Undoing links…",
 		"已保存。可在学习图谱中点开节点查看理由。": "Saved. Select a topic in the learning graph to see the reason.",
 		"已撤销本批虚线。": "This batch of links has been removed.",
 		"仅供预览。保存后不改变先修关系、推理链或掌握度。": "Preview only. Saving leaves prerequisites, reasoning chains and mastery unchanged.",
