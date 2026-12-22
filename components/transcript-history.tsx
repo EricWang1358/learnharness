@@ -13,7 +13,7 @@ type Props = {
 	historyEnd: number;
 };
 type State = { start: number };
-type Anchor = { row: Element; top: number; following: boolean } | null;
+type Anchor = { row: Element; top: number } | null;
 const TAIL = 8;
 const BATCH = 6;
 
@@ -28,6 +28,8 @@ export class TranscriptHistory extends Component<Props, State, Anchor> {
 	state = { start: this.props.children.length <= TAIL + BATCH
 		? 0 : Math.max(0, Math.min(this.props.historyEnd, this.props.children.length - TAIL)) };
 	private frame = 0;
+	private tail: Anchor = null;
+	private layout?: ResizeObserver;
 	private tailOffset = 0;
 
 	private fill = () => {
@@ -50,26 +52,50 @@ export class TranscriptHistory extends Component<Props, State, Anchor> {
 		// Let the first paint and the initial stick-to-bottom measurement land.
 		this.frame = requestAnimationFrame(() => {
 			this.frame = 0;
+			// Offscreen Markdown can replace its estimated height between
+			// React commits. Keep the same visible row through those layouts.
+			const column = this.props.column.current;
+			const row = column?.lastElementChild;
+			const state = this.props.scroll.current?.state;
+			if (column && row && state?.isAtBottom && !state.escapedFromLock && state.scrollTop && !window.location.hash) {
+				this.tail = { row, top: row.getBoundingClientRect().top };
+				this.layout = new ResizeObserver(() => {
+					if (state.isAtBottom && !state.escapedFromLock && !window.location.hash && column.lastElementChild === row) {
+						this.pinTail();
+						if (this.state.start) return;
+					}
+					this.stopTracking();
+				});
+				this.layout.observe(column);
+			}
 			this.fill();
 		});
+	}
+
+	private stopTracking() {
+		this.layout?.disconnect();
+		this.layout = undefined;
+		this.tail = null;
 	}
 
 	getSnapshotBeforeUpdate(_: Props, previous: State): Anchor {
 		if (previous.start <= this.state.start) return null;
 		const state = this.props.scroll.current?.state;
-		const following = !!state?.isAtBottom && !state.escapedFromLock;
-		if (following && (!state.scrollTop || window.location.hash)) return null;
-		const column = this.props.column.current;
-		const row = following ? column?.lastElementChild : column?.firstElementChild;
-		return row ? { row, top: row.getBoundingClientRect().top, following } : null;
+		if (state?.isAtBottom && !state.escapedFromLock) return null;
+		const row = this.props.column.current?.firstElementChild;
+		return row ? { row, top: row.getBoundingClientRect().top } : null;
 	}
 
 	// scrollHeight rounds to CSS pixels, scrollTop to screen pixels, but
 	// text can sit between them. At 150% scale a series of prepends can
 	// toggle the same line between two pixels even with a constant gap.
-	private pinTail(anchor: NonNullable<Anchor>) {
+	private pinTail() {
+		const state = this.props.scroll.current?.state;
+		if (!state) return;
+		state.scrollTop = state.calculatedTargetScrollTop;
+		const anchor = this.tail;
 		const column = this.props.column.current;
-		if (!column || column.lastElementChild !== anchor.row) return;
+		if (!anchor || !column || column.lastElementChild !== anchor.row) return;
 		const delta = anchor.top - anchor.row.getBoundingClientRect().top;
 		// Only correct rounding. Real changes to the dock or message still
 		// follow the normal bottom alignment.
@@ -88,16 +114,17 @@ export class TranscriptHistory extends Component<Props, State, Anchor> {
 		const state = this.props.scroll.current?.state;
 		// Use the library's setter so a prepend never looks like a reader's
 		// scroll. Once they leave the bottom, keep the same row under the cursor.
-		if (state?.isAtBottom && !state.escapedFromLock) {
-			state.scrollTop = state.targetScrollTop;
-			if (anchor?.following) this.pinTail(anchor);
-		} else if (state && anchor && !anchor.following && anchor.row.isConnected) {
+		if (state?.isAtBottom && !state.escapedFromLock && !window.location.hash) {
+			this.pinTail();
+		} else if (state && anchor && anchor.row.isConnected) {
+			this.stopTracking();
 			state.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top;
 		}
 		this.fill();
 	}
 
 	componentWillUnmount() {
+		this.stopTracking();
 		if (this.frame) cancelAnimationFrame(this.frame);
 		this.frame = 0;
 		window.removeEventListener("hashchange", this.reveal, true);

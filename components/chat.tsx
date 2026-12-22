@@ -301,6 +301,14 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	);
 }
 
+// A CSS pixel can land between screen pixels. If scrollTop rounds down,
+// the follow spring otherwise keeps chasing the remaining fraction and
+// nudges the text one more pixel after the last batch of history.
+function transcriptScrollTarget(target: number) {
+	const scale = window.devicePixelRatio;
+	return Math.fround(Math.round(target * scale) / scale);
+}
+
 // While following the latest message, history prepends already restore
 // the bottom. Native anchoring takes over as soon as the learner scrolls up.
 function useTranscriptAnchoring(dockReserve: number) {
@@ -2303,7 +2311,7 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
-				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
+				<Conversation className="h-full min-w-0 flex-1" initial="instant" targetScrollTop={transcriptScrollTarget} contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<LessonTranscript reserve={dockReporter} transcriptColumnRef={transcriptColumnRef}
