@@ -468,3 +468,38 @@ describe("historical practice conclusion readback", () => {
 		assert.deepEqual(all.map(part => part.reveal), ["Approved first solution.", "Approved second solution."]);
 	});
 });
+
+it("a mounted conclusion retains text across parent updates but uses the latest verdict and permitted reveal", async () => {
+	const { mountPluginChrome } = await import("./helpers/plugin-chrome.tsx");
+	const { LanguageProvider, useChangeLanguage } = await import("../components/ui-language.tsx");
+	function LocaleControl() {
+		const set = useChangeLanguage();
+		return <button id="conclude-change-language" onClick={() => set("zh")}>Switch language</button>;
+	}
+	const initial = part({ type: "tool-conclude", state: "output-available",
+		input: { outcome: "solved", verdict: "Saved verdict", solutionReveal: "Old math $x+1$." },
+	});
+	const view = (current: ArtifactPartProps["part"], parentTick: number) => <LanguageProvider initial="en">
+		<LocaleControl /><div data-fixture-turn={parentTick}><ConcludeCard part={current} /></div>
+	</LanguageProvider>;
+	const f = await mountPluginChrome({ activate() {} }, view(initial, 0));
+	try {
+		const card = () => f.document.querySelector('[data-testid="conclude-card"]')!;
+		const html = card().outerHTML;
+		assert.match(card().textContent ?? "", /Saved verdict/);
+		assert.match(card().textContent ?? "", /Old math/);
+		await f.render(view({ ...initial, input: { ...initial.input as object } }, 1));
+		assert.equal(card().outerHTML, html);
+		await f.click(f.document.querySelector<HTMLButtonElement>("#conclude-change-language")!);
+		assert.equal(f.document.documentElement.lang, "zh-CN");
+		await f.render(view({ ...initial, reveal: "Current math $y+2$.", input: {
+			outcome: "solved", verdict: "Current verdict", solutionReveal: "Superseded legacy",
+		} }, 2));
+		assert.match(card().textContent ?? "", /Current verdict/);
+		assert.match(card().textContent ?? "", /Current math/);
+		assert.doesNotMatch(card().textContent ?? "", /Saved verdict|Old math|Superseded legacy/);
+		assert.ok(card().querySelector(".katex"));
+		await f.render(view({ ...initial, reveal: "Hidden commitment", input: { outcome: "dismissed", verdict: "Hidden verdict" } }, 3));
+		assert.doesNotMatch(card().textContent ?? "", /Hidden commitment|Hidden verdict|Current verdict/);
+	} finally { await f.close(); }
+});

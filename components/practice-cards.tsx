@@ -22,7 +22,7 @@ import type { ArtifactPartProps } from "@/src/core";
  *   language in a faint user-side shell, never collapsible.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { PRACTICE_RESULTS } from "@/src/core";
@@ -108,6 +108,9 @@ const OUTCOME_COLOR: Record<string, string | undefined> = {
 	surrendered: "var(--lh-error)",
 };
 
+// Completed verdict/solution text does not need re-repair on unrelated transcript updates.
+const ConcludeText = memo(ToolContentResponse);
+
 export function ConcludeCard({ part }: ArtifactPartProps) {
 	const uiText = useUiText();
 	// The conclusion redesigned (owner round, 2026-10-05): the SOLUTION is
@@ -147,7 +150,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 			    (owner round 3): the same quiet 50% register as quiz explanations. */}
 			{verdict.length > 0 && (
 				<div className="text-sm text-foreground/50">
-					<ToolContentResponse>{verdict}</ToolContentResponse>
+					<ConcludeText>{verdict}</ConcludeText>
 				</div>
 			)}
 			{/* Then the divider, then the labeled model solution (Slice G: the
@@ -158,7 +161,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 					<div>
 						<div className="mb-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? uiText("参考解答") : uiText("Model solution")}</div>
 						<div className="lh-prose text-[15px]">
-							<ToolContentResponse>{reveal}</ToolContentResponse>
+							<ConcludeText>{reveal}</ConcludeText>
 						</div>
 					</div>
 				</>
