@@ -42,10 +42,44 @@ if (exists(path.join(ROOT, "public"))) {
 }
 
 // 2) Safety: the repo's real data/ must NEVER ride along in the bundle.
-const leakedData = path.join(STANDALONE, "data");
-if (exists(leakedData)) {
-	console.error("[build-server] REFUSING: standalone contains a data/ directory — repo session data would ship in the app.");
-	console.error("             Check outputFileTracingExcludes in next.config.ts.");
+//
+// Turbopack's native tracer ignores outputFileTracingExcludes on this
+// pipeline (the same sweep is why 2c prunes repo-root dist/ and plugins/),
+// so a path producer in the DSH classroom module graph can trace its own
+// runtime drafts. Prune ONLY those exact files, then refuse if ANY data/
+// content survives: chat records, graph ledgers, jobs, settings.json and
+// the DSH credential/home files stay fatal, never "cleaned".
+const tracedRuntimeArtifacts = [
+	"data/dsh/home/profiles/web/cordis.patch.yml",
+	"data/dsh/home/profiles/web/cordis.yml",
+	"data/dsh/home/profiles/web/package.json",
+	"data/dsh/home/profiles/web/pnpm-workspace.yaml",
+	"data/dsh/home/storages/workspace.json",
+].map((relative) => path.join(STANDALONE, ...relative.split("/")));
+const dataRoot = path.join(STANDALONE, "data");
+for (const artifact of tracedRuntimeArtifacts) {
+	const stat = fs.lstatSync(artifact, { throwIfNoEntry: false });
+	if (!stat) continue;
+	const name = path.relative(STANDALONE, artifact);
+	if (!stat.isFile() || stat.isSymbolicLink()) {
+		console.error(`[build-server] REFUSING: traced runtime artifact is not a plain file: ${name}`);
+		process.exit(1);
+	}
+	fs.rmSync(artifact);
+	// Drop the directories this file alone created (including data/ itself),
+	// never STANDALONE and never through a link.
+	let directory = path.dirname(artifact);
+	while (directory !== STANDALONE && fs.readdirSync(directory).length === 0) {
+		const entry = fs.lstatSync(directory);
+		if (!entry.isDirectory() || entry.isSymbolicLink()) break;
+		fs.rmdirSync(directory);
+		directory = path.dirname(directory);
+	}
+	console.log(`[build-server] pruned traced runtime artifact: ${name}`);
+}
+if (exists(dataRoot)) {
+	console.error("[build-server] REFUSING: standalone still contains data/ — repo session data would ship in the app.");
+	console.error("             Only the DSH profile drafts above are prunable; chats, graph, jobs, settings and credentials are fatal.");
 	process.exit(1);
 }
 
@@ -97,6 +131,20 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 		fs.rmSync(target, { recursive: true, force: true });
 		console.log(`[build-server] removed build-only payload: ${extra}`);
 	}
+}
+
+// Repository-root temp logs from local debugging are not app assets. They
+// are matched exactly (never a whole-tree prune) so a real repository leak
+// still trips the curated-roots refusal below.
+for (const entry of fs.readdirSync(STANDALONE)) {
+	if (!/^\.tmp-.*\.log$/.test(entry)) continue;
+	const target = path.join(STANDALONE, entry);
+	if (!fs.lstatSync(target).isFile()) {
+		console.error(`[build-server] REFUSING: traced temp entry is not a plain file: ${entry}`);
+		process.exit(1);
+	}
+	fs.rmSync(target);
+	console.log(`[build-server] pruned repository temp log: ${entry}`);
 }
 
 // A dynamic path can widen Turbopack's trace to the entire repository (#1206).

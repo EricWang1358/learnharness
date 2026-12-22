@@ -268,6 +268,67 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
+	it("prunes only the traced DSH profile drafts and repository temp logs", () => {
+		withPayload(({ root, write, run }) => {
+			const pruned = [
+				"data/dsh/home/profiles/web/cordis.patch.yml",
+				"data/dsh/home/profiles/web/cordis.yml",
+				"data/dsh/home/profiles/web/package.json",
+				"data/dsh/home/profiles/web/pnpm-workspace.yaml",
+				"data/dsh/home/storages/workspace.json",
+				".tmp-eslint.log",
+				".tmp-dsh-focused.log",
+			];
+			for (const file of pruned) {
+				// The real repository copy must exist too, so the curation proves it
+				// prunes the traced copy only and never the source.
+				write(file);
+				write(path.join(STANDALONE, file));
+			}
+			const result = run();
+			assert.equal(result.status, 0, String(result.stderr));
+			assert.equal(fs.existsSync(path.join(root, STANDALONE, "data")), false);
+			for (const file of pruned) {
+				assert.ok(fs.existsSync(path.join(root, file)), `the real repository file survives: ${file}`);
+				assert.equal(fs.existsSync(path.join(root, STANDALONE, file)), false, file);
+			}
+		});
+	});
+
+	it("never prunes anything else under data/ — only the exact DSH drafts", () => {
+		for (const leaked of [
+			"data/dsh/home/.credentials.yaml",
+			"data/dsh/home/.anonymous-user-id",
+			"data/dsh/home/profiles/web/other.yml",
+			"data/dsh/home/profiles/desktop/cordis.patch.yml",
+			"data/dsh/workspace/notes.md",
+			"data/settings.json",
+			"data/chats/chat.json",
+			"data/graph/nodes.jsonl",
+			"data/jobs/job.json",
+		]) {
+			withPayload(({ root, write, run }) => {
+				write(path.join(STANDALONE, leaked));
+				write(path.join(STANDALONE, "data/dsh/home/profiles/web/cordis.yml"));
+				const result = run();
+				assert.equal(result.status, 1, leaked);
+				assert.match(String(result.stderr), /REFUSING: standalone still contains data\//, leaked);
+				assert.ok(fs.existsSync(path.join(root, STANDALONE, leaked)), `fatal content stays visible: ${leaked}`);
+			});
+		}
+	});
+
+	it("refuses a non-file entry at a prunable runtime path", () => {
+		for (const planted of ["data/dsh/home/profiles/web/cordis.yml", ".tmp-eslint.log"]) {
+			withPayload(({ root, write, run }) => {
+				write(path.join(STANDALONE, planted, "nested.txt"));
+				const result = run();
+				assert.equal(result.status, 1, planted);
+				assert.match(String(result.stderr), /REFUSING: traced (runtime artifact|temp entry) is not a plain file/, planted);
+			});
+		}
+	});
+
 	it("still refuses leaked developer data or keys", () => {
 		for (const leaked of ["data/chat.json", "auth.json", ".env", ".env.local"]) {
 			withPayload(({ write, run }) => {
