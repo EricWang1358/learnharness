@@ -80,7 +80,7 @@ for (const withSources of [false, true]) it(`source confirmation describes only 
 	const f = fixture();
 	globalThis.fetch = async () => assert.fail("rendering a confirmation must not make a request");
 	await f.render(<DeleteSourceDialog open
-		sources={withSources ? [{ id: "fixture-source", kind: "notes", createdAt: "2026-01-01" }] : []}
+		sources={withSources ? [{ id: "fixture-source", kind: "notes", label: "Fixture source", createdAt: "2026-01-01" }] : []}
 		folders={[{ id: "fixture-folder", name: "Fixture folder", parentId: null, createdAt: "2026-01-01" }]}
 		onClose={() => assert.fail("rendering a confirmation must not close it")}
 		onDelete={async () => assert.fail("rendering a confirmation must not delete")} />);
