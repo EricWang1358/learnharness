@@ -47,6 +47,7 @@ async function mount(t: TestContext, initial: DshMode, change: Change) {
 	const globals = {
 		React, window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
 		Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true,
+		getSelection: () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 }),
 		fetch: async (url: RequestInfo | URL, options?: RequestInit) => {
 			assert.equal(url, "/api/dsh-workspace", "only synthetic workspace requests");
 			if (options?.method !== "POST") return Response.json(state);
@@ -91,7 +92,7 @@ async function mount(t: TestContext, initial: DshMode, change: Change) {
 			</ServerEventsProvider></PathnameContext.Provider>
 		</AppRouterContext.Provider></InteractionLayersProvider>,
 	));
-	const get = (id: string) => dom.document.querySelector<HTMLElement>('[data-testid="' + id + '"]');
+	const get = <T extends HTMLElement = HTMLElement>(id: string) => dom.document.querySelector<T>('[data-testid="' + id + '"]');
 	const click = (id: string) => act(async () => {
 		const button = get(id);
 		assert.ok(button, id);
@@ -111,7 +112,18 @@ async function mount(t: TestContext, initial: DshMode, change: Change) {
 		}
 		assert.deepEqual(writes, [payload], "the one A preference is accepted and held");
 	};
-	return { get, click, navigate, start, acknowledge, savedPreferences, writes, creatorReads, focused: () => dom.document.activeElement };
+	const typeCreatorDraft = async (text: string) => {
+		const input = get<HTMLTextAreaElement>("dsh-creator-input");
+		const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")?.set;
+		assert.ok(input && setter);
+		await act(async () => {
+			setter.call(input, text);
+			input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+			input.dispatchEvent(new dom.window.Event("keyup", { bubbles: true }));
+		});
+		assert.equal(input.value, text);
+	};
+	return { get, click, navigate, start, acknowledge, savedPreferences, writes, creatorReads, typeCreatorDraft, focused: () => dom.document.activeElement };
 }
 
 for (const scenario of cases) {
@@ -163,4 +175,64 @@ test("returning to the same course does not revive an earlier toolbar's deferred
 	assert.equal(view.get("dsh-panel")?.getAttribute("aria-label"), "工具过程");
 	assert.deepEqual(view.creatorReads, []);
 	assert.equal(view.savedPreferences().A?.mode, "create", "the earlier requested preference still saves");
+});
+
+test("accepted Learn preference cannot close the newer Tools panel in the same course", async t => {
+	const view = await mount(t, "create", { mode: "learn" });
+	await view.navigate("A");
+	await view.start();
+	assert.ok(view.get("dsh-creator-input"), "the earlier Creator panel is still open while the save is held");
+	assert.equal(view.savedPreferences().A?.mode, "create", "the old mode remains the confirmed value while the write is held");
+	const tools = view.get("dsh-tools");
+	assert.ok(tools instanceof HTMLElement, "the ordinary toolbar Tools control remains reachable");
+	assert.equal(tools.hasAttribute("disabled"), false);
+	assert.equal(tools.getAttribute("aria-disabled"), null);
+	await view.click("dsh-tools");
+	const panel = view.get("dsh-panel");
+	assert.equal(panel?.getAttribute("aria-label"), "工具过程");
+	assert.equal(view.get("dsh-creator-input"), null);
+	const close = view.get("dsh-close-panel");
+	assert.ok(close);
+	close.focus();
+	assert.ok(view.focused() === close, "the reader now owns focus in the newer Tools panel");
+
+	await act(async () => { view.acknowledge(); });
+	assert.equal(view.savedPreferences().A?.mode, "learn", "the old mode change is still canonically accepted");
+	assert.deepEqual(view.writes, [{ action: "course", course: "A", mode: "learn" }]);
+	assert.deepEqual(view.creatorReads, ["A"], "no additional Creator read");
+	assert.equal(view.get("dsh-panel")?.getAttribute("aria-label"), "工具过程", "the old ACK must not close a later ordinary same-course panel choice");
+	assert.ok(view.get("dsh-panel") === panel);
+	assert.ok(view.focused() === close);
+});
+
+test("accepted Learn preference cannot close a reopened Creator panel in the same course", async t => {
+	const view = await mount(t, "create", { mode: "learn" });
+	await view.navigate("A");
+	await view.start();
+	const earlier = view.get("dsh-creator-input");
+	assert.ok(earlier, "Creator is the panel the old Learn action meant to close");
+	await view.click("dsh-tools");
+	assert.equal(view.get("dsh-panel")?.getAttribute("aria-label"), "工具过程");
+	assert.equal(earlier.isConnected, false);
+	const reopen = view.get("dsh-park");
+	assert.ok(reopen instanceof HTMLElement, "the ordinary toolbar can reopen Creator while the old save is held");
+	assert.equal(reopen.hasAttribute("disabled"), false);
+	await view.click("dsh-park");
+	const later = view.get<HTMLTextAreaElement>("dsh-creator-input");
+	assert.ok(later && later !== earlier, "reopen installs a new Creator input");
+	assert.ok(view.focused() === later);
+	const draft = "Unsent synthetic draft";
+	await view.typeCreatorDraft(draft);
+	const send = view.get<HTMLButtonElement>("dsh-creator-send");
+	assert.ok(send && !send.disabled, "the mounted form accepted the typed draft without submitting it");
+
+	await act(async () => { view.acknowledge(); });
+	assert.equal(view.savedPreferences().A?.mode, "learn", "the old mode change is still canonically accepted");
+	assert.deepEqual(view.writes, [{ action: "course", course: "A", mode: "learn" }]);
+	assert.deepEqual(view.creatorReads, ["A", "A"], "one existing read per explicit Creator opening");
+	assert.ok(view.get("dsh-creator-input") === later, "the reopened same-kind panel is a new occurrence");
+	assert.ok(view.focused() === later);
+	assert.equal(later.value, draft);
+	await view.typeCreatorDraft("");
+	assert.equal(send.disabled, true);
 });

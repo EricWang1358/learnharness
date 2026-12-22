@@ -38,7 +38,7 @@ type Workspace = {
 	reference: (course: string, path: string) => void;
 	act: <T = { ok: boolean }>(payload: Payload, message?: string) => Promise<T | undefined>;
 	notice: (text: string, error?: boolean) => void;
-	panel?: Panel; show: (panel?: Panel) => void;
+	panel?: Panel; show: (panel?: Panel) => void; closePanelIfCurrent: (expected: Panel) => void;
 	library?: string; manage: (course?: string) => void;
 	graphSpace: string; setGraphSpace: (space: string) => void;
 };
@@ -63,6 +63,9 @@ function Desktop({ children }: { children: ReactNode }) {
 	const current = /^\/chat\/(?!new$)([a-zA-Z0-9_-]+)$/u.exec(pathname)?.[1];
 	const [state, setState] = useState<WorkspaceView>();
 	const [panel, show] = useState<Panel>();
+	const closePanelIfCurrent = useCallback((expected: Panel) => {
+		show(current => current === expected ? undefined : current);
+	}, []);
 	const [library, manage] = useState<string>();
 	const [retest, setRetest] = useState<{ space: string; goal?: string }>();
 	const [entryRefusal, setEntryRefusal] = useState<EntryRefusal>();
@@ -217,7 +220,7 @@ function Desktop({ children }: { children: ReactNode }) {
 	};
 	return <Context.Provider value={{
 		state, space: state?.spaces.find(s => s.id === state.active), current,
-		reload, act, notice, pick, openFolder, openNative, show, library, manage, draft, setDraft, graphSpace, setGraphSpace,
+		reload, act, notice, pick, openFolder, openNative, show, closePanelIfCurrent, library, manage, draft, setDraft, graphSpace, setGraphSpace,
 		// Do not paint the previous lesson's side conversation while the
 		// navigation effect is still closing its panel.
 		panel: (panel?.tab === "question" || panel?.tab === "create") && panel.course !== current ? undefined : panel,
