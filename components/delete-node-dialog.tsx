@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 
 /** The 409 extraction_running line (owner phrasing, node interlude):
@@ -48,11 +48,14 @@ export function DeleteNodeBody({
 	onRun: () => void;
 	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
 }) {
+	const permanenceId = useId(), keptItemsId = useId();
+	const description = nodes.length > 0 ? `${permanenceId} ${keptItemsId}` : keptItemsId;
 	const frame = (
 		<div
 			role="dialog"
 			aria-modal="true"
 			aria-label="Delete node"
+			aria-describedby={description}
 			data-testid="delete-node-dialog"
 			onClick={(e) => e.stopPropagation()}
 			className="w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
@@ -82,12 +85,12 @@ export function DeleteNodeBody({
 				)}
 			</div>
 			{folders.length > 0 && <p className="mt-2 text-sm" data-testid="folder-removal-names">Empty folders: {folders.map((f) => f.name).join(", ")}</p>}
-			{nodes.length > 0 && <p className="mt-2 text-sm text-muted-foreground" data-testid="node-permanence-line">
+			{nodes.length > 0 && <p id={permanenceId} className="mt-2 text-sm text-muted-foreground" data-testid="node-permanence-line">
 				{nodes.length === 1
 					? "This permanently deletes the node — this cannot be undone."
 					: `This permanently deletes all ${nodes.length} nodes — this cannot be undone.`}
 			</p>}
-			<p className="mt-2 text-xs text-muted-foreground" data-testid="folder-removal-explanation">
+			<p id={keptItemsId} className="mt-2 text-xs text-muted-foreground" data-testid="folder-removal-explanation">
 				{folders.length > 0 ? "Only the named empty folders are removed. " : ""}Sessions, imported source records, and non-empty folders are kept.
 			</p>
 			{failure && (
