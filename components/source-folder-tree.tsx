@@ -65,8 +65,8 @@ export function sourceNameMatches(directory: SourceDirectory | undefined, id: st
 
 /** Same Enter/blur commit and Escape cancel interaction as session titles.
  * The in-flight guard prevents Enter followed by blur from double-writing. */
-export function EditableSourceName({ name, onSave, onCancel, initiallyEditing = false, muted = false, inputClassName, preserveReopenedDraft = false }: {
-	name: string; onSave: (name: string) => Promise<unknown>; onCancel?: () => void; initiallyEditing?: boolean; muted?: boolean; inputClassName?: string; preserveReopenedDraft?: boolean;
+export function EditableSourceName({ name, onSave, onCancel, onDraftChange, initiallyEditing = false, muted = false, inputClassName, preserveReopenedDraft = false }: {
+	name: string; onSave: (name: string) => Promise<unknown>; onCancel?: () => void; onDraftChange?: () => void; initiallyEditing?: boolean; muted?: boolean; inputClassName?: string; preserveReopenedDraft?: boolean;
 }) {
 	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
@@ -76,7 +76,7 @@ export function EditableSourceName({ name, onSave, onCancel, initiallyEditing = 
 	const input = useRef<HTMLInputElement>(null);
 	const submitting = useRef(false);
 	const cancelled = useRef(false);
-	const editingOccurrence = useRef(0);
+	const editRevision = useRef(0);
 	const setRowEditing = useContext(RowEditing);
 	useLayoutEffect(() => { setRowEditing?.(editing); return () => setRowEditing?.(false); }, [editing, setRowEditing]);
 	useLayoutEffect(() => { if (editing) { input.current?.focus(); input.current?.select(); } }, [editing]);
@@ -86,12 +86,12 @@ export function EditableSourceName({ name, onSave, onCancel, initiallyEditing = 
 		if (!value) { setEditing(false); onCancel?.(); return; }
 		if (value === name && !initiallyEditing) { setEditing(false); return; }
 		submitting.current = true;
-		const occurrence = editingOccurrence.current;
+		const revision = editRevision.current;
 		const ownedInput = input.current;
-		// Saving the reference may outlive Escape and a new edit of the same
-		// row. The canonical acknowledgement still belongs to the caller.
+		// A save can outlive the input (e.g. a collapsed branch) or a new
+		// draft with identical text. Gate editor effects, not canonical writes.
 		const ownsEditor = () => !preserveReopenedDraft ||
-			(editingOccurrence.current === occurrence && input.current === ownedInput && !!ownedInput?.isConnected);
+			(editRevision.current === revision && input.current === ownedInput && !!ownedInput?.isConnected);
 		try {
 			await onSave(value);
 			if (ownsEditor()) { setEditing(false); setFailure(""); }
@@ -106,13 +106,13 @@ export function EditableSourceName({ name, onSave, onCancel, initiallyEditing = 
 	return <span className="min-w-0 flex-1">
 		{editing ? <input ref={input} value={draft} placeholder={uiText("Folder name")} aria-label={uiText("Source or folder name")} data-testid="source-name-input"
 			className={cn("block w-full min-w-0 border-0 bg-transparent p-0 font-medium outline-none shadow-none focus:ring-0", inputClassName ?? "h-5 text-sm leading-5")}
-			onChange={(e) => setDraft(e.target.value)} onBlur={() => { void commit(); }}
+			onChange={(e) => { editRevision.current++; onDraftChange?.(); setDraft(e.target.value); }} onBlur={() => { void commit(); }}
 			onKeyDown={(e) => {
-				if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelled.current = true; editingOccurrence.current++; setEditing(false); setFailure(""); onCancel?.(); }
+				if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelled.current = true; editRevision.current++; setEditing(false); setFailure(""); onCancel?.(); }
 				if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); void commit(); }
 			}} onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }} />
 			: <button type="button" className={`block max-w-full truncate rounded-sm text-left text-sm font-medium leading-5 transition-colors hover:bg-accent${muted ? " text-muted-foreground/60" : ""}`} title={uiText("Rename")}
-				onClick={() => { cancelled.current = false; editingOccurrence.current++; setDraft(name); setEditing(true); }}>{name}</button>}
+				onClick={() => { cancelled.current = false; editRevision.current++; setDraft(name); setEditing(true); }}>{name}</button>}
 		{failure && <span role="alert" className="block text-xs text-error">{failure}</span>}
 	</span>;
 }
@@ -136,6 +136,9 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 	const uiText = useUiText();
 	const [creation, setCreation] = useState<{ parentId: string } | null>(null);
 	const creationRef = useRef(creation);
+	// Search may temporarily unmount the input. Preserve normal reveal/focus
+	// unless the user actually edits the draft, even in a remounted input.
+	const creationRevision = useRef(0);
 	const replaceCreation = (next: typeof creation) => {
 		creationRef.current = next;
 		setCreation(next);
@@ -246,12 +249,14 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 				</SourceDragRow>
 				{open && hasChildren && <TreeGuide selectionColumn through depth={depth} data-testid={`folder-thread-${folder.id}`} />}
 				{activeCreate && onAction && <div data-testid={`new-subfolder-row-${folder.id}`} className="flex items-center py-2 pr-3" style={{ paddingLeft: 12 + (depth + 1) * 36 }}>
-					<EditableSourceName name="" initiallyEditing onCancel={() => { if (creationRef.current === activeCreate) replaceCreation(null); }}
+					<EditableSourceName name="" initiallyEditing preserveReopenedDraft onCancel={() => { if (creationRef.current === activeCreate) replaceCreation(null); }}
+						onDraftChange={() => { creationRevision.current++; }}
 						onSave={async name => {
+							const revision = creationRevision.current;
 							const id = await onAction({ action: "create-folder", name, parentId: folder.id });
 							// The accepted folder is already reflected by onAction. A retired
 							// editor must not close or move focus from its replacement.
-							if (creationRef.current !== activeCreate) return;
+							if (creationRef.current !== activeCreate || creationRevision.current !== revision) return;
 							onFolderCreated?.(id, folder.id);
 							replaceCreation(null);
 						}} />

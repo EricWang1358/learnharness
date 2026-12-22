@@ -100,6 +100,41 @@ async function readThreads(chatId: string, signal?: AbortSignal): Promise<SideTh
 	return payload;
 }
 
+export interface SideDraftSnapshot {
+	text: string;
+	version: number;
+}
+export interface SideDraftStore {
+	get: (threadId: string) => string;
+	version: (threadId: string) => number;
+	snapshot: (threadId: string) => SideDraftSnapshot;
+	set: (threadId: string, text: string) => boolean;
+	clearIfUnchanged: (threadId: string, expectedText: string, expectedVersion: number) => boolean;
+}
+/** Per-instance versioned draft storage so an accepted send can only clear the
+ * exact edit it submitted, even after a popover/panel remount retypes the same text. */
+export function createSideDraftStore(): SideDraftStore {
+	const entries = new Map<string, SideDraftSnapshot>();
+	const snapshot = (threadId: string): SideDraftSnapshot => entries.get(threadId) ?? { text: "", version: 0 };
+	return {
+		get: (threadId) => snapshot(threadId).text,
+		version: (threadId) => snapshot(threadId).version,
+		snapshot,
+		set: (threadId, text) => {
+			const previous = snapshot(threadId);
+			if (previous.text === text) return false;
+			entries.set(threadId, { text, version: previous.version + 1 });
+			return true;
+		},
+		clearIfUnchanged: (threadId, expectedText, expectedVersion) => {
+			const current = entries.get(threadId);
+			if (!current || current.text !== expectedText || current.version !== expectedVersion || current.text === "") return false;
+			entries.set(threadId, { text: "", version: current.version + 1 });
+			return true;
+		},
+	};
+}
+
 export function useSideThread(chatId: string, messages: readonly LhMessage[], getWorking?: () => string, restoreHistory?: SideThreadRestoreHistory, enabled = true) {
 	const [state, setState] = useState<SideThreadState | null>(null);
 	const [threads, setThreads] = useState<SideChatThread[]>([]);
@@ -130,13 +165,18 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		connection.current?.controller.abort(); connection.current = null;
 	}, []);
 	const uncertain = useRef<{ segmentId: string; text: string; quote?: string; requestId: string } | null>(null);
-	const drafts = useRef(new Map<string, string>());
+	const [drafts] = useState(createSideDraftStore);
 	const [, syncExternalDraft] = useState(0);
-	const draftFor = useCallback((threadId: string) => drafts.current.get(threadId) ?? "", []);
+	const draftFor = useCallback((threadId: string) => drafts.get(threadId), [drafts]);
 	const saveDraft = useCallback((threadId: string, text: string, notify = false) => {
-		drafts.current.set(threadId, text);
+		drafts.set(threadId, text);
 		if (notify) syncExternalDraft((revision) => revision + 1);
-	}, []);
+	}, [drafts]);
+	const clearDraft = useCallback((threadId: string, expectedText: string, expectedVersion: number, notify = false) => {
+		const cleared = drafts.clearIfUnchanged(threadId, expectedText, expectedVersion);
+		if (cleared && notify) syncExternalDraft((revision) => revision + 1);
+		return cleared;
+	}, [drafts]);
 	const adopt = useCallback((thread: SideChatThread) => {
 		revision.current++;
 		const current = threadsRef.current;
@@ -297,6 +337,8 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		const current = stateRef.current;
 		if (!current || (expectedThreadId && expectedThreadId !== current.threadId) || current.answering || (!text.trim() && !retry)) return false;
 		cancelRestore();
+		const snapshot = !retry ? drafts.snapshot(current.threadId) : null;
+		const submittedDraft = snapshot && snapshot.text === text ? snapshot : null;
 		const passage = current.pendingPassage;
 		const quote = passage ? serializeCitation({ version: 1, chatId, messageId: passage.sourceMessageId, text: passage.text,
 			...(passage.selector ?? { start: 0, end: passage.text.length, prefix: "", suffix: "" }) }) : undefined;
@@ -319,8 +361,10 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 				} }), text, quotes: passage ? [passage.text] : [], ...(quote ? { quoteCitations: [quote] } : {}), requestId, ...(retry ? { retry: true, threadId: current.threadId } : {}), ...(working ? { working } : {}) }),
 			});
 			if (!response.ok) { await consume(response, current.threadId, current.segmentId, token); return false; }
-			// Accepted and durable before streaming: the UI can clear its draft,
-			// but a detached request must never clear a newer view's passage.
+			// Accepted and durable before streaming: clear only the exact draft
+			// version submitted (survives popover/panel remounts), and never let
+			// a detached request clear a newer view's passage.
+			if (submittedDraft && chatRef.current === chatId) clearDraft(current.threadId, submittedDraft.text, submittedDraft.version, true);
 			if (currentConnection(token)) dispatch({ type: "accepted", threadId: current.threadId });
 			void consume(response, current.threadId, current.segmentId, token).catch((error) => {
 				if (currentConnection(token)) {
@@ -332,7 +376,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 			if (currentConnection(token)) dispatch({ type: "error", threadId: current.threadId, error: String((error as Error).message ?? error), question: text });
 			return false;
 		}
-	}, [chatId, cancelRestore, consume, currentConnection, detach, dispatch, refresh]);
+	}, [chatId, cancelRestore, clearDraft, consume, currentConnection, detach, dispatch, drafts, refresh]);
 	const stop = useCallback(() => {
 		const current = stateRef.current;
 		if (current) void fetch(`/api/chats/${chatId}/side-chats/${current.threadId}/stop`, { method: "POST" }).catch(() => {});

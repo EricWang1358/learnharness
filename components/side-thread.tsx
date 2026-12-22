@@ -86,17 +86,26 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	const draftRef = useRef(question);
 	const draftWriter = useRef(onDraftChange); draftWriter.current = onDraftChange;
 	const editRevision = useRef(0);
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => { mountedRef.current = false; };
+	}, []);
 	const changeDraft = (text: string) => {
 		if (text !== draftRef.current) editRevision.current++;
 		draftRef.current = text; setQuestion(text); draftWriter.current?.(text);
 	};
 	useEffect(() => {
 		if (state.failedQuestion && !draftRef.current.trim()) {
+			if (state.failedQuestion !== draftRef.current) editRevision.current++;
 			draftRef.current = state.failedQuestion; setQuestion(state.failedQuestion); draftWriter.current?.(state.failedQuestion);
 		}
 	}, [state.failedQuestion]);
 	useLayoutEffect(() => {
-		if (draft !== undefined && draft !== draftRef.current) { draftRef.current = draft; setQuestion(draft); }
+		if (draft !== undefined && draft !== draftRef.current) {
+			editRevision.current++;
+			draftRef.current = draft; setQuestion(draft);
+		}
 	}, [draft]);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
@@ -117,8 +126,9 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 		const sent = readDraft?.() ?? draftRef.current;
 		if (!sent.trim()) return;
 		const submittedRevision = editRevision.current;
-		// An accepted older question must not erase a later local edit that reuses its text.
-		if (await onAsk(sent) && editRevision.current === submittedRevision &&
+		// An accepted older question must not erase a later edit (including across
+		// popover/panel remounts) that reuses its text.
+		if (await onAsk(sent) && mountedRef.current && editRevision.current === submittedRevision &&
 			(readDraft?.() ?? draftRef.current) === sent) changeDraft("");
 	};
 	const last = state.messages.at(-1);

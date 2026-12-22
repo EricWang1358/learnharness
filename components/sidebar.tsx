@@ -839,6 +839,16 @@ function SessionsSidebar() {
 	const beginFolderCreation = (parentId: string | null) => setCreatingFolder(current =>
 		current?.parentId === parentId ? current : { parentId });
 	const finishFolderCreation = () => setCreatingFolder(current => current === creatingFolder ? null : current);
+	// A collapsed branch can unmount its input without retiring the creation.
+	// Invalidate the pending acknowledgement only on an actual draft edit.
+	const folderDraftRevision = useRef(0);
+	const editFolderDraft = () => { folderDraftRevision.current++; };
+	const createFolder = async (name: string) => {
+		if (!creatingFolder) return;
+		const revision = folderDraftRevision.current;
+		await changeFolders({ action: "create-folder", name, parentId: creatingFolder.parentId });
+		if (folderDraftRevision.current === revision) finishFolderCreation();
+	};
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 	const [ctxFolderId, setCtxFolderId] = useState<string | null>(null);
 	const [deletingFolder, setDeletingFolder] = useState<{ id: string; name: string; copy: DeleteDialogCopy; scope: FolderDeletionScope } | null>(null);
@@ -965,7 +975,7 @@ function SessionsSidebar() {
 				/>
 				{folderOpen && creatingHere && (
 					<NewFolderRow depth={depth + 1} compact={compactSessionList} onDone={finishFolderCreation}
-						onCreate={(name) => changeFolders({ action: "create-folder", name, parentId: folder.id })} />
+						onDraftChange={editFolderDraft} onCreate={createFolder} />
 				)}
 				{folderOpen && renderTree(node.children, depth + 1)}
 				<SidebarFolderRule depth={depth} edge="bottom" />
@@ -1187,7 +1197,7 @@ function SessionsSidebar() {
 							{creatingFolder?.parentId === null && (
 								<NewFolderRow depth={0} compact={compactSessionList}
 									onDone={finishFolderCreation}
-									onCreate={(name) => changeFolders({ action: "create-folder", name, parentId: null })} />
+									onDraftChange={editFolderDraft} onCreate={createFolder} />
 							)}
 							{renderTree(tree ?? [], 0)}
 						</div>

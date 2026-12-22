@@ -71,7 +71,9 @@ it("one Escape cancels inline source/folder editing without closing the overlay 
 	} finally { await act(async () => { root.unmount(); }); window.removeEventListener("keydown", onWindow); }
 });
 
-it("creating a nested folder retries a failed write, reveals current ancestors, and focuses the returned child", async () => {
+for (const edited of [false, true]) it(edited
+	? "nested folder retry preserves same-name input after a search remount"
+	: "creating a nested folder retries a failed write, reveals current ancestors, and focuses the returned child", async () => {
 	const directory: SourceDirectory = {
 		organization: { version: 1, folders: [
 			{ id: "outer", name: "Chemistry", parentId: null, createdAt: "2026-12-02" },
@@ -127,10 +129,22 @@ it("creating a nested folder retries a failed write, reveals current ancestors, 
 		await click("folder-toggle-outer");
 		await type(search, "Week One");
 		assert.ok(!byTest("folder-row-existing"));
+		const remounted = byTest("source-name-input") as HTMLInputElement;
+		if (edited) {
+			assert.ok(remounted && remounted !== input);
+			await type(remounted, " Exercises ");
+		}
 		const child = { id: "server-child", name: "Exercises", parentId: "inner", createdAt: "2026-12-03" };
 		scrolled = 0;
 		await act(async () => { respond(Response.json({ ...directory, organization: { ...directory.organization,
 			folders: [...directory.organization.folders, child] }, createdFolderId: child.id })); });
+		if (edited) {
+			assert.equal(search.value, "Week One");
+			assert.ok(byTest("source-name-input") === remounted && document.activeElement === remounted);
+			assert.equal(remounted.value, " Exercises ");
+			assert.deepEqual(writes, [action, action]);
+			return;
+		}
 		assert.equal(search.value, "");
 		assert.ok(byTest("folder-row-existing"), "clearing search restores unrelated rows");
 		for (const id of ["outer", "inner"]) assert.equal(byTest(`folder-row-${id}`).dataset.chainNavExpanded, "true");
@@ -261,7 +275,7 @@ for (const { outcome, reopen } of [
 	} finally { await act(async () => { root.unmount(); }); }
 });
 
-it("an earlier nested folder acceptance does not discard a reopened editor's unsent name", async () => {
+for (const scenario of ["reopen", "edit", "retype"]) it(`nested folder acceptance preserves a newer draft: ${scenario}`, async () => {
 	const folder = { id: "parent", name: "Parent", parentId: null, createdAt: "2026-12-02" };
 	const directory: SourceDirectory = {
 		organization: { version: 1, folders: [folder], placements: {} }, sources: [],
@@ -305,16 +319,21 @@ it("an earlier nested folder acceptance does not discard a reopened editor's uns
 		await type(original, "First folder");
 		await key(original, "Enter");
 		assert.deepEqual(requests, [{ method: "GET" }, { method: "POST", body: { action: "create-folder", name: "First folder", parentId: "parent" } }]);
-		await key(original, "Escape");
-		assert.equal(field(), null);
-		await open();
+		if (scenario === "reopen") {
+			await key(original, "Escape");
+			assert.equal(field(), null);
+			await open();
+		}
 		const replacement = field();
-		assert.ok(replacement && replacement !== original);
+		assert.ok(replacement);
+		assert.equal(replacement !== original, scenario === "reopen");
 		await type(replacement, "Second folder");
-		assert.equal(replacement.value, "Second folder");
+		if (scenario === "retype") await type(replacement, "First folder");
+		const expected = scenario === "retype" ? "First folder" : "Second folder";
+		assert.equal(replacement.value, expected);
 		await act(async () => first.resolve(Response.json({ ...directory, organization: { ...directory.organization, folders: [folder, child] }, createdFolderId: child.id })));
 		assert.ok(document.querySelector('[data-testid="folder-row-old-child"]'), "the first accepted folder still appears");
-		assert.equal(field()?.value, "Second folder", "an old accepted create cannot clear a newer unsent editor in the same parent");
+		assert.equal(field()?.value, expected, "an old accepted create cannot clear a newer unsent editor in the same parent");
 		assert.equal(field(), replacement);
 		assert.equal(document.activeElement, replacement);
 		assert.equal(requests.length, 2);

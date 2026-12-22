@@ -139,12 +139,13 @@ export function SidebarFolderRow({ folder, depth, open, dropActive, renaming, on
 }
 
 /** The inline new-folder row (Add folder / New subfolder). */
-export function NewFolderRow({ depth, onCreate, onDone, compact = false }: { depth: number; onCreate: (name: string) => Promise<unknown>; onDone: () => void; compact?: boolean }) {
+export function NewFolderRow({ depth, onCreate, onDone, onDraftChange, compact = false }: { depth: number; onDraftChange?: () => void; onCreate: (name: string) => Promise<unknown>; onDone: () => void; compact?: boolean }) {
 	return (
 		<div data-testid="sidebar-new-folder-row" className={cn("relative flex w-full items-center gap-1 pr-3", compact ? SIDEBAR_COMPACT_ROW : "py-1.5")} style={sidebarFolderBox(depth)}>
 			<span aria-hidden="true" className="size-3.5 shrink-0" />
 			<FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-			<EditableSourceName name="" initiallyEditing inputClassName={sidebarNameFont(compact)} onCancel={onDone} onSave={async (name) => { await onCreate(name); onDone(); }} />
+			<EditableSourceName name="" initiallyEditing preserveReopenedDraft inputClassName={sidebarNameFont(compact)} onCancel={onDone}
+				onDraftChange={onDraftChange} onSave={onCreate} />
 		</div>
 	);
 }

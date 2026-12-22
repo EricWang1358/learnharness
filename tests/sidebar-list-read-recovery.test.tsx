@@ -353,9 +353,7 @@ for (const mode of ["accepted", "refused"] as const) {
 	});
 }
 
-for (const reopened of [true, false]) test(reopened
-	? "nested sidebar create acceptance must not close the later root draft"
-	: "nested sidebar create acceptance closes its still-current editor", async t => {
+for (const scenario of ["root replacement", "collapse and expand", "accept while collapsed", "edit", "retype", "unchanged"]) test(`nested sidebar create acceptance: ${scenario}`, async t => {
 	const folder: FolderFixture = { reads: 0, posts: [], response: Promise.withResolvers<Response>(), accepted: false, parentId: "fixture-parent" };
 	const f = await mount(t, "en", folder);
 	await f.answer(0, Response.json({ chats: [vectors] }));
@@ -379,26 +377,37 @@ for (const reopened of [true, false]) test(reopened
 	await key(first, "Enter");
 	assert.deepEqual(folder.posts, [{ action: "create-folder", name: "Root A", parentId: "fixture-parent" }]);
 	let second: HTMLInputElement | null = null;
-	if (reopened) {
-		await key(first, "Escape");
+	if (scenario === "accept while collapsed") {
+		await f.click('[data-testid="sidebar-folder-fixture-parent"]');
 		assert.equal(creator(), null);
-		await f.click('[data-testid="sidebar-add-folder"]');
+	} else if (scenario === "root replacement" || scenario === "collapse and expand") {
+		if (scenario === "root replacement") await key(first, "Escape");
+		else await f.click('[data-testid="sidebar-folder-fixture-parent"]');
+		assert.equal(creator(), null);
+		await f.click(scenario === "root replacement" ? '[data-testid="sidebar-add-folder"]' : '[data-testid="sidebar-folder-fixture-parent"]');
 		second = creator();
 		assert.ok(second && second !== first && f.active() === second);
+	} else if (scenario !== "unchanged") second = first;
+	if (second) {
 		await change(second, "Root B unsent");
-	} else assert.ok(creator() === first && first.isConnected && f.active() === first);
+		if (scenario === "retype") await change(second, "Root A");
+	}
 	folder.accepted = true;
 	await act(async () => folder.response.resolve(Response.json({ createdFolderId: "fixture-root-A" })));
+	if (scenario === "accept while collapsed") {
+		await f.click('[data-testid="sidebar-folder-fixture-parent"]');
+		assert.ok(!creator(), "an accepted hidden editor must not reopen and steal focus");
+	}
 	assert.ok(f.query('[data-testid="sidebar-folder-branch-fixture-parent"] [data-testid="sidebar-folder-fixture-root-A"]'));
 	assert.equal(folder.reads, 2);
 	assert.equal(folder.posts.length, 1);
 	assert.deepEqual(f.unexpected, []);
 	assert.deepEqual(f.routes, []);
-	if (!reopened) {
+	if (scenario === "unchanged" || scenario === "accept while collapsed") {
 		assert.equal(creator(), null, "the current nested editor closes after its canonical folder shows");
 		return;
 	}
-	assert.ok(second && creator() === second && second.isConnected, "an older nested create must not unmount the new root draft");
-	assert.equal(second.value, "Root B unsent");
+	assert.ok(second && creator() === second && second.isConnected, "an older nested create must not unmount the new draft");
+	assert.equal(second.value, scenario === "retype" ? "Root A" : "Root B unsent");
 	assert.equal(f.active(), second);
 });
