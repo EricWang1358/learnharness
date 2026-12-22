@@ -9,7 +9,7 @@ import type { SideThreadState } from "../components/use-side-thread.ts";
 let dispose: (() => Promise<void>) | undefined;
 afterEach(async () => { await dispose?.(); dispose = undefined; });
 
-async function fixture(recording: boolean, mode: "popover" | "panel" = "popover", restored = false) {
+async function fixture(recording: boolean, mode: "popover" | "panel" = "popover", restored = false, acceptDraft?: () => Promise<boolean>) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	// Linkedom has no native oninput property; advertise modern input
 	// support so React does not select its legacy IE value-change polyfill.
@@ -42,7 +42,7 @@ async function fixture(recording: boolean, mode: "popover" | "panel" = "popover"
 				toggle: () => { toggles++; }, finish: async () => {
 					finishes++; saved = "Dictated clarification"; setDraft(saved); setActive(false);
 				} }}
-			onAsk={async (text) => { sent.push(text); return true; }} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => {}} />;
+			onAsk={async (text) => { sent.push(text); return acceptDraft ? await acceptDraft() : true; }} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => {}} />;
 	}
 	dispose = async () => {
 		await act(async () => root.unmount());
@@ -122,4 +122,36 @@ test("side input bars follow actual microphone level, not a decorative animation
 	assert.equal(meter().getAttribute("aria-valuenow"), "0");
 	assert.notEqual(meter().children[1]!.getAttribute("style"), loud);
 	assert.equal(f.mainSubmits(), 0); assert.deepEqual(f.sent, []);
+});
+
+for (const [edit, accepted, expected] of [
+	["same-text retype", true, "Original question"],
+	["unchanged", true, ""],
+	["different text", true, "Newer question"],
+	["refused", false, "Original question"],
+] as const) test(`side draft receipt preserves the current edit: ${edit}`, async () => {
+	const ack = Promise.withResolvers<boolean>();
+	const f = await fixture(false, "panel", true, () => ack.promise);
+	const input = document.querySelector<HTMLTextAreaElement>("textarea")!;
+	async function type(text: string) {
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(f.dom.window.HTMLTextAreaElement.prototype, "value")?.set;
+			assert.ok(setter);
+			setter.call(input, text);
+			input.dispatchEvent(new f.dom.window.Event("input", { bubbles: true }));
+		});
+		assert.equal(f.saved(), text, "the actual input handler saved this edit");
+	}
+	await type("Original question");
+	const send = document.querySelector<HTMLButtonElement>('[aria-label="Send side question"]')!;
+	await act(async () => send.click());
+	assert.deepEqual(f.sent, ["Original question"]);
+	await f.changeThread({ answering: true });
+	assert.equal(input.hasAttribute("disabled") || input.hasAttribute("readonly"), false);
+	if (edit === "same-text retype") { await type(""); await type("Original question"); }
+	if (edit === "different text") await type("Newer question");
+	await act(async () => ack.resolve(accepted));
+	assert.equal(f.saved(), expected, "only the submitted edit may be cleared by acceptance");
+	assert.equal(input.value, expected);
+	assert.deepEqual(f.sent, ["Original question"]);
 });
