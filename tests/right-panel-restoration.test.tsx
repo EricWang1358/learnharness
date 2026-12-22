@@ -176,3 +176,112 @@ it("old activation cleanup is not a user close; confirmed disable forgets even w
 		assert.equal(f.panel().getSnapshot().entries.length, 0, "re-enable does not reopen forgotten intent");
 	} finally { await f.close(); }
 });
+
+it("keeps one measurement subscription through pointer, keyboard and saved width changes", async () => {
+	let frameWidth = 1120, overlayWidth = 0;
+	let observed = 0, disconnected = 0, zoomSubscriptions = 0, zoomCleanups = 0;
+	const observers = new Set<FixtureObserver>();
+	const zoom = new Set<() => void>();
+	class FixtureObserver {
+		tracksPanel = false;
+		constructor(readonly callback: () => void) {}
+		observe(target: Element) {
+			if (target.hasAttribute("data-right-panel-wco-probe")) {
+				this.tracksPanel = true;
+				observed++;
+				observers.add(this);
+			}
+		}
+		unobserve() {}
+		disconnect() {
+			if (this.tracksPanel) { observers.delete(this); disconnected++; }
+		}
+	}
+	function ResizePage() {
+		const body = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), region = useRef<HTMLElement>(null);
+		usePageSurfaceBoundary({ active: true, viewKey: "resize", panelView: ["plugin-view", "fixture", "resize"], bodyRef: body, frameRef: frame, panelRef: region });
+		return <div ref={frame} data-page-frame="" data-resize-fixture="">
+			<div ref={body} data-page-main-body="" />
+			<RightPanelRegion regionRef={region} native={<input aria-label="Keep mounted" />} />
+		</div>;
+	}
+	const f = await mountPluginChrome({ activate() {} }, <ResizePage />, { strictMode: true, prepareDom(dom) {
+		const restorers: (() => void)[] = [];
+		function define(object: object, key: PropertyKey, descriptor: PropertyDescriptor) {
+			const previous = Object.getOwnPropertyDescriptor(object, key);
+			Object.defineProperty(object, key, { configurable: true, ...descriptor });
+			restorers.push(() => { if (previous) Object.defineProperty(object, key, previous); else Reflect.deleteProperty(object, key); });
+		}
+		const prototype = dom.window.HTMLElement.prototype;
+		const clientWidth = Object.getOwnPropertyDescriptor(prototype, "clientWidth")!.get!;
+		const rect = prototype.getBoundingClientRect;
+		define(prototype, "clientWidth", { get(this: HTMLElement) { return this.hasAttribute("data-resize-fixture") ? frameWidth : clientWidth.call(this); } });
+		define(prototype, "getBoundingClientRect", { value(this: HTMLElement) {
+			const fallback = rect.call(this);
+			const width = this.hasAttribute("data-right-panel-wco-probe") ? overlayWidth
+				: this.hasAttribute("data-right-panel") ? Number.parseFloat(this.style.getPropertyValue("--lh-panel-width")) : fallback.width;
+			return { ...fallback, width, right: width };
+		} });
+		define(prototype, "setPointerCapture", { value() {} });
+		define(dom.window, "navigator", { value: { userAgent: "Fixture Electron" } });
+		define(dom.window, "lh", { value: { onZoom(callback: () => void) {
+			if (![...observers].some(observer => observer.callback === callback)) return () => {};
+			zoomSubscriptions++;
+			zoom.add(callback);
+			return () => { zoom.delete(callback); zoomCleanups++; };
+		} } });
+		define(globalThis, "ResizeObserver", { value: FixtureObserver });
+		return () => { for (const restore of restorers.reverse()) restore(); };
+	} });
+	try {
+		const panel = findCurrentSurfaceBoundary(document)?.rightPanel;
+		assert.ok(panel);
+		const region = f.document.querySelector<HTMLElement>("[data-right-panel]")!;
+		const handle = region.querySelector<HTMLElement>('[role="separator"]')!;
+		const input = region.querySelector("input");
+		const width = () => Number(handle.getAttribute("aria-valuenow"));
+		const pointer = (type: string, clientX: number) => act(async () => {
+			const e = new window.Event(type, { bubbles: true, cancelable: true });
+			Object.assign(e, { pointerId: 3, clientX, button: 0 });
+			handle.dispatchEvent(e);
+		});
+		assert.equal(observers.size, 1);
+		assert.equal(zoom.size, 1);
+		const initial = width(), before = { observed, zoomSubscriptions };
+		await pointer("pointerdown", 500);
+		for (const x of [492, 480, 460, 450, 434]) {
+			await pointer("pointermove", x);
+			assert.equal(width(), initial + 500 - x);
+		}
+		await pointer("pointerup", 434);
+		await act(async () => {
+			const e = new window.Event("keydown", { bubbles: true, cancelable: true });
+			Object.assign(e, { key: "ArrowLeft" });
+			handle.dispatchEvent(e);
+		});
+		assert.equal(width(), initial + 82);
+		await act(async () => panel.setPreferredWidth(480));
+		assert.equal(width(), 480, "external preference still updates geometry before paint");
+
+		frameWidth = 500;
+		await act(async () => { for (const observer of [...observers]) observer.callback(); });
+		assert.equal(region.hidden, true, "native narrow suppression still follows the measured frame");
+		assert.ok(width() < 480);
+		frameWidth = 1120;
+		await act(async () => { window.dispatchEvent(new window.Event("resize")); });
+		assert.equal(width(), 480, "temporary clamping did not replace the preferred width");
+		assert.equal(region.hidden, false);
+		assert.equal(region.querySelector("input"), input, "mounted panel content survives resizing");
+
+		overlayWidth = 400;
+		await act(async () => { for (const callback of [...zoom]) callback(); });
+		assert.ok(Number(handle.getAttribute("aria-valuemin")) > 240);
+		assert.deepEqual({ observed, zoomSubscriptions }, before, "width changes must neither reconnect the observer nor the zoom listener");
+	} finally {
+		await f.close();
+		assert.equal(observers.size, 0);
+		assert.equal(zoom.size, 0);
+		assert.equal(disconnected, observed);
+		assert.equal(zoomCleanups, zoomSubscriptions);
+	}
+});

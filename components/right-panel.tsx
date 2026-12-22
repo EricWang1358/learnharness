@@ -48,6 +48,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 	const id = useId();
 	const nativeRoot = useRef<HTMLDivElement>(null);
 	const overlayProbe = useRef<HTMLDivElement>(null);
+	const measurePreferredWidth = useRef<(() => void) | undefined>(undefined);
 	const nativeClose = useRef(onNativeClose); nativeClose.current = onNativeClose;
 	const nativeLayout = useRef({ nativeThread, nativeRestored }); nativeLayout.current = { nativeThread, nativeRestored };
 	const attachedNative = useRef<string | undefined>(undefined);
@@ -67,12 +68,16 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 		if (!element || !body || !state) return;
 		const desktop = navigator.userAgent.includes("Electron");
 		let previousTotal = 0, previousChrome = 0;
+		let measuredPreference = state.getSnapshot().preferredWidth;
 		const measure = () => {
+			const preference = state.getSnapshot().preferredWidth;
 			const total = body.clientWidth;
 			if (!(total > 0)) return;
 			const rem = rootRem(element.ownerDocument);
 			const chromeMinimum = panelChromeMinimum(overlayProbe.current?.getBoundingClientRect().width ?? 0, rem);
-			if (previousTotal && (previousTotal !== total || previousChrome !== chromeMinimum)) state.finishMotion();
+			// A preference update starts a new measurement, as on initial attach.
+			if (preference === measuredPreference && previousTotal && (previousTotal !== total || previousChrome !== chromeMinimum)) state.finishMotion();
+			measuredPreference = preference;
 			previousTotal = total; previousChrome = chromeMinimum;
 			const width = panelWidth(desiredWidth(element, state), total, chromeMinimum);
 			const minimumFrame = panelMinimumFrame(chromeMinimum);
@@ -83,6 +88,9 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 			setGeometry(old => old.total === total && old.width === width && old.chromeMinimum === chromeMinimum ? old : { total, width, chromeMinimum });
 		};
 		measure();
+		measurePreferredWidth.current = () => {
+			if (state.getSnapshot().preferredWidth !== measuredPreference) measure();
+		};
 		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
 		observer?.observe(body);
 		if (overlayProbe.current) observer?.observe(overlayProbe.current);
@@ -90,8 +98,14 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 		// when only the native overlay rectangle (not the frame) changes.
 		window.addEventListener("resize", measure);
 		const offZoom = window.lh?.onZoom?.(measure);
-		return () => { observer?.disconnect(); offZoom?.(); window.removeEventListener("resize", measure); };
-	}, [state, sidebarRequested, snapshot.preferredWidth]);
+		return () => {
+			measurePreferredWidth.current = undefined;
+			observer?.disconnect(); offZoom?.(); window.removeEventListener("resize", measure);
+		};
+	}, [region, state, sidebarRequested]);
+	// Dragging and restoring a saved width still remeasure before paint, but
+	// the observer, resize event and native zoom hook belong to the frame.
+	useLayoutEffect(() => { measurePreferredWidth.current?.(); }, [snapshot.preferredWidth]);
 	useLayoutEffect(() => {
 		if (!state || !hasNative || !nativeRoot.current) return;
 		const { nativeThread, nativeRestored } = nativeLayout.current;
