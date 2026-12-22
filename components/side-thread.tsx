@@ -85,7 +85,11 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	const [question, setQuestion] = useState(draft || state.failedQuestion || "");
 	const draftRef = useRef(question);
 	const draftWriter = useRef(onDraftChange); draftWriter.current = onDraftChange;
-	const changeDraft = (text: string) => { draftRef.current = text; setQuestion(text); draftWriter.current?.(text); };
+	const editRevision = useRef(0);
+	const changeDraft = (text: string) => {
+		if (text !== draftRef.current) editRevision.current++;
+		draftRef.current = text; setQuestion(text); draftWriter.current?.(text);
+	};
 	useEffect(() => {
 		if (state.failedQuestion && !draftRef.current.trim()) {
 			draftRef.current = state.failedQuestion; setQuestion(state.failedQuestion); draftWriter.current?.(state.failedQuestion);
@@ -112,7 +116,10 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 		// React commits its new prop. Never submit the pre-flush local text.
 		const sent = readDraft?.() ?? draftRef.current;
 		if (!sent.trim()) return;
-		if (await onAsk(sent) && (readDraft?.() ?? draftRef.current) === sent) changeDraft("");
+		const submittedRevision = editRevision.current;
+		// An accepted older question must not erase a later local edit that reuses its text.
+		if (await onAsk(sent) && editRevision.current === submittedRevision &&
+			(readDraft?.() ?? draftRef.current) === sent) changeDraft("");
 	};
 	const last = state.messages.at(-1);
 	return (
