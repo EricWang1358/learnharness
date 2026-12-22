@@ -156,3 +156,99 @@ it("same-instance Settings retarget synchronously invalidates an older pending o
 	assert.equal(f.controller().isOpeningCurrent(intent), false);
 	assert.equal(f.settingsReads(), 1);
 });
+
+function settingsReadFixture() {
+	const f = fixture();
+	const delegate = globalThis.fetch;
+	const reads: Array<PromiseWithResolvers<Response>> = [];
+	const unexpected: string[] = [];
+	globalThis.fetch = async (input, init) => {
+		const url = String(input), method = init?.method ?? "GET";
+		if (url === "/api/settings" && method === "GET") {
+			const read = Promise.withResolvers<Response>();
+			reads.push(read);
+			return read.promise;
+		}
+		if (method !== "GET") {
+			unexpected.push(method + " " + url);
+			return new Response(null, { status: 503 });
+		}
+		return delegate(input, init);
+	};
+	const reply = async (index: number, body: Response) => {
+		const read = reads[index];
+		assert.ok(read);
+		await act(async () => read.resolve(body));
+	};
+	return { ...f, reads, reply, unexpected };
+}
+
+it("App Settings explicitly retries a refused initial read and preserves keyboard ownership", async () => {
+	const f = settingsReadFixture();
+	await f.mount();
+	await f.open("appearance");
+	const frame = byTest("settings-dialog");
+	const appearanceNav = byTest("settings-nav-appearance");
+	assert.equal(f.reads.length, 1);
+	await f.reply(0, new Response(null, { status: 503 }));
+	const retry = byTest("settings-reload");
+	assert.equal(retry.tagName, "BUTTON");
+	assert.match(byTest("settings-load-status").textContent ?? "", /could not be loaded/i);
+	assert.equal(document.querySelector('[data-testid="section-appearance"]'), null);
+	await act(async () => retry.focus());
+	await act(async () => { retry.click(); retry.click(); });
+	assert.equal(f.reads.length, 2);
+	assert.equal(byTest("settings-reload"), retry);
+	assert.equal(document.activeElement, retry);
+	assert.equal(retry.getAttribute("aria-disabled"), "true");
+	assert.match(byTest("settings-load-status").textContent ?? "", /loading settings/i);
+	await f.reply(1, new Response(null, { status: 503 }));
+	assert.equal(byTest("settings-reload"), retry);
+	assert.equal(document.activeElement, retry);
+	assert.notEqual(retry.getAttribute("aria-disabled"), "true");
+	assert.match(byTest("settings-load-status").textContent ?? "", /could not be loaded/i);
+	assert.equal(f.reads.length, 2);
+	await act(async () => retry.click());
+	assert.equal(f.reads.length, 3);
+	await f.reply(2, Response.json({ settings: null }));
+	assert.equal(byTest("settings-dialog"), frame);
+	assert.equal(byTest("settings-nav-appearance"), appearanceNav);
+	assert.equal(byTest("settings-nav-appearance").getAttribute("aria-current"), "true");
+	assert.ok(byTest("section-appearance"));
+	assert.equal(document.querySelector('[data-testid="settings-reload"]'), null);
+	assert.equal(document.activeElement, frame);
+	assert.equal(f.reads.length, 3);
+	assert.deepEqual(f.unexpected, []);
+});
+
+it("App Settings retry does not steal focus and an earlier dialog's read cannot change its successor", async () => {
+	const f = settingsReadFixture();
+	await f.mount();
+	await f.open("appearance");
+	await f.reply(0, new Response(null, { status: 503 }));
+	let retry = byTest("settings-reload");
+	await act(async () => { retry.focus(); retry.click(); });
+	const general = byTest("settings-nav-general");
+	await act(async () => { general.focus(); general.click(); });
+	await f.reply(1, Response.json({ settings: null }));
+	assert.equal(document.activeElement, general);
+	assert.equal(general.getAttribute("aria-current"), "true");
+	await act(async () => byTest("settings-close").click());
+
+	await f.open("appearance");
+	await f.reply(2, new Response(null, { status: 503 }));
+	retry = byTest("settings-reload");
+	await act(async () => { retry.focus(); retry.click(); });
+	assert.equal(f.reads.length, 4);
+	await act(async () => byTest("settings-close").click());
+	await f.open("appearance");
+	await f.reply(4, Response.json({ settings: null }));
+	const successor = byTest("settings-dialog");
+	assert.ok(byTest("section-appearance"));
+	await f.reply(3, new Response(null, { status: 503 }));
+	assert.equal(byTest("settings-dialog"), successor);
+	assert.ok(byTest("section-appearance"));
+	assert.equal(document.querySelector('[data-testid="settings-reload"]'), null);
+	assert.equal(f.reads.length, 5);
+	assert.deepEqual(f.unexpected, []);
+});

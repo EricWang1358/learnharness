@@ -771,7 +771,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Settings sections": "设置分类",
 		"Loading plugins…": "正在加载插件…",
 		"Loading settings…": "正在加载设置…",
-		"Settings could not be loaded — refresh to retry.": "无法加载设置，请刷新重试。",
+		"Settings could not be loaded.": "无法加载设置。",
 		"Release notes": "发行说明",
 		"Downloading update": "正在下载更新",
 		"Checking for updates": "正在检查更新",
