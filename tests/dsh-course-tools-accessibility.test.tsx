@@ -70,7 +70,15 @@ async function mount(t: TestContext, locale: "en" | "zh", native?: { pending: Pr
 	const host = dom.document.querySelector("#root")!;
 	const root = createRoot(host);
 	t.after(async () => {
-		try { await act(async () => root.unmount()); }
+		try {
+			try { await act(async () => root.unmount()); }
+			finally {
+				// Radix schedules teardown work for the next timer phase; keep the fixture DOM installed.
+				await act(async () => {
+					await new Promise<void>(resolve => setTimeout(resolve, 0));
+				});
+			}
+		}
 		finally {
 			if (native) {
 				if (previousBridge) Object.defineProperty(dom.window, "lh", previousBridge);
