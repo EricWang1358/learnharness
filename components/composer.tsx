@@ -262,7 +262,7 @@ export function Composer({
 							starting && "aria-disabled:cursor-wait aria-disabled:opacity-40",
 							busy && !starting && !canSend
 								? "bg-secondary text-foreground hover:bg-accent"
-								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
+								: "lh-composer-send bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
 						)}
 					>
 						{busy && !starting && !canSend ? <SquareIcon className="size-4" /> : process.env.LH_RELEASE_PREFIX === "dsh-" ?

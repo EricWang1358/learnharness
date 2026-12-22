@@ -130,6 +130,48 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 		assert.match(cacheRow()!.textContent!, /Recorded cache hit rate81\.8%/);
 		assert.match(statsDetail()!.textContent!, /Calls reporting cache reads1 \/ 2/);
 		assert.match(statsDetail()!.textContent!, /Estimated cost \(partial\)/);
+
+		// One shared frame for the opening totals; the semantic values never roll.
+		await act(async () => summary().click());
+		const frames = new Map<number, FrameRequestCallback>();
+		let nextId = 0;
+		let reduce = false;
+		const saved = { matchMedia: window.matchMedia, requestAnimationFrame: window.requestAnimationFrame,
+			cancelAnimationFrame: window.cancelAnimationFrame };
+		Object.assign(window, {
+			matchMedia: (query: string) => ({ matches: query.includes("no-preference") && !reduce }),
+			requestAnimationFrame: (callback: FrameRequestCallback) => { frames.set(++nextId, callback); return nextId; },
+			cancelAnimationFrame: (id: number) => frames.delete(id),
+		});
+		try {
+			await act(async () => summary().click());
+			const panel = statsDetail()!;
+			assert.equal(frames.size, 1);
+			assert.ok(panel.querySelector('[aria-hidden="true"][data-frame="0k"]'));
+			assert.ok(panel.querySelector('[data-frame="≈$0.0000"]'));
+			assert.ok(panel.textContent?.includes("≈$2.6450"));
+			await act(async () => project([turn(900)]));
+			assert.equal(cacheRow()?.textContent, "Cache hit rate90.0%");
+			assert.equal(cacheRow()?.querySelector("[data-frame]"), null, "updated totals snap to the new value");
+			const finish = frames.get(nextId)!;
+			frames.clear();
+			finish(performance.now() + 500);
+			assert.equal(panel.querySelector("[data-frame]"), null);
+			await act(async () => project([turn(0)]));
+			assert.equal(frames.size, 0, "updates do not replay the animation");
+			await act(async () => summary().click());
+			await act(async () => summary().click());
+			assert.equal(frames.size, 1);
+			await act(async () => summary().click());
+			assert.equal(frames.size, 0, "closing cancels the pending frame");
+			reduce = true;
+			await act(async () => summary().click());
+			assert.equal(frames.size, 0);
+			assert.equal(statsDetail()!.querySelector("[data-frame]"), null);
+			assert.ok(statsDetail()!.textContent?.includes("42k"));
+		} finally {
+			Object.assign(window, saved);
+		}
 	} finally {
 		await act(async () => root.unmount()); host.remove(); globalThis.fetch = originalFetch;
 	}

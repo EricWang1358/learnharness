@@ -270,7 +270,7 @@ function DraftSurface({
 								{imageNotice}
 								{desktopDraft && <p id={statusId} role="status" aria-atomic="true" data-testid="dsh-starting-lesson"
 									className={starting ? "mb-2 text-sm text-muted-foreground" : "sr-only"}>{starting ? uiText("正在创建课程…") : ""}</p>}
-								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
+								<div data-attachment-composer="" data-working={busy || undefined} className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
 										busy={busy}
 										clipboard={clipboard}

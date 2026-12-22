@@ -47,7 +47,9 @@ describe("Composer", () => {
 		const steering = render({ busy: true, canSend: true });
 		assert.ok(steering.includes('aria-label="Send"'), "the steer affordance is clickable mid-turn");
 		assert.ok(!steering.includes('aria-label="Stop"'), "no morph while there is text to steer with");
+		assert.match(steering, /lh-composer-send/);
 		const idleStop = render({ busy: true, canSend: false });
+		assert.doesNotMatch(idleStop, /lh-composer-send/);
 		assert.ok(idleStop.includes('aria-label="Stop"'), "empty composer: stop replaces send while streaming");
 	});
 
@@ -66,6 +68,7 @@ describe("Composer", () => {
 		const html = render({ canSend: false, nextProblem: true });
 		assert.ok(html.includes('data-testid="next-problem-button"'), "the morphed button");
 		assert.match(html, /Next problem/, "the label");
+		assert.doesNotMatch(html, /lh-composer-send/);
 		assert.ok(html.includes("bg-success"), "green — the correct-answer register");
 		assert.ok(!html.includes('aria-label="Send"'), "the square send is gone in the pause");
 	});

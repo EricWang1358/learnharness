@@ -323,6 +323,7 @@ export function Home({
 					{notice}
 					<form
 						data-attachment-composer=""
+						data-working={busy || undefined}
 						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
 					onSubmit={(e) => {
 						e.preventDefault();
@@ -373,7 +374,7 @@ export function Home({
 						type="submit"
 						aria-label={uiText("Start session")}
 						disabled={(!topic.trim() && !dictation.active && !clipboard?.images.length) || busy}
-						className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
+						className="lh-composer-send flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
 					>
 						{workspace ? <ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
 					</button>

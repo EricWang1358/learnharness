@@ -12,6 +12,53 @@ import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useUiText } from "./ui-language";
 
+/** Only roll the leading measurement on panel mount. Never interpolate a model
+ * limit, plan name, or unknown price, and never replace the accessible text. */
+function StatTotal({ label }: { label: string }) {
+	return (
+		<span className="relative tabular-nums text-card-foreground">
+			<span key={label} aria-hidden="true" className="lh-stats-frame" /><span>{label}</span>
+		</span>
+	);
+}
+
+// Stable React 19 ref: sample only totals present when the portal opens. A new
+// label replaces its decorative span immediately, without replaying the roll.
+function rollTotals(panel: HTMLDivElement | null) {
+	const motion = window.matchMedia?.("(prefers-reduced-motion: no-preference)");
+	if (!panel || !motion?.matches || !window.requestAnimationFrame) return;
+	const totals = Array.from(panel.querySelectorAll<HTMLElement>(".lh-stats-frame")).flatMap(frame => {
+		const label = frame.parentElement?.textContent ?? "";
+		const match = /^(≈?\$?)(\d+(?:\.\d+)?)/.exec(label);
+		if (!match) return [];
+		const [, prefix, digits = ""] = match;
+		const amount = Number(digits);
+		if (!amount) return [];
+		const precision = digits.split(".")[1]?.length ?? 0;
+		return [{ frame, prefix, amount, precision, suffix: label.slice(match[0].length) }];
+	});
+	if (!totals.length) return;
+	const start = performance.now();
+	let id: number;
+	const clear = () => {
+		for (const { frame } of totals) frame.removeAttribute("data-frame");
+	};
+	const tick = (now: number) => {
+		const progress = Math.max(0, (now - start) / 400);
+		if (progress >= 1 || !motion.matches) return clear();
+		const eased = 1 - (1 - progress) ** 3;
+		for (const { frame, prefix, amount, precision, suffix } of totals) {
+			if (frame.isConnected) frame.dataset.frame = `${prefix}${(amount * eased).toFixed(precision)}${suffix}`;
+		}
+		id = window.requestAnimationFrame(tick);
+	};
+	tick(start);
+	return () => {
+		window.cancelAnimationFrame(id);
+		clear();
+	};
+}
+
 export function formatContextMeasurement(tokens: number | null, limit: number | null): string {
 	const numerator = tokens === null ? "?" : formatTokens(tokens);
 	return limit === null ? numerator : `${numerator} / ${formatTokens(limit)}`;
@@ -167,25 +214,23 @@ export function StatsBar({
 						<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 							{uiText("Session stats")}
 						</div>
-						<div className="flex flex-col gap-1 text-muted-foreground">
+						<div ref={rollTotals} className="flex flex-col gap-1 text-muted-foreground">
 							<div className="flex justify-between gap-2">
 								<span>{uiText("Context (last call)")}</span>
-								<span className="tabular-nums text-card-foreground">
-									{contextLabel}
-								</span>
+								<StatTotal label={contextLabel} />
 							</div>
 							{(selectedModel?.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) && (
 								<p>Window reported by {selectedModel.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? "Antigravity" : "Claude Code"}{selectedModel.startsWith(`${CLAUDE_CODE_PROVIDER}:`) ? "; may be lower for auto-compaction." : "."}</p>
 							)}
 							<div className="flex justify-between gap-2">
 								<span>{uiText(subscription && !pricedCount ? "Usage" : dsh ? (unpriced && pricedCount ? "Estimated cost (partial)" : "Estimated cost") : "Total cost")}</span>
-								<span className="tabular-nums text-card-foreground">{dsh && costLabel === "—" && unpriced > 0 ? uiText("No price available") : costLabel}</span>
+								<StatTotal label={dsh && costLabel === "—" && unpriced > 0 ? uiText("No price available") : costLabel} />
 							</div>
 							{(cacheHitRate !== null || (dsh && cache.calls > 0)) && (
 								<div data-testid="stats-cache-hit-rate" className="flex justify-between gap-2">
 									<span>{uiText(dsh && cache.reported < cache.calls ? "Recorded cache hit rate" : "Cache hit rate")}</span>
-									<span className="tabular-nums text-card-foreground">{cacheHitRate !== null ? (cacheHitRate * 100).toFixed(1) + "%"
-										: cache.reported === cache.calls && cache.read === 0 ? "0.0%" : uiText("Not reported")}</span>
+									<StatTotal label={cacheHitRate !== null ? (cacheHitRate * 100).toFixed(1) + "%"
+										: cache.reported === cache.calls && cache.read === 0 ? "0.0%" : uiText("Not reported")} />
 								</div>
 							)}
 							{dsh && cache.calls > 0 && <div className="flex justify-between gap-2">

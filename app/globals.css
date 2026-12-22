@@ -253,6 +253,30 @@ body {
 	overflow-y: auto;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	/* Keep the real total in flow and available for selection throughout the roll. */
+	.lh-stats-frame[data-frame]::before {
+		content: attr(data-frame);
+		position: absolute;
+		inset: 0;
+		text-align: right;
+		pointer-events: none;
+		user-select: none;
+	}
+	.lh-stats-frame[data-frame] + span { opacity: 0; }
+
+	.lh-stats-detail {
+		transform-origin: bottom center;
+		transition: transform 120ms ease-out, opacity 120ms ease-out;
+	}
+	@starting-style {
+		.lh-stats-detail {
+			opacity: 0;
+			transform: translateY(2px) scale(0.98);
+		}
+	}
+}
+
 /* Session-name weight (owner, fix wave round 3): with the serif toggle
    OFF, --font-title resolves to the prose font — Source Sans 3 is loaded
    as a VARIABLE font, and without an explicit weight the titles render at
@@ -371,6 +395,38 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 
 ::-webkit-scrollbar-thumb:hover {
 	background: var(--color-muted-foreground);
+}
+
+/* The sweep stays inside the straight part of the rim, even on the unclipped home form. */
+[data-attachment-composer][data-working] { position: relative; }
+[data-attachment-composer][data-working]::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 40%;
+	width: 20%;
+	height: 1px;
+	background: var(--foreground);
+	opacity: 0.35;
+	pointer-events: none;
+}
+@keyframes lh-composer-sweep {
+	from { transform: translateX(-175%); opacity: 0; }
+	35%, 65% { opacity: 0.45; }
+	to { transform: translateX(175%); opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+	[data-attachment-composer][data-working]::after {
+		animation: lh-composer-sweep 1.6s ease-in-out 3;
+	}
+	[data-attachment-composer] .lh-composer-send:enabled:not([aria-disabled="true"]) {
+		transition: background-color 120ms, color 120ms, opacity 120ms, transform 120ms ease-out;
+		&:active { transform: scale(0.95); }
+		& > svg { transition: transform 120ms ease-out; }
+		@media (hover: hover) {
+			&:hover > svg { transform: translateX(0.5px); }
+		}
+	}
 }
 
 /* Dock variant swap — quick fade/rise on content change; the shell's HEIGHT

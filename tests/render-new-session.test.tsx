@@ -96,6 +96,13 @@ describe("startDraftSession — the create-on-send contract", () => {
 });
 
 describe("DraftShell — the sessionless surface", () => {
+	it("marks only the working shell while creating a session", () => {
+		const draft = (busy: boolean) => renderToStaticMarkup(
+			<DraftShell busy={busy} text="topic" onChange={() => {}} onSend={() => {}} />,
+		);
+		assert.doesNotMatch(draft(false), /data-working/);
+		assert.match(draft(true), /data-attachment-composer=""[^>]*data-working="true"/);
+	});
 	it("storage failure leaves the full draft editable beside the approved error", () => {
 		const html = renderToStaticMarkup(<DraftShell busy={false} text="keep all my text" onChange={() => {}} onSend={() => {}} startError />);
 		assert.ok(html.includes('role="alert"'));

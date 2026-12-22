@@ -2634,6 +2634,7 @@ export function Chat({
 							)
 						)
 					)}
+					composerWorking={busy && reconciliation !== "failed"}
 					composer={
 						<ChatSessionComposer
 							textOnly={managedDshBeta}
@@ -2965,6 +2966,7 @@ export function DockOverlay({
 	cliContextWindow,
 	pricing,
 	managedDshBeta = false,
+	composerWorking = false,
 	composer,
 	onSubmitAnswer,
 	classroomActions,
@@ -3036,6 +3038,7 @@ export function DockOverlay({
 	cliContextWindow: ReturnType<typeof cliContextWindowOf>;
 	pricing?: SessionPricing;
 	managedDshBeta?: boolean;
+	composerWorking?: boolean;
 	composer: React.ReactNode;
 	onSubmitAnswer: (output: QuestionAnswerData) => void;
 	classroomActions?: QuestionDockProps["classroomActions"];
@@ -3554,7 +3557,8 @@ export function DockOverlay({
 							claim={revealPending}
 						/>
 					)}
-					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
+					<div ref={shellRef} data-attachment-composer="" data-working={(mode === "chat" && composerWorking) || undefined}
+						className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 						{preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
