@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
+import { LanguageProvider } from "../components/ui-language.tsx";
+import { installModalDom } from "./modal-dom.ts";
 import { ActivityProvider, useActivity } from "../components/activity-dock.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -508,4 +510,93 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 			}
 		}
 	});
+});
+
+for (const [language, staleCopy] of [
+	["en", "Could not refresh extraction coverage. Showing the last loaded counts."],
+	["zh", "无法刷新提取覆盖情况，当前显示上次读取的统计。"],
+] as const) it("an existing session coverage refresh refusal qualifies retained popover counts: " + language, async t => {
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const reads: Array<{ url: string; resolve: (response: Response) => void }> = [];
+	const unexpected: string[] = [];
+	const urls = ["/api/chats/fixture-session?view=coverage", "/api/chats/next-fixture?view=coverage"];
+	const globals = {
+		React, window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+		Element: dom.window.Element, Node: dom.window.Node, SVGElement: dom.window.SVGElement, IS_REACT_ACT_ENVIRONMENT: true,
+		fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (init?.method && init.method !== "GET") { unexpected.push(init.method + " " + url); throw new Error("unexpected mutation"); }
+			if (url === "/api/settings") return Response.json({ settings: null });
+			if (urls.includes(url)) return new Promise<Response>(resolve => reads.push({ url, resolve }));
+			unexpected.push(url);
+			throw new Error("unexpected endpoint");
+		},
+	};
+	const saved = Object.keys(globals).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+	for (const [k,v] of Object.entries(globals)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v });
+	const restore = installModalDom(dom);
+	const { createRoot } = await import("react-dom/client");
+	const root = createRoot(dom.document.getElementById("root")!);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		restore();
+		for (const [k,v] of saved) {
+			if (v) Object.defineProperty(globalThis, k, v); else Reflect.deleteProperty(globalThis, k);
+		}
+		assert.deepEqual(unexpected, []);
+	});
+	const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
+	const render = (rev: number, chatId = "fixture-session") => act(async () => root.render(
+		<InteractionLayersProvider><ServerEventsProvider connect={connect}>
+			<LanguageProvider initial={language}><CoverageRing chatId={chatId} refreshKey={rev} /></LanguageProvider>
+		</ServerEventsProvider></InteractionLayersProvider>,
+	));
+	const reply = (i: number, response: Response) => act(async () => reads[i]!.resolve(response));
+	const ring = () => dom.document.querySelector<HTMLButtonElement>('[data-testid="coverage-ring"]');
+	const panel = () => dom.document.querySelector<HTMLElement>('[data-testid="coverage-ring-popover"]');
+	const currentCoverage = (coveredCount: number, lastError?: string): Response => Response.json({ coverage: coverage({
+		coveredCount, uncoveredCount: 12 - coveredCount, coveredTokens: 1_000 * coveredCount,
+		uncoveredTokens: 1_000 * (12 - coveredCount), lastError,
+	}) });
+	const fail = () => Response.json({ error: "Synthetic coverage transport refusal" }, { status: 503 });
+	await render(0);
+	await reply(0, fail());
+	assert.equal(ring(), null, "first failure must not invent zero counts");
+	await render(1); // Existing Chat turn-settle prop follows the established load chain.
+	await reply(1, currentCoverage(7, "Synthetic extraction job failed"));
+	const readStatus = () => panel()?.querySelector('[data-testid="coverage-ring-read-status"]') ?? null;
+	const extractionError = () => panel()?.querySelector('[data-testid="coverage-ring-error"]') ?? null;
+	const clicked = ring();
+	assert.ok(clicked);
+	await act(async () => clicked.click());
+	assert.match(panel()?.textContent ?? "", /7 \/ 12/);
+	assert.equal(extractionError()?.textContent, "Synthetic extraction job failed");
+	assert.equal(readStatus(), null, "known extraction failure is not a status read failure");
+	await render(2);
+	await reply(2, fail());
+	assert.equal(ring(), clicked);
+	const failedShown = panel()?.textContent ?? "";
+	const staleRole = readStatus()?.getAttribute("role") ?? null;
+	const staleText = readStatus()?.textContent ?? null;
+	assert.equal(extractionError()?.textContent, "Synthetic extraction job failed", "old job failure is still distinct from the refresh refusal");
+	assert.match(failedShown, /7 \/ 12/, "keep last confirmed numbers on refusal");
+	await act(async () => clicked.click());
+	await act(async () => clicked.click());
+	assert.equal(reads.length, 3, "merely reopening does not fetch or extract");
+	assert.match(panel()?.textContent ?? "", /7 \/ 12/);
+	await render(3);
+	await reply(3, currentCoverage(9));
+	assert.match(panel()?.textContent ?? "", /9 \/ 12/);
+	assert.equal(readStatus(), null);
+	assert.equal(extractionError(), null, "a successful new snapshot replaces the previous extraction outcome");
+	await render(4);
+	await render(0, "next-fixture");
+	assert.equal(panel(), null, "opening another session retires the old popover");
+	assert.equal(ring(), null, "the old session's numbers do not flash in next session");
+	await reply(4, currentCoverage(11));
+	assert.equal(ring(), null, "retired coverage response must not restore the old meter");
+	await reply(5, fail());
+	assert.equal(ring(), null);
+	assert.deepEqual(reads.map(r => r.url), [urls[0], urls[0], urls[0], urls[0], urls[0], urls[1]]);
+	assert.deepEqual({ staleRole, staleText }, { staleRole: "status", staleText: staleCopy }, "retained counts need a separate localized read status");
 });

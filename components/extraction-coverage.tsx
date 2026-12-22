@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useActivity } from "@/components/activity-dock";
 import { AnchoredPopover } from "./anchored-popover";
+import { useUiText } from "./ui-language";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { formatTokens } from "@/components/usage-format";
 import { Hint } from "@/components/ui/hint";
@@ -337,8 +338,10 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 }
 
 function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
+	const uiText = useUiText();
 	const [graph, setGraph] = useState<GraphRead | null>(null);
-	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
+	const [coverageRead, setCoverageRead] = useState<{ value: SessionCoverage; stale: boolean } | null>(null);
+	const coverage = coverageRead?.value ?? null;
 	const [open, setOpen] = useState(false);
 	const [nonce, setNonce] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -348,7 +351,8 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	// preflight failures that never appear as a running row in a feed read.
 	const feed = useActivity().feed;
 	const applyCoverage = useCallback((next: SessionCoverage | null) => {
-		if (next !== null) setCoverage(next);
+		setCoverageRead(previous => next !== null ? { value: next, stale: false }
+			: previous && !previous.stale ? { ...previous, stale: true } : previous);
 	}, []);
 	const load = useCoverageLoader(chatId, applyCoverage);
 
@@ -411,6 +415,10 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 					followAnchor focus="none" gap={6} testid="coverage-ring-popover" onClose={() => { setOpen(false); return "closed"; }}
 					className="w-64 rounded-xl border bg-card p-3 text-xs shadow-xl">
 					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
+					{coverageRead?.stale && <p role="status" data-testid="coverage-ring-read-status"
+						className="mt-1 border-t pt-1.5 text-[11px] leading-snug text-muted-foreground">
+						{uiText("Could not refresh extraction coverage. Showing the last loaded counts.")}
+					</p>}
 				</AnchoredPopover>
 			)}
 		</div>
