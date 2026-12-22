@@ -1,7 +1,7 @@
 "use client";
 import { DshPicker } from "./picker";
 import { useUiLanguage, useUiText } from "../ui-language";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Bot, CirclePlus, FolderOpen, FolderPlus, LibraryBig, ListChecks, Network, Search, PanelsTopLeft, X } from "lucide-react";
 import type { ChatListItem, LegacyCourse } from "@/src/core";
@@ -138,8 +138,16 @@ function Library({ selected }: { selected: string }) {
 		}).catch(() => { if (live) setLoadState("error"); });
 		return () => { live = false; };
 	}, [refresh]);
+	const spaces = w.state?.spaces;
+	const workspaceById = useMemo(() => {
+		const index = new Map<string, NonNullable<typeof spaces>[number]>();
+		// Match the old first result if a workspace ID appears more than once.
+		for (const space of spaces ?? []) if (!index.has(space.id)) index.set(space.id, space);
+		return index;
+	}, [spaces]);
 	const rows: Row[] = [...list.map(c => {
-		const space = w.state?.spaces.find(s => s.id === w.state?.courses[c.id]?.spaceId);
+		const workspaceId = w.state?.courses[c.id]?.spaceId;
+		const space = workspaceId === undefined ? undefined : workspaceById.get(workspaceId);
 		return { id: c.id, title: c.title, space: space?.id, path: space?.root, updated: c.updatedAt };
 	}), ...archive.map(a => ({ id: a.key, title: a.title, origin: a, updated: a.updated }))];
 	const needle = courseSearchKey(query.trim());
