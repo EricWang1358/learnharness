@@ -1,14 +1,18 @@
-# LearnHarness × DSH · 1.0.6
+# LearnHarness × DSH · 1.0.7
 
 在 DSH 工作区里上课。老师用题卡和复测带你理解一个知识点，助教可以同时把错题整理进工作区里的 Markdown 笔记。你可以接着答题，稍后再用右栏或 Obsidian 打开原件。
 
-[**下载 Windows x64 安装器（EXE）**](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.6/LearnHarness-DSH-1.0.6-x64-Setup.exe)　·　[安装与更新](docs/dsh-windows-installer.md)　·　[第一节课](docs/dsh-desktop-verification.md)　·　[发行说明与校验值](https://github.com/EricWang1358/learnharness/releases/tag/dsh-1.0.6)
+[**下载 Windows x64 安装器（EXE）**](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.7/LearnHarness-DSH-1.0.7-x64-Setup.exe)　·　[安装与更新](docs/dsh-windows-installer.md)　·　[第一节课](docs/dsh-desktop-verification.md)　·　[发行说明与校验值](https://github.com/EricWang1358/learnharness/releases/tag/dsh-1.0.7)
 
-**从 1.0.5 升级**，在「设置 → 通用」检查更新。若显示「下载并准备」，可以继续上课，等任务结束后再点「快速重启」。若提示常规更新，或正在使用 1.0.3、1.0.4，请在下载后点「重启安装」。从 1.0.2 升级时，请等安装窗口显示完成后再打开课堂。若 1.0.2 快捷方式没有反应，可按[恢复步骤](docs/dsh-windows-installer.md#102-更新后点快捷方式没有反应)重新启动。
+**从 1.0.6 升级**，在「设置 → 通用」检查更新。若显示「下载并准备」，可以继续上课，等任务结束后再点「快速重启」。升级到 1.0.7 后首次打开会提示本版亮点，也可以在设置里回看。若提示常规更新，或正在使用 1.0.3–1.0.5，请在下载后点「重启安装」。从 1.0.2 升级时，请等安装窗口显示完成后再打开课堂。若 1.0.2 快捷方式没有反应，可按[恢复步骤](docs/dsh-windows-installer.md#102-更新后点快捷方式没有反应)重新启动。
 
 安装器尚未签名。首次安装后可在设置中检查更新。已经装过临时版的同学请手动安装一次。桌面课堂需要配置模型，费用由所选服务决定。
 
-## 用 1.0.6 复习
+## 用 1.0.7 复习
+
+- **选中 PDF 里的知识点，直接开练。** 在学习图谱导入和阅读资料时，可以直接从已选知识点开课或开练。
+- **一键复制难题，带上你的答案和讲解。** 复习和追问时可以按轮次复制题干、作答与讲解。
+- **已会的少讲，薄弱处多练。** 结合摸底与复习进度动态聚焦薄弱处，输入区与统计弹层也补齐了克制的微交互与减少动态效果支持。
 
 - **把错题组一节练习。** 在「错题复测」按日期和多个关键词筛选，跨页勾选或全选。也可以在「新建练习」输入或口述「只练上周做错的递归题」，点「从错题里抽」→「AI 选题」，核对题目后再开练。默认按列表逐题练，批改后可以继续追问。
 - **先自己想，再看选项。** 错题复测的离线自测支持先回忆答案，卡住时再展开选项。独立答对后移入「已通过」，原课记录保留。
@@ -22,7 +26,7 @@
 
 ## 花一分钟试一节课
 
-[下载离线样课（ZIP，约 6 KB）](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.6/try-binary-tree-source.zip)，解压后双击 `try-binary-tree.html`。有浏览器就能试，不用安装应用、注册账号或填写 API 密钥。
+[下载离线样课（ZIP，约 6 KB）](https://github.com/EricWang1358/learnharness/releases/download/dsh-1.0.7/try-binary-tree-source.zip)，解压后双击 `try-binary-tree.html`。有浏览器就能试，不用安装应用、注册账号或填写 API 密钥。
 
 **A 连着 B 和 C，B 又连着 D。D 也算 A 的子节点吗？**
 
