@@ -779,6 +779,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"sets every color below": "下方颜色以此主题为准",
 		"Export JSON": "导出 JSON",
 		"Import JSON": "导入 JSON",
+		"Theme imported.": "主题已导入。",
 		"name · mode · colors": "名称 · 模式 · 颜色",
 		"is not valid JSON": "不是有效的 JSON 文件",
 		"Import failed": "导入失败",
