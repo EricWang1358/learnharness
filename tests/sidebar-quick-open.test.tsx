@@ -129,6 +129,7 @@ async function mount(t: TestContext, locale: "en" | "zh" = "en") {
 	return { routes, unexpected, order, selected, key, click, focusSearch, status: () => dom.document.querySelector<HTMLElement>('[data-testid="session-search-selection"]'), focused: () => dom.document.activeElement === search,
 		turnSettled: () => { chats = [a, newerB, another]; return emit("turn-settled", { chatId: b.id }); },
 		removeA: () => { chats = [b, another]; return emit("chats-changed", {}); },
+		removeVisibleSessions: () => { chats = [another]; return emit("chats-changed", {}); },
 		changeSpace: (id: string) => { state.active = id; return emit("workspace-changed", {}); },
 	};
 }
@@ -154,12 +155,24 @@ test("sidebar quick-open refuses to substitute a disappeared selection until a f
 	await f.removeA();
 	assert.deepEqual(f.order(), [b.id]);
 	assert.equal(f.selected(), null);
+	const status = f.status();
+	assert.ok(status);
+	assert.equal(status.textContent, "", "a passive refresh must not announce recovery");
+	assert.equal(status.classList.contains("sr-only"), true);
+	await f.key("Enter", { isComposing: true });
+	assert.equal(status.textContent, "", "IME Enter is not a recovery action");
 	await f.key("Enter");
 	await f.key("Enter");
+	assert.equal(f.status(), status, "the existing status is still the only keyboard cue");
+	assert.equal(status.textContent, "Selection unavailable. Use ↑/↓.");
+	assert.equal(status.classList.contains("sr-only"), false);
+	assert.ok(status.nextElementSibling?.querySelector('[data-testid="session-list"]'));
 	assert.deepEqual(f.routes, []);
 	assert.equal(f.focused(), true);
 	await f.key("ArrowUp");
 	assert.equal(f.selected(), b.id);
+	assert.equal(status.textContent, "Keyboard selection: Lesson B: limits");
+	assert.equal(status.classList.contains("sr-only"), true);
 	await f.key("Enter");
 	assert.deepEqual(f.routes, ["/chat/" + b.id]);
 	assert.deepEqual(f.unexpected, []);
@@ -240,8 +253,43 @@ test("quick-open keyboard feedback is localized and clears when leaving search",
 	assert.equal(status.textContent, "", "focus alone announces no selection");
 	await f.key("ArrowDown");
 	assert.equal(status.textContent, "键盘选中：Lesson A: vectors");
+	await f.removeA();
+	assert.equal(status.textContent, "");
+	await f.key("Enter");
+	assert.equal(status.textContent, "当前选择不可用，按 ↑/↓ 重选。");
+	assert.equal(f.focused(), true);
 	await f.key("Escape");
-	assert.equal(status.textContent, "", "Escape retires the receipt without opening the highlighted item");
+	assert.equal(status.textContent, "", "Escape clears the recovery cue without opening another result");
+	await f.focusSearch();
+	assert.equal(status.textContent, "", "refocusing does not resurrect the prompt");
 	assert.deepEqual(f.routes, []);
+	assert.deepEqual(f.unexpected, []);
+});
+
+test("Quick Open recovery is retired when results empty or the exact selection becomes available again", async t => {
+	const f = await mount(t);
+	const status = f.status();
+	assert.ok(status);
+	await f.key("ArrowDown");
+	await f.removeA();
+	await f.key("Enter");
+	assert.match(status.textContent ?? "", /^Selection unavailable/);
+	await f.removeVisibleSessions();
+	assert.deepEqual(f.order(), []);
+	assert.equal(status.textContent, "");
+	await f.key("Enter");
+	assert.equal(status.textContent, "", "the empty-list path does not show recovery");
+	await f.removeA();
+	assert.deepEqual(f.order(), [b.id]);
+	assert.equal(status.textContent, "", "a new snapshot does not resurrect the dismissed cue");
+	await f.key("Enter");
+	assert.match(status.textContent ?? "", /^Selection unavailable/);
+	await f.turnSettled();
+	assert.equal(f.selected(), a.id, "the same ID is still the deliberate keyboard selection");
+	assert.equal(status.textContent, "");
+	assert.equal(f.focused(), true);
+	assert.deepEqual(f.routes, []);
+	await f.key("Enter");
+	assert.deepEqual(f.routes, ["/chat/" + a.id]);
 	assert.deepEqual(f.unexpected, []);
 });
