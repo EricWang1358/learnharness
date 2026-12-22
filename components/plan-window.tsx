@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useMemo } from "react";
-import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
+import { derivedNodeStatus, derivePlanStatuses, type PlanTree } from "@/src/core";
 import {
 	PlanDiagram,
 	PlanLayoutProbe,
@@ -38,8 +38,7 @@ const MARGIN_PAD = GRAPH_PAD + 16;
  *  always truthy, so gating on it alone left a phantom click target in
  *  the bottom-right whenever a question was pending with no plan
  *  (owner report, UI round 2026-10-01). */
-export function planExists(messages: readonly PopupMessage[]): boolean {
-	const tree = latestTree(messages);
+export function planHasNodes(tree: PlanTree | null): boolean {
 	return !!tree && tree.nodes.length > 0;
 }
 

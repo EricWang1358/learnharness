@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { PlanMarginalia, planExists } from "../components/plan-window.tsx";
-import type { PopupMessage } from "../components/plan-block.tsx";
+import { PlanMarginalia, planHasNodes } from "../components/plan-window.tsx";
+import { latestTree, type PopupMessage } from "../components/plan-block.tsx";
 import { blockLayout, chartMeasure, edgePathD, type LayoutNode } from "../components/plan-layout.ts";
 import type { PlanTree } from "../src/core/contracts.ts";
 
@@ -45,16 +45,24 @@ function transcript(tree: PlanTree, taggedNodeId?: string): PopupMessage[] {
 	];
 }
 
-describe("planExists", () => {
-	it("false without a tree — the phantom-click gate (owner report, 2026-10-01)", () => {
-		// A JSX element is always truthy; the WRAPPER must gate on real
-		// presence or an invisible clickable button sits in the flank.
-		assert.equal(planExists([]), false);
-		assert.equal(planExists(transcript({ nodes: [], edges: [], version: 0 })), false);
+describe("the shared plan lookup", () => {
+	it("keeps header presence and dock eligibility distinct for the latest empty tree", () => {
+		const empty: PlanTree = { nodes: [], edges: [], version: 2 };
+		const missing = latestTree([]);
+		assert.equal(missing, null);
+		assert.equal(planHasNodes(missing), false);
+
+		// An older nonempty plan must not take precedence over the latest
+		// structurally valid empty plan. The header still uses tree presence.
+		const latest = latestTree([...transcript(CHAIN), ...transcript(empty, "b")]);
+		assert.equal(latest, empty);
+		assert.equal(planHasNodes(latest), false);
 	});
 
-	it("true once the transcript holds a plan tree", () => {
-		assert.equal(planExists(transcript(CHAIN)), true);
+	it("uses the latest nonempty tree for the dock even with intervening non-plan parts", () => {
+		const latest = latestTree(transcript(CHAIN, "b"));
+		assert.equal(latest, CHAIN);
+		assert.equal(planHasNodes(latest), true);
 	});
 });
 
