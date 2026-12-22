@@ -1,7 +1,7 @@
 "use client";
 import { DshPicker } from "./picker";
 import { useUiLanguage, useUiText } from "../ui-language";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUpRight, ArrowUp, Bot, ChevronDown, ChevronRight, FileText, ListChecks, RotateCw, Square, Wrench } from "lucide-react";
 import { Streamdown } from "streamdown";
 import { useRouter } from "next/navigation";
@@ -244,8 +244,12 @@ function Delegate({ course }: { course: string }) {
 export function Tasks({ course }: { course?: string }) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
-	const jobs = (w.state?.tasks ?? []).filter(t => !course || t.course === course);
-	const sorted = jobs.sort((a,b) => Number(urgent.has(b.status)) - Number(urgent.has(a.status)) || b.updated - a.updated);
+	const sourceTasks = w.state?.tasks;
+	const groups = useMemo(() => {
+		const jobs = (sourceTasks ?? []).filter(t => !course || t.course === course);
+		jobs.sort((a,b) => Number(urgent.has(b.status)) - Number(urgent.has(a.status)) || b.updated - a.updated);
+		return assistantGroups(jobs);
+	}, [sourceTasks, course]);
 	return <>
 		{course && <Delegate key={course} course={course} />}
 		{!course && w.state?.approvals.filter(a => !a.task).map(a => <Approval key={a.requestId} approval={a} />)}
@@ -253,8 +257,8 @@ export function Tasks({ course }: { course?: string }) {
 			{course && <button className="ds-link" onClick={() => w.show({ tab: "tasks" })}>{uiText("查看全部")}<ArrowDown size={13} /></button>}
 			{!course && w.current && <button className="ds-link" onClick={() => w.show({ tab: "tasks", course: w.current })}>{uiText("只看本课")}</button>}
 		</div>
-		{!jobs.length && <p>{uiText("暂无后台任务。助教完成后会把文件放在这里，课堂可以继续。")}</p>}
-		{Array.from(assistantGroups(sorted), ([key, tasks]) => {
+		{!groups.size && <p>{uiText("暂无后台任务。助教完成后会把文件放在这里，课堂可以继续。")}</p>}
+		{Array.from(groups, ([key, tasks]) => {
 			const t = tasks[0]!;
 			const focus = tasks.find(item => item.id === w.panel?.task)?.id ?? "";
 			return t.kind === "notes" && t.file
