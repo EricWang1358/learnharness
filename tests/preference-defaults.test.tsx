@@ -124,6 +124,7 @@ it("keeps values on failure, blocks duplicate writes and forgets undo after anot
 	await click();
 	await act(async () => acknowledge(true));
 	assert.equal(document.querySelector("[role=alert]"), null);
+	assert.equal(document.querySelector("button"), button, "Switching to undo must preserve the focused button");
 	assert.equal(button.textContent, "Undo reset");
 	await click();
 	await act(async () => acknowledge(false));

@@ -37,7 +37,7 @@ export function PreferenceReset<T extends object>({ value, change, disabled, nam
 		} catch { setFailed(true); }
 		finally { setPending(false); }
 	}
-	const hintLabel = undo ? t("在离开本页前恢复刚才的设置。") : title;
+	const hintLabel = undo ? t("在离开本页前恢复刚才的设置。") : title ?? label;
 	const button = <button type="button" className="dsh-button" disabled={!pending && (disabled || (!configured && !undo))}
 		aria-disabled={pending || undefined}
 		data-testid={testId}
@@ -45,7 +45,7 @@ export function PreferenceReset<T extends object>({ value, change, disabled, nam
 		{undo && <Undo2 size={14} aria-hidden />}{label}
 	</button>;
 	return <span className="ds-reset-action ml-auto">
-		{hintLabel ? <Hint label={hintLabel}>{button}</Hint> : button}
+		<Hint label={hintLabel}>{button}</Hint>
 		{failed && <small role="alert">{t("未能保存，请重试。")}</small>}
 	</span>;
 }

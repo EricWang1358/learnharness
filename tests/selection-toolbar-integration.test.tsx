@@ -236,7 +236,12 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 		const legacy = { version: 1 as const, chatId: "lesson", messageId: "m1", ...createTextSelector(legacyText, idx, idx + 4)! };
 		await f.render(<Page saved={[legacy, cited]} />);
 		const links = [...f.document.querySelectorAll<HTMLButtonElement>('[data-testid="side-passage-link"]')];
-		assert.deepEqual(links.map(link => link.title), ["Show in the lesson", "Show in the lesson"]);
+		assert.equal(links.length, 2);
+		for (const link of links) {
+			assert.equal(link.getAttribute("aria-label"), "Show the quoted tutor text");
+			assert.equal(link.getAttribute("data-slot"), "tooltip-trigger");
+			assert.equal(link.getAttribute("title"), null);
+		}
 		for (const link of links) await f.click(link);
 		assert.deepEqual(shown.map(range => range && [range.startContainer, range.startOffset, range.endContainer, range.endOffset]), [
 			[cell, 0, cell, 4], [prose("Opening"), 2, prose("Ending"), 6],
