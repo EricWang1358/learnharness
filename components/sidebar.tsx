@@ -831,6 +831,9 @@ function SessionsSidebar() {
 	   Rename / New subfolder / Delete. ── */
 	const folderDrop = useSidebarDrop(organization, changeFolders);
 	const [creatingFolder, setCreatingFolder] = useState<{ parentId: string | null } | null>(null);
+	const beginFolderCreation = (parentId: string | null) => setCreatingFolder(current =>
+		current?.parentId === parentId ? current : { parentId });
+	const finishFolderCreation = () => setCreatingFolder(current => current === creatingFolder ? null : current);
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 	const [ctxFolderId, setCtxFolderId] = useState<string | null>(null);
 	const [deletingFolder, setDeletingFolder] = useState<{ id: string; name: string; copy: DeleteDialogCopy; scope: FolderDeletionScope } | null>(null);
@@ -956,7 +959,7 @@ function SessionsSidebar() {
 					onRenameDone={() => setRenamingFolderId(null)}
 				/>
 				{folderOpen && creatingHere && (
-					<NewFolderRow depth={depth + 1} compact={compactSessionList} onDone={() => setCreatingFolder(null)}
+					<NewFolderRow depth={depth + 1} compact={compactSessionList} onDone={finishFolderCreation}
 						onCreate={(name) => changeFolders({ action: "create-folder", name, parentId: folder.id })} />
 				)}
 				{folderOpen && renderTree(node.children, depth + 1)}
@@ -1110,7 +1113,7 @@ function SessionsSidebar() {
 								type="button"
 								aria-label={uiText("Add folder")}
 								data-testid="sidebar-add-folder"
-								onClick={() => setCreatingFolder({ parentId: null })}
+								onClick={() => beginFolderCreation(null)}
 								className="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 							>
 								<FolderPlusIcon className="size-3.5" />
@@ -1172,7 +1175,8 @@ function SessionsSidebar() {
 						// dragged over the sidebar.
 						<div data-testid="session-rows" className="isolate">
 							{creatingFolder?.parentId === null && (
-								<NewFolderRow depth={0} compact={compactSessionList} onDone={() => setCreatingFolder(null)}
+								<NewFolderRow depth={0} compact={compactSessionList}
+									onDone={finishFolderCreation}
 									onCreate={(name) => changeFolders({ action: "create-folder", name, parentId: null })} />
 							)}
 							{renderTree(tree ?? [], 0)}
@@ -1321,7 +1325,7 @@ function SessionsSidebar() {
 								setCtxFolderId(null);
 								if (searching) setSearchFolds((previous) => ({ query, ids: new Set([...(previous.query === query ? previous.ids : [])].filter((f) => f !== id)) }));
 								else setFolderOpen(id, true);
-								setCreatingFolder({ parentId: id });
+								beginFolderCreation(id);
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
