@@ -168,7 +168,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 			{state && snapshot.entries.length > 0 && <div data-right-panel-header="" className="shrink-0"><TopBar sidebarToggle={false}>
 				<RightPanelHideButton onHide={state.hide} />
 				<RightPanelTabs state={state} entries={snapshot.entries} active={snapshot.active} />
-				{active?.id === NATIVE_SIDE_PANEL && <Hint label={uiText("Unpin to float")} side="bottom"><Button type="button" size="icon-xs" variant="ghost" className="shrink-0" data-right-panel-native-pin="" aria-label="Float side conversation" onClick={onNativeFloat}><PinOff aria-hidden="true" /></Button></Hint>}
+				{active?.id === NATIVE_SIDE_PANEL && <Hint label={uiText("Unpin to float")} side="bottom"><Button type="button" size="icon-xs" variant="ghost" className="shrink-0" data-right-panel-native-pin="" aria-label={uiText("Float side conversation")} onClick={onNativeFloat}><PinOff aria-hidden="true" /></Button></Hint>}
 			</TopBar></div>}
 			{hasNative && <div ref={nativeRoot} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" data-right-panel-entry=""><NativePanelChrome.Provider value>{native}</NativePanelChrome.Provider></div>}
 			<div data-right-panel-mounts="" style={{ display: "contents" }} />
