@@ -159,10 +159,12 @@ export function CourseToolbar({ course, practice = false, parked = false }: { co
 	const change = (v: DshMode) => {
 		if (!course) { w.setDraft({ ...w.draft, mode: v }); return; }
 		const scope = panelScope.current;
+		const panel = w.panel;
 		void w.act({ action: "course", course, mode: v }).then(result => {
 			if (!result || !scope || panelScope.current !== scope) return;
 			if (v === "create" && parked) w.show({ tab: "create", course, focus: true });
-			if (v === "learn" && w.panel?.tab === "create") w.show();
+			// Close only the Creator panel this save was meant to leave.
+			if (v === "learn" && panel?.tab === "create") w.closePanelIfCurrent(panel);
 		});
 	};
 	const tasks = state?.tasks.filter(t => t.course === course) ?? [];
