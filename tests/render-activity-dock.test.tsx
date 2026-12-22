@@ -637,3 +637,56 @@ it("keeps both elapsed labels current without moving focus or restarting the clo
 		}
 	}
 });
+
+it("the first visible activity samples the current clock before the next tick", async (t) => {
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const globals = { window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+		Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true };
+	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, globals);
+	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: NOW });
+	const startInterval = t.mock.method(globalThis, "setInterval");
+	const stopInterval = t.mock.method(globalThis, "clearInterval");
+	t.mock.method(globalThis, "fetch", async () => { assert.fail("display-only activity does not issue requests"); });
+	const root = createRoot(dom.document.querySelector("#root")!);
+	const render = (feed: ActivityFeed) => act(async () => { root.render(<ActivitySection feed={feed} />); });
+	const empty = { jobs: [], extractions: [] };
+	const elapsed = () => dom.document.querySelector('[data-testid="activity-blob-elapsed"]')?.textContent;
+	const activeFeed = (id: string, age: number): ActivityFeed => ({
+		jobs: [job({ id, createdAt: new Date(Date.now() - age).toISOString(), costUsd: null })], extractions: [],
+	});
+	try {
+		await render(empty);
+		await act(async () => t.mock.timers.tick(12_000));
+		assert.equal(elapsed(), undefined);
+		assert.equal(startInterval.mock.callCount(), 0, "the initially empty feed has no clock");
+		await render(activeFeed("first-presented", 8_000));
+		const initial = elapsed();
+		assert.equal(startInterval.mock.callCount(), 1);
+		await act(async () => t.mock.timers.tick(500));
+		assert.equal(elapsed(), initial, "the heartbeat is still one second");
+		await act(async () => t.mock.timers.tick(500));
+		assert.equal(elapsed(), "9s", "existing active tick is still current");
+
+		await render(empty);
+		assert.equal(stopInterval.mock.callCount(), 1, "row removal stops the clock");
+		await act(async () => t.mock.timers.tick(12_000));
+		assert.equal(startInterval.mock.callCount(), 1, "no replacement clock runs while empty");
+		assert.equal(elapsed(), undefined, "empty activity still renders no elapsed label");
+		await render(activeFeed("subsequent-presented", 5_000));
+		const resumed = elapsed();
+		assert.equal(startInterval.mock.callCount(), 2);
+		await act(async () => t.mock.timers.tick(1_000));
+		assert.equal(elapsed(), "6s");
+		assert.deepEqual([initial, resumed], ["8s", "5s"], "accepted active rows should be accurate before one more interval");
+	} finally {
+		await act(async () => root.unmount());
+		startInterval.mock.restore();
+		stopInterval.mock.restore();
+		t.mock.timers.reset();
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});

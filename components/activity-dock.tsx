@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIcon, BotIcon, FileTextIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { CallUsage, JobKind, JobRecord } from "@/src/core";
@@ -308,6 +308,10 @@ export function formatElapsed(ms: number): string {
 /** A 1s heartbeat while the section is populated — elapsed lines tick. */
 function useNow(active: boolean): number {
 	const [now, setNow] = useState(() => Date.now());
+	// An empty section has no heartbeat. Refresh its clock before the first row paints.
+	useLayoutEffect(() => {
+		if (active) setNow(Date.now());
+	}, [active]);
 	useEffect(() => {
 		if (!active) return;
 		const t = setInterval(() => setNow(Date.now()), 1000);
