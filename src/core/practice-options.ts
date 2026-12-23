@@ -46,6 +46,26 @@ function wordBank(statement: string, visible: string): PracticeOptions | null {
 	};
 }
 
+const explicitNonJudgeHeading = /^(?:[ \t]*[#*>-]*[ \t]*[（([【]?(?:简答|论述|计算|编程|填空|单选|多选|单项选择|多项选择|证明|应用|综合)题)/u;
+const zhJudge = /(?:^|[\r\n#·•|（([【—\-:：、，,。？?）)\]】][ \t]*|\d+[、.．)）][ \t]*|第[ \t]*\d+[ \t]*题[ \t]*|请)(?:\*\*|__)?(?:判断题|是非题|判断正误|正误(?:判断|题)?)(?:\*\*|__)?(?=$|[\s：:。，,？?（(【[)）\]】—-])/u;
+const enJudge = /(?:(?:^|[\r\n#·•|—\-][ \t]*|\d+[、.．)）][ \t]*|[.!?][ \t]+)(?:\*\*|__)?true[ \t]+or[ \t]+false(?:\*\*|__)?(?=$|[\r\n:：?？)）\]】—-]|[ \t]*(?:[:：?？]|$))|[（([【][ \t]*(?:\*\*|__)?true[ \t]+or[ \t]+false(?:\*\*|__)?[ \t]*[）)\]】])/iu;
+
+// Deterministic binary fallback only when a statement explicitly marks itself
+// as a true/false question and has no parseable authored A/B options.
+function judgeOptions(statement: string, visible: string): PracticeOptions | null {
+	if (isPracticeFillBlank(visible) || explicitNonJudgeHeading.test(visible)) return null;
+	const zh = zhJudge.test(visible);
+	if (!zh && !enJudge.test(visible)) return null;
+	const english = !zh && !/[\u4e00-\u9fff]/u.test(visible);
+	return {
+		kind: "single",
+		prompt: statement,
+		options: english
+			? [{ answer: "A", label: "A. True" }, { answer: "B", label: "B. False" }]
+			: [{ answer: "A", label: "A、正确" }, { answer: "B", label: "B、错误" }],
+	};
+}
+
 export function parsePracticeOptions(source: string): PracticeOptions | null {
 	// Use the same display-only recovery as ToolContentResponse for providers
 	// that escape newlines twice. Keep the persisted tool input untouched.
@@ -79,10 +99,10 @@ export function parsePracticeOptions(source: string): PracticeOptions | null {
 	}));
 	// Ignore incidental markers in the stem (e.g. “关于 C、C++ ...”).
 	const start = candidates.findIndex(match => match.answer === "A");
-	if (start < 0) return wordBank(statement, visible);
+	if (start < 0) return wordBank(statement, visible) ?? judgeOptions(statement, visible);
 	const labels = candidates.slice(start);
 	const first = labels[0];
-	if (!first || labels.length < 2) return null;
+	if (!first || labels.length < 2) return judgeOptions(statement, visible);
 	const before = visible.slice(0, first.index).trimEnd();
 	if (!before || (!/[\r\n]/.test(visible.slice(before.length, first.index)) &&
 		!/[?？]|[（(]\s*[）)]|单选|多选|选择|选项|填空|\d分|choose|which|select|[：:]$/i.test(before))) return null;

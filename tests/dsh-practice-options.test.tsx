@@ -84,8 +84,58 @@ test("no invented choices for plain blanks, code, formulas, partial lists or amb
 		"选择题\nA. [a](https://example.org)\nB. other", "选择题\nA. first\nB. last\n解释原因。",
 		"填空 ___，备选词：1/2、3/4", "填空 ___，备选词：x、x",
 		"填空 ___\n备选词：甲、乙\n丙、丁", "简答题：解释流式输出。\n\n请举例。",
-		"选择题\nA. 一\n\nB. 二\n\nD. 四\n\n请选择。", "判断题：这个命题是否成立？请说明理由。",
+		"选择题\nA. 一\n\nB. 二\n\nD. 四\n\n请选择。",
+		"简答题：说明该函数返回 true or false 的条件。",
+		"Explain why this function returns true or false.",
+		"What is a true or false question?",
+		"True or false values are booleans.",
+		"简答题：为什么判断题难以考察代码设计能力？",
+		"简答题：比较正误率指标与 F1 分数的区别。",
+		"【简答题】讨论是非题设计中的干扰项。",
+		"填空题：请判断正误并填入 ___。",
+		"判断题\nA、对\nC、错",
 	]) assert.equal(parsePracticeOptions(text), null, text);
+});
+
+test("explicit judge questions fall back to binary single-choice options when no A/B list is authored", () => {
+	const zhStatement = "判断题：这个命题是否成立？请说明理由。";
+	assert.deepEqual(parsePracticeOptions(zhStatement), {
+		kind: "single",
+		prompt: zhStatement,
+		options: [{ answer: "A", label: "A、正确" }, { answer: "B", label: "B、错误" }],
+	});
+	for (const text of [
+		"【判断题】TCP 是无连接协议。",
+		"### 第 2 题 · 判断题\n\nHTTPS 默认使用 443 端口。",
+		"正误：0 是偶数。",
+		"判断正误：HTTP 是有状态协议。",
+		"是非题：所有质数都是奇数。",
+		"命题：0 是正数。（正误）",
+		"判断题：如果 A、B 两点重合，距离是否为 0？",
+		"判断题：以下代码输出是否为 1？\n```c\nA. x = 1;\nB. y = 2;\n```",
+	]) {
+		assert.deepEqual(parsePracticeOptions(text), {
+			kind: "single",
+			prompt: text,
+			options: [{ answer: "A", label: "A、正确" }, { answer: "B", label: "B、错误" }],
+		}, text);
+	}
+	for (const text of [
+		"True or false: Water boils at 100°C.",
+		"Water boils at 100°C. (True or False)",
+		"### Q2 · True or false\n\nTCP guarantees packet order.",
+		"**True or false**: React hooks can run inside loops.",
+	]) {
+		assert.deepEqual(parsePracticeOptions(text), {
+			kind: "single",
+			prompt: text,
+			options: [{ answer: "A", label: "A. True" }, { answer: "B", label: "B. False" }],
+		}, text);
+	}
+	assert.deepEqual(parsePracticeOptions("True or false：TCP 是面向连接的协议。")?.options, [
+		{ answer: "A", label: "A、正确" },
+		{ answer: "B", label: "B、错误" },
+	]);
 });
 
 test("a click updates only the answer line of the existing editable draft", () => {
@@ -153,6 +203,18 @@ test("DSH option clicks edit the native field, restore focus and wait for explic
 	await show("填空：请选择 ___。\n备选词：甲、乙\n\n每个词使用一次。");
 	await click("乙");
 	assert.equal(field().textContent, "乙");
+	await show("判断题：这个命题是否成立？请说明理由。");
+	assert.equal(host.querySelector("[role=radiogroup]")?.getAttribute("aria-label"), "Single choice");
+	assert.deepEqual(Array.from(host.querySelectorAll("[role=radio]"), el => el.textContent), ["A、正确", "B、错误"]);
+	assert.match(host.textContent!, /判断题：这个命题是否成立？请说明理由。/);
+	await click("A");
+	assert.equal(field().textContent, "A");
+	await click("B");
+	assert.equal(field().textContent, "B");
+	await show("True or false: Water boils at 100°C.");
+	assert.deepEqual(Array.from(host.querySelectorAll("[role=radio]"), el => el.textContent), ["A. True", "B. False"]);
+	await click("B");
+	assert.equal(field().textContent, "B");
 	await show("程序输出为________。");
 	assert.equal(host.querySelector("[data-practice-option]"), null);
 	assert.equal(field().getAttribute("aria-placeholder"), "Type your answer…");
