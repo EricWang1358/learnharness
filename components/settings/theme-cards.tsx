@@ -98,13 +98,16 @@ export function ThemeCards({
 	const importFile = async (file: File) => {
 		// Track the receipt only: keep the existing upload and catalog behavior.
 		const attempt = ++importAttempt.current;
+		const reportError = (message: string) => {
+			if (attempt === importAttempt.current) setImportError(message);
+		};
 		setImported(false);
 		setImportError(null);
 		let body: unknown;
 		try {
 			body = JSON.parse(await file.text());
 		} catch {
-			setImportError(file.name + " " + t("is not valid JSON"));
+			reportError(file.name + " " + t("is not valid JSON"));
 			return;
 		}
 		setBusy(true);
@@ -116,13 +119,13 @@ export function ThemeCards({
 			});
 			const out = (await res.json().catch(() => ({}))) as { theme?: Theme; error?: string };
 			if (!res.ok || !out.theme) {
-				setImportError(out.error ?? `${t("Import failed")} (${res.status})`);
+				reportError(out.error ?? `${t("Import failed")} (${res.status})`);
 				return;
 			}
 			onImported(out.theme);
 			if (attempt === importAttempt.current) setImported(true);
 		} catch {
-			setImportError(t("Import failed. Check your connection."));
+			reportError(t("Import failed. Check your connection."));
 		} finally {
 			setBusy(false);
 		}
@@ -222,7 +225,7 @@ export function ThemeCards({
 					}}
 				/>
 			</div>
-			<span className="sr-only" role="status">{showImportConfirmation ? t("Theme imported.") : ""}</span>
+			<span className="sr-only" role="status">{importError ?? (showImportConfirmation ? t("Theme imported.") : "")}</span>
 		</div>
 	);
 }
