@@ -10,7 +10,7 @@ import { useInteractionLayers } from "./interaction-layers";
 import { rootRem } from "./question-layout";
 import { fitRightPanelTabs, NATIVE_SIDE_PANEL, type RightPanelEntry, type RightPanelState } from "./right-panel-state";
 
-const labelForClose = (entry: RightPanelEntry) => entry.id === NATIVE_SIDE_PANEL ? "Close side conversation" : `Close ${entry.title}`;
+const labelForClose = (entry: RightPanelEntry, nativeLabel: string) => entry.id === NATIVE_SIDE_PANEL ? nativeLabel : `Close ${entry.title}`;
 interface Layout { available: number; rem: number; natural: number[] }
 const initialLayout: Layout = { available: Infinity, rem: 16, natural: [] };
 
@@ -98,7 +98,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 							if (next < 0) return;
 							event.preventDefault(); event.stopPropagation(); state.select(entries[next]!.id, true);
 						}}><span className="min-w-0 truncate">{entry.title}</span></button>
-					<Hint label={uiText("Close")} action="close-right-panel-tab" side="bottom"><button type="button" aria-label={labelForClose(entry)} data-right-panel-tab-close={entry.id}
+					<Hint label={uiText("Close")} action="close-right-panel-tab" side="bottom"><button type="button" aria-label={labelForClose(entry, uiText("Close side conversation"))} data-right-panel-tab-close={entry.id}
 						className={`absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-current transition-[opacity,background-color] hover:bg-muted-foreground/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${selected ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"}`}
 						onClick={entry.close}><X className="size-3.5" aria-hidden="true" /></button></Hint>
 				</div>;

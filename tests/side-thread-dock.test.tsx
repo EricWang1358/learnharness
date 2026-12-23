@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { fauxAssistantMessage, type JsonObject } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
+import { LanguageProvider, useChangeLanguage } from "../components/ui-language.tsx";
 import type { LhMessage } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
@@ -14,6 +15,11 @@ const quiz = call("quiz", { question: "Which number is even?", options: [{ label
 const problem = call("problem", { statement: "Find the next even number.", mode: "recall", modelSolution: "Four." });
 const ack: LhMessage = { id: "ack", role: "toolResult", toolName: "problem", toolCallId: "call", isError: false, timestamp: 2,
 	content: [{ type: "text", text: "Problem posed." }], details: null };
+
+function DockLabelLanguageFixture() {
+	const change = useChangeLanguage();
+	return <><button data-testid="dock-label-zh" onClick={() => change?.("zh")}>zh</button><button data-testid="dock-label-en" onClick={() => change?.("en")}>en</button></>;
+}
 
 for (const [mode, selector, messages] of [
 	["composer", '[data-testid="composer"]', [explanation]],
@@ -31,8 +37,11 @@ for (const [mode, selector, messages] of [
 	let entryRect = rect(500, 220, 26, 26);
 	const reports = new Map<(entries: ResizeObserverEntry[]) => void, Set<Element>>();
 	const history = [...messages];
-	const view = (title: string) => <><KeyboardShortcuts /><Chat chatId="one" title={title} kind={mode === "practice" ? "practice" : "teach"}
-		initialMessages={history} initialConfigured={false} /></>;
+	const view = (title: string) => {
+		const classroom = <><KeyboardShortcuts /><Chat chatId="one" title={title} kind={mode === "practice" ? "practice" : "teach"}
+			initialMessages={history} initialConfigured={false} /></>;
+		return mode === "composer" ? <LanguageProvider initial="en"><DockLabelLanguageFixture />{classroom}</LanguageProvider> : classroom;
+	};
 	const f = await mountPluginChrome({ activate() {} }, view("Synthetic lesson"), {
 		pathname: "/chat/one",
 		prepareDom(dom) {
@@ -148,6 +157,15 @@ for (const [mode, selector, messages] of [
 		};
 		await click("Dock side conversation");
 		assert.ok(docked());
+		if (mode === "composer") {
+			const closeButton = f.document.querySelector<HTMLElement>('[data-right-panel-tab-close][aria-label="Close side conversation"]');
+			const floatButton = f.document.querySelector<HTMLElement>('[data-right-panel-native-pin][aria-label="Float side conversation"]');
+			assert.ok(closeButton && floatButton);
+			await f.click(f.document.querySelector<HTMLElement>('[data-testid="dock-label-zh"]')!);
+			assert.deepEqual([closeButton.getAttribute("aria-label"), floatButton.getAttribute("aria-label")], ["关闭侧问", "浮动侧问"]);
+			await f.click(f.document.querySelector<HTMLElement>('[data-testid="dock-label-en"]')!);
+			assert.deepEqual([closeButton.getAttribute("aria-label"), floatButton.getAttribute("aria-label")], ["Close side conversation", "Float side conversation"]);
+		}
 		await close();
 		assert.equal(storage.get(modeKey), "panel");
 		await reopen();
