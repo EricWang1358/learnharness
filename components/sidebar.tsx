@@ -512,6 +512,7 @@ function SessionsSidebar() {
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
 	const [kbdId, setKbdId] = useState<string | null>(null);
 	const [announceWalk, setAnnounceWalk] = useState(false);
+	const [showWalkRecovery, setShowWalkRecovery] = useState(false);
 	const [movingId, setMovingId] = useState<string | null>(null);
 	const moving = movingId ? chats?.find(c => c.id === movingId) : null;
 	const [mobileId, setMobileId] = useState<string | null>(null);
@@ -698,6 +699,9 @@ function SessionsSidebar() {
 	// spoken feedback if the picked row goes away until the next arrow key.
 	if (announceWalk && kbdIndex < 0) setAnnounceWalk(false);
 	const announcedTitle = announceWalk ? shown?.[kbdIndex]?.title : undefined;
+	const canRecoverWalk = open && kbdId !== null && kbdIndex < 0 && Boolean(shown?.length);
+	if (showWalkRecovery && !canRecoverWalk) setShowWalkRecovery(false);
+	const walkRecovery = showWalkRecovery && canRecoverWalk;
 	// Mark a click immediately. Next owns cancellation and the real active
 	// course, so an interrupted transition cannot leave a stale selection.
 	const [opening, setOpening] = useOptimistic<string | null>(null);
@@ -1071,7 +1075,7 @@ function SessionsSidebar() {
 							ref={searchRef}
 							data-testid="session-search"
 							value={query}
-							onBlur={() => setAnnounceWalk(false)}
+							onBlur={() => { setAnnounceWalk(false); setShowWalkRecovery(false); }}
 							onChange={(e) => {
 								setQuery(e.target.value);
 								// A changed query starts a new walk, not a retained pick.
@@ -1093,6 +1097,7 @@ function SessionsSidebar() {
 									if (!interactions.isElementEligible(e.currentTarget)) return;
 									interactions.claimEscape(e);
 									e.stopPropagation();
+									setShowWalkRecovery(false);
 									e.currentTarget.blur();
 									return;
 								}
@@ -1117,7 +1122,11 @@ function SessionsSidebar() {
 									// A disappeared selection is not consent to open the
 									// first match. Keep focus so a new arrow can reselect.
 									const target = shown[kbdId === null ? 0 : kbdIndex];
-									if (!target) return;
+									if (!target) {
+										if (canRecoverWalk && e.currentTarget.ownerDocument.activeElement === e.currentTarget)
+											setShowWalkRecovery(true);
+										return;
+									}
 									openCourse(target.id);
 									e.currentTarget.blur();
 								}
@@ -1127,9 +1136,6 @@ function SessionsSidebar() {
 							className="h-6 rounded-sm border-border bg-background pl-6 text-xs placeholder:text-muted-foreground/60"
 						/>
 						<SearchIcon className="pointer-events-none absolute left-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground/70" />
-						<span role="status" aria-atomic="true" className="sr-only" data-testid="session-search-selection">
-							{announcedTitle ? uiText("Keyboard selection: {title}").replace("{title}", () => announcedTitle) : ""}
-						</span>
 					</span>
 					</Hint>
 					{organization && (
@@ -1181,6 +1187,12 @@ function SessionsSidebar() {
 						<button type="button" onClick={clearFolderFailure} className="shrink-0 text-muted-foreground hover:text-foreground">{uiText("Dismiss")}</button>
 					</div>
 				)}
+
+				<p role="status" aria-atomic="true" data-testid="session-search-selection"
+					className={walkRecovery ? "mx-3 mb-2 text-xs text-muted-foreground" : "sr-only"}>
+					{walkRecovery ? uiText("Selection unavailable. Use ↑/↓.")
+						: announcedTitle ? uiText("Keyboard selection: {title}").replace("{title}", () => announcedTitle) : ""}
+				</p>
 
 				<OverlayScrollArea scrollRef={listRef} edgeOnly={isDsh} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
 					<div className={showListRetry ? "mx-3 mb-2 rounded-md border bg-card p-2 text-xs"
