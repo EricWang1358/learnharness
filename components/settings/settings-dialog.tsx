@@ -28,6 +28,7 @@ import {
 	useContext,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useRef,
 	useState,
 	type ReactElement,
@@ -37,7 +38,7 @@ import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, Sett
 import { LanguagePicker, useChangeLanguage } from "../ui-language";
 import { HostDialog } from "@/components/host-dialog";
 import { PluginIdentityIcon } from "@/components/plugin-icon";
-import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
+import { useInteractionLayers, useOptionalInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import {
 	CURRENT_SETTINGS_VERSION,
 	resolveExpandByDefault,
@@ -231,6 +232,26 @@ export function SettingsDialogBody({
 	);
 	const [error, setError] = useState<SettingsIssue | null>(null);
 	const [readAttempt, setReadAttempt] = useState(0);
+	const [appReadPending, setAppReadPending] = useState(false);
+	const appRetryOwner = useRef<HTMLButtonElement | null>(null);
+	const settingsFrame = useRef<HTMLDivElement>(null);
+	const interactions = useOptionalInteractionLayers();
+	const finishAppRead = useCallback((owner: HTMLButtonElement) => {
+		if (appRetryOwner.current !== owner) return;
+		appRetryOwner.current = null;
+		setAppReadPending(false);
+	}, []);
+	useLayoutEffect(() => {
+		if (!appReadPending || !record) return;
+		const retry = appRetryOwner.current;
+		if (!retry) return;
+		const frame = settingsFrame.current;
+		// Keep the retry rendered through acceptance so that the active owner
+		// can hand off before its button is removed, without stealing focus.
+		if (retry.ownerDocument.activeElement === retry && frame?.contains(retry) && interactions?.isElementEligible(frame))
+			frame.focus({ preventScroll: true });
+		finishAppRead(retry);
+	}, [appReadPending, record, interactions, finishAppRead]);
 	const [fileAccessError, setFileAccessError] = useState<string | null>(null);
 	// MenuShell open-count — drives the content column's scroll lock.
 	const [openMenus, setOpenMenus] = useState(0);
@@ -316,6 +337,7 @@ export function SettingsDialogBody({
 	useEffect(() => {
 		const authority = writeOrder.current;
 		const acknowledgedAtRead = authority.acknowledged;
+		const retry = appRetryOwner.current;
 		let alive = true;
 		const applyLoaded = (loaded: UserSettings | null, fileAccessError: string | null = null) => {
 			if (!alive) return;
@@ -324,8 +346,10 @@ export function SettingsDialogBody({
 				authority.record = loaded;
 				authority.fileAccessError = fileAccessError;
 			}
-			setRecord(unchanged ? loaded : authority.record ?? loaded);
+			const effective = unchanged ? loaded : authority.record ?? loaded;
+			setRecord(effective);
 			setFileAccessError(unchanged ? fileAccessError : authority.fileAccessError ?? null);
+			if (!effective && retry) finishAppRead(retry);
 		};
 		fetch("/api/settings")
 			.then((r) =>
@@ -341,7 +365,7 @@ export function SettingsDialogBody({
 			})
 			.catch(() => applyLoaded(null));
 		return () => { alive = false; };
-	}, [writeOrder, readAttempt]);
+	}, [writeOrder, readAttempt, finishAppRead]);
 
 	/** ONE writer for the whole dialog: PUT the whole section, keep the
 	 *  record mirror in sync, surface route errors inline (a 400 is a
@@ -474,6 +498,7 @@ export function SettingsDialogBody({
 
 	const frame = (
 		<div
+			ref={settingsFrame}
 			tabIndex={-1}
 			role="dialog"
 			aria-modal="true"
@@ -581,10 +606,20 @@ export function SettingsDialogBody({
 							<button type="button" data-testid="settings-reload" className="dsh-button"
 								onClick={() => { setRecord(undefined); setReadAttempt(n => n + 1); }}>{uiText("重新读取设置")}</button>
 						</div>
-					) : record === null ? (
-						<p className="px-6 py-5 text-xs text-muted-foreground/70">
-							{uiText("Settings could not be loaded — refresh to retry.")}
-						</p>
+					) : record === null || (!dshWindows && appReadPending) ? (
+						<div className="space-y-2 px-6 py-5 text-xs text-muted-foreground">
+							<p role="status" aria-atomic="true" data-testid="settings-load-status">
+								{uiText(appReadPending ? "Loading settings…" : "Settings could not be loaded.")}
+							</p>
+							<button type="button" data-testid="settings-reload" aria-disabled={appReadPending || undefined}
+								className="rounded-sm border bg-background px-2 py-1 hover:bg-accent aria-disabled:opacity-50"
+								onClick={e => {
+									if (appRetryOwner.current) return;
+									appRetryOwner.current = e.currentTarget;
+									setAppReadPending(true);
+									setReadAttempt(n => n + 1);
+								}}>{uiText("Retry")}</button>
+						</div>
 					) : (
 						<div>
 							{active === "general" && (
