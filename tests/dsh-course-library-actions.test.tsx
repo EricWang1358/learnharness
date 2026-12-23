@@ -31,7 +31,10 @@ function deferredResponse() {
 
 function PresetOpener({ id = lesson.key }: { id?: string }) {
 	const w = useWorkspace();
-	return <button data-testid="fixture-opener" onClick={() => w?.manage(id)}>Choose fixture</button>;
+	return <>
+		<button data-testid="fixture-opener" onClick={() => w?.manage(id)}>Choose fixture</button>
+		<button data-testid="fixture-workspace-reload" onClick={() => void w?.reload()}>Reload fixture workspace</button>
+	</>;
 }
 
 async function mount(t: TestContext, language: "en" | "zh", selected: boolean | string, post: (payload: { action: string }) => Promise<Response>, includeLocal = false,
@@ -419,4 +422,40 @@ test("a missing current preset does not turn into a same-ID legacy pick", async 
 	});
 	await act(async () => { assign.click(); });
 	assert.deepEqual(requests, [{ action: "import", keys: [lesson.key], space: target.id }]);
+});
+
+test("Global Courses preserves first matching workspace and refreshes the workspace lookup", async t => {
+	const chats = [
+		{ ...localLesson, id: "associated", title: "Associated" },
+		{ ...localLesson, id: "missing", title: "Missing" },
+		{ ...localLesson, id: "blank", title: "Blank-root workspace" },
+	];
+	let reads = 0;
+	const { get } = await mount(t, "en", false, async payload => {
+		assert.fail("reading the workspace index never writes: " + payload.action);
+	}, false, (url, init) => {
+		if (url === "/api/chats") return Response.json({ chats });
+		if (init?.method === "POST") return;
+		const updated = ++reads > 1;
+		return Response.json({
+			active: null, approvals: [], tasks: [],
+			spaces: [
+				{ id: "duplicate", name: "First", root: updated ? "Updated root" : "First root" },
+				{ id: "duplicate", name: "Second", root: "Second root" },
+				{ id: "blank", name: "Blank first", root: "" },
+				{ id: "blank", name: "Blank second", root: "Should not display" },
+			],
+			courses: { associated: { spaceId: "duplicate" }, missing: { spaceId: "absent" }, blank: { spaceId: "blank" } },
+		});
+	});
+	const row = (name: string) => get('button[aria-label="Open ' + name + '"]')?.closest(".ds-course");
+	assert.equal(row("Associated")?.querySelector("small")?.textContent, "First root");
+	assert.equal(row("Missing")?.querySelector("small")?.textContent, "Unassigned");
+	assert.ok(row("Missing")?.querySelector('input[type="checkbox"]'));
+	assert.equal(row("Blank-root workspace")?.querySelector("small")?.textContent, "Unassigned");
+	assert.equal(row("Blank-root workspace")?.querySelector('input[type="checkbox"]'), null, "a found blank-root workspace is still assigned");
+	const beforeReads = reads;
+	await act(async () => { get('[data-testid="fixture-workspace-reload"]')?.click(); });
+	assert.equal(reads, beforeReads + 1);
+	assert.equal(row("Associated")?.querySelector("small")?.textContent, "Updated root");
 });
