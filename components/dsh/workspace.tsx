@@ -18,7 +18,8 @@ const RetestDialog = lazy(() => import("./retest").then(module => ({ default: mo
 export const isDsh = process.env.LH_RELEASE_PREFIX === "dsh-";
 export type QuestionTarget = { messageId: string; toolCallId: string };
 export type Panel = { course?: string; path?: string; task?: string; focus?: boolean } & (
-	| { tab: "tasks" | "files" | "tools" | "create" }
+	| { tab: "files"; heading?: string }
+	| { tab: "tasks" | "tools" | "create" }
 	| { tab: "mastery"; returnFocus?: HTMLButtonElement }
 	| { tab: "question"; course: string; question: QuestionTarget }
 );
@@ -110,8 +111,11 @@ function Desktop({ children }: { children: ReactNode }) {
 		const move = event.folderChange;
 		if (move) {
 			moveDrafts(move);
-			show(p => p?.tab === "files" && p.course === move.course && p.path
-				? { ...p, path: movedPath(p.path, move) } : p);
+			show(p => {
+				if (p?.tab !== "files" || p.course !== move.course || !p.path) return p;
+				const next = movedPath(p.path, move);
+				return next === p.path ? p : { ...p, path: next };
+			});
 		}
 		if (event.assistantReportsFor && event.assistantReportsFor === current && !loadError) {
 			const text = uiText("助教摘要已随本课消息发送");

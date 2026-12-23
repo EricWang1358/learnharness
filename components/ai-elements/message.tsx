@@ -32,6 +32,7 @@ import {
   type StreamdownProps,
 } from "streamdown";
 import { mdComponents } from "@/components/md-blocks";
+import { FileLinks, fileComponents, rememberFileLinks, routeFileLinks, type CourseFiles } from "@/components/md-file-links";
 import { prepareMarkdownMath, repairMathForDisplay } from "@/src/core";
 import { rehypeGluePunctuation } from "@/components/md-nobreak";
 import { gapBlanksHandlers } from "@/components/md-gap-blanks";
@@ -332,6 +333,7 @@ export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
    * like $[n,\infty)$ as an unfinished link and appends
    * "](streamdown:incomplete-link)". */
   streaming?: boolean;
+  courseFiles?: CourseFiles;
 };
 
 // Type-only version skew: @streamdown/code bundles shiki@3 types while
@@ -376,25 +378,27 @@ export const streamdownRemend = {
 // Model output must not load remote images: a rendered
 // ![x](https://host/?d=...) sends data out with no click. Streamdown's
 // default harden step allows every image prefix, so this keeps its
-// raw → sanitize → harden pipeline and changes one option. A blocked image
+// raw → sanitize → harden pipeline. A blocked image
 // becomes an "[Image blocked: alt]" badge. data: images were already
 // blocked by the sanitize step; the app's image and SVG cards don't render
-// through markdown. Links are unchanged.
+// through markdown. Blocked links keep only their formatted label.
 //
 // Punctuation glue (components/md-nobreak.ts) runs last in this list:
 // after sanitize/harden (its class survives) and before rehype-katex, which
 // Streamdown appends after the list.
 const [hardenPlugin, hardenOptions] = defaultRehypePlugins.harden as [unknown, Record<string, unknown>];
 export const streamdownRehypePlugins = [
-  ...Object.values({
-    ...defaultRehypePlugins,
-    harden: [hardenPlugin, { ...hardenOptions, allowedImagePrefixes: [] }],
-  }),
+  defaultRehypePlugins.raw,
+  defaultRehypePlugins.sanitize,
+  routeFileLinks,
+  [hardenPlugin, { ...hardenOptions, allowedImagePrefixes: [], linkBlockPolicy: "text-only" }],
   rehypeGluePunctuation,
 ] as NonNullable<StreamdownProps["rehypePlugins"]>;
 
+const classroomPlugins = [rememberFileLinks, ...streamdownRehypePlugins];
+
 export const MessageResponse = memo(
-  ({ className, children, streaming = false, mode, parseIncompleteMarkdown, ...props }: MessageResponseProps) => {
+  ({ className, children, streaming = false, courseFiles, mode, parseIncompleteMarkdown, ...props }: MessageResponseProps) => {
     const renderMode = mode ?? (streaming || props.isAnimating ? "streaming" : "static");
     const repair = parseIncompleteMarkdown ?? (renderMode === "streaming");
     // Streamdown's memo compares mode, but not parseIncompleteMarkdown.
@@ -407,7 +411,7 @@ export const MessageResponse = memo(
         ? prepareMarkdownMath(children)
         : children;
 
-    return (
+    const markdown = (
       <Streamdown
         key={repairKey}
         className={cn(
@@ -416,9 +420,9 @@ export const MessageResponse = memo(
           "lh-prose size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
           className
         )}
-        components={mdComponents}
+        components={courseFiles ? fileComponents : mdComponents}
         plugins={streamdownPlugins}
-        rehypePlugins={streamdownRehypePlugins}
+        rehypePlugins={courseFiles ? classroomPlugins : streamdownRehypePlugins}
         remend={streamdownRemend}
         mode={renderMode}
         parseIncompleteMarkdown={repair}
@@ -427,6 +431,7 @@ export const MessageResponse = memo(
         {content}
       </Streamdown>
     );
+    return courseFiles ? <FileLinks.Provider value={courseFiles}>{markdown}</FileLinks.Provider> : markdown;
   }
 );
 

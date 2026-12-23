@@ -1,19 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { TextDecoder } from "node:util";
-import type { AccessLevel, FileEntry, LearningSpace, WorkspaceFile } from "../core/dsh-workspace.ts";
+import { isPrivateWorkspacePart, type AccessLevel, type FileEntry, type LearningSpace, type WorkspaceFile } from "../core/dsh-workspace.ts";
 import { mergeNote } from "../core/dsh-merge.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { hashText, relativeName, requireCourse, resolveMember } from "./dsh-workspaces.ts";
 
 const TEXT_LIMIT = 2 * 1024 * 1024;
-const ignore = /^(?:\.DSHLearn|\.git|node_modules|\.env(?:\..*)?|\.ssh|\.npmrc|.*-credentials\.json|auth\.json|.*\.(?:pem|key|pfx))$/iu;
 export function checkAccess(level: AccessLevel) {
 	requireCourse(level === "workspace-write" || level === "danger-full-access", "本课为仅查看，文件保持不变。", 403);
 }
 function publicPath(name: string, directory = false) {
 	const target = relativeName(name, directory);
-	requireCourse(!target.split("/").some(part => ignore.test(part)), "此文件由本机应用管理，不能在这里打开。", 403);
+	requireCourse(!target.split("/").some(isPrivateWorkspacePart), "此文件由本机应用管理，不能在这里打开。", 403);
 	return target;
 }
 export function browseWorkspace(space: LearningSpace, at: string) {
@@ -21,7 +20,7 @@ export function browseWorkspace(space: LearningSpace, at: string) {
 	const root = resolveMember(space, dir, { directory: true });
 	const files: FileEntry[] = [];
 	for (const e of fs.readdirSync(root, { withFileTypes: true })) {
-		if (e.isSymbolicLink() || (!e.isFile() && !e.isDirectory()) || ignore.test(e.name)) continue;
+		if (e.isSymbolicLink() || (!e.isFile() && !e.isDirectory()) || isPrivateWorkspacePart(e.name)) continue;
 		const name = dir ? dir + "/" + e.name : e.name;
 		try {
 			const file = resolveMember(space, name, { directory: e.isDirectory() });

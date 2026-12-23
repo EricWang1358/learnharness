@@ -14,6 +14,66 @@ import { Hint } from "@/components/ui/hint";
 const parent = (path: string) => path.split("/").slice(0, -1).join("/");
 const md = (path: string) => /\.(?:md|markdown)$/iu.test(path);
 const preview = (path: string) => /\.(?:png|jpe?g|gif|webp|pdf)$/iu.test(path);
+const normalizeHeadingText = (text: string) =>
+	text.normalize("NFC").trim().replace(/\s+/gu, " ").toLowerCase();
+const gfmHeadingSlug = (text: string) =>
+	text.normalize("NFC").trim().toLowerCase()
+		.replace(/[^\p{L}\p{M}\p{N}\s_-]+/gu, "")
+		.replace(/\s/gu, "-");
+const compactHeadingSlug = (text: string) =>
+	gfmHeadingSlug(text).replace(/-+/gu, "-").replace(/^-+|-+$/gu, "");
+const looseHeadingSlug = (text: string) =>
+	text.normalize("NFC").trim().toLowerCase()
+		.replace(/[^\p{L}\p{M}\p{N}_]+/gu, "-")
+		.replace(/^-+|-+$/gu, "");
+const headingSlugs = [gfmHeadingSlug, compactHeadingSlug, looseHeadingSlug];
+
+function findHeadingElement(container: HTMLElement, target: string): HTMLElement | undefined {
+	const trimmed = target.normalize("NFC").trim();
+	if (!trimmed) return undefined;
+	const lower = trimmed.toLowerCase();
+	const normalized = lower.replace(/\s+/gu, " ");
+	const headings = Array.from(container.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"));
+	if (!headings.length) return undefined;
+	for (const el of headings) {
+		if (el.id && el.id.normalize("NFC").trim().toLowerCase() === lower) return el;
+	}
+	for (const el of headings) {
+		if (normalizeHeadingText(el.textContent ?? "") === normalized) return el;
+	}
+	// Check primary slugs across all headings before duplicate (-1, -2) suffixes.
+	for (const toSlug of headingSlugs) {
+		const seen = new Map<string, number>();
+		const used = new Set<string>();
+		let duplicateMatch: HTMLElement | undefined;
+		for (const el of headings) {
+			const base = toSlug(el.textContent ?? "");
+			if (!base) continue;
+			if (base === lower) return el;
+			let count = seen.get(base) ?? 0;
+			let slug = count === 0 ? base : `${base}-${count}`;
+			while (used.has(slug)) {
+				count++;
+				slug = `${base}-${count}`;
+			}
+			seen.set(base, count + 1);
+			used.add(slug);
+			if (!duplicateMatch && slug === lower) duplicateMatch = el;
+		}
+		if (duplicateMatch) return duplicateMatch;
+	}
+	return undefined;
+}
+
+function scrollContainerToElement(container: HTMLElement, target: HTMLElement) {
+	const containerRect = container.getBoundingClientRect();
+	const targetRect = target.getBoundingClientRect();
+	const currentTop = Number.isFinite(container.scrollTop) ? container.scrollTop : 0;
+	const rawTop = currentTop + (targetRect.top - containerRect.top) - 12;
+	const maxTop = container.scrollHeight - container.clientHeight;
+	container.scrollTop = Math.max(0, maxTop > 0 ? Math.min(rawTop, maxTop) : rawTop);
+}
+
 type Write = { ok: true; file: WorkspaceFile; merged: boolean } | { ok: false; current: WorkspaceFile; incoming: string };
 
 export function Conflict({ current, incoming, busy, saving, initialText, onEdit, onSave, onKeep }: {
@@ -45,12 +105,16 @@ export function Conflict({ current, incoming, busy, saving, initialText, onEdit,
 	</div>;
 }
 
-function Editor({ course, path }: { course: string; path: string }) {
+function Editor({ course, path, heading, headingToken }: {
+	course: string; path: string; heading?: string; headingToken?: object;
+}) {
 	const uiText = useUiText();
 	const w = useWorkspace()!;
 	const id = course + "/" + path;
 	const [doc, set] = useState<Edit | undefined>(() => drafts.get(id));
 	const docRef = useRef(doc);
+	const articleRef = useRef<HTMLElement>(null);
+	const handledHeading = useRef<object | undefined>(undefined);
 	const [conflict, review] = useState<WorkspaceFile>();
 	const [error, fail] = useState<{ kind: "read" | "save"; message: string }>();
 	const [busy, saving] = useState(false);
@@ -91,6 +155,21 @@ function Editor({ course, path }: { course: string; path: string }) {
 		window.addEventListener("focus", read);
 		return () => { ++sequence.current; window.removeEventListener("focus", read); };
 	}, [read, latest]);
+	useEffect(() => {
+		if (!heading || !headingToken || handledHeading.current === headingToken) return;
+		// Preserve active edits and conflicts instead of forcing preview mode.
+		if (conflict || edit || !md(path)) {
+			handledHeading.current = headingToken;
+			return;
+		}
+		if (!doc) return;
+		const article = articleRef.current;
+		if (!article) return;
+		handledHeading.current = headingToken;
+		const scroller = article.closest<HTMLElement>(".ds-scroll");
+		const target = findHeadingElement(article, heading);
+		if (scroller && target) scrollContainerToElement(scroller, target);
+	}, [heading, headingToken, conflict, edit, path, doc]);
 	const save = async (base: WorkspaceFile, text: string) => {
 		if (action.current) return;
 		++sequence.current;
@@ -136,7 +215,7 @@ function Editor({ course, path }: { course: string; path: string }) {
 				onChange={e => replace({ base: doc.base, text: e.target.value })}
 				onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!readOnly && dirty) void save(doc.base, doc.text); } }} />
 				<small>{readOnly ? uiText("当前为仅查看") : dirty ? uiText("草稿保留在此窗口，按 Ctrl + S 保存到原文件") : uiText(error?.kind === "read" ? "显示上次读取的内容" : "已与磁盘同步")}</small></>
-				: md(path) ? <article className="ds-markdown"><Streamdown mode="static" components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{doc.text}</Streamdown></article>
+				: md(path) ? <article ref={articleRef} className="ds-markdown"><Streamdown mode="static" components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{doc.text}</Streamdown></article>
 				: /\.html?$/iu.test(path) ? !error && <HtmlPreview key={doc.base.revision} filename={path.split("/").at(-1)!} html={doc.text} />
 				: <pre>{doc.text}</pre>)}
 	</div>;
@@ -203,7 +282,9 @@ export function Files({ course }: { course: string }) {
 	const advise = useLargePdfAdvice();
 	const previewSize = useRef<number | null>(null);
 	const w = useWorkspace()!;
-	const path = w.panel?.path;
+	const panel = w.panel?.tab === "files" ? w.panel : undefined;
+	const path = panel?.path;
+	const heading = panel?.heading;
 	const prefs = w.state?.courses[course];
 	const space = w.state?.spaces.find(s => s.id === prefs?.spaceId);
 	const [at, setAt] = useState(path ? parent(path) : "");
@@ -256,7 +337,7 @@ export function Files({ course }: { course: string }) {
 				<button className="ds-icon" aria-label={uiText("打开此文件夹")} onClick={() => w.openFolder(space.id, at)}><FolderOpen size={17} /></button>
 			</Hint>
 		</div>
-		{path ? preview(path) ? <Media key={course + "/" + path} course={course} path={path} previewSize={previewSize} /> : <Editor key={space.id + "/" + course + "/" + path} course={course} path={path} /> : <>
+		{path ? preview(path) ? <Media key={course + "/" + path} course={course} path={path} previewSize={previewSize} /> : <Editor key={space.id + "/" + course + "/" + path} course={course} path={path} heading={heading} headingToken={heading ? panel : undefined} /> : <>
 			{results.length > 0 && !at && <div className="ds-recent"><h3>{uiText("本课成果")}</h3>
 				{Array.from(new Set(results.map(t => t.file!))).slice(0, 8).map(file => <button className="ds-file" key={file} onClick={() => open(file)}>
 					<FileText size={16} /><span>{file.split("/").at(-1)}</span><Check size={14} /></button>)}</div>}

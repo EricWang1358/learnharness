@@ -19,6 +19,12 @@ export type CreatorTurn = {
 	parts: ({ type: "thinking"; thinking: string } | { type: "text"; text: string })[];
 };
 
+/** Shared lexical checks only. Authorization and real-path checks stay on the server. */
+export const isWorkspacePart = (p: string) => !!p && p.length <= 200 && !/[. ]$/u.test(p) &&
+	!/[<>:"|?*\x00-\x1f]/u.test(p) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(p) &&
+	!/^\.DSHLearn$/iu.test(p);
+export const isPrivateWorkspacePart = (part: string) => /^(?:\.DSHLearn|\.git|node_modules|\.env(?:\..*)?|\.ssh|\.npmrc|.*-credentials\.json|auth\.json|.*\.(?:pem|key|pfx))$/iu.test(part);
+
 export interface LearningSpace {
 	id: string;
 	name: string;

@@ -86,8 +86,16 @@ for (const [name, surface] of Object.entries(surfaces)) describe(`streaming math
 		const bold = documentFor(surface("**bold TAIL"));
 		assert.equal(bold.querySelector("strong")?.textContent, "bold TAIL");
 		const link = documentFor(surface("[partial TAIL"));
-		assert.ok(link.body.textContent.includes("partial TAIL"));
-		assert.ok(link.body.textContent.includes("[blocked]"), "the incomplete-link placeholder is still hardened");
+		assert.equal(link.body.textContent, "partial TAIL");
+		assert.equal(link.querySelector("a, button"), null);
+	});
+
+	it("keeps Chinese citation labels, literal markers and code without adding indicators", () => {
+		const document = documentFor(surface("参见[**第一章**](讲义.md)、[例题](file:///E:/课.md)。原文 [blocked] 和 `[代码](课.md)`。"));
+		assert.equal(document.body.textContent, "参见第一章、例题。原文 [blocked] 和 [代码](课.md)。");
+		assert.equal(document.querySelector("strong")?.textContent, "第一章");
+		assert.equal(document.querySelector("code")?.textContent, "[代码](课.md)");
+		assert.equal(document.querySelector('[data-streamdown="link"]'), null);
 	});
 
 	it("still removes script/event attributes and blocks javascript links", () => {
@@ -96,7 +104,8 @@ for (const [name, surface] of Object.entries(surfaces)) describe(`streaming math
 		assert.ok(![...document.querySelectorAll("[href]")].some(node => node.getAttribute("href")?.startsWith("javascript:")));
 		assert.ok(!document.body.textContent.includes("alert(1)"));
 		assert.ok(document.body.textContent.includes("TAIL"));
-		assert.ok(document.body.textContent.includes("[blocked]"));
+		assert.ok(document.body.textContent.includes("unsafe"));
+		assert.ok(!document.body.textContent.includes("[blocked]"));
 	});
 });
 
@@ -196,7 +205,7 @@ describe("finished text is rendered as written", () => {
 				const root = createRoot(host);
 				try {
 					await act(async () => root.render(render(true)));
-					assert.match(host.textContent ?? "", /incomplete-link|\[blocked\]/, `${name}: the live repair must actually run`);
+					assert.match(host.textContent ?? "", /incomplete-link/, `${name}: the live repair must actually run`);
 					await act(async () => root.render(render(false)));
 					assert.ok(!host.textContent?.includes("incomplete-link"), `${name}: ${host.textContent}`);
 					assert.ok(!host.textContent?.includes("[blocked]"), `${name}: ${host.textContent}`);

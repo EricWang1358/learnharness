@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { PATHS } from "../../config.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
-import { chooseLane, isAccess, isDshMode, type AccessLevel, type CoursePrefs, type Flavor, type LearningSpace } from "../core/dsh-workspace.ts";
+import { chooseLane, isAccess, isDshMode, isWorkspacePart, type AccessLevel, type CoursePrefs, type Flavor, type LearningSpace } from "../core/dsh-workspace.ts";
 
 export const classroomDesktop = () => process.env.LH_DSH_DESKTOP_PROVIDERS === "1" && process.env.LH_DESKTOP_SERVER === "1"
 	&& process.env.LH_WINDOWS_PRIVATE_DSH_BETA !== "1";
@@ -40,9 +40,7 @@ export function relativeName(value: unknown, empty = false): string {
 	requireCourse(typeof value === "string" && value.length < 1400, "路径无效。");
 	if (!value && empty) return "";
 	const pieces = value.replaceAll("\\", "/").split("/");
-	requireCourse(pieces.every(p => !!p && p.length <= 200 && !/[. ]$/u.test(p) &&
-		!/[<>:"|?*\x00-\x1f]/u.test(p) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(p) &&
-		!/^\.DSHLearn$/iu.test(p)), "请选择工作区内有效的相对路径。");
+	requireCourse(pieces.every(isWorkspacePart), "请选择工作区内有效的相对路径。");
 	return pieces.join("/");
 }
 

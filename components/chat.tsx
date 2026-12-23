@@ -5,6 +5,7 @@ import type { DshActivity, DshTurnDiagnostic } from "@/src/core";
 import { CourseToolbar, CourseActions } from "./dsh/course-controls";
 import { LegacyCourseArchive } from "./dsh/legacy-course-archive";
 import { useWorkspace } from "./dsh/workspace";
+import type { CourseFiles } from "./md-file-links";
 import { composerText, parkComposer } from "./dsh/drafts";
 
 import { createContext, Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
@@ -770,6 +771,12 @@ export function Chat({
 	const [abortAsk, setAbortAsk] = useState<AbortMode | null>(null);
 	const workspace = useWorkspace();
 	const showPanel = workspace?.show;
+	const spaceId = workspace?.current === chatId ? workspace.state?.courses[chatId]?.spaceId : undefined;
+	const courseRoot = spaceId ? workspace?.state?.spaces.find(space => space.id === spaceId)?.root : undefined;
+	const courseFiles = useMemo<CourseFiles | undefined>(() => courseRoot && showPanel ? {
+		root: courseRoot,
+		open: target => showPanel({ ...target, tab: "files", course: chatId }),
+	} : undefined, [courseRoot, showPanel, chatId]);
 	const discussion = workspace?.panel?.tab === "question" && workspace.panel.course === chatId ? workspace.panel.question : undefined;
 	const interludeRunning = !!workspace?.state?.interludeRunning?.includes(chatId);
 	const skipTarget = useRef<string | null>(null);
@@ -2105,7 +2112,7 @@ export function Chat({
 					const jumpId = sourceTextJumpId(part, sourceTextParts);
 					return rendered(
 						<div key={traces ? pi : part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+							<MessageResponse streaming={streamingMarkdown} courseFiles={courseFiles}>{part.text}</MessageResponse>
 						</div>, part.text?.trim() ? "visible" : "plain-tool",
 					);
 				}
