@@ -11,9 +11,10 @@ import { runInNewContext } from "node:vm";
 const require = createRequire(import.meta.url);
 const { installMainTray } = require("../electron/dsh-main-tray.cjs");
 const icon = { isEmpty: () => false };
+const icons = { tray: icon, open: icon, exit: icon };
 type Answer = { response: number; checkboxChecked?: boolean };
 type Options = { buttons: string[]; detail: string; checkboxChecked?: boolean; cancelId: number; signal: AbortSignal };
-type Item = { label: string; click(): void };
+type Item = { label: string; icon?: typeof icon; click(): void };
 type Handler = (event: unknown, value?: unknown) => unknown;
 function fixture(t: TestContext, profile = fs.mkdtempSync(path.join(os.tmpdir(), "lh-tray-"))) {
 	const origin = "http://127.0.0.1:14512";
@@ -24,10 +25,11 @@ function fixture(t: TestContext, profile = fs.mkdtempSync(path.join(os.tmpdir(),
 	const handlers = new Map<string, Handler>();
 	const state = {
 		minimized: false, destroyed: false, quitting: false, badMenu: false,
-		answer: async (): Promise<Answer> => ({ response: 2 }), getIcon: async () => icon,
+		getColors(): { color: string; symbolColor: string } { throw Error("Theme unavailable"); },
+		answer: async (): Promise<Answer> => ({ response: 2 }), getIcons: async () => icons,
 	};
 	const win = Object.assign(new EventEmitter(), {
-		webContents: sender, isDestroyed: () => state.destroyed, isMinimized: () => state.minimized,
+		webContents: sender, isVisible: () => true, isDestroyed: () => state.destroyed, isMinimized: () => state.minimized,
 		hide: () => calls.push("hide"), show: () => calls.push("show"), focus: () => calls.push("focus"), restore: () => calls.push("restore"),
 	});
 	function close() {
@@ -56,7 +58,7 @@ function fixture(t: TestContext, profile = fs.mkdtempSync(path.join(os.tmpdir(),
 			showErrorBox(_title: string, text: string) { errors.push(text); },
 		},
 	};
-	const control = installMainTray({ electron, win, origin, getIcon: () => state.getIcon(), isQuitting: () => state.quitting });
+	const control = installMainTray({ electron, win, origin, getIcons: () => state.getIcons(), getColors: () => state.getColors(), isQuitting: () => state.quitting });
 	t.after(() => { control.dispose(); fs.rmSync(profile, { recursive: true, force: true }); });
 	return {
 		app, win, event, calls, errors, prompts, state, control, handlers, close, trays, profile, file: path.join(profile, "main-close-behavior"),
@@ -137,10 +139,13 @@ test("tray is ready before hide; click, Open and second instance restore the sam
 		assert.equal(f.get(), "tray");
 		assert.deepEqual(f.calls.splice(0), ["ready", "hide"]);
 		const tray = f.trays.at(-1)!;
+		assert.equal(tray.menu[0]!.icon, icons.open);
+		assert.deepEqual(tray.menu[1], { type: "separator" });
+		assert.equal(tray.menu[2]!.icon, icons.exit);
 		if (route === "click") tray.emit("click");
 		if (route === "open") tray.menu[0]!.click();
 		if (route === "second") assert.ok(f.control.restore());
-		tray.menu[1]!.click();
+		tray.menu[2]!.click();
 		assert.deepEqual(f.calls.splice(0), ["restore", "show", "focus", "destroy"]);
 	}
 	assert.equal(f.prompts.length, 1);
@@ -152,7 +157,7 @@ for (const route of ["tray", "exit", "app menu"]) test(`${route}: warns once and
 	const f = fixture(t);
 	if (route !== "app menu") f.set(route);
 	if (route === "tray") { f.close(); await tick(); }
-	const exit = route === "tray" ? f.trays[0]!.menu[1]!.click : route === "app menu" ? f.control.requestExit : f.close;
+	const exit = route === "tray" ? f.trays[0]!.menu[2]!.click : route === "app menu" ? f.control.requestExit : f.close;
 	f.state.answer = async () => ({ response: 1 });
 	exit(); exit(); await tick();
 	assert.equal(f.prompts.length, 1);
@@ -184,9 +189,9 @@ test("read/write failure is explicit and retryable; failed remember never hides 
 test("bad icon or menu never hides or remembers; tray creation retries", async t => {
 	const f = fixture(t);
 	f.state.answer = async () => ({ response: 1, checkboxChecked: true });
-	f.state.getIcon = async () => ({ isEmpty: () => true });
+	f.state.getIcons = async () => ({ ...icons, tray: { isEmpty: () => true } });
 	f.close(); await tick();
-	f.state.getIcon = async () => icon;
+	f.state.getIcons = async () => icons;
 	f.state.badMenu = true;
 	f.close(); await tick();
 	assert.equal(f.errors.length, 2);
@@ -199,11 +204,11 @@ test("bad icon or menu never hides or remembers; tray creation retries", async t
 test("second instance cancels in-flight icon without cancelling a later request", async t => {
 	const f = fixture(t);
 	f.set("tray");
-	let finish!: (image: typeof icon) => void;
-	f.state.getIcon = () => new Promise(resolve => { finish = resolve; });
+	let finish!: (image: typeof icons) => void;
+	f.state.getIcons = () => new Promise(resolve => { finish = resolve; });
 	f.close(); assert.ok(f.control.restore());
-	f.state.getIcon = async () => icon;
-	f.close(); finish(icon); await tick();
+	f.state.getIcons = async () => icons;
+	f.close(); finish(icons); await tick();
 	assert.deepEqual(f.calls, ["show", "focus", "ready", "hide"]);
 });
 
@@ -218,4 +223,36 @@ for (const reason of ["before-quit", "session-end", "closed", "query-session-end
 	await tick();
 	assert.deepEqual(f.calls, []);
 	assert.deepEqual(fs.readdirSync(f.profile), []);
+});
+
+test("themed decision uses live colors, detaches from hidden parent, and restore aborts stale exit", async t => {
+	const f = fixture(t);
+	const requests: { parent: unknown; ask: boolean; colors: { color: string }; signal: AbortSignal }[] = [];
+	let answer!: (value: Answer) => void;
+	t.mock.method(require("../electron/dsh-close-prompt.cjs"), "showClosePrompt", (options: typeof requests[number]) => {
+		requests.push(options);
+		return new Promise<Answer>(resolve => { answer = resolve; });
+	});
+	let color = "#fff";
+	f.state.getColors = () => ({ color, symbolColor: "#222" });
+	f.close(); f.close();
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0]!.parent, f.win);
+	assert.equal(requests[0]!.ask, true);
+	assert.equal(f.control.restore(), false); // Caller focuses the already-visible window.
+	assert.ok(requests[0]!.signal.aborted);
+	answer({ response: 0 }); await tick();
+	f.close();
+	answer({ response: 1, checkboxChecked: true }); await tick();
+	assert.equal(f.get(), "tray");
+	color = "#abc";
+	f.trays[0]!.menu[2]!.click();
+	assert.equal(requests[2]!.parent, undefined);
+	assert.equal(requests[2]!.ask, false);
+	assert.equal(requests[2]!.colors.color, color);
+	assert.ok(f.control.restore());
+	assert.ok(requests[2]!.signal.aborted);
+	answer({ response: 0 }); await tick();
+	assert.deepEqual(f.calls, ["ready", "hide", "show", "focus", "destroy"]);
+	assert.equal(f.prompts.length, 0);
 });

@@ -1084,7 +1084,8 @@ async function startDesktop() {
 			try {
 				mainTray = require("./dsh-main-tray.cjs").installMainTray({
 					electron, win: firstWindow, origin: new URL(url).origin,
-					getIcon: () => app.getFileIcon(process.execPath), isQuitting: () => quitting,
+					getIcons: () => require("./dsh-tray-icons.cjs").trayIcons(electron),
+					getColors: () => chromeColors(appearance), isQuitting: () => quitting,
 				});
 			} catch (error) {
 				// An unavailable tray must never leave startup with an invisible window.

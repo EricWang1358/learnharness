@@ -69,6 +69,10 @@ export function mainConfiguration(directory) {
 	config.extraMetadata.name += "-main";
 	config.extraMetadata.productName = name;
 	delete config.extraMetadata.dshHighlights;
+	config.extraResources = [
+		...config.extraResources,
+		{ from: "build/dsh-tray", to: "dsh-tray" },
+	];
 	config.directories.output = directory;
 	config.win.executableName = name;
 	config.win.target = [{ target: "dir", arch: ["x64"] }];

@@ -36,7 +36,7 @@ function closePreference(profile) {
 	};
 }
 
-function installMainTray({ electron, win, origin, getIcon, isQuitting }) {
+function installMainTray({ electron, win, origin, getIcons, getColors, isQuitting }) {
 	const { app, ipcMain, BrowserWindow, dialog, Tray, Menu } = electron;
 	const preference = closePreference(app.getPath("userData"));
 	const title = app.getName();
@@ -66,16 +66,18 @@ function installMainTray({ electron, win, origin, getIcon, isQuitting }) {
 	}
 	function restore() {
 		// Do not reveal the startup window before the splash hands it off.
-		if (!active() || (!tray && !pending?.hiding)) return false;
+		if (!active()) return false;
+		const reveal = tray || pending?.hiding;
 		pending?.controller.abort();
 		pending = null;
+		if (!reveal) return false;
 		if (win.isMinimized()) win.restore();
 		win.show();
 		win.focus();
 		removeTray();
 		return true;
 	}
-	function createTray(icon) {
+	function createTray({ tray: icon, open: openIcon, exit: exitIcon }) {
 		if (!icon || icon.isEmpty()) throw new Error("Empty tray icon.");
 		const current = new Tray(icon);
 		tray = current;
@@ -83,8 +85,9 @@ function installMainTray({ electron, win, origin, getIcon, isQuitting }) {
 		current.setToolTip(title);
 		current.on("click", open);
 		current.setContextMenu(Menu.buildFromTemplate([
-			{ label: "打开", click: open },
-			{ label: "彻底退出", click: () => { if (tray === current) void requestExit(); } },
+			{ label: "打开", click: open, ...(openIcon && { icon: openIcon }) },
+			{ type: "separator" },
+			{ label: "彻底退出", ...(exitIcon && { icon: exitIcon }), click: () => { if (tray === current) void requestExit(); } },
 		]));
 		if (current.isDestroyed()) throw new Error("Tray unavailable.");
 	}
@@ -97,7 +100,7 @@ function installMainTray({ electron, win, origin, getIcon, isQuitting }) {
 		const { signal } = request.controller;
 		let failure = "无法显示关闭提示。";
 		try {
-			let action = "exit", remember = false, readWarning = "";
+			let action = "exit", remember = false, readWarning = "", icons;
 			if (!explicitExit) {
 				try { action = preference.get(); }
 				catch { action = "ask"; readWarning = "无法读取关闭设置，本次请重新选择。\n"; }
@@ -111,8 +114,24 @@ function installMainTray({ electron, win, origin, getIcon, isQuitting }) {
 					detail: readWarning + "彻底退出可能会中断正在执行的任务。" + (ask ? "最小化到托盘后，任务会继续运行。" : ""),
 					...(ask ? { checkboxLabel: "记住我的选择", checkboxChecked: false } : {}),
 				};
-				// A hidden parent can leave a modal dialog inaccessible.
-				const result = await (tray ? dialog.showMessageBox(options) : dialog.showMessageBox(win, options));
+				// A hidden parent can leave either dialog inaccessible.
+				const parent = !tray && win.isVisible() && !win.isMinimized() ? win : undefined;
+				let result;
+				try {
+					const colors = getColors();
+					let logo;
+					try {
+						icons = getIcons();
+						logo = icons.tray.toDataURL({ scaleFactor: 2 });
+					}
+					catch { /* A missing logo must not prevent confirmation. */ }
+					result = await require("./dsh-close-prompt.cjs").showClosePrompt({
+						BrowserWindow, parent, colors, ask, readWarning: !!readWarning, logo, signal,
+					});
+				} catch {
+					if (!active() || signal.aborted) return;
+					result = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+				}
 				if (!active() || signal.aborted) return;
 				if (result.response === 0) action = "exit";
 				else if (ask && result.response === 1) action = "tray";
@@ -122,9 +141,9 @@ function installMainTray({ electron, win, origin, getIcon, isQuitting }) {
 			if (action === "tray") {
 				failure = "无法创建托盘图标，主窗口将保持打开。";
 				request.hiding = true;
-				const icon = await getIcon();
+				icons = await (icons ?? getIcons());
 				if (!active() || signal.aborted) return;
-				createTray(icon);
+				createTray(icons);
 			}
 			if (remember) {
 				failure = "无法保存关闭设置，主窗口将保持打开。";

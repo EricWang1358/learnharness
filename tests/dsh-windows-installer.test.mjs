@@ -210,6 +210,8 @@ test("Main runs side by side without a release feed or shared package identity",
 	assert.equal(main.nsis, undefined);
 	assert.equal(main.win.target[0].target, "dir");
 	assert.deepEqual(stable.publish, [feed]);
+	assert.deepEqual(main.extraResources, [...stable.extraResources, { from: "build/dsh-tray", to: "dsh-tray" }]);
+	assert.equal(stable.extraResources.some(item => item.to === "dsh-tray"), false);
 });
 
 test("numbered alpha setup is validated only for the matching offline build", () => {
