@@ -101,7 +101,7 @@ export const PROVIDER_SMOKE_SHARDS = [
 ];
 
 export function providerSmokeShardPatterns(source) {
-	const titles = [...source.matchAll(/^test\("([^"]+)"/gmu)].map((m) => m[1]);
+	const titles = [...source.matchAll(/^test\("([^"]+)"/gmu)].map((m) => m[1] ?? "");
 	const patterns = PROVIDER_SMOKE_SHARDS.map((re) => re.source);
 	const rest = titles.filter((title) => !PROVIDER_SMOKE_SHARDS.some((re) => re.test(title)));
 	if (rest.length) patterns.push("^(?:" + rest.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")$");

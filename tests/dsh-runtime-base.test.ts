@@ -35,7 +35,7 @@ test("ensureDshBase populates once and reuses on hit", (t) => {
 	const out = join(root, "dist", `.test-dsh-assemble-${process.pid}`);
 	t.after(() => fs.rmSync(out, { recursive: true, force: true }));
 	const res = linkOrCopyTree(join(first, "node_modules"), join(out, "node_modules"));
-	assert.ok(res.linked > 0, "files were hardlinked on the same volume");
+	assert.ok(res?.linked && res.linked > 0, "files were hardlinked on the same volume");
 	assert.equal(fs.readFileSync(join(out, "node_modules", "fake", "index.js"), "utf8"), "module.exports = 1;\n");
 	// Removing the cache directory leaves assembled links intact (hardlink inode survives).
 	fs.rmSync(cacheRoot, { recursive: true, force: true });
@@ -44,7 +44,7 @@ test("ensureDshBase populates once and reuses on hit", (t) => {
 
 test("provider smoke shards partition every test in providers.smoke.ts with zero overlap", () => {
 	const source = fs.readFileSync(join(root, "tests", "dsh", "providers.smoke.ts"), "utf8");
-	const titles = [...source.matchAll(/^test\("([^"]+)"/gmu)].map((m) => m[1]);
+	const titles = [...source.matchAll(/^test\("([^"]+)"/gmu)].map((m) => m[1] ?? "");
 	assert.equal(titles.length, 8);
 	const patterns = providerSmokeShardPatterns(source);
 	assert.equal(patterns.length, 3);
@@ -56,5 +56,5 @@ test("provider smoke shards partition every test in providers.smoke.ts with zero
 	// A future test added to the file automatically lands in an extra shard.
 	const extra = providerSmokeShardPatterns(source + '\ntest("a brand new future smoke check", () => {});\n');
 	assert.equal(extra.length, 4);
-	assert.equal(new RegExp(extra.at(-1)!).test("a brand new future smoke check"), true);
+	assert.equal(new RegExp(extra.at(-1) ?? "").test("a brand new future smoke check"), true);
 });

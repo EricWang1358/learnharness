@@ -43,7 +43,7 @@ export function linkOrCopyFile(source, target) {
 
 /** Hardlink a tree (directories are real directories; files are hardlinks with copy fallback). */
 export function linkOrCopyTree(source, target, filter = () => true) {
-	if (!filter(source)) return;
+	if (!filter(source)) return { linked: 0, copied: 0 };
 	fs.mkdirSync(target, { recursive: true });
 	let linked = 0;
 	let copied = 0;
