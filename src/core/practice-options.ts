@@ -49,12 +49,13 @@ export function withJudgeOptionLines(statement: string): string {
 export function normalizeJudgeAnswer(statement: string, draft: string): string {
 	if (!isExplicitJudge(statement)) return draft;
 	const [line = "", ...rest] = draft.split("\n");
-	const head = line.trim().replace(/^[（(\[]/, "").match(/^(正确|错误|对|错|√|×|true|false|t|f|[ab])(?=[\s）)\]、，,。.：:]|$)/i)?.[1];
+	const trimmed = line.trim().replace(/^[（(\[]/, "");
+	const head = trimmed.match(/^(正确|错误|对|错|√|×|true|false|t|f|[ab](?:[、.．][ \t]*(?:正确|错误|true|false))?)(?=$|[\s）)\]、，,。.：:])/i)?.[1];
 	if (!head) return draft;
 	const pair = canonicalJudgePair(statement);
-	const isTrue = /^(正确|对|√|true|t|a)$/i.test(head);
+	const isTrue = /^(正确|对|√|true|t)$/i.test(head) || /^a(?=$|[\s、，,。.：:])/i.test(head) || /^a[、.．][ \t]*(?:正确|true)$/i.test(head);
 	const pos = isTrue ? pair[0]! : pair[1]!;
-	const restOfLine = line.trim().replace(/^[（(\[]/, "").slice(head.length).replace(/^[）)\]\s、，,。.：:]+/, "").trim();
+	const restOfLine = trimmed.slice(head.length).replace(/^[）)\]\s、，,。.：:]+/, "").trim();
 	const nextLine = `${pos.label}${restOfLine ? " " + restOfLine : ""}`;
 	return [nextLine, ...rest].join("\n");
 }
@@ -204,9 +205,12 @@ export function practiceSelection(problem: PracticeOptions, draft: string) {
 	return {
 		selected,
 		choose(answer: string) {
+			const [a, b] = problem.options;
+			const canonicalJudge = problem.kind === "single" && problem.options.length === 2 &&
+				!!a && !!b && (a.label === "A、正确" || a.label === "A. True") && (b.label === "B、错误" || b.label === "B. False");
 			const chosen = multiple
 				? answers.filter(value => selected.has(value) !== (answer === value)).join("、")
-				: problem.synthesized ? problem.options.find((o) => o.answer === answer)?.label ?? answer : answer;
+				: problem.synthesized || canonicalJudge ? problem.options.find((o) => o.answer === answer)?.label ?? answer : answer;
 			const rest = selected.size ? draft.slice(line.length) : draft && "\n" + draft;
 			return chosen ? chosen + rest : rest.slice(1);
 		},

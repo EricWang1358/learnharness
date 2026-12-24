@@ -14,7 +14,7 @@ import { activeProblemOf, activeProblemOccurrenceOf, latestPracticeSubmissionTex
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { dshOwned, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import type { RetestTurn } from "./dsh-retest-practice.ts";
-import { withJudgeOptionLines } from "../core/practice-options.ts";
+import { normalizeJudgeAnswer, withJudgeOptionLines } from "../core/practice-options.ts";
 import { previousMaterial, withCaseMaterial } from "./dsh-case.ts";
 import { markLessonComplete } from "./dsh-note-events.ts";
 
@@ -55,6 +55,20 @@ export function validatePracticeInput(record: ChatRecord, input: PracticeInput) 
 			content: "[Practice] The learner requested a review of their last saved submission to this problem. This is not a new answer or a request to end.",
 			details: { problemCallId: input.occurrence.toolCallId, answerId: answer.id },
 		} satisfies LhMessage];
+	}
+	if (input.type === "thinking") {
+		// Server-side backstop: even a stale renderer or direct API caller that
+		// submits a bare "A"/"B"/"对"/"T" on a judge pose gets explicit wording
+		// in both the persisted card and the prompt DSH sends to the model.
+		const active = activeProblemOf(record.messages);
+		const rawStatement = active && active.toolCallId === input.problemCallId &&
+			active.input && typeof active.input === "object" &&
+			typeof (active.input as { statement?: unknown }).statement === "string"
+			? (active.input as { statement: string }).statement : undefined;
+		if (rawStatement !== undefined) {
+			const text = normalizeJudgeAnswer(withJudgeOptionLines(rawStatement), input.text);
+			if (text !== input.text) input = { ...input, text };
+		}
 	}
 	assertNativeSubmissionTarget(record.messages, input);
 	return inputAppends(record, input);

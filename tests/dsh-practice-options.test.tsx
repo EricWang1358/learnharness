@@ -358,6 +358,8 @@ test("judge statement & answer normalization works without prepareArguments (Q10
 	assert.equal(normalizeJudgeAnswer(normalizedStatement, "A"), "A、正确");
 	assert.equal(normalizeJudgeAnswer(bare, "b\n因为 Spring 绑定太强"), "B、错误\n因为 Spring 绑定太强");
 	assert.equal(normalizeJudgeAnswer(bare, "对"), "A、正确");
+	assert.equal(normalizeJudgeAnswer(normalizedStatement, "A、正确"), "A、正确");
+	assert.equal(normalizeJudgeAnswer(normalizedStatement, "B、错误"), "B、错误");
 	assert.equal(normalizeJudgeAnswer(bare, "错"), "B、错误");
 	assert.equal(normalizeJudgeAnswer(bare, "√"), "A、正确");
 	assert.equal(normalizeJudgeAnswer(bare, "×"), "B、错误");
@@ -384,4 +386,46 @@ test("typing a bare letter into PracticeDock on a judge question submits explici
 	const btn = fixture.document.querySelector<HTMLButtonElement>('[data-testid="practice-send"]')!;
 	await fixture.click(btn);
 	assert.deepEqual(sent, ["A、正确"]);
+});
+
+test("clicking A on an option-augmented judge statement writes full label into draft and submits it", async t => {
+	const { withJudgeOptionLines } = await import("../src/core/practice-options.ts");
+	const fixture = await mountPluginChrome({ activate() {} }, null);
+	t.after(fixture.close);
+	const sent: string[] = [];
+	const bare = "第 122 题 · 简单·判断题\nLangChain4j 适合 Java 技术栈把聊天模型、记忆、工具与 Spring Boot 集成。";
+	const statement = withJudgeOptionLines(bare);
+	await fixture.render(<LanguageProvider initial="zh">
+		<PracticeDock key={statement} problemCallId="judge-click" input={{ statement }} expanded
+			onExpand={() => {}} onSubmit={text => sent.push(text)} />
+	</LanguageProvider>);
+	const optionA = fixture.document.querySelector<HTMLElement>('[data-practice-option="A"]')!;
+	await fixture.click(optionA);
+	assert.equal(fixture.document.querySelector('[role="textbox"]')?.textContent, "A、正确");
+	const btn = fixture.document.querySelector<HTMLButtonElement>('[data-testid="practice-send"]')!;
+	await fixture.click(btn);
+	assert.deepEqual(sent, ["A、正确"]);
+});
+
+test("server validatePracticeInput normalizes bare A even from unpatched clients and legacy bare poses (Q109/Q122)", async () => {
+	const { validatePracticeInput } = await import("../src/server/dsh-practice.ts");
+	for (const statement of [
+		"### 第 109 题 · 简单·判断题\n\n数据不出域时，模型、日志、嵌入存储都要落在约定边界内。",
+		"### 第 109 题 · 简单·判断题\n\n数据不出域时，模型、日志、嵌入存储都要落在约定边界内。\nA、正确\nB、错误",
+	]) {
+		const messages = [{
+			id: "pose-1", role: "assistant", api: "dsh", provider: "magpie", model: "test", stopReason: "toolUse",
+			timestamp: Date.now(),
+			content: [{ type: "toolCall", id: "call-judge-1", name: "problem", arguments: { statement, mode: "discrimination" } }],
+		}, {
+			id: "res-1", role: "toolResult", toolCallId: "call-judge-1", toolName: "problem", isError: false,
+			content: [{ type: "text", text: "Problem posed" }], timestamp: Date.now(),
+		}];
+		const record = { kind: "practice", messages } as unknown as Parameters<typeof validatePracticeInput>[0];
+		const appended = validatePracticeInput(record, { type: "thinking", problemCallId: "call-judge-1", text: "A" });
+		assert.equal(appended.length, 1);
+		const m = appended[0] as { content: string; details: { text: string } };
+		assert.equal(m.content, "Your thinking:\nA、正确");
+		assert.equal(m.details.text, "A、正确");
+	}
 });
