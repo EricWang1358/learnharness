@@ -432,6 +432,27 @@ export function practiceSubmissionOf(messages: readonly LhMessage[], pose: Plugi
  *  single-sourced NEXT_PROBLEM_TEXT — the model's unambiguous go-ahead;
  *  the transcript renders its own compact line off the marker (never
  *  the content). */
+/** The latest learner commitment for one posed problem: the newest
+ *  practice-thinking submission for it, else the newest plain user text
+ *  (a composer "结束/下一题" can end a problem with no submission at all).
+ *  Reverse scan — whichever arrived last wins. */
+export function latestPracticeSubmissionText(messages: readonly LhMessage[], problemCallId: string): string | undefined {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i]!;
+		if (m.role === "custom" && m.customType === "practice-thinking") {
+			const details = m.details as { problemCallId?: unknown; text?: unknown } | null;
+			if (details?.problemCallId === problemCallId) return typeof details.text === "string" ? details.text : undefined;
+			continue;
+		}
+		if (m.role === "user") {
+			const text = typeof m.content === "string" ? m.content
+				: Array.isArray(m.content) ? m.content.flatMap((b) => b.type === "text" ? [b.text] : []).join("\n") : "";
+			if (text.trim()) return text;
+		}
+	}
+	return undefined;
+}
+
 export function newNextMessage(): LhMarkerMessage {
 	return {
 		id: newMessageId(),

@@ -30,6 +30,42 @@ export function problemHasInlineFigure(...texts: Array<string | undefined>): boo
 	return texts.some((text) => text !== undefined && /!\[[^\]]*\]\(|<img[\s>]/i.test(text));
 }
 
+/** Strict conclude gate (the Q97 premature-end incident): a problem closes
+ *  only on a learner submission that actually answers — never while the
+ *  learner is still asking, and never with no submission at all. An explicit
+ *  learner request to stop/end/skip always passes. Returns the refusal
+ *  reason, or undefined when concluding may proceed. */
+const explicitEndIntent = /(?:结束|停止|不做了|不做这题|跳过|下一题|换一题|别继续了|到此为止|算了)[。！!，,\s]*$/u;
+const definitionalQuestion = /(?:什么是|是什么|什么意思|何谓|为什么|如何理解|怎么理解)[^。！？\n]{0,24}[？?]/u;
+
+export function concludeRefusal(latestSubmission: string | undefined, outcome: string): string | undefined {
+	if (outcome === "dismissed") return undefined;
+	const text = latestSubmission?.trim() ?? "";
+	if (text && explicitEndIntent.test(text)) return undefined;
+	if (!text) return "no learner submission for the active problem yet — conclude only after the learner has answered in the thinking field (or explicitly asked to end it)";
+	if (definitionalQuestion.test(text)) {
+		return "the learner's latest submission still asks definitional/concept questions — teach the concept and keep the problem open; conclude only after a later submission that answers without unresolved questions";
+	}
+	const sentences = text.split(/[。！？.!?\n]+/u).map((s) => s.trim()).filter(Boolean);
+	const questions = sentences.filter((s) => /^(?:为什么|怎么|如何|什么是|是什么|吗|呢)/u.test(s) || /(?:吗|么|呢)\s*$/.test(s));
+	const declarative = sentences.filter((s) => !questions.includes(s)).join("").trim();
+	if (questions.length > 0 && declarative.length < 40) {
+		return "the learner's latest submission is mostly questions, not an answer — respond/teach and keep the problem open; conclude only after they commit an answer";
+	}
+	return undefined;
+}
+
+/** Does this assistant text end by putting an open prompt to the learner
+ *  (a trailing question or an explicit "now you summarize/answer" ask)?
+ *  Used to refuse a conclude issued in the very reply that asks. */
+export function textEndsWithOpenPrompt(text: string): boolean {
+	const trimmed = text.trim();
+	if (!trimmed) return false;
+	if (/[？?]$/.test(trimmed)) return true;
+	const lastSentence = trimmed.slice(-200).split(/[。！？!?\n]/u).filter(Boolean).at(-1) ?? "";
+	return /(?:请你|请用|试着|你来(?:回答|总结|说明)|用一句话|总结一下|说说你的)/u.test(lastSentence);
+}
+
 /** The single missing-figure verdict shared by admission (refuse the pose)
  *  and the dock/card degradation notice: the statement points at a figure,
  *  no attachment rides along, and no inline image covers it. */

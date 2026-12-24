@@ -15,8 +15,8 @@
  */
 
 import { Type, type Static } from "typebox";
-import { practiceProblemInputSchema, problemFigureMissing, isSnapshotId, type ProblemAttachment } from "../../core/practice-problems.ts";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { practiceProblemInputSchema, problemFigureMissing, concludeRefusal, textEndsWithOpenPrompt, isSnapshotId, type ProblemAttachment } from "../../core/practice-problems.ts";
+import type { AgentTool, ToolCallHooks } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
 import { readTool } from "./read.ts";
 import { lsTool } from "./ls.ts";
@@ -26,7 +26,7 @@ import { jobTools, type JobToolContext } from "./jobs.ts";
 import { proberGraphTools, type GraphToolContext } from "./graph.ts";
 import { createShowImageTool } from "./show-image.ts";
 import type { ChatStore } from "../../core/ports.ts";
-import { activeProblemOf } from "../../core/native-messages.ts";
+import { activeProblemOf, latestPracticeSubmissionText } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { concludeResult, invalidInputResult, problemResult } from "../tool-execute.ts";
 import { healEncodedArguments, healToolRecord } from "./heal.ts";
@@ -194,7 +194,7 @@ export const concludeInputObject = Type.Object({
 
 export type ConcludeInput = Static<typeof concludeInputObject>;
 
-export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInputObject> {
+export function concludeTool(gate: PracticeGate, latestCommitment?: () => string | undefined): AgentTool<typeof concludeInputObject> {
 	return {
 		name: "conclude",
 		label: "conclude",
@@ -203,14 +203,17 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 			"the learner's composer. After the result, say your closing words about the learner's work if useful, then " +
 			"END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's " +
 			"explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, " +
-			"answer their questions about the concluded one. Nothing may conclude unless a problem is active.",
+			"answer their questions about the concluded one. Nothing may conclude unless a problem is active. " +
+			"STRICT GATE: never conclude while the learner's latest submission still asks questions (especially definitional ones), with no submission at all, or in the same reply where you put a question to the learner — teach first, keep the problem open, and conclude only after a later submission that answers (or their explicit request to end).",
 		parameters: concludeInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, concludeInputObject) as never,
 		executionMode: "sequential",
-		execute: async (_toolCallId, _input) => {
+		execute: async (_toolCallId, input) => {
 			if (!gate.problemActive) {
 				return invalidInputResult("conclude", ["no active problem to conclude — pose one first"]);
 			}
+			const refusal = latestCommitment ? concludeRefusal(latestCommitment(), input.outcome) : undefined;
+			if (refusal) return invalidInputResult("conclude", [refusal]);
 			gate.problemActive = false;
 			return concludeResult();
 		},
@@ -218,6 +221,30 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 }
 
 /** The practice toolset (the practice agent's whole registry). */
+/** Same-reply guard (Q97 incident): refuse a conclude issued in the very
+ *  assistant reply whose last learner-facing text puts an open prompt to
+ *  the learner (a trailing question, or "now summarize/answer"). The
+ *  problem stays open; the learner answers, and a later turn may conclude.
+ *  Capped like the narration guard so a determined loop fails open. */
+export function makePracticeConcludeGuard(): ToolCallHooks {
+	let blocked = 0;
+	return {
+		beforeToolCall: async ({ assistantMessage, toolCall }) => {
+			if (toolCall.name !== "conclude" || blocked >= 2) return undefined;
+			const idx = assistantMessage.content.findIndex((b) => b.type === "toolCall" && b.id === toolCall.id);
+			const texts = assistantMessage.content.slice(0, idx < 0 ? undefined : idx)
+				.flatMap((b) => b.type === "text" && b.text.trim() ? [b.text.trim()] : []);
+			const last = texts.at(-1);
+			if (!last || !textEndsWithOpenPrompt(last)) return undefined;
+			blocked++;
+			return {
+				block: true,
+				reason: "You just put a question/prompt to the learner in this same reply — concluding now would close the problem before they can answer it. Do not conclude this turn: end your turn and wait for their answer. Conclude only on a later turn, after they commit an answer (or explicitly ask to end it).",
+			};
+		},
+	};
+}
+
 export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = createPracticeGate(ctx)): Record<string, AgentTool<any>> {
 	// ONE gate per turn, shared by native/plugin poses and conclude.
 	// THE RARELY-NEEDED SET (owner round 10): read/ls/find/grep over the
@@ -234,7 +261,12 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 	// inner pass; the double heal is idempotent by construction.
 	return healToolRecord({
 		problem: problemTool(gate, ctx.graphNodes, undefined, (snapshotId) => !!ctx.chatStore.getChat(ctx.chatId)?.imageSnapshots?.[snapshotId]),
-		conclude: concludeTool(gate),
+		conclude: concludeTool(gate, () => {
+			const record = ctx.chatStore.getChat(ctx.chatId);
+			if (!record) return undefined;
+			const active = activeProblemOf(record.messages);
+			return active ? latestPracticeSubmissionText(record.messages, active.toolCallId) : undefined;
+		}),
 		read: readTool,
 		ls: lsTool,
 		find: findTool,

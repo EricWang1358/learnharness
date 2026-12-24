@@ -10,7 +10,7 @@ import type { ChatRecord } from "../core/contracts.ts";
 import { stripModelValueDebris } from "../core/value-debris.ts";
 import type { CompletedTool, LessonPrompt, LessonResult, PracticeImageInput } from "../core/contracts/dsh-classroom.ts";
 import { ChatInputError, assertNativeSubmissionTarget, inputAppends, type TurnInput } from "../core/input-events.ts";
-import { activeProblemOf, activeProblemOccurrenceOf, newMessageId, pendingProblemDismissalOf, practiceSubmissionOf, type LhMessage } from "../core/native-messages.ts";
+import { activeProblemOf, activeProblemOccurrenceOf, latestPracticeSubmissionText, newMessageId, pendingProblemDismissalOf, practiceSubmissionOf, type LhMessage } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { dshOwned, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import type { RetestTurn } from "./dsh-retest-practice.ts";
@@ -143,7 +143,11 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 		? (statement, targets) => desktopTargets(statement, targets, graphNodes, graphEnabled) : undefined, hasImageSnapshot), () => active?.messages ?? []);
 	problem.description += " Verify all givens needed to solve this part are visible. DSH renders clickable choices. Put each labeled option (A. …, B. …) on its own line in the original order, then a blank line before any instructions. Do not assume the learner lacks buttons.";
 	if (graphEnabled) problem.description += " Use target only for a clear match to a known node ID or unique exact name. Otherwise omit it. Never invent nodes.";
-	const finish = concludeTool(gate);
+	const finish = concludeTool(gate, () => {
+		const msgs = active?.messages ?? [];
+		const act = activeProblemOf(msgs);
+		return act ? latestPracticeSubmissionText(msgs, act.toolCallId) : undefined;
+	});
 	// A teacher-authored set has no fixed length. Record its boundary with
 	// the grade, without making a second model call. A selected review batch
 	// has an authoritative length of its own.
