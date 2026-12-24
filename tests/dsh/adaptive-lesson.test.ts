@@ -201,7 +201,18 @@ test("desktop lessons can change format, keep probing and hand off a focused rep
 	const reverted = requests.at(-1)!;
 	assert.deepEqual(reverted.messages.slice(0, changed.messages.length), changed.messages);
 	const resetDelta = JSON.stringify(reverted.messages.slice(changed.messages.length));
-	assert.match(resetDelta, /DSH Learn study preferences no longer apply/);
-	assert.doesNotMatch(resetDelta, /Raise difficulty after success|Choose probe to discriminate/);
+	// Resetting assessment leaves the two default teaching preferences active.
+	assert.match(resetDelta, /Cross-context mastery rule/);
+	assert.match(resetDelta, /Guess-then-reconcile calibration/);
+	assert.doesNotMatch(resetDelta, /Study preferences,|Raise difficulty after success|Choose probe to discriminate/);
 	await reset.release();
+	settingsStore.writeSettings({ version: 1, agent: { teachingFlavor: { crossContextMastery: false, guessCalibrate: false } } });
+	const disabled = await open(normal.id);
+	await disabled.send({ type: "text", text: "Keep going." });
+	const withoutPreferences = requests.at(-1)!;
+	assert.deepEqual(withoutPreferences.messages.slice(0, reverted.messages.length), reverted.messages);
+	const withdrawn = JSON.stringify(withoutPreferences.messages.slice(reverted.messages.length));
+	assert.match(withdrawn, /DSH Learn study preferences no longer apply/);
+	assert.doesNotMatch(withdrawn, /Cross-context mastery rule|Guess-then-reconcile calibration|Raise difficulty after success/);
+	await disabled.release();
 });
