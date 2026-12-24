@@ -1,5 +1,6 @@
 import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
+import { Type } from "typebox";
 import { renderOpenPdfPage, type PdfCrop } from "../subagents/headless.ts";
 import { openPdfBytes } from "../subagents/pdf-ops.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
@@ -10,6 +11,15 @@ const FIGURE_LONG_SIDE = 1600;
 /** A small crop stops gaining detail here instead of upscaling further. */
 const MAX_FIGURE_DPI = 300;
 export const MIN_CROP_SIDE = 16;
+
+/** The fractional-crop parameter shared by pdf_render and show_image:
+ *  fractions of the displayed page from its top-left corner, single page. */
+export const pdfCropSchema = Type.Object({
+	x: Type.Number({ minimum: 0, maximum: 1, description: "Left edge as a fraction of page width (0..1)" }),
+	y: Type.Number({ minimum: 0, maximum: 1, description: "Top edge as a fraction of page height (0..1)" }),
+	width: Type.Number({ exclusiveMinimum: 0, maximum: 1, description: "Crop width as a fraction of page width (0..1)" }),
+	height: Type.Number({ exclusiveMinimum: 0, maximum: 1, description: "Crop height as a fraction of page height (0..1)" }),
+}, { description: "Optional fractional crop region from top-left corner; allowed only when rendering a single page." });
 const MAX_PDF_FIGURE_BYTES = 64 * 1024 * 1024;
 const PDF_FIGURE_SIZE_ERROR = "PDF exceeds 64 MiB; provide a smaller PDF";
 
@@ -139,6 +149,19 @@ export async function loadPdfFigureSource(rawPath: string, page: number, signal?
 		await close().catch(() => {});
 		signal?.throwIfAborted();
 		throw error;
+	}
+}
+
+/** Render one fractional crop of one PDF page directly — no whole-page
+ *  pre-render (the show_image crop path only needs the crop itself). */
+export async function renderPdfCropImage(rawPath: string, page: number, crop: PdfCrop, signal?: AbortSignal): Promise<PdfFigureImage> {
+	const { path, doc, close } = await openFigurePdf(rawPath, page, signal);
+	try {
+		const png = await renderOpenPdfPage(await doc.getPage(page), { dpi: MAX_FIGURE_DPI, fitLongSide: FIGURE_LONG_SIDE, crop }, signal);
+		signal?.throwIfAborted();
+		return { ...(await learnerImageFromBytes(png, path, signal)), page, crop };
+	} finally {
+		await close().catch(() => {});
 	}
 }
 

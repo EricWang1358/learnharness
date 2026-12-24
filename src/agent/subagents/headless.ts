@@ -566,7 +566,7 @@ export function pdfCanvasGeometry(baseWidth: number, baseHeight: number, dpi: nu
 	return { scale, ...dimensions(scale) };
 }
 
-function checkPdfCrop({ x, y, width, height }: PdfCrop): void {
+export function checkPdfCrop({ x, y, width, height }: PdfCrop): void {
 	if (![x, y, width, height].every(Number.isFinite)) throw new Error("PDF crop values must be finite numbers");
 	if (width <= 0 || height <= 0) throw new Error("PDF crop width and height must be greater than 0");
 	const slack = 1e-9;

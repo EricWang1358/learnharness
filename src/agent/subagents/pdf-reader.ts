@@ -14,9 +14,9 @@ import { providerEventObserver, type ProviderEventObserver } from "../provider-e
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
-import { getHeadless, renderOpenPdfPage, type HeadlessApi, type PdfCrop } from "./headless.ts";
+import { getHeadless, renderOpenPdfPage, checkPdfCrop, type HeadlessApi, type PdfCrop } from "./headless.ts";
 import { documentToMarkdown } from "./pdf-markdown.ts";
-import { readPdfFigureFile } from "../tools/pdf-figure.ts";
+import { readPdfFigureFile, pdfCropSchema } from "../tools/pdf-figure.ts";
 import { runSubagent, type ManagedSubagentExecution } from "./pi-run.ts";
 import { inspectPdf, MANAGED_PDF_SEARCH_LIMIT, openPdfBytes, parsePageSpec, pdfExtract, pdfInfo, pdfProbe, pdfSearch, searchPdfPagesLiteral, type PdfInfo, type PdfSearchHit } from "./pdf-ops.ts";
 
@@ -119,14 +119,7 @@ export function createPdfTools(_pdfPath: string): Record<string, Tool> {
 				dpi: Type.Optional(
 					Type.Integer({ minimum: 72, maximum: 300, description: "Render DPI (100 text / 150 default / 200 dense)" }),
 				),
-				crop: Type.Optional(
-					Type.Object({
-						x: Type.Number({ minimum: 0, maximum: 1, description: "Left edge as a fraction of page width (0..1)" }),
-						y: Type.Number({ minimum: 0, maximum: 1, description: "Top edge as a fraction of page height (0..1)" }),
-						width: Type.Number({ exclusiveMinimum: 0, maximum: 1, description: "Crop width as a fraction of page width (0..1)" }),
-						height: Type.Number({ exclusiveMinimum: 0, maximum: 1, description: "Crop height as a fraction of page height (0..1)" }),
-					}, { description: "Optional fractional crop region from top-left corner; allowed only when rendering a single page." }),
-				),
+				crop: Type.Optional(pdfCropSchema),
 			}),
 		},
 		pdf_search: {
@@ -758,17 +751,14 @@ function parsePdfCrop(raw: unknown): { ok: true; crop?: PdfCrop } | { ok: false;
 	const { x, y, width, height } = raw as Record<string, unknown>;
 	if (
 		typeof x !== "number" || typeof y !== "number" ||
-		typeof width !== "number" || typeof height !== "number" ||
-		![x, y, width, height].every(Number.isFinite)
+		typeof width !== "number" || typeof height !== "number"
 	) {
 		return { ok: false, error: "crop x, y, width, and height must be finite numbers." };
 	}
-	if (width <= 0 || height <= 0) {
-		return { ok: false, error: "crop width and height must be greater than 0." };
-	}
-	const slack = 1e-9;
-	if (x < 0 || y < 0 || x + width > 1 + slack || y + height > 1 + slack) {
-		return { ok: false, error: "crop must lie inside the page (0 <= x, y; x + width <= 1; y + height <= 1)." };
+	try {
+		checkPdfCrop({ x, y, width, height });
+	} catch (e) {
+		return { ok: false, error: e instanceof Error ? e.message : String(e) };
 	}
 	return { ok: true, crop: { x, y, width, height } };
 }

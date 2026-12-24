@@ -2,7 +2,7 @@
 
 import { SnapshotImage } from "./artifacts/image-card";
 import { useUiText } from "./ui-language";
-import { problemHasInlineFigure, problemReferencesFigure, type ProblemAttachment } from "@/src/core";
+import { problemFigureMissing, type ProblemAttachment } from "@/src/core";
 
 /** The figure screenshots belonging to a practice problem, shown above the
  *  statement (the 第80题 fix: a pose that refers to 图中文字 must carry the
@@ -25,13 +25,27 @@ export function ProblemAttachments({ attachments, chatId }: { attachments?: Prob
  *  to a figure that was never captured. Degrade honestly: say the figure is
  *  missing and let the learner answer with what is visible — never pretend
  *  the card is complete. New poses are refused at admission instead. */
+/** Attachments plus the legacy missing-figure notice, as one block — the
+ *  pairing every problem surface (dock, history card, retest) renders. */
+export function ProblemFigure({ statement, caseMaterial, attachments, chatId }: {
+	statement: string;
+	caseMaterial?: string;
+	attachments?: ProblemAttachment[];
+	chatId?: string;
+}) {
+	return <>
+		<ProblemAttachments attachments={attachments} chatId={chatId} />
+		<MissingFigureNotice statement={statement} caseMaterial={caseMaterial} attachments={attachments} />
+	</>;
+}
+
 export function MissingFigureNotice({ statement, caseMaterial, attachments }: {
 	statement: string;
 	caseMaterial?: string;
 	attachments?: ProblemAttachment[];
 }) {
 	const uiText = useUiText();
-	if (attachments?.length || problemHasInlineFigure(statement, caseMaterial) || !problemReferencesFigure(statement)) return null;
+	if (!problemFigureMissing(statement, [caseMaterial], attachments)) return null;
 	return (
 		<div role="note" data-testid="problem-figure-missing"
 			className="mb-3 rounded-lg border border-dashed border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">

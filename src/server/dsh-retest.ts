@@ -166,7 +166,7 @@ function questionFields(record: ChatRecord, row: Omit<Occurrence, "reason">): Re
 	// instead of rendering a broken image in review).
 	const attachments = (Array.isArray(input?.attachments) ? input.attachments : [])
 		.filter((a: ProblemAttachment) => isSnapshotId(a?.snapshotId) && !!record.imageSnapshots?.[a.snapshotId])
-		.map((a: ProblemAttachment) => ({ snapshotId: a.snapshotId, ...(typeof a.caption === "string" && a.caption ? { caption: a.caption } : {}) }));
+		.map((a: ProblemAttachment) => ({ snapshotId: a.snapshotId, ...(typeof a.caption === "string" && a.caption.trim() ? { caption: a.caption.trim() } : {}) }));
 	return {
 		kind, question, context: pose.context, ...quiz,
 		...(attachments.length ? { attachments } : {}),

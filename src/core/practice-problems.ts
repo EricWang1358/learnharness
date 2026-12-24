@@ -11,7 +11,7 @@ export interface ProblemAttachment {
 
 export const SNAPSHOT_ID_PATTERN = "^[a-f0-9]{64}$";
 export const isSnapshotId = (value: unknown): value is string =>
-	typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+	typeof value === "string" && new RegExp(SNAPSHOT_ID_PATTERN).test(value);
 
 /** Does the statement point at a figure the learner must see (图中文字/如图所示/
  *  as shown in the figure…)? Such a pose is incomplete without an attachment:
@@ -28,6 +28,18 @@ export function problemReferencesFigure(statement: string): boolean {
  *  as the figure being present (the DSH case-material path). */
 export function problemHasInlineFigure(...texts: Array<string | undefined>): boolean {
 	return texts.some((text) => text !== undefined && /!\[[^\]]*\]\(|<img[\s>]/i.test(text));
+}
+
+/** The single missing-figure verdict shared by admission (refuse the pose)
+ *  and the dock/card degradation notice: the statement points at a figure,
+ *  no attachment rides along, and no inline image covers it. */
+export function problemFigureMissing(
+	statement: string,
+	sharedTexts: Array<string | undefined>,
+	attachments?: ProblemAttachment[],
+): boolean {
+	return problemReferencesFigure(statement) && !attachments?.length &&
+		!problemHasInlineFigure(statement, ...sharedTexts);
 }
 
 export const practiceProblemInputSchema = Type.Object({

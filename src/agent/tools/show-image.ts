@@ -2,7 +2,8 @@ import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute, type ImageFileResult } from "../tool-execute.ts";
 import { loadLearnerImage, type LearnerImage } from "./learner-image.ts";
-import { loadPdfFigureSource } from "./pdf-figure.ts";
+import { loadPdfFigureSource, pdfCropSchema, renderPdfCropImage } from "./pdf-figure.ts";
+import { checkPdfCrop } from "../subagents/headless.ts";
 import type { ShowImageDetails } from "../../core/contracts.ts";
 import type { ChatStore } from "../../core/ports.ts";
 
@@ -19,33 +20,12 @@ import type { ChatStore } from "../../core/ports.ts";
  * attachments.
  */
 
-const pdfCropSchema = Type.Object({
-	x: Type.Number({ minimum: 0, maximum: 1, description: "Left edge as a fraction of page width (0..1)" }),
-	y: Type.Number({ minimum: 0, maximum: 1, description: "Top edge as a fraction of page height (0..1)" }),
-	width: Type.Number({ exclusiveMinimum: 0, maximum: 1, description: "Crop width as a fraction of page width (0..1)" }),
-	height: Type.Number({ exclusiveMinimum: 0, maximum: 1, description: "Crop height as a fraction of page height (0..1)" }),
-}, { description: "Optional fractional crop region from top-left corner (requires page)." });
-
 const showImageInput = Type.Object({
 	path: Type.String({ minLength: 1, description: "Path to the learner's image or PDF file (relative or absolute)" }),
 	page: Type.Optional(Type.Integer({ minimum: 1, description: "1-based PDF page number. When provided, path is treated as a PDF." })),
 	crop: Type.Optional(pdfCropSchema),
 	caption: Type.Optional(Type.String({ description: "One short line shown under the image" })),
 });
-
-function validateCrop(crop: { x: number; y: number; width: number; height: number }): void {
-	const { x, y, width, height } = crop;
-	if (![x, y, width, height].every(Number.isFinite)) {
-		throw new Error("crop x, y, width, and height must be finite numbers");
-	}
-	if (width <= 0 || height <= 0) {
-		throw new Error("crop width and height must be greater than 0");
-	}
-	const slack = 1e-9;
-	if (x < 0 || y < 0 || x + width > 1 + slack || y + height > 1 + slack) {
-		throw new Error("crop must lie inside the page (0 <= x, y; x + width <= 1; y + height <= 1)");
-	}
-}
 
 function snapshotNote(snapshotId: string): string {
 	return `Snapshot ID: ${snapshotId}. Pass this snapshotId in the problem tool's attachments when this figure belongs to a problem.`;
@@ -86,29 +66,30 @@ export function createShowImageTool(ctx: { chatId: string; chatStore: Pick<ChatS
 				if (!Number.isInteger(page) || page < 1) {
 					throw new Error("page must be an integer >= 1");
 				}
-				if (crop !== undefined) validateCrop(crop);
+				// Direct fractional render: cropping must not pay for a whole-page
+				// pre-render just to learn the page dimensions.
+				if (crop !== undefined) {
+					checkPdfCrop(crop);
+					const image = await renderPdfCropImage(path, page, crop, signal);
+					const label = `PDF page ${page} crop`;
+					signal?.throwIfAborted();
+					ctx.chatStore.saveImageSnapshot(ctx.chatId, image.snapshotId, image);
+					return {
+						text: `Shown to the learner: ${image.path} (${label}, ${image.width}×${image.height}). ${snapshotNote(image.snapshotId)}`,
+						images: [{ data: image.data, mimeType: image.mimeType }],
+						details: toDetails(image, caption),
+					};
+				}
 				const source = await loadPdfFigureSource(path, page, signal);
 				let image: LearnerImage;
 				try {
-					if (crop !== undefined) {
-						image = await source.crop(
-							{
-								x: crop.x * source.pageImage.width,
-								y: crop.y * source.pageImage.height,
-								width: crop.width * source.pageImage.width,
-								height: crop.height * source.pageImage.height,
-							},
-							signal,
-						);
-					} else {
-						image = source.pageImage;
-					}
+					image = source.pageImage;
 				} finally {
 					await source.close().catch(() => {});
 				}
 				signal?.throwIfAborted();
 				ctx.chatStore.saveImageSnapshot(ctx.chatId, image.snapshotId, image);
-				const label = crop !== undefined ? `PDF page ${page} crop` : `PDF page ${page}`;
+				const label = `PDF page ${page}`;
 				return {
 					text: `Shown to the learner: ${image.path} (${label}, ${image.width}×${image.height}). ${snapshotNote(image.snapshotId)}`,
 					images: [{ data: image.data, mimeType: image.mimeType }],

@@ -14,7 +14,7 @@ import { useOptionalInteractionLayers, type InteractionLayersController } from "
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
 import { PracticeAnswer, isPracticeFillBlank } from "./practice-answer";
-import { MissingFigureNotice, ProblemAttachments } from "./problem-attachments";
+import { ProblemFigure } from "./problem-attachments";
 import type { ProblemAttachment } from "@/src/core";
 import { CaseMaterial } from "./case-material";
 import { STACKED_AREA_PAD } from "./question-layout";
@@ -214,8 +214,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 				? cn("max-h-[var(--dock-max-h,55dvh)] overflow-y-auto border-b border-border/60", STACKED_AREA_PAD)
 				: "max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2"}>
 				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
-				<ProblemAttachments attachments={input.attachments} />
-				<MissingFigureNotice statement={input.statement} caseMaterial={input.caseMaterial} attachments={input.attachments} />
+				<ProblemFigure statement={input.statement} caseMaterial={input.caseMaterial} attachments={input.attachments} />
 				{interactive ? (
 					<PracticeAnswer statement={input.statement} retestMultiple={retestProgress ? input.retestMultiple : undefined}
 						value={thinking} onChange={changeThinking} focusInput={focusInput} />

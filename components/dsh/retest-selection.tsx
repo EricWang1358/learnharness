@@ -10,7 +10,7 @@ import { SessionStarter } from "../start-session";
 import { useUiText } from "../ui-language";
 import { retestProblem } from "./retest-problem";
 import { MobileExport } from "./retest-mobile";
-import { MissingFigureNotice, ProblemAttachments } from "../problem-attachments";
+import { ProblemFigure } from "../problem-attachments";
 import { DshPicker } from "./picker";
 import { errorText, useWorkspace } from "./workspace";
 
@@ -28,8 +28,7 @@ export function RetestPreview({ detail, selected, toggle, locked }: {
 				</button>}
 		</div>
 		{detail.context && <div className="ds-retest-context"><HostMarkdown text={detail.context} passiveLinks /></div>}
-		<ProblemAttachments attachments={detail.attachments} chatId={detail.course} />
-		<MissingFigureNotice statement={detail.question} caseMaterial={detail.context} attachments={detail.attachments} />
+		<ProblemFigure statement={detail.question} caseMaterial={detail.context} attachments={detail.attachments} chatId={detail.course} />
 		<div className="lh-question-text ds-retest-question"><HostMarkdown text={problem.prompt} passiveLinks /></div>
 		{problem.choices.length > 0 && <ol className="ds-retest-choices lh-question-text">
 			{problem.choices.map((label, i) => <li key={i}><HostMarkdown text={label} passiveLinks /></li>)}

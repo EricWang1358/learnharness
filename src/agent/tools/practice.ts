@@ -15,7 +15,7 @@
  */
 
 import { Type, type Static } from "typebox";
-import { practiceProblemInputSchema, problemReferencesFigure, problemHasInlineFigure, isSnapshotId, type ProblemAttachment } from "../../core/practice-problems.ts";
+import { practiceProblemInputSchema, problemFigureMissing, isSnapshotId, type ProblemAttachment } from "../../core/practice-problems.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
 import { readTool } from "./read.ts";
@@ -151,8 +151,7 @@ export function admitPracticeProblem(
 		const missing = attachments.filter(a => !hasImageSnapshot(a.snapshotId));
 		if (missing.length) return invalidInputResult(toolName, [`attachment snapshot(s) ${missing.map(a => a.snapshotId.slice(0, 8) + "…").join(", ")} do not exist in this session — capture the figure with show_image in this session first, then pass its snapshotId`]);
 	}
-	if (typeof input.statement === "string" && problemReferencesFigure(input.statement) && !attachments.length &&
-		!problemHasInlineFigure(input.statement, input.caseMaterial)) {
+	if (typeof input.statement === "string" && problemFigureMissing(input.statement, [input.caseMaterial], attachments)) {
 		return invalidInputResult(toolName, ["the statement refers to a figure (图中/如图/as shown …) but no figure is attached — capture the actual figure with show_image (for a PDF: show_image with the PDF path, page, and crop) and pass its snapshotId in attachments, or put the figure inline in the statement. Never pose a question about a figure the learner cannot see."]);
 	}
 	gate.problemActive = true;

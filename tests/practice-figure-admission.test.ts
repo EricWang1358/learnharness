@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Value } from "typebox/value";
 import { admitPracticeProblem, type PracticeGate } from "../src/agent/tools/practice.ts";
-import { practiceProblemInputSchema, problemHasInlineFigure, problemReferencesFigure } from "../src/core/practice-problems.ts";
+import { practiceProblemInputSchema, problemHasInlineFigure, problemFigureMissing, problemReferencesFigure } from "../src/core/practice-problems.ts";
 
 const SNAP = "a".repeat(64);
 const gate = (): PracticeGate => ({ problemActive: false });
@@ -25,6 +25,11 @@ test("figure-reference predicate catches deictic figure pointers only", () => {
 	]) assert.equal(problemReferencesFigure(s), false, s);
 	assert.equal(problemHasInlineFigure("看图回答", "![图](images/q.png)"), true);
 	assert.equal(problemHasInlineFigure("看图回答", "纯文字材料"), false);
+	// The shared verdict: reference + no attachment + no inline figure.
+	assert.equal(problemFigureMissing("图中文字是什么？", [undefined], undefined), true);
+	assert.equal(problemFigureMissing("图中文字是什么？", [undefined], [{ snapshotId: SNAP }]), false);
+	assert.equal(problemFigureMissing("图中文字是什么？", ["![图](q.png)"], undefined), false);
+	assert.equal(problemFigureMissing("解释幂等性。", [undefined], undefined), false);
 });
 
 test("pose schema carries validated attachment snapshot ids", () => {
