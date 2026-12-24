@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import semver from "semver";
 import { bundledDsh } from "../electron/dsh-runtime.cjs";
 import { DSH_RUNTIME_FILES } from "./dsh-runtime-files.mjs";
-import { ensureDshBase, linkOrCopyTree } from "./dsh-runtime-base.mjs";
+import { ensureDshBase, linkOrCopyTree, verifiedDshModules } from "./dsh-runtime-base.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const source = join(root, "runtime", "dsh");
@@ -24,7 +24,14 @@ rmSync(staging, { recursive: true, force: true });
 mkdirSync(directory, { recursive: true });
 try {
 	const base = ensureDshBase(root);
-	linkOrCopyTree(join(base, "node_modules"), join(directory, "node_modules"));
+	// Avoid creating tens of thousands of short-lived NTFS links before
+	// the packager filters, verifies and materializes the real tree.
+	const modules = join(directory, "node_modules");
+	if (process.platform === "win32" && process.env.LH_BUILD_DSH_WINDOWS === "1") {
+		const verified = verifiedDshModules(root);
+		try { symlinkSync(verified, modules, "junction"); }
+		catch { linkOrCopyTree(verified, modules); }
+	} else linkOrCopyTree(join(base, "node_modules"), modules);
 	for (const file of ["node.exe", "LICENSE-node"]) {
 		try { linkSync(join(base, file), join(directory, file)); }
 		catch { copyFileSync(join(base, file), join(directory, file)); }

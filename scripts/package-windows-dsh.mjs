@@ -84,7 +84,7 @@ export function mainConfiguration(directory) {
 export function mainChecks(env) {
 	const checks = ["providers"];
 	if (env.LH_DSH_BROWSER_TEST === "1") {
-		checks.push("onboarding", "workspace", "advanced", "delegation");
+		checks.push("onboarding", "workspace", "advanced", "delegation", "answer-retry");
 		if (env.LH_DSH_VOICE_MODEL) checks.push("voice");
 		if (env.LH_DSH_TEST_ELECTRON) checks.push("embedded");
 	}
@@ -95,9 +95,9 @@ export function mainChecks(env) {
 // ports + per-test temp homes). Every top-level test title must match exactly
 // one shard; any future unlisted test falls into an extra shard, never skipped.
 export const PROVIDER_SMOKE_SHARDS = [
-	/^(?:desktop graph lookup reaches the model on demand in creator, teaching and practice and follows live settings|DSH prices distinguish direct catalog entries, routed references and ambiguous aliases)$/,
+	/^(?:desktop graph lookup reaches the model on demand in creator, teaching and practice and follows live settings|creator practice can check an assistant then pose a booklet question with a blank target|DSH prices distinguish direct catalog entries, routed references and ambiguous aliases)$/,
 	/^(?:Windows DSH settings, live catalog and classroom use the same provider|custom Chat effort defaults stay in sync with the catalog and the wire without changing a saved map)$/,
-	/^(?:provider discovery and per-model settings survive a DSH restart|creator practice can check an assistant then pose a booklet question with a blank target|the bundled DeepSeek adapter can open deepseek-flash with max reasoning|packaged picker resolves the routed Flash model without changing its ID or billing)$/,
+	/^(?:provider discovery and per-model settings survive a DSH restart|the bundled DeepSeek adapter can open deepseek-flash with max reasoning|packaged picker resolves the routed Flash model without changing its ID or billing)$/,
 ];
 
 export function providerSmokeShardPatterns(source) {
@@ -183,7 +183,7 @@ async function main() {
 	const quick = writeQuickPack(unpacked, pristine, settings.extraMetadata.dshQuick, output);
 	const testElectron = process.env.LH_DSH_TEST_ELECTRON || join(root, "node_modules/electron/dist/electron.exe");
 	execFileSync(process.execPath, [
-		"--import", "tsx", "--test", "--test-concurrency=1",
+		"--import", "tsx", "--test", "--test-concurrency=3",
 		"tests/dsh-startup.test.ts", "tests/dsh-update-flow.test.cjs", "tests/dsh-quick.test.mjs",
 		"tests/dsh-upgrade.test.mjs", "tests/dsh/standalone.smoke.ts", "tests/dsh/restart.smoke.ts",
 	], {

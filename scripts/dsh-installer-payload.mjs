@@ -3,12 +3,14 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join, resolve } from "node:path";
-import { brotliCompressSync, constants } from "node:zlib";
+import { promisify } from "node:util";
+import { brotliCompress, constants } from "node:zlib";
 import packDshServer from "./pack-dsh-server.cjs";
 import { addQuickCatalog } from "./dsh-quick-pack.mjs";
 import restore from "../build/dsh-restore.cjs";
 
-const { BATCHES, PER_BATCH, MAX_FILE, digest, isTextAsset } = restore;
+const { BATCHES, PER_BATCH, MAX_FILE, MAX_BLOCK, digest, isTextAsset } = restore;
+const compress = promisify(brotliCompress);
 
 const require = createRequire(import.meta.url);
 
@@ -25,19 +27,32 @@ export function textPayload(dir) {
 		if (!Buffer.from(body).equals(bytes)) return false;
 		const key = createHash("sha256").update(name).digest()[0];
 		const web = name.startsWith("standalone/");
-		buckets[web ? 48 + key % 16 : key % 48].push([name, body]);
+		// Preserve blocks 0-63 byte for byte for existing installations.
+		// Medium text gets separate dependency and web blocks (64-95).
+		const bucket = size <= 16 * 1024 ? (web ? 48 + key % 16 : key % 48) : (web ? 80 : 64) + key % 16;
+		buckets[bucket].push([name, body]);
 		count++;
 		kib += Math.ceil(size / 4096) * 4;
 		return true;
 	}
-	function write() {
+	async function write() {
 		mkdirSync(dir);
-		const hashes = buckets.map((entries, i) => {
-			entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-			const data = brotliCompressSync(JSON.stringify(entries), { params: { [constants.BROTLI_PARAM_QUALITY]: 6 } });
-			writeFileSync(join(dir, i + ".br"), data, { flag: "wx" });
-			return digest(data);
-		});
+		const hashes = new Array(buckets.length);
+		let next = 0;
+		// Bound transient buffers even on hosts with a large libuv pool.
+		await Promise.all(Array.from({ length: 4 }, async () => {
+			while (next < buckets.length) {
+				const i = next++;
+				const entries = buckets[i];
+				entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+				const json = JSON.stringify(entries);
+				entries.length = 0;
+				if (Buffer.byteLength(json) > MAX_BLOCK) throw new Error("Oversized installer text block " + i);
+				const data = await compress(json, { params: { [constants.BROTLI_PARAM_QUALITY]: 6 } });
+				writeFileSync(join(dir, i + ".br"), data, { flag: "wx" });
+				hashes[i] = digest(data);
+			}
+		}));
 		const index = JSON.stringify(hashes);
 		writeFileSync(join(dir, "index.json"), index, { flag: "wx" });
 		return { count, kib, indexHash: digest(index) };
@@ -113,18 +128,22 @@ export async function stageInstallerServer(project, config) {
 	const server = join(stage, "resources", "server");
 	const textDir = join(stage, "text");
 	const text = textPayload(textDir);
-	packDshServer({ appOutDir: stage, packager: { info: { projectDir: project } }, collectText: text.collect });
-	const parts = text.write();
+	await packDshServer({ appOutDir: stage, packager: { info: { projectDir: project } }, collectText: text.collect });
 	const header = join(stage, "payload.nsh");
 	const payload = join(stage, "server.7z");
-	writeFileSync(header, serverInclude(server, basename(stage), parts), { flag: "wx" });
 	// Same archive options as the x64 NSIS differential installer. Solid
 	// archives turn a tiny change into a full download. Other 7z filters can
 	// cause the bundled NSIS plugin to silently skip native modules.
 	const { archive } = require("app-builder-lib/out/targets/archive");
-	await archive("7z", payload, server, {
-		withoutDir: true, compression: "normal", installTimeDecodable: true, solid: false, dictSize: 1,
-	});
+	// The 7z input tree is sealed. Its encoder and the independent text
+	// blocks can run together without changing either archive's contents.
+	const [parts] = await Promise.all([
+		text.write(),
+		archive("7z", payload, server, {
+			withoutDir: true, compression: "normal", installTimeDecodable: true, solid: false, dictSize: 1,
+		}),
+	]);
+	writeFileSync(header, serverInclude(server, basename(stage), parts), { flag: "wx" });
 	const verified = await verifyPayload(project, stage, header, config.toolsets.nsis);
 	addQuickCatalog(verified, stage, config);
 	config.afterExtract = "./scripts/dsh-quick-pack.mjs";

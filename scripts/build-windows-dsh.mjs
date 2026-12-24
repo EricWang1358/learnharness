@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 if (process.platform !== "win32" || process.arch !== "x64" || !process.env.npm_execpath) {
 	throw new Error("Use npm run desktop:dsh:windows on Windows x64.");
@@ -15,7 +16,10 @@ const options = {
 	stdio: "inherit",
 };
 const run = (...args) => execFileSync(process.execPath, args, options);
-run(process.env.npm_execpath, "run", "build");
+// build-server generates and validates the complete authoring kit directly
+// in standalone. Don't emit a second copy for the development web server.
+run(process.env.npm_execpath, "run", "plugins:build-core");
+run(fileURLToPath(import.meta.resolve("next/dist/bin/next")), "build");
 run("scripts/build-server.mjs");
 run(process.env.npm_execpath, "run", "desktop:dsh");
 run("scripts/package-windows-dsh.mjs", ...(main ? ["--main"] : []));

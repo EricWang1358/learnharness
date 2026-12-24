@@ -31,6 +31,19 @@ export function dshBaseCacheKey(root) {
 	return hash.digest("hex");
 }
 
+/** A Windows build may share the dependency directory until the final
+ * packaging pass. Never trust a junction supplied by a prebuilt stage. */
+export function verifiedDshModules(root, env = process.env) {
+	const key = dshBaseCacheKey(root);
+	const base = join(dshBaseCacheRoot(root, env), key);
+	const marker = join(base, ".complete");
+	const modules = join(base, "node_modules");
+	if (fs.realpathSync.native(base) !== base || !fs.lstatSync(marker).isFile() ||
+		fs.readFileSync(marker, "utf8") !== key || !fs.lstatSync(modules).isDirectory() ||
+		fs.realpathSync.native(modules) !== modules) throw new Error("Invalid DSH dependency cache");
+	return modules;
+}
+
 export function linkOrCopyFile(source, target) {
 	try {
 		fs.linkSync(source, target);

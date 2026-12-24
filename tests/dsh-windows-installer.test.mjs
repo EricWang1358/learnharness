@@ -195,8 +195,8 @@ test("Main checks package identity, contents and use before pruning old builds",
 test("Main can require full classroom validation before updating its shortcuts", () => {
 	assert.deepEqual(mainChecks({}), ["tests/dsh/providers.smoke.ts"]);
 	const all = mainChecks({ LH_DSH_BROWSER_TEST: "1", LH_DSH_VOICE_MODEL: "voice-path", LH_DSH_TEST_ELECTRON: "electron.exe" });
-	assert.deepEqual(all, ["providers","onboarding","workspace","advanced","delegation","voice","embedded"].map(t => "tests/dsh/" + t + ".smoke.ts"));
-	assert.deepEqual(mainChecks({ LH_DSH_BROWSER_TEST: "1" }), all.slice(0, 5));
+	assert.deepEqual(all, ["providers","onboarding","workspace","advanced","delegation","answer-retry","voice","embedded"].map(t => "tests/dsh/" + t + ".smoke.ts"));
+	assert.deepEqual(mainChecks({ LH_DSH_BROWSER_TEST: "1" }), all.slice(0, 6));
 });
 
 test("Main runs side by side without a release feed or shared package identity", () => {
