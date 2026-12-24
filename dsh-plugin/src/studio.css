@@ -63,6 +63,7 @@ aside nav button[aria-current]{background:var(--ds-hover)}
 .folded .menu{display:flex}
 .desk{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;container:desk / inline-size}
 .desk>header{height:60px;flex:none;border-bottom:1px solid var(--line);padding:0 12px;gap:4px}
+:host([data-desktop]) .desk>header{padding-inline-end:max(12px,calc(100vw - env(titlebar-area-width,100vw) + 8px))}
 h1{font:900 32px/1.15 "Source Serif 4","Noto Serif SC","Songti SC","SimSun",serif;-webkit-text-stroke:.4px;flex:1;letter-spacing:-.8px}
 .sync{color:var(--ds-muted);font:11px/1.5 var(--mono);gap:12px}
 .activity{height:18px;width:18px;border:3px solid var(--line);border-top-color:var(--ds-muted);border-radius:50%}
@@ -151,7 +152,8 @@ textarea::placeholder{color:var(--sub)}
 .shortcuts button{color:var(--ds-muted);font-size:13px;padding:7px 8px}
 .footnote{padding:8px 12px 0;justify-content:space-between;flex:none;min-width:0}
 .models{gap:6px;min-width:0}
-.models select{appearance:auto;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--foreground);max-width:240px;height:30px;min-width:0;padding:2px 8px;font-size:11px}
+.models select{appearance:auto;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--foreground);max-width:320px;height:30px;min-width:0;padding:2px 8px;font:12px/1.35 "Segoe UI","Microsoft YaHei UI",sans-serif;text-overflow:ellipsis}
+.models select+select{flex:none;max-width:32%}
 .models option,.models optgroup{background:var(--card)}
 .ledger .paper{gap:18px;max-width:800px;margin:0 auto;padding:26px 24px}
 .bar{justify-content:space-between}

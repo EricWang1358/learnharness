@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  messages, project, extractQuestion, courseFromText, isSlash, actionText, learnerText, notebook,
+  messages, project, extractQuestion, courseFromText, isSlash, actionText, learnerText, notebook, classroomStatus,
   confidenceStops, resultLabel,
 } from '../src/lesson.js'
 
@@ -11,6 +11,91 @@ const rows=()=>[{id:2,who:'user',text:start},{id:16,who:'teacher',text:quiz}]
 const user=(id,text)=>({id,text,who:'user'})
 const teacher=(id,text)=>({id,text,who:'teacher'})
 const main={...extractQuestion(quiz),id:16}
+
+test('a completed DSH turn clears old errors on cold Desktop reopen and on recovery',()=>{
+  const failure={event:{type:'turn/end',data:{turn:1,reason:{kind:'error',error:{message:'Request quota exhausted. private detail'}}}}}
+  const done={event:{type:'turn/end',data:{turn:2,reason:{kind:'completed'}}}}
+  const stale={running:false,lastAgentError:'private detail'}
+  assert.match(classroomStatus([failure],stale).failure,/额度不足/)
+  assert.doesNotMatch(classroomStatus([failure],stale).failure,/private/)
+  assert.deepEqual(classroomStatus([failure,done],stale),{})
+  assert.deepEqual(classroomStatus([done],stale),{})
+  assert.equal(classroomStatus([failure],{running:true}).failure,undefined)
+  assert.match(classroomStatus([],{lastAgentError:'rate limit'}).failure,/频繁/)
+  assert.match(classroomStatus([],{lastAgentError:'timeout'}).failure,/超时/)
+  assert.doesNotMatch(classroomStatus([],stale).failure,/private/)
+})
+
+test('only outstanding DSH approvals in the current live turn can ask for confirmation',()=>{
+  const ev=(type,id)=>({event:{type,data:{id}}})
+  const native={running:true}
+  const trace=[ev('turn/start'),ev('approval/asked','a'),ev('approval/asked','b'),ev('approval/decided','a')]
+  assert.equal(classroomStatus(trace,native).approval,true)
+  assert.equal(classroomStatus([...trace,ev('approval/decided','b')],native).approval,false)
+  assert.equal(classroomStatus([...trace,ev('turn/end')],native).approval,false)
+  assert.equal(classroomStatus([...trace,ev('turn/start')],native).approval,false)
+  assert.equal(classroomStatus(trace,{running:false}).approval,undefined)
+})
+
+function pausedRetest(){
+  const failed=[...rows(),user(17,actionText('作答',main,{picks:['A'],confidence:90})),
+    teacher(19,'### 批改 · 需复习\n这是割线。\n### 随堂题 · 简答\n如何让两点靠拢？')]
+  const prior=project(failed)
+  assert.equal(prior.pending.id,19)
+  const request=actionText('复测',prior.missed[0],{pendingId:prior.pending.id})
+  assert.match(learnerText(request),/暂存/)
+  return [...failed,user(20,request)]
+}
+
+test('after returning to a parked question, its discussion excludes the other quiz and its hints',()=>{
+  const prior=pausedRetest()
+  const state=project([...prior,teacher(21,'### 复测题 · 简答\n求速度？'),
+    user(22,actionText('先问老师',{id:21},{thought:'单位？'})),teacher(23,'米每秒。'),
+    user(24,actionText('作答',{id:21,choices:[]},{thought:'6 米每秒'})),
+    teacher(25,'### 批改 · 正确\n复测通过。'),
+    user(26,actionText('先问老师',{id:19},{thought:'怎么接近切点？'})),
+    teacher(27,'缩小横坐标差。')])
+  assert.equal(state.pending.id,19)
+  assert.deepEqual(state.transcript.filter(x=>x.hintFor===19).map(x=>x.id),[26,27])
+  assert.deepEqual(state.transcript.filter(x=>x.hintFor===21).map(x=>x.id),[22,23])
+})
+
+test('an interrupted retest request keeps the original question active until there is a real retest card',()=>{
+  const messages=pausedRetest()
+  const step=project([...messages,teacher(21,'正在查阅进度。')])
+  assert.equal(step.pending.id,19)
+  assert.equal(step.parked,undefined)
+  const wrongId=user(20,messages.at(-1).text.replace('未答题 #19','未答题 #89'))
+  const stale=project([...messages.slice(0,-1),wrongId,teacher(22,'### 复测题 · 简答\n求速度？')])
+  assert.equal(stale.pending.id,19)
+  assert.equal(stale.questions.length,2)
+})
+
+test('retest interleaving survives replay, restores the exact pending draft key and scores only the selected mistake',()=>{
+  const partial=[...pausedRetest(),teacher(22,'### 复测题 · 单选\n瞬时速度？\nA. 3\nB. 6')]
+  const state=project(partial)
+  assert.equal(state.pending.id,22)
+  assert.equal(state.pending.parent,16)
+  assert.equal(state.parked.id,19)
+  assert.equal(state.parked.answer,undefined)
+  const answer=user(23,actionText('作答',state.pending,{picks:['B'],confidence:100}))
+  const pass=project([...partial,answer,teacher(25,'### 批改 · 正确\n瞬时速度为 6。\n### 随堂题 · 简答\n意外的另一道题？')])
+  assert.equal(pass.questions.length,3)
+  assert.equal(pass.pending.id,19)
+  assert.equal(pass.pending.status,'待回答')
+  assert.equal(pass.parked,undefined)
+  assert.equal(pass.missed.length,0)
+  assert.equal(pass.questions[0].passed,true)
+  const fail=project([...partial,answer,teacher(25,'### 批改 · 需复习\n应先求极限。')])
+  assert.deepEqual(fail.missed.map(q=>q.id),[16])
+  assert.equal(fail.pending.id,19)
+  for(const action of ['跳过','我还不会']){
+    const skip=project([...partial,user(23,actionText(action,state.pending))])
+    assert.equal(skip.pending.id,19)
+    assert.equal(skip.parked,undefined)
+    assert.equal(skip.missed.length,1)
+  }
+})
 
 test('course binding requires an exact first-party instruction and JSON strings',()=>{
   assert.deepEqual(courseFromText(start.replaceAll('\n','\r\n')),{

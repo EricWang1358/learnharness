@@ -1,7 +1,7 @@
 import {notesFile,progressFile,validSegment,validRoot,validate,isExpectedAbsolutePath,hasCourseMarker} from './course-files.js'
 import React from 'react'
 import {createStudio} from './studio.jsx'
-import {recent, startClass, identifyActiveLesson} from './session.js'
+import {recent, startClass, identifyActiveLesson, refreshLessonTitles, desktopSurface} from './session.js'
 
 export default function createClassroom(require) {
     const { createElement: h, useEffect, useId, useMemo, useRef, useState } = require('react')
@@ -331,7 +331,8 @@ export default function createClassroom(require) {
         return ()=>controller.abort()
       },[identifyActive,sessionId,needsCheck,workspace.workspaceId,workspace.path])
       const previous=needsCheck && discovered?.sessionId===sessionId ? [discovered,...known] : known
-      const [inline, setInline] = useState(false)
+      const desktop = desktopSurface()
+      const [inline, setInline] = useState(desktop)
       const [page, setPage] = useState(1)
       const activeRoot = output.trim()
       const activeCourse = mode === 'courses' ? selectedCourse : name.trim()
@@ -491,7 +492,7 @@ export default function createClassroom(require) {
             if (error instanceof LessonError && error.code === 'workspace-changed') {
               onWorkspaceNotice?.(error.message)
             }
-            setProblem(['send', error.short || error.message || '未能完成课堂交接，请检查 DSH 连接和权限。'])
+            setProblem(['send', error.short || error.message || '未能完成课堂交接，请检查 DSH 连接和权限。', error.originalSessionId])
           }
         } finally {
           if (!controller.signal.aborted) {
@@ -504,6 +505,11 @@ export default function createClassroom(require) {
       function open(targetSessionId) {
         try { openLesson(targetSessionId); return true }
         catch { setProblem(['open', '已发送课堂请求，但无法切换页面。请从会话列表打开新会话。']) }
+      }
+
+      function openFailed() {
+        if (!problem?.[2] || inside) return null
+        return h('button', {type:'button', className:'lh-link-btn',onClick:()=>open(problem[2])}, '查看 DSH 原会话')
       }
 
       function field(key, label, value, update, options) {
@@ -584,7 +590,7 @@ export default function createClassroom(require) {
                 h('p', { className: 'lh-files' }, h('code', null, `${activeRoot || '…'}/${activeCourse || '课程名'}/`), ` 下的 ${notesFile} 和 ${progressFile}`)),
             ],
           !allowed && h('p', { role: 'alert', className: 'lh-error' }, '没有在此工作区新建会话的权限，请切换工作区。'),
-          problem && h('p', { role: 'alert', id: `${uid}-error`, className: 'lh-error' }, problem[1]),
+          problem && h('p', { role: 'alert', id: `${uid}-error`, className: 'lh-error' }, problem[1], openFailed()),
           sent
             ? h('button', { type: 'button', className: 'lh-primary', onClick: () => open(sent) }, '打开已发送的会话')
             : h('button', { type: 'submit', className: 'lh-primary', disabled: busy || !allowed },
@@ -592,7 +598,9 @@ export default function createClassroom(require) {
       }
 
       return h('div', { className: 'lh-composer' },
-        !inside && h('label', {className:'lh-window-toggle'},
+        !inside && desktop && h('div', {className:'lh-window-toggle'},
+          '当前窗口课堂', h('span', null, '关闭课堂即可返回 DSH 原会话')),
+        !inside && !desktop && h('label', {className:'lh-window-toggle'},
           h('input',{type:'checkbox', checked:!inline, disabled:busy, onChange:()=>setInline(v=>!v)}),
           '独立课堂窗口', h('span',null, '会话与模型和 DSH 同步')),
         mode === 'courses' && previous.length > 0 && h('section',{className:'lh-section'},
@@ -601,9 +609,11 @@ export default function createClassroom(require) {
             h('li',{key:item.sessionId}, h('button',{type:'button',className:'lh-row',disabled:busy||!!sent,
               title:item.directory || item.course,onClick:event=>submit(event,item)},
               h('span',{className:'lh-row-icon'},h(Book,{size:16})),
-              h('span',{className:'lh-row-label'},item.course),
+              h('span',{className:'lh-row-content'},
+                h('span',{className:'lh-row-label'},item.course),
+                item.detail && h('span',{className:'lh-path-suffix'},item.detail)),
               h('span',{className:'lh-path-suffix'},item.sessionId===sessionId?'当前会话 · 回到课堂':'继续上课'))))),
-          !activeCourse && problem && h('p',{role:'alert',className:'lh-error'},problem[1]),
+          !activeCourse && problem && h('p',{role:'alert',className:'lh-error'},problem[1],openFailed()),
           !activeCourse && sent && h('button',{type:'button',className:'lh-primary',onClick:()=>open(sent)},'打开已发送的会话')),
         mode === 'courses'
           ? h('section', { className: 'lh-section', 'aria-label': '已有课程' },
@@ -714,7 +724,7 @@ export default function createClassroom(require) {
           }, '手动填写')))
     }
 
-    function Classroom({ sessionId, sessionDirectory, identifyActive, useWorkspaces, renderFactorySlot, useWorkspaceAccess, scanCourses, startLesson, recentLessons, openLesson, reconnect }) {
+    function Classroom({ sessionId, sessionDirectory, identifyActive, useWorkspaces, renderFactorySlot, useWorkspaceAccess, scanCourses, startLesson, recentLessons, openLesson, reconnect, refreshTitles }) {
       const snapshot = useWorkspaces(state => state)
       const sessions = React.useSyncExternalStore(fn=>sessionDirectory?.subscribe(fn) || (()=>{}),()=>sessionDirectory?.getSnapshot())
       const [busy, setBusy] = useState(false)
@@ -727,6 +737,13 @@ export default function createClassroom(require) {
       const workspace = snapshot.items.find(row => picked !== undefined ? row.workspaceId === picked : !!sessionId && row.sessionIds.includes(sessionId))
       const suffixes = useMemo(() => distinguishingPathSuffixes(snapshot.items), [snapshot.items])
       const activeSuffix = workspace ? suffixes.get(workspace.workspaceId) : undefined
+      const hasDirectory = !!sessions?.byId
+      useEffect(()=>{
+        if(!ready || !hasDirectory || !refreshTitles) return
+        const controller = new AbortController()
+        void refreshTitles(workspace ? [workspace] : snapshot.items, controller.signal).catch(()=>{})
+        return ()=>controller.abort()
+      },[ready,hasDirectory,workspace?.workspaceId,workspace?.path,refreshTitles])
       const recentRows = useMemo(()=>!workspace && ready && sessions ? snapshot.items.flatMap(ws=>
         recentLessons(ws,snapshot.archivedSessionIds).map(row=>({...row,ws}))
       ).sort((a,b)=>b.time-a.time).slice(0,5) : [],[workspace,ready,snapshot,sessions,recentLessons])
@@ -742,7 +759,10 @@ export default function createClassroom(require) {
           const text=lessonText('续学',item.course,item.directory || defaultRoot+'/'+item.course,'')
           await startLesson(item.ws,text,controller.signal,openLesson,{sessionId:item.sessionId})
         } catch(error) {
-          if(!controller.signal.aborted)setWorkspaceNotice(error.message||'请从原工作区核对这门课。')
+          if(!controller.signal.aborted)setWorkspaceNotice(error.originalSessionId ?
+            h(React.Fragment, null, error.message, h('button',{type:'button',className:'lh-link-btn',
+              onClick:()=>openLesson(error.originalSessionId)},'查看 DSH 原会话')) :
+            error.message||'请从原工作区核对这门课。')
         } finally {
           continuing.current=null
           if(!controller.signal.aborted)setBusy(false)
@@ -761,7 +781,10 @@ export default function createClassroom(require) {
               {recentRows.map(item=><li key={item.sessionId}>
                 <button type="button" disabled={busy} className="lh-row" title={item.ws.path} onClick={()=>void resume(item)}>
                   <span className="lh-row-icon"><Book size={16}/></span>
-                  <span className="lh-row-label">{item.course}</span>
+                  <span className="lh-row-content">
+                    <span className="lh-row-label">{item.course}</span>
+                    {item.detail && <span className="lh-path-suffix">{item.detail}</span>}
+                  </span>
                   <span className="lh-path-suffix">{workspaceTitle(item.ws)} · 继续上课</span>
                 </button>
               </li>)}
@@ -828,7 +851,7 @@ export default function createClassroom(require) {
           }),
           h('details', { className: 'lh-desktop-help' },
             h('summary', null, '关于续学与笔记'),
-            h('p', null, '从最近上课返回原对话，不会自动发送消息。首次开课沿用 DSH Web 的默认模型和权限。可在课堂中导出笔记，也可授权 DSH 保存到学习目录。'))))
+            h('p', null, '从最近上课返回原对话，不会自动发送消息。首次开课沿用 DSH 的默认模型和权限。可在课堂中导出笔记，也可授权 DSH 保存到学习目录。'))))
     }
 
     const styles = `
@@ -1031,6 +1054,7 @@ export default function createClassroom(require) {
       ctx.effect(() => () => studio.dispose(), 'LearnHarness: lesson windows')
       const shared = {
         sessionDirectory: ctx.sessions.list,
+        refreshTitles: (workspaces,signal)=>refreshLessonTitles(ctx,workspaces,signal),
         identifyActive: (ws,id,signal)=>identifyActiveLesson(ctx,ws,id,signal),
         scanCourses: (sessionId, workspacePath, root, signal, page) =>
           discoverCourses(ctx.remote.workspaceFiles, sessionId, workspacePath, root, signal, page),

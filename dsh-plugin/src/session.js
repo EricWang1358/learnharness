@@ -16,18 +16,90 @@ export function writeCache(storageKey, value) {
 export function remember(ws, course, sessionId) {
   writeCache(key(ws,sessionId),{course:course.course,directory:course.directory})
 }
+export function desktopSurface(host=globalThis.window) {
+  // DSH Desktop denies window.open('about:blank'). Do not send a second
+  // navigation to the OS or touch any of Desktop's privileged bridge methods.
+  return !!host?.dshDesktopBoot || /\bElectron\/\d/i.test(host?.navigator?.userAgent || '')
+}
+
+export function markUnverified(ctx, workspace, sessionId) {
+  const item = ctx.sessions.list?.getSnapshot()?.byId?.[sessionId]
+  if (item && stillOwned(ctx, workspace, sessionId)) {
+    writeCache(key(workspace,sessionId),{unverifiedAt:item.updatedAt || 0})
+  }
+}
+
+// In a cold Desktop client the catalog can have ids before it has the titles.
+// Refresh only public summary projections. Never open unrelated conversations
+// or use message search to discover a course. Bound fan-out even on big profiles.
+const projectionRequests = new WeakMap()
+export async function refreshLessonTitles(ctx, workspaces, signal) {
+  const sessions = ctx.sessions
+  if (typeof sessions.refreshProjections !== 'function' || signal.aborted) return
+  const byId = sessions.list.getSnapshot()?.byId
+  if (!byId) return
+  const candidates = workspaces.flatMap(ws => (ws.sessionIds || []).flatMap(id => {
+    const item = byId[id]
+    if (!item || item.blank || item.parentId || item.title || item.running || item.id !== id) return []
+    return [{ws,id,time:item.updatedAt || 0}]
+  })).sort((a,b) => b.time - a.time)
+  const selected = []
+  for (const item of candidates) {
+    if (stillOwned(ctx,item.ws,item.id)) selected.push(item)
+    if (selected.length === 12) break
+  }
+  let inflight = projectionRequests.get(sessions)
+  if (!inflight) projectionRequests.set(sessions,inflight=new Map())
+  async function worker() {
+    while (!signal.aborted && selected.length) {
+      const {ws,id} = selected.shift()
+      if (!stillOwned(ctx,ws,id)) continue
+      if (!inflight.has(id)) {
+        const request = Promise.resolve().then(() => sessions.refreshProjections(id))
+          .catch(() => {}).finally(() => inflight.delete(id))
+        inflight.set(id,request)
+      }
+      await inflight.get(id)
+    }
+  }
+  await Promise.all([worker(),worker()])
+}
 export function recent(ctx, ws, archived=[]) {
   const sessions = ctx.sessions.list?.getSnapshot()?.byId
   if (!sessions) return []
   const hidden = new Set(archived)
-  return (ws.sessionIds || []).flatMap(id => {
+  const counts = new Map()
+  const rows = (ws.sessionIds || []).flatMap(id => {
     if (hidden.has(id)) return []
     const item = sessions[id]
     if (!item || item.parentId || item.blank || item.id !== id) return []
     const local = readCache(key(ws,id))
+    if (local?.unverifiedAt === (item.updatedAt || 0)) return []
     const name = typeof local?.course === 'string' ? local.course : item.title?.startsWith(titlePrefix) ? item.title.slice(titlePrefix.length) : ''
-    return name ? [{sessionId:id,course:name,directory:local?.directory, time:item.updatedAt || 0}] : []
+    if (!name) return []
+    counts.set(name,(counts.get(name)||0)+1)
+    const lastPrompt = item.projectionValues?.sessionListMetadata?.lastPromptAt
+    return [{sessionId:id,course:name,directory:local?.directory,
+      time:Number.isFinite(lastPrompt) && lastPrompt>0 ? lastPrompt : item.updatedAt || 0}]
   }).sort((a,b)=>b.time-a.time)
+  // A failed start and a completed lesson can have exactly the same title.
+  // Use only public summary fields. Do not read either journal to label a row.
+  const seen = new Map()
+  for (const row of rows) {
+    if (counts.get(row.course)<2) continue
+    const date = new Date(row.time)
+    const pad = n => String(n).padStart(2,'0')
+    const stamp = row.time>0 && Number.isFinite(date.getTime())
+      ? [date.getMonth()+1,date.getDate()].map(pad).join('/')+' '+[date.getHours(),date.getMinutes()].map(pad).join(':') : ''
+    const choice = sessions[row.sessionId].projectionValues?.modelSelection?.lastUsed?.model
+    const model = typeof choice==='string' && /^[\w./:-]{1,100}$/.test(choice) ? choice.split('/').at(-1) : ''
+    const label = [stamp,model].filter(Boolean).join(' · ') || '同名会话'
+    const key = JSON.stringify([row.course,label])
+    const n = (seen.get(key)||0)+1
+    seen.set(key,n)
+    row.detail = n>1 || !stamp ? label+' #'+n : label
+  }
+  return rows
 }
 
 export function stillOwned(ctx, workspace, sessionId) {
@@ -74,11 +146,55 @@ export async function findLesson(ctx, workspace, target, signal, specified) {
   for (const {sessionId} of choices) {
     if (!stillOwned(ctx,workspace,sessionId)) continue
     const meta = await ctx.sessions.using(sessionId,{source:'learnharness',signal},ref=>originalLesson(ref.binding,signal))
+    signal.throwIfAborted()
+    if (!meta) markUnverified(ctx,workspace,sessionId)
     if (meta && meta.course === target.course && (specified || meta.directory === target.directory)) {
       return {sessionId,meta}
     }
   }
-  if (specified) throw Error('这条会话没有可核对的课堂开课记录，请从 DSH 打开原对话。')
+  if (specified) {
+    const error = Error('这条会话没有可核对的开课记录。请先在 DSH 查看排队消息或重试。')
+    if (stillOwned(ctx,workspace,specified)) error.originalSessionId=specified
+    throw error
+  }
+}
+
+// A DSH catalog refresh temporarily sets routable to null, even if the native
+// picker already shows the saved selection. Wait for this directory only.
+export async function waitForModel(directory, signal, timeout=10000) {
+  signal.throwIfAborted()
+  const {store} = directory
+  const unresolved = () => {
+    const state = store.getSnapshot()
+    return state.routable == null && state.status!=='error' && !state.pending && state.status!=='selecting'
+  }
+  if (!unresolved()) return
+  let unsubscribe, timer, abort
+  try {
+    await new Promise((resolve,reject)=>{
+      const observe = () => { if(!unresolved()) resolve() }
+      abort = () => reject(signal.reason)
+      signal.addEventListener('abort',abort,{once:true})
+      timer=setTimeout(()=>reject(Error('DSH 仍在同步模型，草稿已保留，请稍后再提交。')),timeout)
+      unsubscribe=store.subscribe(observe)
+      void directory.load().then(observe,()=>reject(Error('DSH 模型目录加载失败，请刷新模型。')))
+      observe()
+    })
+    signal.throwIfAborted()
+  } finally {
+    clearTimeout(timer)
+    unsubscribe?.()
+    signal.removeEventListener('abort',abort)
+  }
+}
+
+export function checkModel(state, expected) {
+  if (state.routable===false) throw Error('当前模型不可用，请在 DSH 选择模型。')
+  if (state.status==='error') throw Error('DSH 模型目录加载失败，请刷新模型。')
+  if (state.routable!==true || state.pending || state.status==='selecting' || !state.current ||
+      ['provider','model','reasoningEffort'].some(k=>state.current[k]!==expected?.[k])) {
+    throw Error('DSH 的模型或思考档位有变化，草稿已保留，请确认后再提交。')
+  }
 }
 
 export async function checkSkill(ctx, sessionId, signal, description) {
@@ -98,6 +214,9 @@ export async function startClass(ctx, windowManager, workspace, text, signal, on
   if (!validBinding(target)) throw Error('无法识别课堂信息。')
   const view = windowManager.reserve(target.course, inline)
   try {
+    if (!specified) await refreshLessonTitles(ctx,[workspace],signal)
+    signal.throwIfAborted()
+    checkWorkspace(ctx,workspace)
     const old = await findLesson(ctx,workspace,target,signal,specified)
     if (old && target.intent === '开课' && !specified) throw Error('已有同名课堂，请选择「续学」，或更换课程名。')
     const meta = old?.meta || target

@@ -1,12 +1,12 @@
 {
   "name": "dsh-learnharness",
-  "version": "0.0.1",
-  "description": "LearnHarness 学习课堂 · 通过同一个 DSH Web 会话上课、答题、追问与复测",
-  "homepage": "https://github.com/EricWang1358/learnharness/releases/tag/dsh-learn-plugin-v0.0.1",
+  "version": "0.0.2",
+  "description": "LearnHarness 学习课堂 · 在 DSH Web 和 Desktop 中上课、答题、追问与复测",
+  "homepage": "https://github.com/EricWang1358/learnharness/releases/tag/dsh-learn-plugin-v0.0.2",
   "license": "AGPL-3.0-only",
   "type": "module",
   "private": true,
-  "engines": { "dsh": "0.3.0-rc.4" },
+  "engines": { "dsh": "0.3.0-rc.4 || 0.4.0-alpha.1" },
   "icon": "./icon.svg",
   "exports": {
     ".": "./index.js",

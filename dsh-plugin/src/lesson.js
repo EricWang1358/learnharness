@@ -48,6 +48,50 @@ export function messages(entries) {
   return {rows, streaming:[...streams.values()].at(-1) || ''}
 }
 
+// A reopened DSH session can retain an agent error from a previous operation.
+// The last durable turn boundary wins. Never render raw provider errors, tool
+// arguments, or the reason supplied by the model in an approval request.
+export function classroomStatus(entries, native) {
+  const approvals = new Set()
+  let end, turn
+  for (const {event} of entries) {
+    const data = event?.data
+    if (!data) continue
+    switch (event.type) {
+      case 'turn/start':
+        approvals.clear()
+        turn = data.turn
+        end = undefined
+        break
+      case 'approval/asked':
+        if (!end && data.id != null) approvals.add(data.id)
+        break
+      case 'approval/decided':
+        approvals.delete(data.id)
+        break
+      case 'turn/end':
+        if (turn != null && data.turn != null && data.turn !== turn) break
+        approvals.clear()
+        end = data.reason
+        turn = undefined
+        break
+    }
+  }
+  if (native.running) return {approval: approvals.size > 0}
+  if (native.awaitingFirstTurn || native.pendingSubmissions?.length || end?.kind === 'completed') return {}
+  if (end && !['failed','error'].includes(end.kind)) return {}
+  const error = end?.error?.message || end?.error || native.lastAgentError
+  if (!error && !end) return {}
+  const brief = String(error || '')
+  if (/quota|insufficient[_ ](?:balance|credit)|额度不足|额度耗尽|余额不足/i.test(brief))
+    return {failure:'当前模型额度不足。请切换下方的模型，再到 DSH 原会话查看未完成的消息。'}
+  if (/rate[ _-]?limit|too many requests|限流|请求过于频繁/i.test(brief))
+    return {failure:'模型请求过于频繁，请稍后再试，或切换下方的模型。'}
+  if (/timed?\s*out|timeout|超时/i.test(brief))
+    return {failure:'模型回复超时。请先在 DSH 查看这条消息的状态，避免重复提交。'}
+  return {failure:'这轮对话未完成。请在 DSH 查看报错和排队消息，避免重复提交。'}
+}
+
 // Mask fenced examples without shifting UTF-16 offsets. Fenced code stays visible in
 // explanations and in the question body, but cannot announce an answer or start a quiz.
 function teachingText(text) {
@@ -104,7 +148,7 @@ export function learnerText(text) {
   switch (action[1]) {
     case '先问老师': return '追问 · '+text.slice(text.indexOf('\n')+1).trim()
     case '作答': return text.slice(action[0].length).trim() || '已交卷'
-    case '复测': return '换一道题复测'
+    case '复测': return /^【复测 #\d+】 先保留未答题 #\d+，/u.test(text) ? '暂存当前题，先换题复测' : '换一道题复测'
     case '跳过': return '跳过这道题'
     case '我还不会': return '我还不会，请讲解这道题'+(text.includes('\n思路：')?text.slice(text.indexOf('\n思路：')):'')
     default: return '把上条消息作为题目'
@@ -115,14 +159,17 @@ export function resultLabel(q) {
   return q.passed ? '复测通过' : q.status
 }
 
-export function actionText(kind, question, {picks=[], thought='', confidence=50} = {}) {
+export function actionText(kind, question, {picks=[], thought='', confidence=50, pendingId} = {}) {
   const tag = '【' + kind + ' #' + question.id + '】'
   if (kind === '作答') {
     const answer = question.choices.filter(c => picks.includes(c.letter)).map(c => c.letter + '. ' + c.text)
     return [tag, answer.length && '选择：' + answer.join('；'), '把握度：' + confidence + '%', thought.trim() && '思路：' + thought.trim()].filter(Boolean).join('\n')
   }
   if (kind === '先问老师') return tag + ' 先别判分或换题，解惑后留在原题。\n' + thought.trim()
-  if (kind === '复测') return tag + ' 请针对这道题的知识点换一个情境，出一道复测题，先不要透露答案。\n原题：' + question.stem
+  if (kind === '复测') {
+    const pause = Number.isSafeInteger(pendingId) ? '先保留未答题 #'+pendingId+'，不要批改或跳过它。复测批改后回到原题，不另出题。' : ''
+    return tag + ' ' + pause + '请针对这道题的知识点换一个情境，出一道复测题，先不要透露答案。\n原题：' + question.stem
+  }
   if (kind === '跳过') return tag + ' 跳过本题，不计对错。继续下一步。'
   if (kind === '我还不会') return tag + ' 请说明关键思路，记录为待复测。' + (thought.trim()?'\n思路：'+thought.trim():'')
   throw new Error('未知的课堂操作')
@@ -130,11 +177,12 @@ export function actionText(kind, question, {picks=[], thought='', confidence=50}
 
 export function project(rows) {
   const questions = [], transcript = [], notes = [], map = new Map()
-  let pending, grading, retry, nativeAnswer, helped, ask = false
+  let pending, grading, retry, nativeAnswer, helped, parkRequest, parked, hintFor, ask = false
   for (const row of rows) {
     const copy = {...row}
     transcript.push(copy)
     if (row.who === 'user') {
+      hintFor = undefined
       const meta = courseFromText(row.text)
       if (meta) { copy.start = meta; continue }
       const cmd = /^【(作答|先问老师|复测|跳过|我还不会|转为题卡) #(\d+)】/u.exec(row.text)
@@ -152,12 +200,21 @@ export function project(rows) {
         const q = origin && extractQuestion(origin.text,true)
         if (q && !target) add(origin,q)
         ask = true
-      } else if (kind === '复测' && target && !pending) {
+      } else if (kind === '复测' && target && !parked) {
+        const pause = /^【复测 #\d+】 先保留未答题 #(\d+)，/u.exec(row.text)
+        if (pending && (!pause || Number(pause[1]) !== pending.id || pending === target ||
+          target.status !== '待复测' || target.passed || pending.parent)) continue
+        parkRequest = pending
         retry = target.parent || target.id
         grading = null
         ask = false
       } else if (target && target === pending) {
-        if (kind === '先问老师') {ask = true; continue}
+        if (parkRequest) { parkRequest = undefined; retry = undefined }
+        if (kind === '先问老师') {
+          copy.hintFor = hintFor = pending.id
+          ask = true
+          continue
+        }
         ask = false
         target.answer = row.text
         target.confidence = kind === '作答' ? row.text.match(/把握度：(\d+)%/u)?.[1] : undefined
@@ -165,9 +222,11 @@ export function project(rows) {
         grading = kind === '作答' ? target : undefined
         helped = kind === '我还不会' ? target : undefined
         pending = undefined
+        if (!grading && parked) restore()
       }
       continue
     }
+    if (hintFor != null) copy.hintFor = hintFor
     if (row.interrupted) continue
     const masked = teachingText(row.text)
     const result = gradeHeader.exec(masked)
@@ -192,12 +251,20 @@ export function project(rows) {
         }
       }
       grading = undefined
+      if (parked) restore()
     }
     if (noteHeader.test(masked)) {
       notes.push(row)
       continue
     }
     const quiz = extractQuestion(row.text,false,masked)
+    // Only park the question once the teacher actually supplies a replacement.
+    // A rejected send, tool update or a text-only response leaves the draft usable.
+    if (quiz && parkRequest && pending === parkRequest && !ask && !parked) {
+      parked = pending
+      parked.status = '稍后作答'
+      pending = parkRequest = undefined
+    }
     if (!quiz && !result && !pending && !grading && /[?？]|下列|请[回选写判简解计算说明]|^A[.、．]/mu.test(masked)) copy.canPractice = true
     if (quiz && !pending && !ask) add(copy,quiz)
   }
@@ -210,8 +277,14 @@ export function project(rows) {
     grading = undefined
     ask = false
   }
+  function restore() {
+    pending = parked
+    pending.status = '待回答'
+    parked = undefined
+    ask = false
+  }
   const missed = questions.filter(q => q.status === '待复测' && !q.passed && !(q.parent && map.has(q.parent)))
-  return {questions, transcript, pending, missed, notes, grading}
+  return {questions, transcript, pending, parked, missed, notes, grading}
 }
 
 export function notebook(course, state) {
