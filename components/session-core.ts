@@ -18,7 +18,9 @@ import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
 	ANTIGRAVITY_PROVIDER,
+	answerRetryInput,
 	needsContinuation,
+	pendingDshAnswer,
 	activeProblemOf,
 	activeProblemOccurrenceOf,
 	pendingQuestionOf,
@@ -51,7 +53,7 @@ import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQ
 
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
 import { ClipboardImageDraft } from "./clipboard-images";
-import { diagnosticDisplayId, type DshActivity, type DshLiveDraft, type DshTurnDiagnostic } from "../src/core/index.ts";
+import { diagnosticDisplayId, isDshAnswerId, type DshActivity, type DshLiveDraft, type DshTurnDiagnostic } from "../src/core/index.ts";
 
 type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
 
@@ -62,12 +64,13 @@ type ManagedMarkdownReceipt = { id: string; name: string; view: "managed-dsh" };
 
 function notice(message: string, value?: unknown): NonNullable<SessionState["error"]> {
 	if (!value || typeof value !== "object") return { message };
-	const { code, status, reason, at, saved, stage, provider, model } = value as DshTurnDiagnostic;
+	const { code, status, reason, at, saved, stage, provider, model, retryAnswerId } = value as DshTurnDiagnostic;
 	if (typeof code !== "string" || !/^[A-Z][A-Z0-9_]{1,49}$/.test(code) ||
 		!Number.isSafeInteger(at) || !Number.isFinite(new Date(at).valueOf()) ||
 		!["message", "answer", "request", "handoff"].includes(saved) || !["reply", "sync", "handoff"].includes(stage)) return { message };
 	return { message, diagnostic: {
 		code, at, saved, stage,
+		...(isDshAnswerId(retryAnswerId) && { retryAnswerId }),
 		...(typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 && { status }),
 		...(reason === "invalid_api_key" && { reason }),
 		provider: diagnosticDisplayId(provider), model: diagnosticDisplayId(model),
@@ -710,7 +713,7 @@ export class SessionModel {
 		let response = await post();
 		// A private 409 can be a stale question. Never poll unrelated jobs
 		// or resubmit a learner's answer. Inference retries belong to DSH.
-		if (response.status !== 409 || this.managedDshBeta || input.type === "save-markdown" || input.type === "resume-grading" ||
+		if (response.status !== 409 || this.managedDshBeta || input.type === "save-markdown" || input.type === "resume-grading" || input.type === "retry-answer" ||
 			input.type === "plugin-question-answer" || input.type === "plugin-problem-submission" ||
 			this.waitMaxMs <= 0 || signal?.aborted) return response;
 
@@ -1050,6 +1053,11 @@ export class SessionModel {
 		const refused = () => { settleDelivery(); return false; };
 		const recovering = this.statusValue === "error";
 		if (this.reconciliationValue !== "ready" || (!this.readyRef && !recovering)) return refused();
+		const retryDiagnostic = input.type === "retry-answer" ? this.errorValue?.diagnostic : undefined;
+		if (input.type === "retry-answer") {
+			const expected = answerRetryInput(this.base, retryDiagnostic);
+			if (this.managedDshBeta || !expected || expected.answerId !== input.answerId || expected.failedAt !== input.failedAt) return refused();
+		}
 		if (input.type === "save-markdown" && (recovering || !isLessonSave(input, this.chatId) ||
 			!currentLessonReply(this.base, input.replyId))) return refused();
 		const pluginPending = pendingPluginQuestionOf(this.base);
@@ -1170,7 +1178,7 @@ export class SessionModel {
 				// guidance, so show their error text without JSON syntax.
 				let message = (await res.text()) || `The send failed (${res.status}).`;
 				if (this.managedDshBeta || message.includes('"DSH_PROVIDER"') || message.includes('"DSH_SESSION"') ||
-					((input.type === "retry" || input.type === "retry-question" || input.type === "resume-grading") && res.status === 400)) {
+					((input.type === "retry" || input.type === "retry-question" || input.type === "retry-answer" || input.type === "resume-grading") && res.status === 400)) {
 					try {
 						const refusal = JSON.parse(message) as { error?: unknown } | null;
 						if (typeof refusal?.error === "string" && refusal.error.length > 0) message = refusal.error;
@@ -1228,12 +1236,17 @@ export class SessionModel {
 					for (const id of ids) this.unconfirmedAnswers.delete(id);
 				});
 			}
-			this.setError((err as Error).message);
+			this.setError((err as Error).message, !accepted ? retryDiagnostic : undefined);
 			this.setStatus("error");
-			if ((imageBearing || input.type === "thinking" || input.type === "resume-grading") && !accepted && this.latestRequest === controller) {
+			if ((imageBearing || retryDiagnostic || input.type === "thinking" || input.type === "resume-grading") && !accepted && this.latestRequest === controller) {
 				// Refusal and lost acknowledgment both reconcile read-only. Canonical
 				// truth is not an acceptance notification and never clears drafts.
-				await this.readRecord({ allowInFlight: true, isCurrent: () => this.latestRequest === controller && (this.consumeAbort === controller || detachedOpening) }).catch(() => {});
+				const current = await this.readRecord({ allowInFlight: true, isCurrent: () => this.latestRequest === controller && (this.consumeAbort === controller || detachedOpening) }).catch(() => undefined);
+				if (retryDiagnostic && current) {
+					if (current.turnInFlight) await this.resumeStream(false);
+					else if (current.turnDiagnostic?.at === retryDiagnostic.at) this.setError((err as Error).message, retryDiagnostic);
+					else if (!current.turnError) this.setError(null);
+				}
 			}
 			// true means we observed this POST's acknowledgment. false does
 			// NOT prove non-delivery: a network failure may hide acceptance.
@@ -1520,6 +1533,12 @@ export class SessionModel {
 	 * failed turn. Read current model truth, not a stale React closure. */
 	async continueIfOwed(record: readonly LhMessage[]): Promise<void> {
 		if (!this.managedDshBeta && this.readyRef && !this.automaticContinuationBlocked && this.getState().error === null && needsContinuation(record)) {
+			if (pendingDshAnswer(record)) {
+				// A process restart loses transient diagnostics. Read DSH's last
+				// receipt without starting a billable turn or posting "continue".
+				await this.readRecord({ tolerateHttpFailure: true }).catch(() => undefined);
+				return;
+			}
 			await this.send({ type: "continue" });
 		}
 	}

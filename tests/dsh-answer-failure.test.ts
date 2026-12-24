@@ -31,6 +31,21 @@ test("unstructured errors use bounded hints and keep request, answer and handoff
 	assert.equal(turnDiagnosticFor(new Error("Lesson ended: max-tokens"), route, "answer", "reply").code, "OUTPUT_LIMIT");
 });
 
+test("an answer retry requires the bounded worker receipt and a valid timestamp", () => {
+	const failure = (retryAnswerId: unknown, at: unknown) =>
+		new Error("DSH request failed: QUOTA", { cause: { code: "QUOTA", status: 429, retryAnswerId, at } });
+	const id = "msg_test_812fae90";
+	const route = { provider: "local", model: "fixture" };
+	const live = turnDiagnosticFor(failure(id, 12345), route, "answer", "reply");
+	assert.deepEqual(live, { ...route, code: "QUOTA", status: 429, retryAnswerId: id, at: 12345, saved: "answer", stage: "reply" });
+	for (const error of [failure("private-input", 12345), failure(id, -1), failure(id, "12345"), failure(id, NaN)]) {
+		const diagnostic = turnDiagnosticFor(error, route, "answer", "reply");
+		assert.equal(diagnostic.retryAnswerId, undefined);
+		assert.doesNotMatch(JSON.stringify(diagnostic), /private-input/);
+	}
+	assert.equal(turnDiagnosticFor(failure(id, 12345), route, "answer", "sync").retryAnswerId, undefined);
+});
+
 test("answer failures identify the failed follow-up without exposing provider text", () => {
 	for (const [cause, hint] of [
 		["Incomplete DSH question batch", "刷新状态"], ["HTTP 401", "访问权限"],

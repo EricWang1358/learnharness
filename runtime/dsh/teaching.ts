@@ -1,6 +1,6 @@
-import type { Answer, NativeInputFile, NativeInputImage, Question, TeachingResult, LessonResponse, LessonResult, LessonStep } from "../../src/core/contracts/dsh-classroom.ts";
+import type { Answer, DshAnswerReceipt, DshModelFailure, NativeInputFile, NativeInputImage, Question, TeachingResult, LessonResponse, LessonResult, LessonStep } from "../../src/core/contracts/dsh-classroom.ts";
 import type { AttachmentStore, FileAttachmentRef } from "@deepseek-ai/dsh-attachment";
-import type { ToolSchema } from "@deepseek-ai/dsh-llm";
+import { LLM_FAILURE_CODES, type LlmFailure, type ToolSchema } from "@deepseek-ai/dsh-llm";
 import { SessionLogOffset, type Session, type SessionEvent, type UserMessage } from "@deepseek-ai/dsh-session";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
 
@@ -11,6 +11,7 @@ export interface TeachingTool extends ToolSchema {
 declare module "@deepseek-ai/dsh-llm" {
 	interface MessageSourceMap {
 		"learnharness-answer": { kind: "learnharness-answer"; questions: number[]; answerIds?: string[]; inputId?: string };
+		"learnharness-retry": { kind: "learnharness-retry"; answerId: string };
 	}
 }
 
@@ -76,6 +77,27 @@ export function teachingTool(tool: TeachingTool, lesson?: LessonExplanation): To
 	};
 }
 
+/** An upstream exception may contain the whole request. Keep only bounded
+ * facts in both the live error and the recoverable answer receipt. */
+export function modelFailure(error: LlmFailure): DshModelFailure {
+	const code = Object.hasOwn(LLM_FAILURE_CODES, error.code) || /^HTTP_[45]\d\d$/.test(error.code) ? error.code : "UNKNOWN";
+	const status = error.status ?? (code.startsWith("HTTP_") ? Number(code.slice(5)) : undefined);
+	const invalidKey = (code === "AUTH" || status === 401) && /\binvalid[ _-]api[ _-]key\b/i.test(error.message);
+	return {
+		code,
+		...(status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599 && { status }),
+		...(invalidKey && { reason: "invalid_api_key" as const }),
+	};
+}
+
+interface FailedAnswer {
+	receipt: DshAnswerReceipt;
+	failure: DshModelFailure;
+	route?: { provider: string; model: string };
+	steps: LessonStep[];
+	sideUpdates: LessonResult["sideUpdates"];
+}
+
 /** Only committed results open questions. Provider call IDs can repeat even inside one lesson. */
 export class QuestionLog {
 	private offset = SessionLogOffset(0);
@@ -96,6 +118,9 @@ export class QuestionLog {
 	private turn?: number;
 	private steps: LessonStep[] = [];
 	private receipt?: LessonResult["receipt"];
+	private route?: FailedAnswer["route"];
+	private failed?: FailedAnswer;
+	private priorFailure?: FailedAnswer;
 	private skippedOwnerId?: string;
 	private sideUpdates?: LessonResult["sideUpdates"];
 	private nativeInputs: NonNullable<LessonResult["nativeInputs"]> = [];
@@ -128,7 +153,13 @@ export class QuestionLog {
 	}
 
 	private apply(event: SessionEvent, images?: NativeInputImage[]) {
+		if (event.type === "request/context") {
+			const { provider, model } = event.data;
+			this.route = { provider, model };
+		}
 		if (event.type === "turn/start") {
+			this.priorFailure = this.failed;
+			this.failed = undefined;
 			this.previous = this.committed && this.pending.size ? {
 				steps: this.steps, receipt: this.receipt, suspendedOwnerId: this.suspendedOwnerId, sideUpdates: this.sideUpdates,
 			} : undefined;
@@ -152,6 +183,16 @@ export class QuestionLog {
 		if (event.type === "step/start") this.previous = undefined;
 		if (event.type === "turn/end" && this.turn === event.data.turn) {
 			this.committed = event.data.reason.kind === "completed";
+			// DSH has already projected the answer (including attachments) into
+			// the session. Only its failed reply may be resumed. A stop, new
+			// native input or another pending question invalidates this target.
+			if (event.data.reason.kind === "error" && this.receipt && "ownerId" in this.receipt &&
+				!this.nativeInputs.length && !this.pending.size) {
+				const failure = { ...modelFailure(event.data.reason.error), at: event.time, retryAnswerId: this.receipt.answerIds.at(-1) };
+				this.failed = { receipt: this.receipt, failure,
+					route: this.route, steps: this.steps, sideUpdates: this.sideUpdates };
+			}
+			this.priorFailure = undefined;
 			// DSH records a no-model wake when the only input was parked for
 			// the next learner turn. Preserve the last genuine recovery receipt.
 			if (this.committed && this.previous && this.parked && !this.steps.length && !this.receipt) {
@@ -237,6 +278,12 @@ export class QuestionLog {
 			if ("learnharnessInputId" in source && typeof source.learnharnessInputId === "string") {
 				this.receipt = { inputId: source.learnharnessInputId };
 			}
+		} else if (source.kind === "learnharness-retry") {
+			const prior = this.priorFailure;
+			if (!prior || prior.receipt.answerIds.at(-1) !== source.answerId) throw new Error("DSH answer receipt changed");
+			this.receipt = prior.receipt;
+			this.sideUpdates = prior.sideUpdates;
+			this.steps = [...prior.steps];
 		} else if (source.kind === "learnharness-answer") {
 			const { questions, answerIds, inputId } = source;
 			const ownerId = this.pending.get(questions[0]!)?.owner.id;
@@ -254,6 +301,10 @@ export class QuestionLog {
 	// reports from the session log, never learner messages or tool requests.
 	childReports() {
 		return Array.from(this.notices.values());
+	}
+
+	get failedAnswer() {
+		return this.failed;
 	}
 
 	get batch() {

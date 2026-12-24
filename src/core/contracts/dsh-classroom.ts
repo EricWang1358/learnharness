@@ -140,6 +140,8 @@ export interface CompletedTool extends LessonCall {
 
 export interface LessonPrompt {
 	text: string;
+	/** Manual continuation of the exact answer already consumed by DSH. */
+	retryAnswerId?: string;
 	/** Private host only. A separate app-confirmed request, never inferred from text. */
 	saveMarkdown?: { courseId: string; replyId: string };
 	inputId?: string;
@@ -210,8 +212,15 @@ export interface NativeInputFile {
 
 export type PracticeImageInput = "supported" | "unsupported" | "unknown";
 
+export interface DshAnswerReceipt {
+	ownerId: string;
+	answerIds: string[];
+}
+
 export interface LessonResult {
 	text: string;
+	/** On reopen, recover a failed reply without replaying learner input. */
+	failedAnswer?: { receipt: DshAnswerReceipt; failure: DshModelFailure; provider?: string; model?: string };
 	/** Private practice open reply only. Never exposed as a record or UI field. */
 	practiceImageInput?: PracticeImageInput;
 	/** Only the question batch that was pending when DSH claimed native input. */
@@ -231,7 +240,7 @@ export interface LessonResult {
 	sideUpdates?: SideUpdate[];
 	batch: QuestionBatch;
 	steps: LessonStep[];
-	receipt?: { ownerId: string; answerIds: string[] } | { inputId: string };
+	receipt?: DshAnswerReceipt | { inputId: string };
 }
 
 export type LessonOpenMode = boolean | { forkFrom: string };
@@ -459,6 +468,10 @@ export interface DshModelFailure {
 	code: string;
 	status?: number;
 	reason?: "invalid_api_key";
+	/** Set only when the worker retained the failed answer's receipt. */
+	retryAnswerId?: string;
+	/** Session event time, stable across a worker restart. */
+	at?: number;
 }
 
 /** Transient diagnostics for the already accepted classroom input. */

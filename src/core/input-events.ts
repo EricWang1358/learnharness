@@ -29,6 +29,8 @@
  */
 
 import type { QuestionAnswerData } from "./question-core.ts";
+import type { DshTurnDiagnostic } from "./contracts/dsh-classroom.ts";
+import { isDshAnswerId } from "./dsh-diagnostic.ts";
 import { weakQuizEvidence } from "./quiz-quality.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { validatePluginSubmissionImageArray, validatePluginSubmissionImages, type PluginSubmissionImages, type PluginSubmissionOccurrence } from "./plugin-submissions.ts";
@@ -45,6 +47,7 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	newMessageId,
+	pendingDshAnswer,
 	questionCallsOf,
 	pluginQuestionCallsOf,
 	pendingProblemDismissalOf,
@@ -66,6 +69,8 @@ export type ChatInput =
 	| { type: "continue" }
 	/** The failed-turn retry (issue #110): the banner's Retry button. */
 	| { type: "retry" }
+	/** Retry only the teacher response to an already saved DSH answer. */
+	| { type: "retry-answer"; answerId: string; failedAt: number }
 	/** Explicit replacement of the current malformed question batch. */
 	| { type: "retry-question"; messageId: string; contentIndex: number; toolCallId: string }
 	/** The practice dock's two buttons (owner, 2026-10-04): the learner's
@@ -90,6 +95,14 @@ export type SteerInput = { type: "steers"; steers: LhMessage[] };
 
 /** Every input the turn composition accepts. */
 export type TurnInput = ChatInput | SteerInput;
+
+/** Never derive a retry from a generic error, a submitted draft, or the
+ * provider's reusable tool-call id. Both the receipt and the tail must agree. */
+export function answerRetryInput(messages: readonly LhMessage[], diagnostic?: DshTurnDiagnostic) {
+	if (diagnostic?.stage !== "reply" || diagnostic.saved !== "answer" || !diagnostic.retryAnswerId ||
+		pendingDshAnswer(messages)?.answerId !== diagnostic.retryAnswerId) return;
+	return { type: "retry-answer", answerId: diagnostic.retryAnswerId, failedAt: diagnostic.at } as const;
+}
 
 /** The dismissal event (owner design 2026-10-03, "A2"): NEVER composes a
  *  turn — the silent route appends + persists and wakes nothing. The
@@ -269,6 +282,12 @@ export function parseChatInput(input: unknown): ChatInput {
 			return { type: "continue" };
 		case "retry":
 			return { type: "retry" };
+		case "retry-answer":
+			if (!isDshAnswerId(i.answerId) ||
+				typeof i.failedAt !== "number" || !Number.isSafeInteger(i.failedAt) || i.failedAt <= 0) {
+				throw new ChatInputError("A saved answer and its failed reply are required.");
+			}
+			return { type: "retry-answer", answerId: i.answerId, failedAt: i.failedAt };
 		case "retry-question":
 			if (typeof i.messageId !== "string" || !i.messageId || typeof i.toolCallId !== "string" || !i.toolCallId ||
 				typeof i.contentIndex !== "number" || !Number.isSafeInteger(i.contentIndex) || i.contentIndex < 0) {
@@ -337,6 +356,8 @@ export function inputAppends(
 			return [];
 		case "retry-question":
 			return questionRecoveryAppends(record.messages, input);
+		case "retry-answer":
+			throw new ChatInputError("Answer recovery requires a DSH lesson.");
 		case "resume-grading":
 			throw new ChatInputError("Grading recovery requires a DSH practice session.");
 		case "thinking": {

@@ -1,8 +1,9 @@
 "use client";
 
-import { ChevronRight } from "lucide-react";
-import { diagnosticDisplayId, type DshTurnDiagnostic } from "@/src/core";
+import { ChevronRight, RotateCcw } from "lucide-react";
+import { diagnosticDisplayId, DSH_RETRY_IMAGE_WARNING, type DshTurnDiagnostic } from "@/src/core";
 import { DiagnosticCopy, safeDiagnosticText } from "./dsh/diagnostic-copy";
+import { Button } from "./ui/button";
 import { useUiText } from "./ui-language";
 
 // Only app-authored explanations reach the UI and the clipboard. A 429 alone
@@ -94,7 +95,11 @@ export function DshMessageError({ message }: { message: string }) {
 	</div>;
 }
 
-export function DshTurnError({ diagnostic }: { diagnostic: DshTurnDiagnostic }) {
+export function DshTurnError({ diagnostic, onRetry, retryError }: {
+	diagnostic: DshTurnDiagnostic;
+	onRetry?: () => void;
+	retryError?: string;
+}) {
 	const t = useUiText();
 	const [title, action] = guidance(diagnostic).map(t);
 	const { code, status, reason, provider, model, at, stage, saved } = diagnostic;
@@ -118,8 +123,15 @@ export function DshTurnError({ diagnostic }: { diagnostic: DshTurnDiagnostic }) 
 					<span className="text-xs text-muted-foreground">{savedLabel}</span>
 				</div>
 				<p>{action}</p>
+				{retryError && <p>{t(retryError === DSH_RETRY_IMAGE_WARNING
+					? retryError : "Could not start the retry. Check the selected model and connection.")}</p>}
 			</div>
-			<DiagnosticCopy text={[title, action, ...fields.map(row => row.join("  "))].join("\n")} />
+			<div className="flex min-w-0 flex-wrap items-start gap-2">
+				{onRetry && <Button type="button" size="xs" data-testid="retry-answer-reply" onClick={onRetry}>
+					<RotateCcw aria-hidden size={13} />{t("Retry reply")}
+				</Button>}
+				<DiagnosticCopy text={[title, action, ...fields.map(row => row.join("  "))].join("\n")} />
+			</div>
 		</div>
 		<details className="group/diagnostic pt-0.5">
 			<DetailSummary />

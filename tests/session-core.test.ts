@@ -22,7 +22,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { absorbed, pendingCallTool, SessionModel } from "../components/session-core.ts";
-import type { ChatInput } from "../src/core/input-events.ts";
+import { answerRetryInput, parseChatInput, type ChatInput } from "../src/core/input-events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { newUserMessage, newAnswerResult, newThinkingMessage, needsContinuation, endsInDismissal, pendingQuestionOf } from "../src/core/native-messages.ts";
 import { endsInFailedTurn, newCompactionMarker, newPlanBlockMessage, projectView } from "../src/core/index.ts";
@@ -1085,6 +1085,42 @@ describe("automatic continuation after recovery failure", () => {
 	const question = { ...assistantMsg("question", ""), content: [{ type: "toolCall", id: "q1", name: "quiz", arguments: { question: "Q?" } }] } as LhMessage;
 	const answer = buildAnswer({ id: "q1", kind: "quiz", question: "Q?", mode: "single-select", options: [], createdAt: "fixture" }, { dontKnow: true });
 	const answered = [question, newAnswerResult("q1", "quiz", answer)];
+
+	it("DSH reopen reads a saved failure without waking a model and a double click posts only the receipt", async () => {
+		const saved = { ...newAnswerResult("q1", "quiz", answer), dshInput: true as const };
+		const messages = [{ ...question, api: "dsh" } as LhMessage, saved];
+		const diagnostic = { stage: "reply", saved: "answer", code: "QUOTA", status: 429, at: 1000, retryAnswerId: saved.id } as const;
+		const input = answerRetryInput(messages, diagnostic)!;
+		assert.deepEqual(input, { type: "retry-answer", answerId: saved.id, failedAt: 1000 });
+		assert.equal(answerRetryInput(messages, { ...diagnostic, stage: "sync" }), undefined);
+		assert.equal(answerRetryInput(messages, { ...diagnostic, saved: "message" }), undefined);
+		assert.equal(answerRetryInput(messages, { ...diagnostic, retryAnswerId: "older" }), undefined);
+		assert.equal(answerRetryInput([...messages, newUserMessage("later")], diagnostic), undefined);
+		assert.equal(answerRetryInput([...messages, assistantMsg("done", "Reply")], diagnostic), undefined);
+		assert.equal(answerRetryInput(answered, diagnostic), undefined);
+		assert.throws(() => parseChatInput({ ...input, failedAt: null }));
+		assert.throws(() => parseChatInput({ ...input, answerId: "" }));
+		const posts: unknown[] = [];
+		let reads = 0;
+		const m = model({ initialMessages: messages, fetch: async (url, init) => {
+			if (url === "/api/chat") {
+				posts.push(JSON.parse(String(init?.body)).input);
+				return Response.json({ error: "Busy" }, { status: 409 });
+			}
+			assert.equal(url, "/api/chats/chat_x");
+			reads++;
+			return Response.json({ messages, turnError: "Answer saved.", turnDiagnostic: diagnostic, turnInFlight: false });
+		} });
+		await m.continueIfOwed(messages);
+		assert.equal(reads, 1);
+		assert.equal(posts.length, 0);
+		assert.deepEqual(answerRetryInput(messages, m.getState().error?.diagnostic), input);
+		assert.equal(await m.send({ ...input, failedAt: 999 }), false);
+		await Promise.all([m.send(input), m.send(input)]);
+		assert.deepEqual(posts, [input], "do not queue a 409 replay behind another view");
+		assert.equal(reads, 2);
+		assert.deepEqual(answerRetryInput(m.getState().canonicalMessages, m.getState().error?.diagnostic), input);
+	});
 
 	it("a retained failure seeds the banner and blocks continuation even after banner dismissal", async () => {
 		let posts = 0;

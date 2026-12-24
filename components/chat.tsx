@@ -148,6 +148,7 @@ import {
 	malformedQuestionsOf,
 	dismissedAnswer,
 	endsInFailedTurn,
+	answerRetryInput,
 	findPendingToolCall,
 	latestLessonTurnEnded,
 	phaseAt3,
@@ -1537,7 +1538,10 @@ export function Chat({
 	// and completed work, without another learner message. Offered from
 	// "error" too: a dropped stream leaves the model there, and send()
 	// recovers from it. Later compaction requires new input instead.
-	const retryable = !managedDshBeta && !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
+	const canRetry = !managedDshBeta && !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting;
+	const retryable = canRetry && endsInFailedTurn(nativeMessages);
+	const answerRetry = canRetry && kind !== "practice" && reconciliation === "ready" && !pending &&
+		!submissionRunner.occupied && !dictation.active && answerRetryInput(canonicalMessages, error?.diagnostic);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
 	const sendAllowed = (!managedDshBeta || !busy) && !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
 	const pendingTextTarget = textTarget();
@@ -2506,7 +2510,12 @@ export function Chat({
 							{openingError && <p role="alert" className="text-sm text-destructive">{uiText(openingError)}</p>}
 							{error && (
 								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
-									{error.diagnostic ? <DshTurnError key={error.diagnostic.at} diagnostic={error.diagnostic} /> :
+									{error.diagnostic ? <DshTurnError key={error.diagnostic.at} diagnostic={error.diagnostic}
+										retryError={answerRetry && !error.message.startsWith("Answer saved.") ? error.message : undefined}
+										onRetry={answerRetry ? () => {
+											if (selectedModelUnavailable(catalog, selectedModel)) { openModelPicker(); return; }
+											void send(answerRetry);
+										} : undefined} /> :
 										process.env.LH_RELEASE_PREFIX === "dsh-" ? <DshMessageError message={error.message} /> :
 										<span>{uiText("Something went wrong:")} {error.message.startsWith("Answer saved.") || error.message === "DSH could not complete this turn." ? uiText(error.message) : error.message}</span>}
 									{retryable && (

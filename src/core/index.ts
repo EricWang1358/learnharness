@@ -54,7 +54,7 @@ export * from "./input-events.ts";
 export { currentLessonReply, isLessonSave, type LessonSave } from "./dsh-lesson-save.ts";
 export type { DshClarification, DshReply, DshPanel, DshProviderModel, DshRetryPolicy, DshProviderEdit, DshProviderRow } from "./contracts/dsh-classroom.ts";
 export type { DshActivity, DshLiveDraft, DshTurnDiagnostic } from "./contracts/dsh-classroom.ts";
-export { diagnosticDisplayId } from "./dsh-diagnostic.ts";
+export { diagnosticDisplayId, DSH_RETRY_IMAGE_WARNING, isDshAnswerId } from "./dsh-diagnostic.ts";
 export * from "./dsh-workspace.ts";
 // The phone, standalone editor and desktop all validate the same portable
 // file. This module is pure. Do not import the DSH-go storage or host adapter.

@@ -388,7 +388,15 @@ export function startClassroom(options: {
 		const lesson = lessons.get(sessionId);
 		if (!lesson) throw new Error("Lesson is not active");
 		lesson.review.reset();
-		const result = await request(command, stream);
+		const result = await request(command, stream).catch(error => {
+			// The worker reports this receipt only after consuming the batch.
+			// A later ordinary message must not silently submit the same answers.
+			if (command.type === "answer" && error instanceof Error && error.cause && typeof error.cause === "object" &&
+				"retryAnswerId" in error.cause && error.cause.retryAnswerId === command.answers.at(-1)?.id) {
+				lesson.batch = { questions: [], companions: [] };
+			}
+			throw error;
+		});
 		const { batch } = result;
 		lesson.batch = batch;
 		return { ...result, question: batch.questions.length ? questionStep(batch).message : undefined };

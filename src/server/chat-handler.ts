@@ -29,7 +29,7 @@ import {
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
 import { currentLessonReply, isLessonSave, type LessonSave } from "../core/dsh-lesson-save.ts";
-import { dshOwned, handleDshChat, pendingLegacyDshInput, replayedDshText } from "./dsh-chat.ts";
+import { checkAnswerRetry, dshOwned, handleDshChat, pendingLegacyDshInput, replayedDshText } from "./dsh-chat.ts";
 import { dshCourseHistoryKind } from "./dsh-legacy-history.ts";
 import { privateDshBetaRequested, privateDshBetaRequestAuthorized } from "./desktop-access.ts";
 import { privateDshBetaApiMatches, privateDshBetaDenied, privateDshBetaHasCourseId, privateDshBetaOwnsCourse, privateDshBetaRuntimePresent, privateDshBetaUnavailable, privateDshBetaUnknownCourse } from "./private-dsh-beta.ts";
@@ -68,7 +68,7 @@ import { savedSessionMemory } from "./session-query/evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pendingQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
+import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingDshAnswer, pendingPluginQuestionOf, pendingQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
@@ -408,6 +408,12 @@ export async function handleChatInput(
 	if (privateDshBetaRequested()) return privateDshBetaDenied();
 	const requiresDsh = tauriRequiresDsh();
 	const before = stores.chatStore.getChat(chatId);
+	// A restarted worker may need activation to recover the failure. Only
+	// the current answer gets that far, then handleDshChat checks both IDs.
+	if (input.type === "retry-answer" && before && (turnFailure(chatId) || pendingDshAnswer(before.messages)?.answerId !== input.answerId)) {
+		const stale = checkAnswerRetry(before, input);
+		if (stale) return stale;
+	}
 	if (before && privatePracticeRequired(before)) {
 		const practice = before;
 		if (!isPracticeInput(input)) return Response.json({ error: "Unsupported DSH practice input" }, { status: 409 });
@@ -505,6 +511,7 @@ export async function handleChatInput(
 
 	const dsh = handleDshChat(record, input, sideContext, view);
 	if (dsh) return dsh;
+	if (input.type === "retry-answer") return Response.json({ error: "Answer recovery requires a DSH lesson." }, { status: 409 });
 	if (requiresDsh || tauriRequiresDsh()) return Response.json({ error: "DSH classroom is unavailable" }, { status: 503 });
 	if (!buildAgent && input.type === "text" && input.requestId) {
 		const migrated = await startLegacyDshTurn(record, input, sideContext, view);

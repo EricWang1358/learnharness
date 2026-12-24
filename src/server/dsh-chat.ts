@@ -8,16 +8,17 @@ import { planTools } from "../agent/tools/plan.ts";
 import { probeDoneTool } from "../agent/tools/probe.ts";
 import { deliverJobResult, noteSteersDurable } from "./jobs.ts";
 import { HANDOFF_TEXT, type ChatRecord, type PlanTree, type SteerMessage } from "../core/contracts.ts";
-import type { DshLiveDraft, LegacyLessonReservation, LessonOpenMode, LessonResult, LessonSpec, PracticeImageInput, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
+import type { DshAnswerReceipt, DshLiveDraft, LegacyLessonReservation, LessonOpenMode, LessonResult, LessonSpec, PracticeImageInput, StreamUpdate } from "../core/contracts/dsh-classroom.ts";
 import { emit } from "../core/events.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import type { SideChatService } from "./side-chat.ts";
 import { currentLessonReply, isLessonSave, type LessonSave } from "../core/dsh-lesson-save.ts";
-import { ChatInputError, dismissAppends, inputAppends, type TurnInput } from "../core/input-events.ts";
-import { asAgentMessages, isNeutralTailMarker, hasProbeDone, nativeInlineImageContent, newHandoffMessage, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, pendingQuestionOf, type LhMessage } from "../core/native-messages.ts";
+import { answerRetryInput, ChatInputError, dismissAppends, inputAppends, type TurnInput } from "../core/input-events.ts";
+import { asAgentMessages, isNeutralTailMarker, hasProbeDone, nativeInlineImageContent, newHandoffMessage, probeHandoffOwed, hasUnresolvedQuestion, newMessageId, pendingDshAnswer, pendingQuestionOf, type LhMessage } from "../core/native-messages.ts";
 import { toolQuestionKind } from "../core/pending.ts";
 import { dismissedAnswer } from "../core/question-core.ts";
 import { isCourseAnswer } from "../core/dsh-workspace.ts";
+import { DSH_RETRY_IMAGE_WARNING } from "../core/dsh-diagnostic.ts";
 import { graphToolsEnabled, resolveQuizMechanics } from "../core/settings-resolution.ts";
 import type { startClassroom } from "./dsh-classroom.ts";
 import { dshCourseHistoryKind, dshOwned, dshTextInputId, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
@@ -40,9 +41,9 @@ import type { LinkScope } from "../core/knowledge-links.ts";
 import { recoverCreator } from "./dsh-interlude.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
-import { answerFailure, turnDiagnosticFor } from "./dsh-answer-failure.ts";
+import { answerFailure, recoveredAnswerFailure, turnDiagnosticFor } from "./dsh-answer-failure.ts";
 import { privateDshBetaRequested } from "./desktop-access.ts";
-import { rememberTurnFailure, settledTurnResponse } from "./turn-runs.ts";
+import { rememberTurnFailure, settledTurnResponse, turnDiagnostic, turnFailure } from "./turn-runs.ts";
 import { persistTurn } from "./turn-service.ts";
 import { classroomDesktop, CourseError, courses } from "./dsh-workspaces.ts";
 import { recordRetestOutcome, retestTurn, type RetestTurn } from "./dsh-retest-practice.ts";
@@ -302,6 +303,13 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 				emit("record-changed", { chatId });
 			}
 		} else reconcileLesson(chatId, current.messages, result, privatePractice);
+		if (result.failedAnswer && !privatePractice && !privateDshBetaRequested() && !turnFailure(chatId)) {
+			const pending = pendingDshAnswer(current.messages);
+			const { errorText, diagnostic } = recoveredAnswerFailure(result.failedAnswer);
+			if (pending && pending.answerId === diagnostic.retryAnswerId && matchesAnswerReceipt(current.messages, result.failedAnswer.receipt)) {
+				rememberTurnFailure(chatId, errorText, undefined, diagnostic);
+			}
+		}
 		binding.imageInput = desktop?.imageInput ?? (privatePractice ? result.practiceImageInput : undefined);
 		if (desktop && result.suspendedOwnerId) recoverCreator(chatId, result);
 		binding.ready = true;
@@ -321,6 +329,16 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 
 function failure(error: string, status: number) {
 	return Response.json({ error }, { status });
+}
+
+/** Fence both the answer and this failure. A second tab may have resumed
+ * the same answer and failed again while the model picker was open. */
+export function checkAnswerRetry(record: ChatRecord, input: Extract<TurnInput, { type: "retry-answer" }>) {
+	const expected = answerRetryInput(record.messages, turnDiagnostic(record.id));
+	if (record.kind === "practice" || privateDshBetaRequested() || !expected ||
+		expected.failedAt !== input.failedAt || expected.answerId !== input.answerId) {
+		return failure("The saved answer or its reply has changed. Check the latest lesson.", 400);
+	}
 }
 
 /** Only the dedicated, app-confirmed action gets a server-authored
@@ -392,7 +410,17 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		return failure("A turn is already running for this session", 409);
 	}
 	const practice = binding.practice;
-	if (practice ? !isPracticeInput(input) : input.type !== "text" && input.type !== "answer" && input.type !== "steers") {
+	const retry = input.type === "retry-answer" ? input : undefined;
+	if (retry) {
+		const stale = checkAnswerRetry(record, retry);
+		if (stale) return stale;
+		const owner = record.messages.findLastIndex(m => m.role === "assistant");
+		if (binding.imageInput === "unsupported" && record.messages.slice(owner + 1).some(m =>
+			m.role === "toolResult" && m.dshInput && m.content.some(block => block.type === "image"))) {
+			return failure(DSH_RETRY_IMAGE_WARNING, 400);
+		}
+	}
+	if (practice ? !isPracticeInput(input) : input.type !== "text" && input.type !== "answer" && input.type !== "steers" && !retry) {
 		return failure("Unsupported classroom input", 409);
 	}
 	if (legacy && (input.type !== "text" || dshTextInputId(input) !== legacy.reservation.inputId || !legacy.isCurrent())) {
@@ -418,7 +446,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		if (!practice && input.type === "text" && input.images?.length && binding.imageInput === "unsupported") {
 			throw new ChatInputError("The selected DSH model does not support images. Choose an image model and resend. Your input has been kept.");
 		}
-		const appended = practice && isPracticeInput(input) ? validatePracticeInput(record, input)
+		const appended = retry ? [] : practice && isPracticeInput(input) ? validatePracticeInput(record, input)
 			: input.type === "steers" ? input.steers : inputAppends(record, input);
 		if (practice && binding.desktop && isPracticeInput(input)) retest = retestTurn(courses, stores.chatStore, record, input);
 		const appends = appended.map((m, index) => {
@@ -435,7 +463,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	const claim = legacy?.claim ?? claimPreparingTurn(chatId);
 	if (!claim) return failure("A turn is already running for this session", 409);
 	try {
-		if (!legacy) stores.chatStore.saveMessages(chatId, merged, practice || save || input.type === "steers" ? { requireAtomic: true } : undefined);
+		if (!legacy && !retry) stores.chatStore.saveMessages(chatId, merged, practice || save || input.type === "steers" ? { requireAtomic: true } : undefined);
 		if (input.type === "steers") noteSteersDurable(chatId, merged);
 		if (hasUnresolvedQuestion(merged)) {
 			// In a batch the first answers settle without a teacher request.
@@ -504,15 +532,15 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		wire.send({ type: "agent_start" });
 		wire.send({ type: "turn_start" });
 		wire.send({ type: "message_start", message: draft });
-		const sideUpdates = legacy || practice || save ? [] : sideConversationEntries({ messages: merged, sideChats: sideContext.snapshot(chatId) })
+		const sideUpdates = legacy || practice || save || retry ? [] : sideConversationEntries({ messages: merged, sideChats: sideContext.snapshot(chatId) })
 			.map(({ id, timestamp, content, details }) => ({ id, timestamp, content, details }));
 		const prompt = save && input.type === "text" ? {
 			text: input.text, inputId: merged.at(-1)?.id, saveMarkdown: { courseId: chatId, replyId: save.replyId },
 		} : practice && isPracticeInput(input) ? practicePrompt(record, input, merged.at(-1)) : input.type === "text" ? {
 			text: input.text, images: input.images, graphContext: legacy?.context ?? initialGraphContext(record), inputId: merged.at(-1)?.id, sideUpdates,
 		} : input.type === "steers" ? { text: HANDOFF_TEXT, inputId: input.steers[0]!.id, sideUpdates } : { text: "", sideUpdates };
-		const reports = !save && input.type !== "steers" ? activeBinding.desktop?.tasks.pendingReports(chatId) : undefined;
-		if (!save && activeBinding.desktop && input.type !== "steers") {
+		const reports = !retry && !save && input.type !== "steers" ? activeBinding.desktop?.tasks.pendingReports(chatId) : undefined;
+		if (!retry && !save && activeBinding.desktop && input.type !== "steers") {
 			let evidence = "";
 			try { if (!activeBinding.linkScope) evidence = evidenceForTeacher({ ...record, messages: merged }, prompt.text); }
 			catch { /* An unreadable graph must not block a lesson. */ }
@@ -525,19 +553,25 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			prompt.graphContext = [prompt.graphContext, evidence, reports?.text, followup, retest?.instructions].filter(Boolean).join("\n") || undefined;
 		}
 		practice?.begin(merged, () => !cancelled && claim?.isCurrent() === true, retest);
-		const result = input.type === "answer"
+		// Never pass history to prompt on retry: a failed answer consumed
+		// the native batch even if the bridge still has its old snapshot.
+		const result = retry
+			? await classroom.prompt(chatId, { text: "", retryAnswerId: retry.answerId }, stream)
+			: input.type === "answer"
 			? await classroom.answer(chatId, merged, stream, prompt)
 			: await classroom.prompt(chatId, prompt, stream, record.messages);
 		if (!claim?.isCurrent() || (practice && cancelled)) return;
 		stage = "sync";
+		if (retry && (!result.receipt || !("ownerId" in result.receipt) || result.receipt.answerIds.at(-1) !== retry.answerId ||
+			!matchesAnswerReceipt(merged, result.receipt))) throw new Error("DSH answer receipt changed");
 		if (practice) assertPrivatePracticeResult(result, prompt.inputId);
 		if (legacy && (!legacy.isCurrent() || !result.receipt || !("inputId" in result.receipt) ||
 			result.receipt.inputId !== legacy.reservation.inputId || !result.steps.length ||
 			result.nativeInputs?.length || result.skippedOwnerId)) throw new Error("First legacy reply does not match the saved request");
-		if (input.type === "steers") {
+		if (input.type === "steers" || retry) {
 			const latest = stores.chatStore.getChat(chatId);
 			if (!latest || latest.id !== chatId || latest.createdAt !== record.createdAt || bindings.get(chatId) !== activeBinding ||
-				!isDeepStrictEqual(latest.messages, merged)) throw new Error("Lesson changed during DSH handoff");
+				!isDeepStrictEqual(latest.messages, merged)) throw new Error("Lesson changed during DSH reply");
 		}
 		const { replies, snapshots } = persistLesson(chatId, merged, result, !!practice, input.type === "steers" ? input.steers[0]!.id : undefined);
 		reports?.acknowledge();
@@ -596,9 +630,12 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			const startedNotes = replies.some(m => m.role === "toolResult" && m.toolName === "delegate_to_assistant" &&
 				!m.isError && (m.details as { kind?: string } | undefined)?.kind === "notes");
 			try {
+				// Earlier siblings already settled. Only the final saved answer
+				// was still waiting for its normal post-reply notes checkpoint.
+				const offset = retry ? merged.findLastIndex(m => m.id === retry.answerId) : record.messages.length;
 				const event = !startedNotes && (practice
 					? practiceNoteEvent({ ...record, messages: [...merged, ...replies] }, merged.length, courses.read().courses[chatId]?.retestBatch?.items.length)
-					: noteEvent(record.messages, merged.slice(record.messages.length), replies));
+					: noteEvent(retry ? merged.slice(0, offset) : record.messages, merged.slice(offset), replies));
 				if (event) activeBinding.desktop.tasks.advance(chatId, event);
 			}
 			catch { /* An unavailable note folder must not invalidate a committed lesson. */ }
@@ -624,10 +661,10 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 		if (process.env.LH_DSH_DEBUG === "1") {
 			console.error("[lh-dsh-chat] classroom turn failed", chatId, error instanceof Error ? error.stack ?? error.message : error);
 		}
-		const errorText = input.type === "answer" ? answerFailure(error) : "DSH could not complete this turn.";
+		const errorText = retry || input.type === "answer" ? answerFailure(error) : "DSH could not complete this turn.";
 		// The accepted input has already been written. A saved request is
 		// not evidence that its note or the subsequent reply was saved.
-		const saved = input.type === "answer" ? "answer" : input.type === "steers" ? "handoff"
+		const saved = retry || input.type === "answer" ? "answer" : input.type === "steers" ? "handoff"
 			: save || input.type !== "text" ? "request" : "message";
 		const diagnostic = privateDshBetaRequested() ? undefined : turnDiagnosticFor(error, model, saved, stage);
 		rememberTurnFailure(chatId, errorText, undefined, diagnostic);
@@ -651,6 +688,17 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 }
 
 /** A prior receipt must never consume a partial submission for the new question set. */
+function matchesAnswerReceipt(messages: readonly LhMessage[], receipt: DshAnswerReceipt) {
+	const owner = messages.findLastIndex(m => m.role === "assistant");
+	if (messages[owner]?.id !== receipt.ownerId || !receipt.answerIds.length) return false;
+	// The native batch includes silently dismissed siblings. They have
+	// their own graded result ID but no dshInput marker until a real answer.
+	const grades = messages.slice(owner + 1).filter(m => !isNeutralTailMarker(m)).slice(-receipt.answerIds.length);
+	return grades.length === receipt.answerIds.length && grades.every((m, i) =>
+		m.role === "toolResult" && !m.isError && m.id === receipt.answerIds[i] &&
+		(m.dshInput || (i < grades.length - 1 && (m.details as { dismissed?: unknown } | undefined)?.dismissed === true)));
+}
+
 function reconcileLesson(chatId: string, messages: LhMessage[], result: LessonResult, practice = false) {
 	if (practice) assertPrivatePracticeResult(result);
 	const { batch, receipt } = result;
@@ -681,11 +729,7 @@ function reconcileLesson(chatId: string, messages: LhMessage[], result: LessonRe
 			&& result.steps.every(step => !saved.has(step.response.id));
 	}
 	if (receipt && "ownerId" in receipt && owner?.id === receipt.ownerId) {
-		const sinceOwner = messages.slice(messages.indexOf(owner) + 1)
-			.filter(m => m.role === "toolResult" && m.dshInput);
-		const grades = sinceOwner.slice(-receipt.answerIds.length);
-		if (grades.length !== receipt.answerIds.length || grades.some((m, i) =>
-			m.role !== "toolResult" || !m.dshInput || m.id !== receipt.answerIds[i])) {
+		if (!matchesAnswerReceipt(messages, receipt)) {
 			throw new Error("DSH answer receipt does not match stored grades");
 		}
 		missing = true;

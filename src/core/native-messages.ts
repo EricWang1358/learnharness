@@ -1249,6 +1249,18 @@ export function probeHandoffOwed(record: readonly LhMessage[]): boolean {
 		nativeInputCause(message, messages.slice(0, concludedAt + 1 + index)) === "learner");
 }
 
+/** A saved classroom answer is a tool result, not a failed assistant.
+ * The final sibling must be answered, and the response must still be owed. */
+export function pendingDshAnswer(record: readonly LhMessage[]) {
+	const tail = record.findLast(m => !isNeutralTailMarker(m));
+	if (tail?.role !== "toolResult" || !tail.dshInput || tail.isError || !tail.details ||
+		!(QUESTION_TOOLS as readonly string[]).includes(tail.toolName) || !needsContinuation(record)) return;
+	const owner = record.findLast(m => m.role === "assistant");
+	if (owner?.api !== "dsh" || !owner.content.some(block =>
+		block.type === "toolCall" && block.id === tail.toolCallId && block.name === tail.toolName)) return;
+	return { ownerId: owner.id, answerId: tail.id };
+}
+
 export function needsContinuation(record: readonly LhMessage[]): boolean {
 	const messages = tailIgnoringNeutralMarkers(record);
 	if (pluginQuestionCallsOf(messages).some(call => call.status === "answerable" || call.status === "unreadable")) return false;

@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 
 type Call = { name: string; input: object; id?: string };
 type Delta = { reasoning_content?: string; content?: string; tool_calls?: { index: number; id?: string; type?: string; function: { name?: string; arguments: string } }[] };
-type Response = 401 | 429 | string | object[] | (Call & { text?: string; reasoning?: string }) | { calls: Call[]; text?: string } | { stream: AsyncIterable<Delta> } | undefined;
+type Response = 401 | 429 | { quota: true } | string | object[] | (Call & { text?: string; reasoning?: string }) | { calls: Call[]; text?: string } | { stream: AsyncIterable<Delta> } | undefined;
 
 /** A DSH session reminder may follow the learner's answer on the provider wire. */
 export function gradedMessage(messages: unknown[], expectedCount: number) {
@@ -109,6 +109,11 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 		if (response === 429) {
 			res.writeHead(429, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ error: { message: "Rate limited" } }));
+			return;
+		}
+		if (typeof response === "object" && "quota" in response) {
+			res.writeHead(429, { "Content-Type": "application/json" });
+			res.end(JSON.stringify({ error: { message: "Quota exhausted", code: "insufficient_quota" } }));
 			return;
 		}
 		const calls: Call[] = typeof response === "string" ? [] : Array.isArray(response)

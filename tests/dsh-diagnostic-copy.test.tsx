@@ -38,14 +38,23 @@ test("both diagnostic variants copy while collapsed, including the last line but
 	t.after(() => { if (old) Object.defineProperty(globalThis, "navigator", old); else Reflect.deleteProperty(globalThis, "navigator"); });
 	const host = f.document.body;
 	const copy = () => host.querySelector<HTMLButtonElement>('[data-testid="copy-diagnostic"]')!;
-	await f.render(<LanguageProvider initial="zh"><DshTurnError diagnostic={{
+	let retries = 0;
+	await f.render(<LanguageProvider initial="zh"><DshTurnError onRetry={() => { retries++; }} diagnostic={{
 		saved: "answer", code: "AUTH", reason: "invalid_api_key", status: 401, stage: "reply", at: 1000,
 		provider: "https://private.invalid", model: "deepseek-flash",
 	}} /></LanguageProvider>);
 	assert.equal(host.querySelector("details")?.hasAttribute("open"), false);
 	assert.equal(copy().closest("details"), null);
 	assert.equal(copy().textContent, "复制详情");
+	const retry = host.querySelector<HTMLButtonElement>('[data-testid="retry-answer-reply"]')!;
+	assert.equal(retry.textContent, "重试回复");
+	assert.equal(retry.closest("details"), null);
+	assert.equal(retry.type, "button");
+	await f.click(retry);
+	assert.equal(retries, 1);
+	assert.equal(writes.length, 0);
 	await f.click(copy());
+	assert.equal(retries, 1);
 	assert.equal(copy().textContent, "已复制");
 	assert.match(writes[0]!, /401[\s\S]*AUTH \/ invalid_api_key[\s\S]*deepseek-flash/);
 	assert.doesNotMatch(writes[0]! + host.textContent, /private\.invalid/);

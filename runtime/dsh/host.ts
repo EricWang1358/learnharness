@@ -8,14 +8,14 @@ import type { AgentHandle, AgentSetup, ModelSelection } from "@deepseek-ai/dsh-a
 import type {} from "@deepseek-ai/dsh-agent-preset-registry";
 import type {} from "@deepseek-ai/dsh-llm-retry";
 import type { PromptContentPart } from "@deepseek-ai/dsh-attachment";
-import { BlockAssembler, createAssistantMessage, createUserMessage, LLM_FAILURE_CODES, type ContentBlock, type LlmFailure } from "@deepseek-ai/dsh-llm";
+import { BlockAssembler, createAssistantMessage, createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm";
 import { SessionLogOffset, SessionSeq, type SessionId, type TurnEndReason } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-store";
 import type {} from "@deepseek-ai/dsh-session-query";
 import { PERSONA_PREFIX_SECTION } from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-web-app";
 import type { Answer, DshMarkdownLookup, LegacyLessonReservation, LessonOpenMode, LessonPart, LessonPrompt, LessonResult, PracticeImageInput, StreamUpdate, TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
-import { childNotice, pendingMarker, QuestionLog, LessonExplanation, teachingTool, type TeachingTool } from "./teaching.ts";
+import { childNotice, modelFailure, pendingMarker, QuestionLog, LessonExplanation, teachingTool, type TeachingTool } from "./teaching.ts";
 import { streamPluginInference } from "./plugin-inference.ts";
 import { runManagedAgent, type ManagedRun } from "./managed-agent.ts";
 import { captureMarkdownWorkspace, managedMarkdownOutput, markdownOutput } from "./markdown-artifact.ts";
@@ -25,20 +25,11 @@ import type { DshActivity, DshModelFailure, DshWorkspace, InterludePrompt } from
 import type { NativeLessonFiles, OwnedJsonlWriterLane, OwnedJsonlWriterProvider, OwnedJsonlWriterTurn } from "./lesson-writer.ts";
 
 type Stream = (event: StreamUpdate) => void;
-/** The provider can echo the entire request in its error. Extract fixed facts
- * here, before the exception reaches IPC, logs or the classroom UI. */
 export class ClassroomModelError extends Error {
 	readonly failure: DshModelFailure;
-	constructor(error: LlmFailure) {
-		const code = Object.hasOwn(LLM_FAILURE_CODES, error.code) || /^HTTP_[45]\d\d$/.test(error.code) ? error.code : "UNKNOWN";
-		super("DSH request failed: " + code);
-		const status = error.status ?? (code.startsWith("HTTP_") ? Number(code.slice(5)) : undefined);
-		const invalidKey = (code === "AUTH" || status === 401) && /\binvalid[ _-]api[ _-]key\b/i.test(error.message);
-		this.failure = {
-			code,
-			...(status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599 && { status }),
-			...(invalidKey && { reason: "invalid_api_key" as const }),
-		};
+	constructor(failure: DshModelFailure) {
+		super("DSH request failed: " + failure.code);
+		this.failure = failure;
 	}
 }
 
@@ -46,6 +37,7 @@ type NativeTurn = (sessionId: string, busy: boolean, result?: LessonResult) => v
 type InterludeState = { paused: boolean; allowCreation: boolean };
 interface LessonInput {
 	parts: readonly LessonPart[];
+	retryAnswerId?: string;
 	suspendedOwnerId?: string;
 	saveMarkdown?: LessonPrompt["saveMarkdown"];
 	inputId?: string;
@@ -835,6 +827,10 @@ class ActiveLesson {
 
 	result(text: string, recovering = false) {
 		const result = !recovering && this.settled ? this.settled : this.log.result(text, recovering);
+		const failed = recovering && !this.ownedScope && this.log.failedAnswer;
+		if (failed) {
+			result.failedAnswer = { receipt: failed.receipt, ...failed.route, failure: failed.failure };
+		}
 		return recovering && this.practiceImageInput !== undefined ? { ...result, practiceImageInput: this.practiceImageInput } : result;
 	}
 
@@ -858,7 +854,14 @@ class ActiveLesson {
 	}
 
 	prompt(input: string | LessonPrompt, stream?: Stream, answers?: readonly Answer[], suspendedOwnerId?: string) {
-		const { text, graphContext, images, inputId, sideUpdates, saveMarkdown } = typeof input === "string" ? { text: input } : input;
+		const { text, graphContext, images, inputId, sideUpdates, saveMarkdown, retryAnswerId } = typeof input === "string" ? { text: input } : input;
+		if (retryAnswerId !== undefined) {
+			if (!retryAnswerId || this.ownedScope || this.practiceImageInput !== undefined || answers || suspendedOwnerId ||
+				text || graphContext || images || sideUpdates || inputId || saveMarkdown) throw new Error("Invalid DSH answer receipt");
+			// Wake the existing session like the manual Continue fallback. The
+			// full answer and all its images are already in DSH's durable history.
+			return this.submit({ retryAnswerId, parts: [{ type: "text", text: "Continue" }] }, stream);
+		}
 		if (saveMarkdown !== undefined && (answers !== undefined || images !== undefined || graphContext !== undefined ||
 			sideUpdates !== undefined || typeof text !== "string" || !text.trim())) {
 			throw new Error("Invalid classroom note request");
@@ -893,7 +896,7 @@ class ActiveLesson {
 		}
 	}
 
-	private async run({ parts, inputId, answers, sideUpdates, saveMarkdown, suspendedOwnerId }: LessonInput, stream?: Stream) {
+	private async run({ parts, inputId, answers, sideUpdates, saveMarkdown, suspendedOwnerId, retryAnswerId }: LessonInput, stream?: Stream) {
 		const { agent } = this.handle;
 		const first = this.legacy && !this.legacy.finished ? this.legacy : undefined;
 		if (first && (first.owner.inputId !== inputId || first.messageId || answers || sideUpdates?.length)) {
@@ -904,6 +907,9 @@ class ActiveLesson {
 		const before = agent.session.seq;
 		await this.log.sync(agent.session);
 		this.log.check(answers, suspendedOwnerId);
+		if (retryAnswerId && this.log.failedAnswer?.receipt.answerIds.at(-1) !== retryAnswerId) {
+			throw new Error("DSH answer receipt changed");
+		}
 		// A confirmation belongs to the last settled reply of this exact
 		// course. Neither natural-language requests nor a prior answer confer
 		// file access, and the grant itself is not sent to the model.
@@ -930,7 +936,7 @@ class ActiveLesson {
 		if (this.cancelled) throw new Error("Lesson cancelled");
 		if (this.closing || agent.status !== "idle") throw new Error("Lesson is unavailable");
 		// The DSH log requires JSON values, including every optional source field.
-		const source = answers ? {
+		const source = retryAnswerId ? { kind: "learnharness-retry" as const, answerId: retryAnswerId } : answers ? {
 			kind: "learnharness-answer" as const,
 			questions: answers.map(a => a.seq), answerIds: answers.map(a => a.id),
 			...(inputId ? { inputId } : {}),
@@ -1040,7 +1046,7 @@ class ActiveLesson {
 			await Promise.race([agent.whenIdle(), queued.promise]);
 			await agent.ctx.sessions.flush(agent.session);
 			await this.log.sync(agent.session, through);
-			if (end?.kind === "error") throw new ClassroomModelError(end.error);
+			if (end?.kind === "error") throw new ClassroomModelError(this.log.failedAnswer?.failure ?? modelFailure(end.error));
 			if (end?.kind !== "completed") throw new Error(`Lesson ended: ${end?.kind ?? "unknown"}`);
 			this.log.assertCommitted(turn);
 			const text = replies.join("");

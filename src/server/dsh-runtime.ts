@@ -427,7 +427,8 @@ async function courseWorkspace(record: ChatRecord, input?: TurnInput) {
 	}
 	const prefs = index.courses[record.id]!;
 	const cwd = prefs.spaceId ? checkedRoot(spaceForCourse(index, record.id).root) : undefined;
-	const reuse = !input || input.type === "steers" || input.type === "retry" || input.type === "continue" || input.type === "retry-question";
+	const reuse = !input || input.type === "steers" || input.type === "retry" || input.type === "continue" ||
+		input.type === "retry-question" || input.type === "retry-answer";
 	const route = courses.prepareRoute(record.id, prefs, reuse ? undefined : input.type === "text" ? input.text : "",
 		record.messages.length > 0 && prefs.lastLane !== "create");
 	return { workspace: { cwd, mode: route.mode, permission: prefs.permission }, commit() {

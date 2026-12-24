@@ -1,5 +1,5 @@
-import type { DshModelFailure, DshTurnDiagnostic, LessonSpec } from "../core/contracts/dsh-classroom.ts";
-import { diagnosticDisplayId } from "../core/dsh-diagnostic.ts";
+import type { DshModelFailure, DshTurnDiagnostic, LessonResult, LessonSpec } from "../core/contracts/dsh-classroom.ts";
+import { diagnosticDisplayId, isDshAnswerId } from "../core/dsh-diagnostic.ts";
 
 /** Only fixed strings cross the classroom boundary. Provider errors can include private input. */
 export function answerFailure(error: unknown): string {
@@ -24,6 +24,9 @@ function failureFacts(error: unknown, stage: DshTurnDiagnostic["stage"]): DshMod
 		const status = cause?.status;
 		return {
 			code,
+			...(stage === "reply" && isDshAnswerId(cause?.retryAnswerId) &&
+				typeof cause.at === "number" && Number.isSafeInteger(cause.at) && cause.at > 0 &&
+				Number.isFinite(new Date(cause.at).valueOf()) && { retryAnswerId: cause.retryAnswerId, at: cause.at }),
 			...(typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 && { status }),
 			...(cause?.reason === "invalid_api_key" && { reason: cause.reason }),
 		};
@@ -45,6 +48,14 @@ function failureFacts(error: unknown, stage: DshTurnDiagnostic["stage"]): DshMod
 
 export function turnDiagnosticFor(error: unknown, route: LessonSpec["model"],
 	saved: DshTurnDiagnostic["saved"], stage: DshTurnDiagnostic["stage"]): DshTurnDiagnostic {
-	return { ...failureFacts(error, stage), at: Date.now(), stage, saved,
+	return { at: Date.now(), ...failureFacts(error, stage), stage, saved,
 		provider: diagnosticDisplayId(route.provider), model: diagnosticDisplayId(route.model) };
+}
+
+/** A restored failure still belongs to the original route, even when the
+ * learner has already selected a replacement. Use the live sanitizers. */
+export function recoveredAnswerFailure({ failure, provider, model }: NonNullable<LessonResult["failedAnswer"]>) {
+	const error = new Error("DSH request failed: " + failure.code, { cause: failure });
+	const diagnostic = turnDiagnosticFor(error, { provider: provider ?? "", model: model ?? "" }, "answer", "reply");
+	return { errorText: answerFailure(error), diagnostic };
 }
