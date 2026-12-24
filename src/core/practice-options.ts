@@ -8,6 +8,11 @@ type PracticeOptions = {
 	prompt: string;
 	afterOptions?: string;
 	options: { answer: string; label: string }[];
+	/** True only for judgeOptions' synthesized 正确/错误 pair: the statement
+	 *  itself never carried these options, so a bare-letter submission is
+	 *  ambiguous to the grading model — selections write the full label
+	 *  instead, and pose-time normalization appends them to the statement. */
+	synthesized?: boolean;
 };
 
 export function isPracticeFillBlank(statement: string): boolean {
@@ -60,6 +65,7 @@ function judgeOptions(statement: string, visible: string): PracticeOptions | nul
 	return {
 		kind: "single",
 		prompt: statement,
+		synthesized: true,
 		options: english
 			? [{ answer: "A", label: "A. True" }, { answer: "B", label: "B. False" }]
 			: [{ answer: "A", label: "A、正确" }, { answer: "B", label: "B、错误" }],
@@ -152,15 +158,17 @@ export function practiceSelection(problem: PracticeOptions, draft: string) {
 	const multiple = problem.kind === "multiple";
 	const text = line.trim();
 	const letters = text.normalize("NFKC").toUpperCase();
+	const byLabel = new Map(problem.options.map((o) => [o.label.normalize("NFKC").toUpperCase(), o.answer]));
+	const token = letters.split(/[、,.\s]+/u)[0] ?? "";
 	const values = problem.kind === "bank" ? [text] :
-		multiple ? letters.split(/[、, \t]+/) : [letters];
+		multiple ? letters.split(/[、, \t]+/) : [byLabel.get(letters) ?? token];
 	const selected = new Set(values.every(value => answers.includes(value)) ? values : []);
 	return {
 		selected,
 		choose(answer: string) {
 			const chosen = multiple
 				? answers.filter(value => selected.has(value) !== (answer === value)).join("、")
-				: answer;
+				: problem.synthesized ? problem.options.find((o) => o.answer === answer)?.label ?? answer : answer;
 			const rest = selected.size ? draft.slice(line.length) : draft && "\n" + draft;
 			return chosen ? chosen + rest : rest.slice(1);
 		},

@@ -14,6 +14,7 @@ import { activeProblemOf, activeProblemOccurrenceOf, latestPracticeSubmissionTex
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { dshOwned, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import type { RetestTurn } from "./dsh-retest-practice.ts";
+import { parsePracticeOptions } from "../core/practice-options.ts";
 import { previousMaterial, withCaseMaterial } from "./dsh-case.ts";
 import { markLessonComplete } from "./dsh-note-events.ts";
 
@@ -187,6 +188,10 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 				input = { ...input, statement: turn.retest.statement, target: undefined, retestMultiple: turn.retest.multiple };
 				if (turn.retest.attachments) input.attachments = turn.retest.attachments;
 				else delete input.attachments;
+				// Same judge normalization as pose-time: a bare original statement
+				// gets its canonical pair so grading reads A=正确 unambiguously.
+				const parsedJudge = parsePracticeOptions(input.statement);
+				if (parsedJudge?.synthesized) input.statement = input.statement.trimEnd() + "\n" + parsedJudge.options.map((o) => o.label).join("\n");
 				// The original already includes its own context, exclusively.
 				delete input.caseMaterial;
 			}

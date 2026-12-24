@@ -3,6 +3,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { LanguageProvider } from "../components/ui-language.tsx";
 import { isPracticeFillBlank, parsePracticeOptions, practiceSelection } from "../src/core/practice-options.ts";
+import { problemTool } from "../src/agent/tools/practice.ts";
 
 const prefix = process.env.LH_RELEASE_PREFIX;
 process.env.LH_RELEASE_PREFIX = "dsh-";
@@ -102,8 +103,16 @@ test("explicit judge questions fall back to binary single-choice options when no
 	assert.deepEqual(parsePracticeOptions(zhStatement), {
 		kind: "single",
 		prompt: zhStatement,
+		synthesized: true,
 		options: [{ answer: "A", label: "A、正确" }, { answer: "B", label: "B、错误" }],
 	});
+	// Synthesized selections write the full label (bare "A" was ambiguous to
+	// the grading model, which never saw authored options — Q109), and a
+	// draft holding the full label is recognized back as that option.
+	const synthesized = parsePracticeOptions(zhStatement)!;
+	assert.equal(practiceSelection(synthesized, "").choose("A"), "A、正确");
+	assert.equal(practiceSelection(synthesized, "A、正确\n理由").selected.has("A"), true);
+	assert.equal(practiceSelection(synthesized, "A").selected.has("A"), true);
 	for (const text of [
 		"【判断题】TCP 是无连接协议。",
 		"### 第 2 题 · 判断题\n\nHTTPS 默认使用 443 端口。",
@@ -117,6 +126,7 @@ test("explicit judge questions fall back to binary single-choice options when no
 		assert.deepEqual(parsePracticeOptions(text), {
 			kind: "single",
 			prompt: text,
+			synthesized: true,
 			options: [{ answer: "A", label: "A、正确" }, { answer: "B", label: "B、错误" }],
 		}, text);
 	}
@@ -129,6 +139,7 @@ test("explicit judge questions fall back to binary single-choice options when no
 		assert.deepEqual(parsePracticeOptions(text), {
 			kind: "single",
 			prompt: text,
+			synthesized: true,
 			options: [{ answer: "A", label: "A. True" }, { answer: "B", label: "B. False" }],
 		}, text);
 	}
@@ -208,13 +219,13 @@ test("DSH option clicks edit the native field, restore focus and wait for explic
 	assert.deepEqual(Array.from(host.querySelectorAll("[role=radio]"), el => el.textContent), ["A、正确", "B、错误"]);
 	assert.match(host.textContent!, /判断题：这个命题是否成立？请说明理由。/);
 	await click("A");
-	assert.equal(field().textContent, "A");
+	assert.equal(field().textContent, "A、正确", "synthesized judge click writes the full label, not a bare letter");
 	await click("B");
-	assert.equal(field().textContent, "B");
+	assert.equal(field().textContent, "B、错误");
 	await show("True or false: Water boils at 100°C.");
 	assert.deepEqual(Array.from(host.querySelectorAll("[role=radio]"), el => el.textContent), ["A. True", "B. False"]);
 	await click("B");
-	assert.equal(field().textContent, "B");
+	assert.equal(field().textContent, "B. False");
 	// 第80题 shape: a figure-referencing pose with no captured figure degrades
 	// with an explicit notice (options still answerable); with an attachment
 	// snapshot the notice is gone and the attachment strip renders.
@@ -326,4 +337,13 @@ test("reopening Practice Details retries a failed topic read and reuses the succ
 	await f.click(second!);
 	assert.match(box()?.textContent ?? "", /Recursion/);
 	assert.equal(reads, 3, "a successful map remains shared across cards");
+});
+
+test("pose normalization appends canonical judge options to bare judge statements (Q109)", () => {
+	const tool = problemTool({ problemActive: false });
+	const prepared = tool.prepareArguments!({ statement: "判断题：数据不出域时，模型、日志都要落约定边界内。", mode: "discrimination", modelSolution: "对" }) as { statement: string };
+	assert.match(prepared.statement, /A、正确\nB、错误$/);
+	const authored = "判断题：命题成立吗？\nA、对\nB、错";
+	const untouched = tool.prepareArguments!({ statement: authored, mode: "discrimination", modelSolution: "对" }) as { statement: string };
+	assert.equal(untouched.statement, authored);
 });

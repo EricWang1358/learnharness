@@ -15,6 +15,7 @@
  */
 
 import { Type, type Static } from "typebox";
+import { parsePracticeOptions } from "../../core/practice-options.ts";
 import { practiceProblemInputSchema, problemFigureMissing, concludeRefusal, textEndsWithOpenPrompt, isSnapshotId, type ProblemAttachment } from "../../core/practice-problems.ts";
 import type { AgentTool, ToolCallHooks } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
@@ -90,11 +91,22 @@ export function problemTool(
 			"traces and answer commits arrive back as labeled messages. The modelSolution rides this call's " +
 			"arguments and stays hidden from the learner until you conclude (conclude shows it verbatim — the " +
 			"reveal needs no new field). Only one problem may be active — conclude it before posing the next. " +
+			"For a true/false (判断题) statement with no authored options, the canonical A、正确 / B、错误 pair is appended to the statement for you, so a bare A submission later unambiguously means 正确. " +
 			"When the statement refers to a figure the learner must see (图中文字 / 如图所示 / as shown …), first capture the figure with show_image (for a PDF: show_image with the path, page, and crop) and pass its snapshotId in attachments — a pose about an unseen figure is refused.",
 		parameters: problemInputObject,
 		executionMode: "sequential",
 		prepareArguments: (args: unknown) => {
-			const healed = healEncodedArguments(args, problemInputObject);
+			const healed = { ...(healEncodedArguments(args, problemInputObject) as Record<string, unknown>) };
+			// JUDGE FALLBACK (Q109): a true/false statement with no authored options
+			// gets the canonical pair appended at pose time, so the persisted
+			// statement itself carries the A=正确/B=错误 mapping the grading
+			// model reads — synthesized UI options alone left bare-letter
+			// submissions ambiguous.
+			const poseStatement = (healed as { statement?: unknown }).statement;
+			if (typeof poseStatement === "string") {
+				const parsedJudge = parsePracticeOptions(poseStatement);
+				if (parsedJudge?.synthesized) (healed as { statement: string }).statement = poseStatement.trimEnd() + "\n" + parsedJudge.options.map((o) => o.label).join("\n");
+			}
 			// TARGET NORMALIZATION (owner round 9): names silently become ids —
 			// the RECORD carries canonical ids (the mastery trace groups on
 			// them); unresolvable strings pass through for execute to reject.
