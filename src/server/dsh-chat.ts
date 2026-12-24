@@ -31,7 +31,7 @@ import { CREATOR_DELEGATION_PROMPT, DELEGATION_PROMPT, assistantStatusTool, dele
 import { LESSON_END_PROMPT, markLessonComplete, noteEvent, practiceNoteEvent } from "./dsh-note-events.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { effectiveSettings, stores } from "./stores.ts";
-import { teachingPreferenceSection } from "./dsh-teaching-preferences.ts";
+import { masteryFlavorSection, teachingPreferenceSection } from "./dsh-teaching-preferences.ts";
 import { checkFollowup, evidenceForTeacher, probeFollowup } from "./dsh-evidence.ts";
 import { DSH_GRAPH_PROMPT, dshGraphTool } from "./dsh-graph.ts";
 import { pickerGraph, studyGraphFor } from "./graph.ts";
@@ -140,7 +140,9 @@ function phaseSpec(binding: Binding, chatId: string, teacher: boolean) {
 	const canCloseLesson = desktop?.workspace.mode === "learn";
 	if (canCloseLesson) desktopTools.push(markLessonComplete);
 	const workspace = desktop?.workspace;
-	const studyPreferences = teachingPreferenceSection(agent.teaching, binding.practice ? "practice" : teacher ? "teacher" : "prober", workspace);
+	const phase = binding.practice ? "practice" : teacher ? "teacher" : "prober";
+	const studyPreferences = [teachingPreferenceSection(agent.teaching, phase, workspace),
+		masteryFlavorSection(agent.teachingFlavor, phase, workspace)].filter(Boolean).join("\n\n");
 	const canMakeDemo = workspace?.mode === "create" && workspace.role !== "assistant" && workspace.cwd &&
 		(workspace.permission === "workspace-write" || workspace.permission === "danger-full-access");
 	const desktopPrompt = [canMakeDemo ? CREATOR_DELEGATION_PROMPT : DELEGATION_PROMPT, RENAME_PROMPT,

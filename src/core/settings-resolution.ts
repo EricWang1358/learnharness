@@ -85,6 +85,7 @@ export interface EffectiveSettings {
 	dictation: Required<DictationServiceSettings> & DictationSettings;
 	agent: {
 		teaching?: AgentSettings["teaching"];
+		teachingFlavor?: AgentSettings["teachingFlavor"];
 		workerRequestConcurrency: number;
 		models: Record<BackgroundModelRole, EffectiveModelSpec | undefined>;
 		/** Delta map as stored — consumers resolve absent key → enabled. */
@@ -228,6 +229,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			workerRequestConcurrency: agent.workerRequestConcurrency ?? FACTORY_SETTINGS.agent.workerRequestConcurrency,
 			models,
 			...(agent.teaching && { teaching: agent.teaching }),
+			...(agent.teachingFlavor && { teachingFlavor: agent.teachingFlavor }),
 			tools: agent.tools ?? {},
 			prompts: agent.prompts ?? {},
 			search: agent.search ?? {},

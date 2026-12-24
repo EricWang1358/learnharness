@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { ArrowUpRight, Undo2 } from "lucide-react";
-import { TEACHING_CHOICES, type AgentSettings, type TeachingPreference, type TeachingPreferences } from "@/src/core";
+import { TEACHING_CHOICES, type AgentSettings, type TeachingFlavor, type TeachingPreference, type TeachingPreferences } from "@/src/core";
 import { DshPicker } from "../dsh/picker";
 import { useUiText } from "../ui-language";
 import { PreferenceRow } from "./classroom-preferences";
@@ -20,6 +20,24 @@ export function TeachingPreferencesPanel({ agent, save, openMechanics }: {
 	const t = useUiText();
 	const [saving, setSaving] = useState(false);
 	const prefs = agent?.teaching ?? {};
+	const flavor = agent?.teachingFlavor ?? {};
+	async function updateFlavor(key: keyof TeachingFlavor, on: boolean) {
+		if (saving) return;
+		setSaving(true);
+		try {
+			const next: TeachingFlavor = { ...flavor, [key]: on };
+			await save({ ...agent, teachingFlavor: Object.keys(next).length ? next : undefined });
+		} finally { setSaving(false); }
+	}
+	function flavorRow(key: keyof TeachingFlavor, label: string, hint: string) {
+		const value = flavor[key] !== false ? "on" : "off";
+		const options = [{ value: "on", label: t("开启"), hint: t("默认开启，下一轮起生效") }, { value: "off", label: t("停用"), hint: t("下一轮起不再使用这条规则") }];
+		const selected = options.find(o => o.value === value)!;
+		return <PreferenceRow label={t(label)} hint={t(hint)}>
+			<DshPicker label={t(label)} value={value} options={options} busy={saving} testId={"teaching-flavor-" + key}
+				onChange={next => void updateFlavor(key, next === "on")} />
+		</PreferenceRow>;
+	}
 	const [preview, setPreview] = useState<StudyPreset>();
 	const presetTrigger = useRef<HTMLButtonElement | null>(null);
 	const [undo, setUndo] = useState<{ name: string; before: TeachingPreferences; after: TeachingPreferences }>();
@@ -119,6 +137,12 @@ export function TeachingPreferencesPanel({ agent, save, openMechanics }: {
 			{row("materials")}
 			{prefs.materials === "original" && <p className="ds-preferences-description" role="note">{t("保留原题时，出题偏好只用于新编题。")}</p>}
 			{row("feedback")}
+		</div>
+		<div className="dsh-card">
+			<strong>{t("教学风味")}</strong>
+			<p className="ds-preferences-description">{t("可选的练习与掌握判断规则，默认开启；关闭后下一轮起不再注入。")}</p>
+			{flavorRow("crossContextMastery", "跨场景结案", "判「学会」需在 2 个不同场景各答对一次；同一场景连对或近期有错不算结案。")}
+			{flavorRow("guessCalibrate", "先猜再作对账", "每轮最多 1–2 次让学员先预判会不会，做完后对照「过度自信 / 过于保守」简短归因。")}
 		</div>
 	</section>;
 }

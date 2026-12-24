@@ -1,5 +1,5 @@
 import type { DshWorkspace } from "../core/contracts/dsh-classroom.ts";
-import type { TeachingPreference, TeachingPreferences } from "../core/teaching-preferences.ts";
+import type { TeachingFlavor, TeachingPreference, TeachingPreferences } from "../core/teaching-preferences.ts";
 
 type Phase = "prober" | "teacher" | "practice";
 const guidance: { [K in TeachingPreference]: Record<NonNullable<TeachingPreferences[K]>, string> } = {
@@ -60,5 +60,30 @@ export function teachingPreferenceSection(prefs: TeachingPreferences | undefined
 	}
 	return lines.length
 		? "Study preferences, subject to the learner's current request, available tools and time:\n" + lines.join("\n")
+		: "";
+}
+
+const crossContextRule =
+	"Cross-context mastery rule (for declaring a weakness or concept mastered/resolved — never delay grading or concluding a single answered problem): a single correct answer or repeated correct answers in the same scenario are not enough to call a concept mastered. Require correct answers in 2 distinct scenarios — e.g. a different problem type, a changed surface context, or a new representation. A recent wrong answer or an explicit 'still confused / I don't get it' overrides prior correct answers and keeps the concept unmastered. Two distinct scenarios earn at most 'provisionally mastered / ready to confirm': ask a brief confirmation check rather than declaring permanent mastery.";
+
+const guessCalibrateRule =
+	"Guess-then-reconcile calibration: at most 1–2 times per conversation (prefer questions the learner claims to know, previously seen problem types, or review-due material), ask the learner to predict how likely they are to get it right before attempting (e.g. sure / roughly / not sure, or a rough probability). After the attempt, reconcile prediction with outcome in a short read: sure but wrong → do not lecture first; ask which step gave them that confidence to surface premature pattern-matching; unsure but right → note they can move one level up in difficulty, while still verifying on a fresh check; accurate prediction → say nothing extra and move on. Keep it natural; never turn it into a ritual on every question.";
+
+/** Optional flavor switches (both default ON) for learn + practice in the
+ *  learn workspace. Lives in the per-turn dynamic studyPreferences section:
+ *  turning a switch off withdraws its paragraph on the next turn. */
+export function masteryFlavorSection(
+	flavor: TeachingFlavor | undefined,
+	phase: Phase,
+	workspace?: DshWorkspace,
+): string {
+	const activeLearnOrPractice = (workspace?.mode === "learn" || phase === "practice") &&
+		workspace?.mode !== "create" && workspace?.role !== "assistant";
+	if (!activeLearnOrPractice) return "";
+	const lines: string[] = [];
+	if (flavor?.crossContextMastery !== false) lines.push(crossContextRule);
+	if (flavor?.guessCalibrate !== false) lines.push(guessCalibrateRule);
+	return lines.length
+		? "Mastery & calibration preferences (subject to the learner's explicit requests and preferences):\n" + lines.join("\n")
 		: "";
 }

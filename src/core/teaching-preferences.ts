@@ -1,3 +1,29 @@
+/** Optional flavor switches — default ON when omitted. Independent of
+ *  the enumerated TEACHING_CHOICES preferences so defaults keep the two
+ *  behavior switches active without writing to disk. */
+export interface TeachingFlavor {
+	crossContextMastery?: boolean;
+	guessCalibrate?: boolean;
+}
+
+export function parseTeachingFlavor(value: unknown, source: "api" | "disk" = "api"): TeachingFlavor | undefined {
+	if (value === undefined) return undefined;
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const result: TeachingFlavor = {};
+	for (const [key, entry] of Object.entries(value)) {
+		if (key !== "crossContextMastery" && key !== "guessCalibrate") {
+			if (source === "api") return;
+			continue;
+		}
+		if (typeof entry !== "boolean") {
+			if (source === "api") return;
+			continue;
+		}
+		Object.assign(result, { [key]: entry });
+	}
+	return result;
+}
+
 /** A missing field leaves the existing pedagogy intact. No learner text or
  *  credentials are part of these preferences. */
 export const TEACHING_CHOICES = {

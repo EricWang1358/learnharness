@@ -35,7 +35,7 @@ import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, parseDictationControls } from "../core/dictation.ts";
 import { normalizeBaseUrl, PROSE_FONT_MAX, PROSE_FONT_MIN, isImportConcurrency, parseClassroomPreferences, sanitizeDictationSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
-import { parseTeachingPreferences } from "../core/teaching-preferences.ts";
+import { parseTeachingFlavor, parseTeachingPreferences } from "../core/teaching-preferences.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
 export type SettingsBodyResult<T> =
@@ -171,6 +171,11 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 		const teaching = parseTeachingPreferences(raw.teaching);
 		if (!teaching) return { ok: false, error: "Invalid teaching preferences" };
 		if (Object.keys(teaching).length) settings.teaching = teaching;
+	}
+	if (raw.teachingFlavor !== undefined) {
+		const teachingFlavor = parseTeachingFlavor(raw.teachingFlavor, "api");
+		if (teachingFlavor === undefined) return { ok: false, error: "Invalid teaching flavor switches" };
+		if (Object.keys(teachingFlavor).length) settings.teachingFlavor = teachingFlavor;
 	}
 	if (raw.workerRequestConcurrency !== undefined) {
 		if (typeof raw.workerRequestConcurrency !== "number" || !Number.isSafeInteger(raw.workerRequestConcurrency) || raw.workerRequestConcurrency <= 0) {

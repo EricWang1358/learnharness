@@ -464,7 +464,7 @@ export async function startHost(onNativeTurn?: NativeTurn, privatePractice = fal
 			// DSH sends only changed sections. Keep edits out of the long teaching
 			// prefix. An empty section withdraws previously active preferences,
 			// even on a resumed session; it sends nothing on a default session.
-			if (lesson.workspace && !background) scope.systemPrompt.section({
+			if ((lesson.workspace || lesson.studyPreferences !== undefined) && !background) scope.systemPrompt.section({
 				name: "DSH Learn study preferences",
 				order: scope.systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX") + 1,
 				text: lesson.studyPreferences ?? "",
