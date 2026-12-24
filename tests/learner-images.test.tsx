@@ -242,7 +242,7 @@ describe("show_image", () => {
 		const image = await loadLearnerImage(p);
 		const result = await showImageTool.execute("call-s1", { path: p, caption: "  The breadboard, top view  " });
 		const expectedPath = fs.realpathSync.native(p);
-		assert.deepEqual(result.content, [{ type: "text", text: `Shown to the learner: ${expectedPath} (40×30).` }], "no image part reaches the model");
+		assert.deepEqual(result.content, [{ type: "text", text: `Shown to the learner: ${expectedPath} (40×30). Snapshot ID: ${image.snapshotId}. Pass this snapshotId in the problem tool's attachments when this figure belongs to a problem.` }], "no image part reaches the model; the snapshot id does, for problem attachments");
 		assert.deepEqual(result.details, {
 			path: expectedPath,
 			caption: "The breadboard, top view",

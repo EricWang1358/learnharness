@@ -136,11 +136,11 @@ function desktopTargets(statement: string, targets: unknown[], graphNodes: Pract
 }
 
 /** No native caret, plugin job, shell, or resumed receipt can authorize a practice tool. */
-export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () => boolean) {
+export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () => boolean, hasImageSnapshot?: (snapshotId: string) => boolean) {
 	const gate = { problemActive: false };
 	let active: { current(): boolean; terminalAction: boolean; retest?: RetestTurn; messages: readonly LhMessage[] } | undefined;
 	const problem = withCaseMaterial(problemTool(gate, graphNodes, graphEnabled
-		? (statement, targets) => desktopTargets(statement, targets, graphNodes, graphEnabled) : undefined), () => active?.messages ?? []);
+		? (statement, targets) => desktopTargets(statement, targets, graphNodes, graphEnabled) : undefined, hasImageSnapshot), () => active?.messages ?? []);
 	problem.description += " Verify all givens needed to solve this part are visible. DSH renders clickable choices. Put each labeled option (A. …, B. …) on its own line in the original order, then a blank line before any instructions. Do not assume the learner lacks buttons.";
 	if (graphEnabled) problem.description += " Use target only for a clear match to a known node ID or unique exact name. Otherwise omit it. Never invent nodes.";
 	const finish = concludeTool(gate);
@@ -181,6 +181,8 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 				// The model supplies its reasoning and solution. The exact text and
 				// option order on the card are owned by the selected original.
 				input = { ...input, statement: turn.retest.statement, target: undefined, retestMultiple: turn.retest.multiple };
+				if (turn.retest.attachments) input.attachments = turn.retest.attachments;
+				else delete input.attachments;
 				// The original already includes its own context, exclusively.
 				delete input.caseMaterial;
 			}

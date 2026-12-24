@@ -11,7 +11,7 @@ export {
 	defaultCoursePermission, desktopClassroom, dshProviders, lessonClarifications, syncDshPrimary,
 } from "./dsh-runtime.ts";
 export { classroomDesktop, courses, CourseError } from "./dsh-workspaces.ts";
-export { prepareRetestBatch } from "./dsh-retest-practice.ts";
+export { prepareRetestBatch, retestAttachmentImages } from "./dsh-retest-practice.ts";
 export { changed as notifyCourseChange } from "./dsh-activity.ts";
 export { dshWorkspaceGet, dshWorkspacePost } from "./dsh-workspace-http.ts";
 export { PREVIOUS_PRACTICE_READ_ONLY, previousPracticeReadOnly } from "./dsh-practice.ts";

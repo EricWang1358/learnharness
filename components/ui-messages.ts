@@ -1251,6 +1251,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"离线自测": "Offline review",
 		"返回选题": "Back to selection",
 		"原题预览": "Question preview",
+		"原题配图未随题下发，仍可作答。": "The original figure was not attached to this question — you can still answer.",
 		"选中此题": "Select this question",
 		"已选此题": "Selected",
 		"选择题目": "Select question",

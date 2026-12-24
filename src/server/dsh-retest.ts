@@ -4,6 +4,7 @@ import type { RetestAttempt, RetestCandidate, RetestDetail, RetestItem, RetestPa
 import { PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import { toolQuestionKind } from "../core/pending.ts";
 import { isPracticeFillBlank, parsePracticeOptions, practicePreview } from "../core/practice-options.ts";
+import { isSnapshotId, type ProblemAttachment } from "../core/practice-problems.ts";
 import { isCorrect, normalizeOptions, resolveCorrect } from "../core/question-core.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
 import { parseExplainInput, parseQuizInput } from "../core/tool-parts.ts";
@@ -160,8 +161,15 @@ function questionFields(record: ChatRecord, row: Omit<Occurrence, "reason">): Re
 	const quiz = row.kind === "quiz" ? quizFields(input, saved, result) : undefined;
 	const solution = quiz?.solution ?? result.revealText ?? (row.kind === "explain" ? text(saved?.committed) ?? text(parseExplainInput(input)?.correctAnswer)
 		: row.kind === "practice" ? text(input?.modelSolution) : undefined);
+	// Figure attachments ride the raw pose arguments, filtered to snapshots
+	// that still exist in the source record (a pruned snapshot drops out
+	// instead of rendering a broken image in review).
+	const attachments = (Array.isArray(input?.attachments) ? input.attachments : [])
+		.filter((a: ProblemAttachment) => isSnapshotId(a?.snapshotId) && !!record.imageSnapshots?.[a.snapshotId])
+		.map((a: ProblemAttachment) => ({ snapshotId: a.snapshotId, ...(typeof a.caption === "string" && a.caption ? { caption: a.caption } : {}) }));
 	return {
 		kind, question, context: pose.context, ...quiz,
+		...(attachments.length ? { attachments } : {}),
 		solution: [...new Set([row.embeddedSolution, solution].filter(Boolean))].join("\n\n") || undefined,
 	};
 }

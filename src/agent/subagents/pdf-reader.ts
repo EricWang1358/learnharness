@@ -14,7 +14,7 @@ import { providerEventObserver, type ProviderEventObserver } from "../provider-e
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
-import { getHeadless, renderOpenPdfPage, type HeadlessApi } from "./headless.ts";
+import { getHeadless, renderOpenPdfPage, type HeadlessApi, type PdfCrop } from "./headless.ts";
 import { documentToMarkdown } from "./pdf-markdown.ts";
 import { readPdfFigureFile } from "../tools/pdf-figure.ts";
 import { runSubagent, type ManagedSubagentExecution } from "./pi-run.ts";
@@ -113,11 +113,19 @@ export function createPdfTools(_pdfPath: string): Record<string, Tool> {
 		pdf_render: {
 			name: "pdf_render",
 			description:
-				"Render pages to images and show them to you for visual reading (equations, diagrams, layout). DPI: 100 text, 150 default, 200 dense small print. Max 6 pages per call.",
+				"Render pages to images and show them to you for visual reading (equations, diagrams, layout). DPI: 100 text, 150 default, 200 dense small print. Max 6 pages per call. Optional crop renders a fractional region (0..1 from top-left) of a single page.",
 			parameters: Type.Object({
 				pages: Type.String({ description: "Page spec, e.g. '1-3' or '2,5,8'" }),
 				dpi: Type.Optional(
 					Type.Integer({ minimum: 72, maximum: 300, description: "Render DPI (100 text / 150 default / 200 dense)" }),
+				),
+				crop: Type.Optional(
+					Type.Object({
+						x: Type.Number({ minimum: 0, maximum: 1, description: "Left edge as a fraction of page width (0..1)" }),
+						y: Type.Number({ minimum: 0, maximum: 1, description: "Top edge as a fraction of page height (0..1)" }),
+						width: Type.Number({ exclusiveMinimum: 0, maximum: 1, description: "Crop width as a fraction of page width (0..1)" }),
+						height: Type.Number({ exclusiveMinimum: 0, maximum: 1, description: "Crop height as a fraction of page height (0..1)" }),
+					}, { description: "Optional fractional crop region from top-left corner; allowed only when rendering a single page." }),
 				),
 			}),
 		},
@@ -311,13 +319,17 @@ async function runManagedPdfReader(
 						return project(say(text, { consulted: sent, read: sent }));
 					}
 					if (pages.length > RENDER_BATCH_CAP) return fail(`Render at most ${RENDER_BATCH_CAP} pages at once.`);
+					const parsedCrop = parsePdfCrop(args.crop);
+					if (!parsedCrop.ok) return fail(parsedCrop.error);
+					if (parsedCrop.crop && pages.length !== 1) return fail("crop can only be used when rendering a single page.");
+					const crop = parsedCrop.crop;
 					const dpi = numOr(args.dpi, 150);
-					opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
+					opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi${crop ? " (cropped)" : ""}`);
 					const content: AgentToolResult<unknown>["content"] = [];
 					const sent: number[] = [];
 					for (const page of pages) {
 						active.throwIfAborted();
-						const png = await renderOpenPdfPage(await doc.getPage(page), { dpi, fitLongSide: 2000 }, active);
+						const png = await renderOpenPdfPage(await doc.getPage(page), { dpi, fitLongSide: 2000, ...(crop ? { crop } : {}) }, active);
 						const image = await processImage(png, "image/png");
 						active.throwIfAborted();
 						if (image.ok) {
@@ -476,13 +488,18 @@ export async function runPdfReaderAgent(
 				const spec = String(args.pages ?? "1");
 				const dpi = numOr(args.dpi, 150);
 				const wanted = specNumbers(spec, RENDER_BATCH_CAP);
-				opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
+				const parsedCrop = parsePdfCrop(args.crop);
+				if (!parsedCrop.ok) return { kind: "text", text: `ERROR: ${parsedCrop.error}` };
+				if (parsedCrop.crop && wanted.length > 1) return { kind: "text", text: "ERROR: crop can only be used when rendering a single page." };
+				if (parsedCrop.crop && wanted.length === 0) return { kind: "text", text: "ERROR: no pages rendered (spec matched nothing?)" };
+				const crop = parsedCrop.crop;
+				opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi${crop ? " (cropped)" : ""}`);
 				const resize = engine.model.inputLimits?.images?.resize;
 				const rawFit = Math.max(resize?.maxWidth ?? 2000, resize?.maxHeight ?? 2000);
 				// Bound the canvas before allocation; processImage enforces the
 				// model's individual width, height and byte constraints afterward.
 				const fitLongSide = Number.isFinite(rawFit) && rawFit > 0 ? Math.min(2048, rawFit) : 2000;
-				const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi, fitLongSide });
+				const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi, fitLongSide, ...(crop ? { crop } : {}) });
 				if (pages.length === 0) return { kind: "text", text: "ERROR: no pages rendered (spec matched nothing?)" };
 				const images: RenderedPage[] = [];
 				for (const p of pages) {
@@ -731,6 +748,29 @@ function specNumbers(spec: string, cap: number): number[] {
 
 function numOr(v: unknown, dflt: number): number {
 	return typeof v === "number" && Number.isFinite(v) ? v : dflt;
+}
+
+function parsePdfCrop(raw: unknown): { ok: true; crop?: PdfCrop } | { ok: false; error: string } {
+	if (raw === undefined) return { ok: true };
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+		return { ok: false, error: "crop must be an object with numeric x, y, width, height fractions (0..1)." };
+	}
+	const { x, y, width, height } = raw as Record<string, unknown>;
+	if (
+		typeof x !== "number" || typeof y !== "number" ||
+		typeof width !== "number" || typeof height !== "number" ||
+		![x, y, width, height].every(Number.isFinite)
+	) {
+		return { ok: false, error: "crop x, y, width, and height must be finite numbers." };
+	}
+	if (width <= 0 || height <= 0) {
+		return { ok: false, error: "crop width and height must be greater than 0." };
+	}
+	const slack = 1e-9;
+	if (x < 0 || y < 0 || x + width > 1 + slack || y + height > 1 + slack) {
+		return { ok: false, error: "crop must lie inside the page (0 <= x, y; x + width <= 1; y + height <= 1)." };
+	}
+	return { ok: true, crop: { x, y, width, height } };
 }
 
 /** Cheap upfront readability probe — real parsing happens inside the tools. */

@@ -15,7 +15,7 @@
  */
 
 import { Type, type Static } from "typebox";
-import { practiceProblemInputSchema } from "../../core/practice-problems.ts";
+import { practiceProblemInputSchema, problemReferencesFigure, problemHasInlineFigure, isSnapshotId, type ProblemAttachment } from "../../core/practice-problems.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
 import { readTool } from "./read.ts";
@@ -35,7 +35,7 @@ import { healEncodedArguments, healToolRecord } from "./heal.ts";
 /** The record-reading context the gates need (the plan-tools idiom). */
 export interface PracticeToolContext {
 	chatId: string;
-	chatStore: { getChat(id: string): { messages: LhMessage[]; kind?: string } | null } & Partial<Pick<ChatStore, "saveImageSnapshot">>;
+	chatStore: { getChat(id: string): { messages: LhMessage[]; kind?: string; imageSnapshots?: Record<string, unknown> } | null } & Partial<Pick<ChatStore, "saveImageSnapshot">>;
 	/** The WHOLE-graph node list, read fresh per pose (owner round 9 — the
 	 *  mastery-trace contract): targets validate against every proposition,
 	 *  not just the session's picks, so pickless sessions and future
@@ -80,6 +80,7 @@ export function problemTool(
 	gate: PracticeGate,
 	graphNodes?: PracticeToolContext["graphNodes"],
 	selectTargets?: (statement: string, targets: unknown[]) => unknown[],
+	hasImageSnapshot?: (snapshotId: string) => boolean,
 ): AgentTool<typeof problemInputObject> {
 	return {
 		name: "problem",
@@ -88,7 +89,8 @@ export function problemTool(
 			"Pose one practice problem. Ends the turn — the learner works in the thinking field; their thinking " +
 			"traces and answer commits arrive back as labeled messages. The modelSolution rides this call's " +
 			"arguments and stays hidden from the learner until you conclude (conclude shows it verbatim — the " +
-			"reveal needs no new field). Only one problem may be active — conclude it before posing the next.",
+			"reveal needs no new field). Only one problem may be active — conclude it before posing the next. " +
+			"When the statement refers to a figure the learner must see (图中文字 / 如图所示 / as shown …), first capture the figure with show_image (for a PDF: show_image with the path, page, and crop) and pass its snapshotId in attachments — a pose about an unseen figure is refused.",
 		parameters: problemInputObject,
 		executionMode: "sequential",
 		prepareArguments: (args: unknown) => {
@@ -116,18 +118,42 @@ export function problemTool(
 			return { ...(healed as Record<string, unknown>), target: normalized } as never;
 		},
 		execute: async (_toolCallId, input) => {
-			return admitPracticeProblem(gate, input, graphNodes) ?? problemResult();
+			return admitPracticeProblem(gate, input, graphNodes, "problem", hasImageSnapshot) ?? problemResult();
 		},
 	};
 }
 
 /** One synchronous admission for native AND plugin poses; no await can split the gate. */
-export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[] }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem") {
+export function admitPracticeProblem(
+	gate: PracticeGate,
+	input: { target?: string[]; statement?: string; caseMaterial?: string; attachments?: ProblemAttachment[] },
+	graphNodes?: PracticeToolContext["graphNodes"],
+	toolName = "problem",
+	hasImageSnapshot?: (snapshotId: string) => boolean,
+) {
 	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
 	if (graphNodes && input.target?.length) {
 		const list = graphNodes();
 		const unknown = input.target.filter(target => resolveTargetId(target, list) === null);
 		if (unknown.length) return invalidInputResult(toolName, [`target ${JSON.stringify(unknown)} is not a known proposition — targets must be proposition ids from the session context; if the material is not in the map, omit target entirely`]);
+	}
+	// FIGURE ATTACHMENTS (the 第80题 incident): a statement that points at a
+	// figure the learner must see is incomplete unless the figure actually
+	// rides along — as an attachment snapshot, or inline in the statement /
+	// case material. Refuse the pose (the model retries with the figure
+	// captured) instead of stranding the learner with an unanswerable card.
+	// Already-posed legacy poses are NOT rewritten — the dock degrades them
+	// with an explicit notice instead.
+	const attachments = input.attachments ?? [];
+	const malformed = attachments.filter(a => !isSnapshotId(a?.snapshotId));
+	if (malformed.length) return invalidInputResult(toolName, ["attachments[].snapshotId must be a 64-char hex snapshot id returned by show_image — capture the figure with show_image first, then pass its snapshotId"]);
+	if (hasImageSnapshot) {
+		const missing = attachments.filter(a => !hasImageSnapshot(a.snapshotId));
+		if (missing.length) return invalidInputResult(toolName, [`attachment snapshot(s) ${missing.map(a => a.snapshotId.slice(0, 8) + "…").join(", ")} do not exist in this session — capture the figure with show_image in this session first, then pass its snapshotId`]);
+	}
+	if (typeof input.statement === "string" && problemReferencesFigure(input.statement) && !attachments.length &&
+		!problemHasInlineFigure(input.statement, input.caseMaterial)) {
+		return invalidInputResult(toolName, ["the statement refers to a figure (图中/如图/as shown …) but no figure is attached — capture the actual figure with show_image (for a PDF: show_image with the PDF path, page, and crop) and pass its snapshotId in attachments, or put the figure inline in the statement. Never pose a question about a figure the learner cannot see."]);
 	}
 	gate.problemActive = true;
 	return undefined;
@@ -208,7 +234,7 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 	// keep their own (target-normalizing) prepareArguments as the composed
 	// inner pass; the double heal is idempotent by construction.
 	return healToolRecord({
-		problem: problemTool(gate, ctx.graphNodes),
+		problem: problemTool(gate, ctx.graphNodes, undefined, (snapshotId) => !!ctx.chatStore.getChat(ctx.chatId)?.imageSnapshots?.[snapshotId]),
 		conclude: concludeTool(gate),
 		read: readTool,
 		ls: lsTool,

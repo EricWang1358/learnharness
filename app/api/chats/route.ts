@@ -4,7 +4,7 @@ import {
 } from "@/src/core";
 import {
 	classroomDesktop, compactionInFlight, CourseError, courses, createChat, defaultCoursePermission, desktopAPIAuthorized, desktopClassroom, prepareRetestBatch,
-	isTurnRunning, lessonClarifications, listChats, markNewPrivateDshBetaCourse, notifyCourseChange,
+	isTurnRunning, lessonClarifications, listChats, markNewPrivateDshBetaCourse, notifyCourseChange, retestAttachmentImages,
 	privateDshBetaApiMatches, privateDshBetaCourseIds, privateDshBetaDenied, privateDshBetaOwnsCourse,
 	privateDshBetaRequested, privateDshBetaRequestAuthorized, privateDshBetaRuntimePresent,
 	privateDshBetaUnavailable, readPrivateBetaDshDefault, readSettingsRecord, stores, titleFromPrompt,
@@ -155,6 +155,13 @@ export async function POST(req: Request) {
 		}
 	}
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
+	// Retest figure snapshots are owned by the SOURCE sessions; copy the
+	// selected originals' images into the new record (same snapshot ids) so
+	// replayed attachments resolve — and pass admission — in this session.
+	if (retestBatch) {
+		for (const { snapshotId, image } of retestAttachmentImages(courses, stores.chatStore, retestBatch, typeof draft?.space === "string" ? draft.space : undefined))
+			stores.chatStore.saveImageSnapshot(chat.id, snapshotId, image);
+	}
 	if (permission) {
 		courses.birth(chat.id, permission, undefined, {
 			mode: isDshMode(draft?.mode) ? draft.mode : undefined,

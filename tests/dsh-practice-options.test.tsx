@@ -158,8 +158,8 @@ test("DSH option clicks edit the native field, restore focus and wait for explic
 	t.after(fixture.close);
 	const host = fixture.document.body;
 	const sent: string[] = [];
-	const show = async (statement: string, retestMultiple?: boolean) => {
-		const input = { statement, modelSolution: "PRIVATE SOLUTION", retestMultiple };
+	const show = async (statement: string, retestMultiple?: boolean, attachments?: Array<{ snapshotId: string; caption?: string }>) => {
+		const input = { statement, modelSolution: "PRIVATE SOLUTION", retestMultiple, attachments };
 		await fixture.render(<LanguageProvider initial="en">
 			<PracticeDock key={statement} problemCallId="p" input={input} retestProgress={retestMultiple ? "1 / 2" : undefined}
 				expanded onExpand={() => {}} onSubmit={text => sent.push(text)} />
@@ -215,6 +215,18 @@ test("DSH option clicks edit the native field, restore focus and wait for explic
 	assert.deepEqual(Array.from(host.querySelectorAll("[role=radio]"), el => el.textContent), ["A. True", "B. False"]);
 	await click("B");
 	assert.equal(field().textContent, "B");
+	// 第80题 shape: a figure-referencing pose with no captured figure degrades
+	// with an explicit notice (options still answerable); with an attachment
+	// snapshot the notice is gone and the attachment strip renders.
+	const figureStatement = "### 第 80 题 · 中等·单选题\n\n图中文字可能带来的安全问题是？\nA. 注入指令污染后续工具参数\nB. 一定降低费用\nC. 自动通过评测\nD. 无任何风险";
+	await show(figureStatement);
+	assert.ok(host.querySelector('[data-testid="problem-figure-missing"]'), "legacy nude figure pose shows the missing-figure notice");
+	assert.equal(host.querySelectorAll("[data-practice-option]").length, 4);
+	await click("A");
+	assert.equal(field().textContent, "A");
+	await show(figureStatement, undefined, [{ snapshotId: "a".repeat(64), caption: "图中文字" }]);
+	assert.equal(host.querySelector('[data-testid="problem-figure-missing"]'), null);
+	assert.ok(host.querySelector('[data-testid="problem-attachments"]'), "attached figure renders its strip");
 	await show("程序输出为________。");
 	assert.equal(host.querySelector("[data-practice-option]"), null);
 	assert.equal(field().getAttribute("aria-placeholder"), "Type your answer…");

@@ -4,8 +4,9 @@ import { useContext, useEffect, useState } from "react";
 import { ChatActionsContext } from "@/components/chat";
 import type { ImageSnapshot } from "@/src/core";
 
-export function useImageSnapshot(snapshotId?: string, explicitRetry = false) {
-	const chatId = useContext(ChatActionsContext)?.chatId;
+export function useImageSnapshot(snapshotId?: string, explicitRetry = false, chatIdOverride?: string) {
+	const contextChatId = useContext(ChatActionsContext)?.chatId;
+	const chatId = chatIdOverride ?? contextChatId;
 	const key = chatId && snapshotId ? `${chatId}/${snapshotId}` : undefined;
 	const [requested, request] = useState({ key, attempt: 0 });
 	// Returning to an old image is a fresh visit, not a replay of its retry.

@@ -11,6 +11,7 @@ import { selectedModelUnavailable, useModelSetup } from "../setup-cta";
 import { SessionStarter } from "../start-session";
 import { useUiText } from "../ui-language";
 import { checkRetest, retestProblem, retestResponse, retestSource, variantDraft, type RetestProblem } from "./retest-problem";
+import { MissingFigureNotice, ProblemAttachments } from "../problem-attachments";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 
 export type RetestDraft = {
@@ -166,6 +167,8 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 						<Shuffle size={14} />{t("换个条件")}</button>}
 				</div>
 				{detail.context && <div className="ds-retest-context"><HostMarkdown text={detail.context} passiveLinks /></div>}
+				<ProblemAttachments attachments={detail.attachments} chatId={detail.course} />
+				<MissingFigureNotice statement={detail.question} caseMaterial={detail.context} attachments={detail.attachments} />
 				<div className="lh-question-text ds-retest-question"><HostMarkdown text={problem.prompt} passiveLinks /></div>
 				{choices.length > 0 && (showChoices || showAnswer) && !skipped && <div className="ds-retest-options lh-question-text"
 					role={problem.multiple ? "group" : "radiogroup"} aria-label={t(problem.multiple ? "多选" : "单选")}>

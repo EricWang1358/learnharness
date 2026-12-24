@@ -27,6 +27,7 @@ export * from "./render-settings.ts";
 
 export * from "./question-core.ts";
 export { parsePracticeOptions, practiceSelection, practicePreview, isPracticeFillBlank } from "./practice-options.ts";
+export { problemReferencesFigure, problemHasInlineFigure, isSnapshotId, type ProblemAttachment } from "./practice-problems.ts";
 // The event bus (push architecture, 2026-10-02): vocabulary + emit/subscribe
 // for every layer; the browser shell consumes the types + the runtime names
 // through this barrel (shell law: pure core via @/src/core only).

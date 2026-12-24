@@ -1,4 +1,6 @@
 /** Serializable classroom state. The desktop host owns all absolute paths. */
+import type { ProblemAttachment } from "./practice-problems.ts";
+
 export type DshMode = "create" | "learn" | "smart";
 export type DshLane = Exclude<DshMode, "smart">;
 export type AccessLevel = "read-only" | "workspace-write" | "danger-full-access";
@@ -165,6 +167,8 @@ export type RetestDetail = RetestItem & {
 	correct?: number[];
 	solution?: string;
 	verdict?: string;
+	/** Figure screenshots belonging to the original problem (session snapshot ids in the source course). */
+	attachments?: ProblemAttachment[];
 	previous?: string;
 	thinking?: string;
 	readingThinking?: string;
@@ -174,7 +178,7 @@ export type RetestDetail = RetestItem & {
 
 /** Question-only payload. Keep personal responses and source identifiers on the host. */
 export type RetestQuestion = Pick<RetestDetail,
-	"kind" | "question" | "context" | "options" | "multiple" | "correct" | "solution">;
+	"kind" | "question" | "context" | "options" | "multiple" | "correct" | "solution" | "attachments">;
 
 // A negated pause ("不要暂停讲课", "don't pause the lesson") is
 // permission to keep teaching. Strip only that clause, never "不要做…".

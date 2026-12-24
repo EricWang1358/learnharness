@@ -271,7 +271,8 @@ export async function bindDshChat(classroom: Classroom, chatId: string, model: L
 	const binding: Binding = {
 		classroom, model, desktop, ready: false, legacyProvisioning: !!legacy,
 		practice: privatePractice ? createPracticeLane(() => [...stores.graphStore.readNodes(), ...topics],
-			desktop ? () => graphToolsEnabled(effectiveSettings()) : undefined) : undefined,
+			desktop ? () => graphToolsEnabled(effectiveSettings()) : undefined,
+			(snapshotId) => !!stores.chatStore.getChat(chatId)?.imageSnapshots?.[snapshotId]) : undefined,
 	};
 	bindings.set(chatId, binding);
 	let opened = false;

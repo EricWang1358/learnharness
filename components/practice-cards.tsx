@@ -27,6 +27,8 @@ import { createPortal } from "react-dom";
 
 import { PRACTICE_RESULTS } from "@/src/core";
 import { ThinkingBlock } from "@/components/thinking-block";
+import { MissingFigureNotice, ProblemAttachments } from "./problem-attachments";
+import type { ProblemAttachment } from "@/src/core";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -76,11 +78,13 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 	// statement — same container + eyebrow discipline as the answered card
 	// and the dock (which mirrors this in Slice D). The commitment never
 	// renders — only the call's statement.
-	const input = (part.input ?? {}) as { statement?: string };
+	const input = (part.input ?? {}) as { statement?: string; attachments?: ProblemAttachment[] };
 	const statement = typeof input.statement === "string" ? input.statement : "";
 	return (
 		<div data-testid="problem-card" className="lh-card-enter my-1 rounded-xl border bg-card p-4">
 			<CaseMaterial input={input} history />
+			<ProblemAttachments attachments={input.attachments} />
+			<MissingFigureNotice statement={statement} attachments={input.attachments} />
 			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dshPractice ? uiText("练习题") : uiText("Problem")}</div>
 			<div className="lh-prose text-[15px]">
 				<ToolContentResponse className="lh-question-text">{statement}</ToolContentResponse>

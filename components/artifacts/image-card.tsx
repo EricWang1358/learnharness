@@ -54,14 +54,20 @@ export function ImageCard({ part }: ArtifactPartProps) {
 }
 
 function StoredImageCard({ details }: { details: ShowImageDetails }) {
+	return <SnapshotImage snapshotId={details.snapshotId} path={details.path} caption={details.caption} />;
+}
+
+/** One session snapshot by id, optionally fetched from another session
+ *  (DSH retest previews live outside the source chat's context). */
+export function SnapshotImage({ snapshotId, path, caption, chatId }: { snapshotId: string; path?: string; caption?: string; chatId?: string }) {
 	const t = useUiText();
-	const { image, failed, retry, retrying } = useImageSnapshot(details.snapshotId, true);
+	const { image, failed, retry, retrying } = useImageSnapshot(snapshotId, true, chatId);
 	if (!image) return <div className="my-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
 		<span role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</span>
 		{retry && (failed || retrying) && <button type="button" className="underline hover:text-foreground"
 			aria-disabled={retrying || undefined} onClick={retry}>{t("Retry")}</button>}
 	</div>;
-	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} />;
+	return <ImagePresentation image={{ ...image, path: path ?? caption ?? "figure", caption }} />;
 }
 
 /** Resolved presentation shared by inline display, download and fullscreen. */

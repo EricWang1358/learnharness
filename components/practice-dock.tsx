@@ -14,6 +14,8 @@ import { useOptionalInteractionLayers, type InteractionLayersController } from "
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
 import { PracticeAnswer, isPracticeFillBlank } from "./practice-answer";
+import { MissingFigureNotice, ProblemAttachments } from "./problem-attachments";
+import type { ProblemAttachment } from "@/src/core";
 import { CaseMaterial } from "./case-material";
 import { STACKED_AREA_PAD } from "./question-layout";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
@@ -52,7 +54,7 @@ export interface PracticeDockProps {
 	grading?: PracticeGrading;
 	/** The pose's arguments — only the statement is the learner's (the
 	 *  mode badge would edge toward announcing the target; dropped). */
-	input: { statement: string; retestMultiple?: boolean; caseMaterial?: string };
+	input: { statement: string; retestMultiple?: boolean; caseMaterial?: string; attachments?: ProblemAttachment[] };
 	/** Collapse state, owned by the DockOverlay. */
 	expanded: boolean;
 	onExpand: () => void;
@@ -212,6 +214,8 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 				? cn("max-h-[var(--dock-max-h,55dvh)] overflow-y-auto border-b border-border/60", STACKED_AREA_PAD)
 				: "max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2"}>
 				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
+				<ProblemAttachments attachments={input.attachments} />
+				<MissingFigureNotice statement={input.statement} caseMaterial={input.caseMaterial} attachments={input.attachments} />
 				{interactive ? (
 					<PracticeAnswer statement={input.statement} retestMultiple={retestProgress ? input.retestMultiple : undefined}
 						value={thinking} onChange={changeThinking} focusInput={focusInput} />
