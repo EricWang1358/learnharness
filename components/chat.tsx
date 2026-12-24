@@ -91,8 +91,9 @@ import {
 	type LhViewMessage,
 	type ModelSlotName,
 } from "@/src/core";
-import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
+import { PlanBlock, PlanPopup, SessionPlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planHasNodes } from "@/components/plan-window";
+import { useSessionPlanOpening } from "./session-plan-opening";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
@@ -116,6 +117,7 @@ import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
+import { useNativeFloatingSideThread } from "./native-floating-side-thread";
 import { useRouter } from "next/navigation";
 import { PracticeDock, resumePracticeInput, type PracticeGrading } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
@@ -486,30 +488,11 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 
 // A Chat is keyed by course. Only the chip and popup subscribe to this
 // switch so toggling the plan never rebuilds the lesson or its editors.
-function createPlanControl() {
-	let open = false;
-	const listeners = new Set<() => void>();
-	const set = (value: boolean) => {
-		if (open === value) return;
-		open = value;
-		for (const notify of listeners) notify();
-	};
-	return {
-		read: () => open, open: () => set(true), close: () => set(false), toggle: () => set(!open),
-		subscribe(notify: () => void) {
-			listeners.add(notify);
-			return () => { listeners.delete(notify); };
-		},
-	};
-}
-type PlanControl = ReturnType<typeof createPlanControl>;
-
-function PlanChip({ control }: { control: PlanControl }) {
+function PlanChip({ open, onToggle }: { open: boolean; onToggle(): void }) {
 	const uiText = useUiText();
-	const open = useSyncExternalStore(control.subscribe, control.read, control.read);
 	return <Hint label={open ? uiText("Close the plan") : uiText("Open the full plan")} side="bottom">
 		<button type="button" data-testid="plan-chip" aria-expanded={open}
-			onClick={e => { blurAfterPointerClick(e); control.toggle(); }}
+			onClick={e => { blurAfterPointerClick(e); onToggle(); }}
 			className={cn(
 				"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
 				open ? "border-border bg-accent text-foreground" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
@@ -518,20 +501,6 @@ function PlanChip({ control }: { control: PlanControl }) {
 			{uiText("Plan")}
 		</button>
 	</Hint>;
-}
-
-function LessonPlan({ control, messages }: { control: PlanControl; messages: readonly LhViewMessage[] }) {
-	const open = useSyncExternalStore(control.subscribe, control.read, control.read);
-	const steps = useMemo(() => open ? firstTeachingStepByNode(messages) : null, [open, messages]);
-	if (!open) return null;
-	return <PlanPopup messages={messages} onClose={control.close} nodeLink={nodeId => {
-		const step = steps?.get(nodeId);
-		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" };
-	}} onFollowNode={href => {
-		control.close();
-		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
-		else window.location.hash = href;
-	}} />;
 }
 
 /** Teaching session with one persistent overlay for the composer and question dock. */
@@ -780,7 +749,6 @@ export function Chat({
 	const discussion = workspace?.panel?.tab === "question" && workspace.panel.course === chatId ? workspace.panel.question : undefined;
 	const interludeRunning = !!workspace?.state?.interludeRunning?.includes(chatId);
 	const skipTarget = useRef<string | null>(null);
-	const [planControl] = useState(createPlanControl);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
@@ -791,11 +759,14 @@ export function Chat({
 		const onAbort = () => {
 			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
 			const pluginQuestion = capturePluginQuestionDismissal(pluginDismissal.current.canonicalMessages);
+			const side = sideThreadStateRef.current;
+			const sideRoot = (side?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current)?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null;
 			const target = escAbortTarget({
 				abortAsk: abortAskRef.current !== null,
-				sideThread: sideThreadOpenRef.current && isInteractionScopeEligible(rightPanelRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? sessionFindScopeRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null, controller),
+				sideThread: !!side && isInteractionScopeEligible(sideRoot, controller) &&
+					(side.mode !== "popover" || !side.restored || !!sideRoot?.contains(document.activeElement)),
 				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null,
-				planOpen: planControl.read(),
+				planOpen: planOpenRef.current && !planDocked.current,
 				setupOpen: setupOpenRef.current,
 				pending: pendingRef.current !== null || pluginQuestion !== null,
 				problem: activeProblemRef.current !== null,
@@ -812,12 +783,12 @@ export function Chat({
 			else if (target === "problem") setAbortAsk("problem");
 			else if (target === "turn") setAbortAsk("turn");
 			else if (target === "mermaid") setMermaidFocus(null);
-			else if (target === "plan") planControl.close();
+			else if (target === "plan") closePlanRef.current();
 			// setup closes itself; null = nothing to do — both claimed.
 		};
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
 		return () => window.removeEventListener("lh:kbd-abort-turn", onAbort);
-	}, [controller, discussion, interludeRunning, showPanel, planControl]);
+	}, [controller, discussion, interludeRunning, showPanel]);
 	const confirmAbort = useCallback(
 		(mode: AbortMode) => {
 			const pluginQuestion = pluginAbortTarget.current;
@@ -1398,7 +1369,8 @@ export function Chat({
 		return workingRef.current;
 	}, { canonicalMessages, historyReady: !busy && (status === "ready" || status === "error") }, !managedDshBeta);
 	const sideNavigation = useRef(0);
-	const { restorePanel: restoreSidePanel, leavePanel: leaveSidePanel } = sideThread;
+	const { restorePanel: restoreSidePanel, leave: leaveSideView } = sideThread;
+	const { cancelFloatingRestore, openSideThreadView, floatSideThreadView, closeSideThreadView, popoverProps } = useNativeFloatingSideThread(surfaceTarget, sideThread);
 	useLayoutEffect(() => {
 		const boundary = findSurfaceBoundary(surfaceTarget);
 		const panel = boundary?.rightPanel;
@@ -1416,11 +1388,11 @@ export function Chat({
 			}, boundary.signal);
 		};
 		const unsubscribe = panel.subscribe(sync);
-		const expire = () => { sideNavigation.current++; leaveSidePanel(); };
+		const expire = () => { sideNavigation.current++; leaveSideView(); };
 		boundary.signal.addEventListener("abort", expire, { once: true });
 		sync();
 		return () => { unsubscribe(); boundary.signal.removeEventListener("abort", expire); if (!boundary.signal.aborted) expire(); };
-	}, [surfaceTarget, restoreSidePanel, leaveSidePanel]);
+	}, [surfaceTarget, restoreSidePanel, leaveSideView]);
 	const closeSideThread = useCallback(() => {
 		const id = sideThread.state?.threadId;
 		if (!id) return;
@@ -1429,15 +1401,11 @@ export function Chat({
 		void recording.finishFor(`side:${id}`).then(() => {
 			if (navigation !== sideNavigation.current) return;
 			if (docked) findSurfaceBoundary(surfaceTarget)?.rightPanel?.forgetIntent(NATIVE_SIDE_PANEL_IDENTITY);
-			sideThread.close(id);
+			closeSideThreadView(id);
 		}, () => {}); // Keep the companion and its dictation error visible.
-	}, [recording.finishFor, sideThread.state?.threadId, sideThread.state?.mode, sideThread.close, surfaceTarget]);
+	}, [recording.finishFor, sideThread.state?.threadId, sideThread.state?.mode, closeSideThreadView, surfaceTarget]);
 	const expandSideThread = () => { sideNavigation.current++; sideThread.expand(); };
-	const floatSideThread = () => {
-		sideNavigation.current++;
-		findSurfaceBoundary(surfaceTarget)?.rightPanel?.forgetIntent(NATIVE_SIDE_PANEL_IDENTITY);
-		sideThread.float();
-	};
+	const floatSideThread = () => { sideNavigation.current++; floatSideThreadView(); };
 	const revealDockedSideThread = useCallback(() => {
 		const panel = findSurfaceBoundary(surfaceTarget)?.rightPanel;
 		if (!panel || (panel.getSnapshot().active === NATIVE_SIDE_PANEL && panel.getSnapshot().visible) || !panel.getSnapshot().entries.some(entry => entry.id === NATIVE_SIDE_PANEL)) return false;
@@ -1449,6 +1417,7 @@ export function Chat({
 	const openSideThread = useCallback((args: SideThreadOpenArgs) => {
 		revealDockedSideThread();
 		const navigation = ++sideNavigation.current;
+		cancelFloatingRestore();
 		const current = sideThread.state;
 		// An explicit floating opening supersedes a still-pending restored dock.
 		// Never let its delayed read retarget the newly chosen conversation.
@@ -1457,10 +1426,10 @@ export function Chat({
 			message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId))?.id : undefined);
 		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recording.active && recording.destinationId === `side:${current.threadId}`) {
 			void recording.finishFor(`side:${current.threadId}`).then(() => {
-				if (navigation === sideNavigation.current) sideThread.open(args);
+				if (navigation === sideNavigation.current) openSideThreadView(args);
 			}, () => {});
-		} else sideThread.open(args);
-	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state, revealDockedSideThread, surfaceTarget]);
+		} else openSideThreadView(args);
+	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, openSideThreadView, sideThread.state, revealDockedSideThread, cancelFloatingRestore, surfaceTarget]);
 	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
 		? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor }) : undefined;
 	const sideDictationFor = (id: string) => {
@@ -1500,14 +1469,14 @@ export function Chat({
 			</Hint>
 		</div>;
 	};
-	const sideThreadOpenRef = useRef(false);
-	sideThreadOpenRef.current = sideThread.state !== null;
+	const sideThreadStateRef = useRef(sideThread.state);
+	sideThreadStateRef.current = sideThread.state;
 	const closeSideThreadRef = useRef(closeSideThread);
 	closeSideThreadRef.current = closeSideThread;
 	const toggleQuestionThread = useCallback(() => {
 		if (managedDshBeta || !isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
 		if (revealDockedSideThread()) return;
-		if (sideThreadOpenRef.current) closeSideThreadRef.current();
+		if (sideThreadStateRef.current) closeSideThreadRef.current();
 		else openSideThread({ anchor: { kind: "composer" }, questionCallId: pendingRef.current?.toolCallId });
 	}, [controller, managedDshBeta, openSideThread, revealDockedSideThread]);
 	useEffect(() => {
@@ -1714,12 +1683,10 @@ export function Chat({
 		};
 	}, []);
 
-	// Real plan presence — gates the marginalia's clickable flank. A JSX
-	// element is always truthy; gating on the node alone mounted a phantom
-	// (invisible, clickable) button in the bottom-right whenever a question
-	// was pending with no plan yet (owner report, UI round 2026-10-01).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
 	const hasPlan = planHasNodes(planTree);
+	const { isOpen: planOpen, isRestored: planRestored, open: openPlan, close: closePlan, docked: planDocked, onDockChange: onPlanDockChange } =
+		useSessionPlanOpening(surfaceTarget, hasPlan, !busy && reconciliation === "ready");
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
@@ -1743,8 +1710,22 @@ export function Chat({
 	// document level by the overlay itself); the window chain must stay out.
 	const figureFocusRef = useRef(figureFocus);
 	figureFocusRef.current = figureFocus;
+	const planOpenRef = useRef(planOpen);
+	planOpenRef.current = planOpen;
+	const closePlanRef = useRef(closePlan);
+	closePlanRef.current = closePlan;
 	const setupOpenRef = useRef(setupOpen);
 	setupOpenRef.current = !managedDshBeta && setupOpen;
+	const planTeachingSteps = useMemo(() => planOpen ? firstTeachingStepByNode(messages) : null, [planOpen, messages]);
+	const planNodeLink = (nodeId: string) => {
+		const step = planTeachingSteps?.get(nodeId);
+		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" };
+	};
+	const followPlanNode = (href: string, docked: boolean) => {
+		if (!docked) closePlan();
+		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
+		else window.location.hash = href;
+	};
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -2133,7 +2114,7 @@ export function Chat({
 					return rendered(null, teach === pi ? "teach" : entries?.get(pi) ? "side-entry" : "step");
 				case "data-plan-block":
 					// A frozen snapshot — rendered as carried, never re-derived.
-					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={planControl.open} />);
+					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={openPlan} />);
 				case "tool-propose_knowledge_links":
 					return workspace && part.state === "output-available" && isLinkProposal(part.output)
 						? rendered(<StudyLinkPreview key={part.output.id} course={chatId} proposal={part.output} />)
@@ -2286,7 +2267,7 @@ export function Chat({
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
-					{planTree && <PlanChip control={planControl} />}
+					{planTree && <PlanChip open={planOpen} onToggle={() => { if (planOpen) closePlan(); else openPlan(); }} />}
 					{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
 					    with uncovered vs the chunk threshold, pulses while a run is in
 					    flight, vanishes when the graph is off. Click → the exact
@@ -2605,7 +2586,7 @@ export function Chat({
 					onModelChange={recordSelectedModel}
 					initialSessionModel={initialSessionModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
-					onOpenPlan={planControl.open}
+					onOpenPlan={openPlan}
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
@@ -2697,6 +2678,7 @@ export function Chat({
 
 				{sideThread.state?.mode === "popover" && (
 					<SideThreadPopover
+						{...popoverProps}
 						state={sideThread.state}
 						chatId={chatId}
 						draft={sideThread.draftFor(sideThread.state.threadId)}
@@ -2728,7 +2710,9 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				<LessonPlan messages={messages} control={planControl} />
+				{planOpen && (surfaceTarget
+					? <SessionPlanPopup pageTarget={surfaceTarget} restored={planRestored} messages={messages} onClose={closePlan} nodeLink={planNodeLink} onFollowNode={followPlanNode} onDockChange={onPlanDockChange} />
+					: <PlanPopup messages={messages} onClose={closePlan} nodeLink={planNodeLink} onFollowNode={followPlanNode} />)}
 				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} copyMarkdown={!managedDshBeta} />
 				{citationEdit && (
 					<CitationCommentPopover

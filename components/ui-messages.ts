@@ -579,6 +579,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Float side conversation": "浮动侧问",
 		"Pin to side": "固定到侧边",
 		"Unpin to float": "取消固定",
+		"Unpin": "取消钉住",
 		"Close side conversation": "关闭侧问",
 		"Stopped": "已停止",
 		"This answer could not be linked to a reusable Antigravity session.": "此回答无法关联到可复用的 Antigravity 会话。",
