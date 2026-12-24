@@ -1,4 +1,16 @@
 {
+  "1.0.9": {
+    "zh": [
+      "模型不可用时，换模型重试回复，无需重新答题",
+      "把画板钉在右栏，笔迹可随答案一起提交",
+      "Windows 安装更快，保留文件校验和升级回滚"
+    ],
+    "en": [
+      "Switch models and retry a failed reply without retyping your answer.",
+      "Pin the Drawing Pad to the sidebar and submit your sketch with your answer.",
+      "Install faster on Windows with file checks and upgrade rollback still in place."
+    ]
+  },
   "1.0.7": {
     "zh": [
       "选中 PDF 里的知识点，直接开练",
