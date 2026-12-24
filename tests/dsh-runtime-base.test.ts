@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { dshBaseCacheKey, ensureDshBase, linkOrCopyTree } from "../scripts/dsh-runtime-base.mjs";
@@ -14,8 +15,9 @@ test("DSH base cache key tracks lockfile and Node, and ignores runtime/*.ts sour
 });
 
 test("ensureDshBase populates once and reuses on hit", (t) => {
-	const cacheRoot = fs.mkdtempSync(join(root, "dist", ".test-dsh-base-"));
-	t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+	const work = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), "lh-dsh-base-"));
+	t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+	const cacheRoot = join(work, "cache");
 	let installs = 0;
 	const install = (tmp: string) => {
 		installs++;
@@ -32,8 +34,7 @@ test("ensureDshBase populates once and reuses on hit", (t) => {
 	assert.equal(installs, 1, "second call is a cache hit and does not reinstall");
 
 	// Hardlink-assemble into a fresh target and verify independence of destination content.
-	const out = join(root, "dist", `.test-dsh-assemble-${process.pid}`);
-	t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+	const out = join(work, "assembled");
 	const res = linkOrCopyTree(join(first, "node_modules"), join(out, "node_modules"));
 	assert.ok(res?.linked && res.linked > 0, "files were hardlinked on the same volume");
 	assert.equal(fs.readFileSync(join(out, "node_modules", "fake", "index.js"), "utf8"), "module.exports = 1;\n");
