@@ -19,6 +19,46 @@ export function isPracticeFillBlank(statement: string): boolean {
 	return /填空|选词填|fill[- ]in[- ]the[- ]blank|[_＿]{3,}/i.test(statement);
 }
 
+const explicitNonJudgeHeading = /^(?:[ \t]*[#*>-]*[ \t]*[（([【]?(?:简答|论述|计算|编程|填空|单选|多选|单项选择|多项选择|证明|应用|综合)题)/u;
+const zhJudge = /(?:^|[\r\n#·•|（([【—\-:：、，,。？?）)\]】][ \t]*|\d+[、.．)）][ \t]*|第[ \t]*\d+[ \t]*题[ \t]*|请)(?:\*\*|__)?(?:判断题|是非题|判断正误|正误(?:判断|题)?)(?:\*\*|__)?(?=$|[\s：:。，,？?（(【[)）\]】—-])/u;
+const enJudge = /(?:(?:^|[\r\n#·•|—\-][ \t]*|\d+[、.．)）][ \t]*|[.!?][ \t]+)(?:\*\*|__)?true[ \t]+or[ \t]+false(?:\*\*|__)?(?=$|[\r\n:：?？)）\]】—-]|[ \t]*(?:[:：?？]|$))|[（([【][ \t]*(?:\*\*|__)?true[ \t]+or[ \t]+false(?:\*\*|__)?[ \t]*[）)\]】])/iu;
+
+function isExplicitJudge(statement: string): boolean {
+	const visible = statement.replace(/```[\s\S]*?```/g, " ").replace(/~~~[\s\S]*?~~~/g, " ");
+	return !isPracticeFillBlank(visible) && !explicitNonJudgeHeading.test(visible) && (zhJudge.test(visible) || enJudge.test(visible));
+}
+
+function canonicalJudgePair(statement: string) {
+	return !/[\u4e00-\u9fff]/u.test(statement) && enJudge.test(statement)
+		? [{ answer: "A", label: "A. True", body: "True" }, { answer: "B", label: "B. False", body: "False" }]
+		: [{ answer: "A", label: "A、正确", body: "正确" }, { answer: "B", label: "B、错误", body: "错误" }];
+}
+
+/** Append the canonical judge options to a bare judge statement so the
+ *  persisted statement itself carries A=正确/B=错误 (Q109/Q122). Pure, and
+ *  safe on an already-authored statement (returns it unchanged). */
+export function withJudgeOptionLines(statement: string): string {
+	if (!isExplicitJudge(statement)) return statement;
+	if (parsePracticeOptions(statement)?.synthesized !== true) return statement;
+	return statement.trimEnd() + "\n" + canonicalJudgePair(statement).map((o) => o.label).join("\n");
+}
+
+/** Normalize a bare T/F answer token on the first line (A / B / 对 / 错 /
+ *  T / F / √ / × / true / false) into unambiguous wording before submission,
+ *  keeping any reasoning lines after it. Only touches judge questions. */
+export function normalizeJudgeAnswer(statement: string, draft: string): string {
+	if (!isExplicitJudge(statement)) return draft;
+	const [line = "", ...rest] = draft.split("\n");
+	const head = line.trim().replace(/^[（(\[]/, "").match(/^(正确|错误|对|错|√|×|true|false|t|f|[ab])(?=[\s）)\]、，,。.：:]|$)/i)?.[1];
+	if (!head) return draft;
+	const pair = canonicalJudgePair(statement);
+	const isTrue = /^(正确|对|√|true|t|a)$/i.test(head);
+	const pos = isTrue ? pair[0]! : pair[1]!;
+	const restOfLine = line.trim().replace(/^[（(\[]/, "").slice(head.length).replace(/^[）)\]\s、，,。.：:]+/, "").trim();
+	const nextLine = `${pos.label}${restOfLine ? " " + restOfLine : ""}`;
+	return [nextLine, ...rest].join("\n");
+}
+
 /** Plain text for selection lists only. Compare and show the full original
  * question separately, including any code and Markdown. */
 export function practicePreview(stem: string): string {
@@ -51,9 +91,7 @@ function wordBank(statement: string, visible: string): PracticeOptions | null {
 	};
 }
 
-const explicitNonJudgeHeading = /^(?:[ \t]*[#*>-]*[ \t]*[（([【]?(?:简答|论述|计算|编程|填空|单选|多选|单项选择|多项选择|证明|应用|综合)题)/u;
-const zhJudge = /(?:^|[\r\n#·•|（([【—\-:：、，,。？?）)\]】][ \t]*|\d+[、.．)）][ \t]*|第[ \t]*\d+[ \t]*题[ \t]*|请)(?:\*\*|__)?(?:判断题|是非题|判断正误|正误(?:判断|题)?)(?:\*\*|__)?(?=$|[\s：:。，,？?（(【[)）\]】—-])/u;
-const enJudge = /(?:(?:^|[\r\n#·•|—\-][ \t]*|\d+[、.．)）][ \t]*|[.!?][ \t]+)(?:\*\*|__)?true[ \t]+or[ \t]+false(?:\*\*|__)?(?=$|[\r\n:：?？)）\]】—-]|[ \t]*(?:[:：?？]|$))|[（([【][ \t]*(?:\*\*|__)?true[ \t]+or[ \t]+false(?:\*\*|__)?[ \t]*[）)\]】])/iu;
+
 
 // Deterministic binary fallback only when a statement explicitly marks itself
 // as a true/false question and has no parseable authored A/B options.

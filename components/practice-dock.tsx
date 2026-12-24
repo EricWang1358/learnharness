@@ -15,7 +15,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
 import { PracticeAnswer, isPracticeFillBlank } from "./practice-answer";
 import { ProblemFigure } from "./problem-attachments";
-import type { ProblemAttachment } from "@/src/core";
+import { normalizeJudgeAnswer, type ProblemAttachment } from "@/src/core";
 import { CaseMaterial } from "./case-material";
 import { STACKED_AREA_PAD } from "./question-layout";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
@@ -156,18 +156,30 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 	);
 
 	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, thinking]);
+	const submittedText = () => {
+		const raw = thinkingRef.current.trim();
+		// Judge questions: bare A/B/对/错/T/F submitted by typing becomes
+		// explicit 正确/错误 so the grader never sees an orphaned letter.
+		return nativeDsh && !customInput && typeof input.statement === "string"
+			? normalizeJudgeAnswer(input.statement, raw) : raw;
+	};
 	const submit = () => {
 		if (compactionRunning || preparing || gradingNow) return;
 		const prepare = customInput?.prepare ?? onPrepareSubmission;
 		if (prepare) {
 			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput && !clipboard.images.length)) return;
 			let capturedRevision = editRevision.current;
-			prepare(() => { capturedRevision = editRevision.current; return customInput ? thinkingRef.current : thinkingRef.current.trim(); }, captured => {
-				if (editRevision.current === capturedRevision && (customInput ? thinkingRef.current : thinkingRef.current.trim()) === captured) { thinkingRef.current = ""; setThinking(""); }
+			let capturedRaw = "";
+			prepare(() => {
+				capturedRevision = editRevision.current;
+				capturedRaw = thinkingRef.current;
+				return customInput ? thinkingRef.current : submittedText();
+			}, () => {
+				if (editRevision.current === capturedRevision && thinkingRef.current === capturedRaw) { thinkingRef.current = ""; setThinking(""); }
 			}, customInput ? undefined : clipboard.capture);
 			return;
 		}
-		const text = thinkingRef.current.trim();
+		const text = submittedText();
 		if (text.length === 0) return;
 		thinkingRef.current = "";
 		setThinking("");

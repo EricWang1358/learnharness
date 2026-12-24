@@ -14,7 +14,7 @@ import { activeProblemOf, activeProblemOccurrenceOf, latestPracticeSubmissionTex
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { dshOwned, initialGraphContext, supportsDshCourse } from "./dsh-legacy-history.ts";
 import type { RetestTurn } from "./dsh-retest-practice.ts";
-import { parsePracticeOptions } from "../core/practice-options.ts";
+import { withJudgeOptionLines } from "../core/practice-options.ts";
 import { previousMaterial, withCaseMaterial } from "./dsh-case.ts";
 import { markLessonComplete } from "./dsh-note-events.ts";
 
@@ -188,12 +188,13 @@ export function createPracticeLane(graphNodes: PracticeNodes, graphEnabled?: () 
 				input = { ...input, statement: turn.retest.statement, target: undefined, retestMultiple: turn.retest.multiple };
 				if (turn.retest.attachments) input.attachments = turn.retest.attachments;
 				else delete input.attachments;
-				// Same judge normalization as pose-time: a bare original statement
-				// gets its canonical pair so grading reads A=正确 unambiguously.
-				const parsedJudge = parsePracticeOptions(input.statement);
-				if (parsedJudge?.synthesized) input.statement = input.statement.trimEnd() + "\n" + parsedJudge.options.map((o) => o.label).join("\n");
 				// The original already includes its own context, exclusively.
 				delete input.caseMaterial;
+			}
+			if (tool.name === "problem" && typeof input.statement === "string") {
+				// Normalize the exact object carried in practiceArgs (the persisted card's
+				// statement), because DSH skips prepareArguments.
+				input = { ...input, statement: withJudgeOptionLines(input.statement) };
 			}
 			turn.terminalAction = true;
 			try {
@@ -228,7 +229,7 @@ export function practiceToolResults(tools: CompletedTool[]): CompletedTool[] {
 		if ((tool.name !== "problem" && tool.name !== "conclude") || !args || typeof args !== "object" || Array.isArray(args)) {
 			throw new Error("Unrecognized practice tool receipt");
 		}
-		return { ...tool, input: args, details: null };
+		return { ...tool, input: { ...args, ...(tool.name === "problem" && typeof (args as { statement?: unknown }).statement === "string" ? { statement: withJudgeOptionLines((args as { statement: string }).statement) } : {}) }, details: null };
 	});
 }
 

@@ -347,3 +347,41 @@ test("pose normalization appends canonical judge options to bare judge statement
 	const untouched = tool.prepareArguments!({ statement: authored, mode: "discrimination", modelSolution: "对" }) as { statement: string };
 	assert.equal(untouched.statement, authored);
 });
+
+test("judge statement & answer normalization works without prepareArguments (Q109/Q122)", async () => {
+	const { withJudgeOptionLines, normalizeJudgeAnswer } = await import("../src/core/practice-options.ts");
+	const bare = "第 122 题 · 简单·判断题\nLangChain4j 适合 Java 技术栈把聊天模型、记忆、工具与 Spring Boot 集成。";
+	const normalizedStatement = withJudgeOptionLines(bare);
+	assert.match(normalizedStatement, /\nA、正确\nB、错误$/);
+	assert.equal(withJudgeOptionLines(normalizedStatement), normalizedStatement, "idempotent");
+	assert.equal(normalizeJudgeAnswer(bare, "A"), "A、正确");
+	assert.equal(normalizeJudgeAnswer(normalizedStatement, "A"), "A、正确");
+	assert.equal(normalizeJudgeAnswer(bare, "b\n因为 Spring 绑定太强"), "B、错误\n因为 Spring 绑定太强");
+	assert.equal(normalizeJudgeAnswer(bare, "对"), "A、正确");
+	assert.equal(normalizeJudgeAnswer(bare, "错"), "B、错误");
+	assert.equal(normalizeJudgeAnswer(bare, "√"), "A、正确");
+	assert.equal(normalizeJudgeAnswer(bare, "×"), "B、错误");
+	assert.equal(normalizeJudgeAnswer("True or false: TCP is connectionless.", "B"), "B. False");
+	// Ordinary single-choice or prose starting with a letter never rewrites.
+	assert.equal(normalizeJudgeAnswer(choice, "A"), "A");
+	assert.equal(normalizeJudgeAnswer("简答题：什么是线程池？", "A 开头不是一个有效答案"), "A 开头不是一个有效答案");
+});
+
+test("typing a bare letter into PracticeDock on a judge question submits explicit wording", async t => {
+	const fixture = await mountPluginChrome({ activate() {} }, null);
+	t.after(fixture.close);
+	const sent: string[] = [];
+	const statement = "第 122 题 · 简单·判断题\nLangChain4j 适合 Java 技术栈把聊天模型、记忆、工具与 Spring Boot 集成。";
+	await fixture.render(<LanguageProvider initial="zh">
+		<PracticeDock key={statement} problemCallId="judge-type" input={{ statement }} expanded
+			onExpand={() => {}} onSubmit={text => sent.push(text)} />
+	</LanguageProvider>);
+	const field = fixture.document.querySelector<HTMLElement>('[role="textbox"]')!;
+	await act(async () => {
+		field.textContent = "A";
+		field.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+	const btn = fixture.document.querySelector<HTMLButtonElement>('[data-testid="practice-send"]')!;
+	await fixture.click(btn);
+	assert.deepEqual(sent, ["A、正确"]);
+});

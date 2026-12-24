@@ -15,7 +15,7 @@
  */
 
 import { Type, type Static } from "typebox";
-import { parsePracticeOptions } from "../../core/practice-options.ts";
+import { withJudgeOptionLines } from "../../core/practice-options.ts";
 import { practiceProblemInputSchema, problemFigureMissing, concludeRefusal, textEndsWithOpenPrompt, isSnapshotId, type ProblemAttachment } from "../../core/practice-problems.ts";
 import type { AgentTool, ToolCallHooks } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
@@ -97,16 +97,7 @@ export function problemTool(
 		executionMode: "sequential",
 		prepareArguments: (args: unknown) => {
 			const healed = { ...(healEncodedArguments(args, problemInputObject) as Record<string, unknown>) };
-			// JUDGE FALLBACK (Q109): a true/false statement with no authored options
-			// gets the canonical pair appended at pose time, so the persisted
-			// statement itself carries the A=正确/B=错误 mapping the grading
-			// model reads — synthesized UI options alone left bare-letter
-			// submissions ambiguous.
-			const poseStatement = (healed as { statement?: unknown }).statement;
-			if (typeof poseStatement === "string") {
-				const parsedJudge = parsePracticeOptions(poseStatement);
-				if (parsedJudge?.synthesized) (healed as { statement: string }).statement = poseStatement.trimEnd() + "\n" + parsedJudge.options.map((o) => o.label).join("\n");
-			}
+			if (typeof healed.statement === "string") healed.statement = withJudgeOptionLines(healed.statement);
 			// TARGET NORMALIZATION (owner round 9): names silently become ids —
 			// the RECORD carries canonical ids (the mastery trace groups on
 			// them); unresolvable strings pass through for execute to reject.
@@ -130,7 +121,11 @@ export function problemTool(
 			return { ...(healed as Record<string, unknown>), target: normalized } as never;
 		},
 		execute: async (_toolCallId, input) => {
-			return admitPracticeProblem(gate, input, graphNodes, "problem", hasImageSnapshot) ?? problemResult();
+			// Also run in execute: DSH classrooms call execute directly and skip
+			// prepareArguments, keeping only details.practiceArgs.
+			const statement = typeof input.statement === "string" ? withJudgeOptionLines(input.statement) : input.statement;
+			const normalized = statement !== input.statement ? { ...input, statement } : input;
+			return admitPracticeProblem(gate, normalized, graphNodes, "problem", hasImageSnapshot) ?? problemResult();
 		},
 	};
 }
