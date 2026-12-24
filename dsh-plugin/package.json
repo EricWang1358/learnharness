@@ -1,0 +1,55 @@
+{
+  "name": "dsh-learnharness",
+  "version": "0.0.1",
+  "description": "LearnHarness 学习课堂 · 通过同一个 DSH Web 会话上课、答题、追问与复测",
+  "homepage": "https://github.com/EricWang1358/learnharness/releases/tag/dsh-learn-plugin-v0.0.1",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "private": true,
+  "engines": { "dsh": "0.3.0-rc.4" },
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs --check && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-skill": "0.3.0-rc.4",
+    "esbuild": "0.28.2",
+    "katex": "0.18.2",
+    "linkedom": "0.18.13",
+    "lucide-react": "1.33.0",
+    "marked": "16.4.2",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "files": ["index.js", "client.js", "skill", "cordis.patch.yml", "locale/*.json", "icon.svg", "NOTICE.md", "LICENSE", "src", "build.mjs"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-react",
+        "@deepseek-ai/dsh-client-ui-model-selection",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-remote-access",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-connection"
+      ]
+    }
+  }
+}

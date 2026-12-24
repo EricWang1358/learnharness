@@ -1,0 +1,491 @@
+import {Documents} from './documents.jsx'
+import React, {useState, useEffect, useSyncExternalStore, useMemo, useRef, useLayoutEffect} from 'react'
+import {ArrowUp, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardCheck, Download, ExternalLink, FileText, Folder, FolderOpen, FolderPlus, History, LibraryBig, NotebookPen, PanelLeft, Plus, Search, Square, X, Moon, Sun, ListChecks, RotateCcw, LoaderCircle, GraduationCap} from 'lucide-react'
+import {LhMark} from '../../components/lh-mark.tsx'
+import {Question, Discussion, Record, submitKey} from './question.jsx'
+import {actionText, confidenceStops, learnerText, isSlash, lessonTitle, messages, notebook, project} from './lesson.js'
+import {checkSkill, readCache, recent, stillOwned, writeCache, remember, originalLesson} from './session.js'
+import {Prose} from './prose.jsx'
+import sheet from './studio.css'
+
+function useStore(store) {
+  return useSyncExternalStore(fn=>store.subscribe(fn),()=>store.getSnapshot())
+}
+const defaultTheme = () => readCache('learnharness-theme')==='light'?'light':'dark'
+
+// Keep the native session reference alive independently of either DSH slot's lifetime.
+// The secondary page owns only a React root. All I/O continues through the original client.
+export function createStudio(ctx, require, Library) {
+  const views = new Set()
+  function dispose() {for (const view of [...views]) view.discard()}
+  window.addEventListener?.('pagehide',dispose)
+  return {
+    dispose() {dispose();window.removeEventListener?.('pagehide',dispose)},
+    reserve(course, inline) {
+      if (!window.document) return {show(){},closed(){return false},discard(){}}
+      const {createRoot}=require('react-dom/client')
+      let popup=null, dialog=null
+      if (!inline) {
+        try {popup=window.open('about:blank','_blank','popup=yes,width=1440,height=950,resizable=yes,scrollbars=yes')} catch { /* embedded below */ }
+      }
+      if (popup && (popup.closed || !popup.document)) popup=null
+      const doc=popup?.document || window.document
+      const dark=defaultTheme()==='dark'
+      if (popup) {
+        doc.title=course+' · 学习课堂'
+        doc.documentElement.lang='zh-CN'
+        doc.body.style.cssText='margin:0;overflow:hidden;background:'+(dark?'#141414':'#fff')
+      } else {
+        dialog=doc.createElement('dialog')
+        dialog.setAttribute('aria-label','LearnHarness 学习课堂')
+        dialog.style.cssText='position:fixed;inset:0;padding:0;border:0;margin:auto;width:100%;height:100%;max-height:none;max-width:none;background:transparent;overflow:hidden'
+        doc.body.append(dialog)
+        dialog.showModal()
+      }
+      const host=doc.createElement('div')
+      ;(dialog || doc.body).append(host)
+      const shadow=host.attachShadow({mode:'open'})
+      const style=doc.createElement('style')
+      style.textContent=sheet
+      const rootElement=doc.createElement('div')
+      rootElement.className='lh-root'
+      shadow.append(style,rootElement)
+      const root=createRoot(rootElement)
+      let disposed=false, hold=null, activeId=null, generation=0, dismiss
+      const view={
+        get id(){return activeId},
+        onClose(callback){if(disposed) callback();else dismiss=callback},
+        closed(){return disposed || !!popup?.closed},
+        focus(){try {popup?.focus()}catch{}},
+        discard(){
+          if(disposed) return
+          disposed=true
+          views.delete(view)
+          dismiss?.()
+          popup?.removeEventListener('pagehide',view.discard)
+          dialog?.removeEventListener('cancel',view.discard)
+          root.unmount()
+          hold?.release()
+          dialog?.close()
+          dialog?.remove()
+          if(popup && !popup.closed) popup.close()
+        },
+        show(info) {
+          if(view.closed()) return
+          const duplicate=[...views].find(v=>v!==view && v.id===info.sessionId && !v.closed())
+          if(duplicate) {duplicate.focus();if(!activeId)view.discard();return}
+          const next=ctx.sessions.retain(info.sessionId,{source:'learnharness'})
+          const stamp=++generation
+          const previous=hold
+          hold=next
+          activeId=info.sessionId
+          previous?.release()
+          docTitle(info.meta.course)
+          const back=()=>{
+            ctx.uiWorkspace.openSession(activeId)
+            if(dialog) view.discard()
+            else window.focus()
+          }
+          const fail=()=>{
+            if(!view.closed() && generation===stamp) root.render(<Wait error go={back} close={view.discard}/>)
+          }
+          void next.ready.then(binding=>{
+            if(view.closed() || generation!==stamp) return
+            if(binding.session.getSnapshot().openState!=='open') return fail()
+            root.render(<Boundary key={activeId+stamp} go={back} close={view.discard}>
+              <Study {...info} binding={binding} Library={Library} view={view} close={view.discard} go={back} switchTo={switchTo} embedded={!!dialog}/>
+            </Boundary>)
+            view.focus()
+          }).catch(fail)
+          async function switchTo(id) {
+            if(id===activeId) return
+            if(!stillOwned(ctx,info.workspace,id)) throw Error('课程已移出当前工作区。')
+            const old=[...views].find(v=>v!==view && v.id===id && !v.closed())
+            if(old){old.focus();return}
+            const controller=new AbortController()
+            await ctx.sessions.using(id,{source:'learnharness',signal:controller.signal},async ref=>{
+              const meta=await originalLesson(ref.binding,controller.signal)
+              if(!meta || !stillOwned(ctx,info.workspace,id)) throw Error('无法确认原课，请从 DSH 核对。')
+              if(view.closed() || generation!==stamp) return
+              view.show({...info,sessionId:id,meta,action:null,initial:'',topic:'',models:ctx.modelDirectories.directoryFor(id)})
+              ctx.uiWorkspace.openSession(id)
+            })
+          }
+        },
+      }
+      function docTitle(name){if(popup) doc.title=name+' · 学习课堂'}
+      popup?.addEventListener('pagehide',view.discard)
+      dialog?.addEventListener('cancel',view.discard)
+      views.add(view)
+      root.render(<Wait close={view.discard}/>)
+      return view
+    },
+  }
+}
+
+function Wait({error,close,go}) {
+  return <div className="waiting" data-tone={defaultTheme()}>{error?<CircleHelp/>:<LoaderCircle className="spin"/>}
+    <p>{error?'课堂暂时无法显示，原对话已保留。':'正在连接 DSH 课堂…'}</p>
+    {go && <button onClick={go}>查看原会话</button>}<button onClick={close}>关闭</button>
+  </div>
+}
+class Boundary extends React.Component {
+  state={error:false}
+  static getDerivedStateFromError(){return {error:true}}
+  componentDidCatch(error){console.error('LearnHarness classroom',error)}
+  render(){return this.state.error?<Wait error go={this.props.go} close={this.props.close}/>:this.props.children}
+}
+
+function Models({directory,state,disabled,report}) {
+  const rank=id=>id==='deepseek-account'?0:id==='deepseek-official'?1:2
+  const groups=[...state.groups].sort((a,b)=>rank(a.id)-rank(b.id))
+  const choices=groups.flatMap(g=>g.models.map(m=>({g,m})))
+  const index=choices.findIndex(({g,m})=>state.current?.provider===g.id && state.current?.model===m.id)
+  const selected=choices[index]
+  const options=selected?.m.reasoning
+  const levels=options?.efforts?.filter(e=>rank(selected.g.id)===2 || e.id!=='off' || options.defaultEffort==='off')
+  const busy=disabled||state.status==='selecting'||!!state.pending
+  async function pick(item,effort) {
+    if(!item||busy)return
+    try {
+      const res=await directory.select({provider:item.g.id,model:item.m.id,...(effort?{reasoningEffort:effort}:{})})
+      if(!res.ok) throw Error('模型切换失败，请在 DSH 查看可用模型。')
+      report('')
+    } catch(e) {report(e.message)}
+  }
+  return <div className="models">
+    <select aria-label="DSH 会话模型" title="与 DSH 原会话同步" disabled={busy||!choices.length} value={index}
+      onChange={e=>{const next=choices[Number(e.target.value)];void pick(next,next?.m.reasoning?.defaultEffort)}}>
+      {index<0&&<option value={-1} disabled>{state.status==='loading'?'加载模型…':'在 DSH 选择模型'}</option>}
+      {groups.map(group=><optgroup key={group.id} label={group.id==='deepseek-account'?'DeepSeek 账号':group.name||group.id}>
+        {choices.map(({g,m},i)=>g.id===group.id?<option key={m.id} value={i}>{m.name||m.id}</option>:null)}
+      </optgroup>)}
+    </select>
+    {levels?.length>0&&<select aria-label="思考档位" disabled={busy}
+      value={state.current?.reasoningEffort??options.defaultEffort??''} onChange={e=>void pick(selected,e.target.value)}>
+      {!options.defaultEffort&&<option value="">默认</option>}
+      {levels.map(e=><option key={e.id} value={e.id}>{e.name||e.id}</option>)}
+    </select>}
+  </div>
+}
+
+function Journal({asking,state,streaming,running,blocked,send,course,initial}) {
+  const scroll=useRef(null)
+  const follow=useRef(true)
+  useLayoutEffect(()=>{
+    const box=scroll.current
+    if(box && follow.current) box.scrollTop=box.scrollHeight
+  },[state.transcript.length,streaming,running,state.pending,asking])
+  useLayoutEffect(()=>{
+    const box=scroll.current
+    if(!box || !window.ResizeObserver) return
+    const observer=new window.ResizeObserver(()=>{if(follow.current) box.scrollTop=box.scrollHeight})
+    observer.observe(box)
+    observer.observe(box.firstElementChild)
+    return ()=>observer.disconnect()
+  },[])
+  const last=state.transcript.at(-1)
+  return <main aria-label="课堂对话" className="journal" ref={scroll} onScroll={e=>{
+    const el=e.currentTarget
+    follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<110
+  }}>
+    <div className="paper">
+      {state.transcript.map(row=>{
+        if(asking && state.pending && row.id>state.pending.id) return null
+        if(row.start) return row.start.topic?<div key={row.id} className="learner">{row.start.topic}</div>:null
+        if(row.who==='user')return <div key={row.id} className="learner">{learnerText(row.text)}</div>
+        const current=row.question && state.pending===row.question
+        const showManual=row===last && !row.question && !state.pending && !running && !row.interrupted && row.canPractice
+        if(current && !row.question.intro)return null
+        return <section className="teacher" key={row.id}>
+          <Prose text={row.question?row.question.intro:row.text}/>
+          {row.question&&!current&&<Record q={row.question}/>}
+          {row.interrupted&&<small>本次讲解已停止</small>}
+          {showManual&&<button className="light" disabled={blocked} onClick={()=>void send('【转为题卡 #'+row.id+'】将上一条讲解作为本题。请等待我提交，先不提示答案。')}><ListChecks/>把这条当作题目</button>}
+        </section>
+      })}
+      {!state.transcript.length&&!running&&<div className="empty"><GraduationCap/><h2>{course}</h2><p>{initial?'选好 DSH 模型，即可开始第一课。':'课堂对话会保留在 DSH 的原会话中。'}</p></div>}
+      {streaming&&<div className="teacher prose">{streaming}</div>}
+      {running&&!streaming&&<div className="progress" role="status"><LoaderCircle className="spin"/>老师正在准备…</div>}
+    </div>
+  </main>
+}
+
+function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go}) {
+  const reviews=tab==='review'
+  const items=reviews?state.missed:state.questions
+  return <main className="journal ledger"><div className="paper">
+    <div className="bar"><h2>{reviews?'错题复测':tab==='notes'?'课堂笔记':'学习记录'}</h2>
+      <button onClick={()=>setTab('class')}><ChevronLeft/>回到课堂</button></div>
+    {tab==='notes'?<Documents {...files}>
+      <div className="actions">
+        <button className="primary" disabled={blocked||!!state.pending} onClick={()=>void send('【整理课堂笔记】请整理本课推导、错因和下一步。保留手写内容，经 DSH 授权后更新笔记和进度并读回核对，暂不出新题。')}><NotebookPen/>整理并保存</button>
+        <button onClick={download} disabled={!state.questions.length&&!state.notes.length}><Download/>导出 Markdown</button>
+      </div>
+      {busy&&<div className="progress" role="status"><LoaderCircle className="spin"/>老师正在处理…<button onClick={go}>在 DSH 查看进度或授权</button></div>}
+      {state.pending&&<p className="hint">这道题仍在等待作答。先答题或跳过，再请老师整理。</p>}
+      {state.notes.length?state.notes.slice().reverse().map(note=><article key={note.id}><Prose text={note.text}/></article>):
+        <div className="empty"><FileText/><h3>还没有整理过笔记</h3><p>在这里请老师整理本课。导出会同时带上你的答题记录。</p></div>}
+    </Documents>:<>
+      <p className="hint">{reviews?'选一条错题，让老师换个情境再考一次。':course+' · 已作答 '+items.filter(q=>q.answer&&q.status!=='已跳过').length+' 题 · 待复测 '+state.missed.length+' 题'}</p>
+      {reviews&&!state.pending&&<div className="actions"><button disabled={blocked}
+        onClick={()=>void send('请按本课的学习进度记录查找待复测的知识点，排除本会话已经复测通过的内容。换一个情境出一道复测题，没有记录请告诉我。')}>
+        <RotateCcw/>从学习进度中复测
+      </button></div>}
+      {state.pending&&reviews&&<p className="hint">当前题尚未提交，回到课堂完成后再开始复测。</p>}
+      {!items.length&&<div className="empty"><ClipboardCheck/><h3>{reviews?'本次会话暂无待复测的题':'还没有答题记录'}</h3><p>{reviews?'答错或选择「我还不会」的题会出现在这里。':'从课堂的第一道题开始。'}</p></div>}
+      {items.slice().reverse().map(q=><article key={q.id}>
+        <Record q={q}/>
+        {q.answer&&<details><summary>我的答案与讲解</summary><p className="quoted">{learnerText(q.answer)}</p><Prose text={q.feedback}/></details>}
+        {q.status==='待复测'&&!q.passed&&<button className="primary" disabled={blocked||!!state.pending} onClick={()=>void send(actionText('复测',q))}><RotateCcw/>换题复测</button>}
+      </article>)}
+    </>}
+  </div></main>
+}
+
+const freshDraft=()=>({picks:[],dontKnow:false,thought:'',confidence:50,question:''})
+function loadDraft(key) {
+  const d=readCache(key)
+  return Array.isArray(d?.picks)&&confidenceStops.includes(d.confidence)&&typeof d.thought==='string'&&typeof d.question==='string'?d:freshDraft()
+}
+function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded}) {
+  const {session,eventSource}=binding
+  const native=useStore(session)
+  const history=useStore(eventSource)
+  const model=useStore(models.store)
+  const spaces=useStore(ctx.workspaces.list)
+  const sessionList=useStore(ctx.sessions.list)
+  const ws=spaces.items.find(w=>w.workspaceId===workspace.workspaceId)
+  const owned=stillOwned(ctx,workspace,sessionId)
+  const {rows,streaming}=useMemo(()=>messages(history.entries),[history])
+  const state=useMemo(()=>project(rows),[rows])
+  const pending=state.pending
+  const [theme,setTheme]=useState(defaultTheme)
+  const [tab,setTab]=useState(action==='错题复测'?'review':action==='整理课堂笔记'?'notes':'class')
+  const [sidebar,setSidebar]=useState(false)
+  const [error,setError]=useState('')
+  const [sending,setSending]=useState(false)
+  const [asking,setAsking]=useState(false)
+  const [unstarted,setSetup]=useState(initial)
+  const setup=rows.length?'':unstarted
+  const [folded,setFolded]=useState(false)
+  const [filter,setFilter]=useState('')
+  const [following,setFollowing]=useState(false)
+  const [unavailable,setUnavailable]=useState(false)
+  const [waiting,setWaiting]=useState(false)
+  const [noteWarning,setNoteWarning]=useState('')
+  const liveDraft=useRef()
+  const lock=useRef(false)
+  const lifetime=useRef(null)
+  const draftKey=JSON.stringify(['lh-draft-v1',workspace.workspaceId,workspace.path,sessionId,pending?.id??'chat'])
+  const [data,setData]=useState(()=>({key:draftKey,draft:loadDraft(draftKey)}))
+  const draft=data.key===draftKey?data.draft:loadDraft(draftKey)
+  liveDraft.current=draft
+  function update(change) {
+    const current={...draft,...change}
+    liveDraft.current=current
+    setData({key:draftKey,draft:current})
+    if(!writeCache(draftKey,current))setNoteWarning('浏览器无法暂存草稿，请在关闭前保存。')
+  }
+  useEffect(()=>{
+    const controller=new AbortController()
+    lifetime.current=controller
+    void models.load().catch(()=>{})
+    return ()=>controller.abort()
+  },[sessionId])
+  useEffect(()=>{setAsking(false)},[pending?.id])
+  useEffect(()=>{
+    if(topic && !pending && !initial && !draft.thought && rows.length) update({thought:topic})
+  },[])
+  useEffect(()=>{
+    if(!native.running) {setWaiting(false);return}
+    const handle=setTimeout(()=>setWaiting(true),5500)
+    return ()=>clearTimeout(handle)
+  },[native.running])
+  useEffect(()=>{
+    if(!native.running && !native.awaitingFirstTurn && !native.pendingSubmissions.length && following) {
+      const timeout=setTimeout(()=>setFollowing(false),1200)
+      return ()=>clearTimeout(timeout)
+    }
+    if(native.running && following)setFollowing(false)
+  },[native.running, native.awaitingFirstTurn, native.pendingSubmissions, following])
+  useEffect(()=>{
+    if(!history.hasMore || native.loadingOlder || native.historyLoadStatus==='error') return
+    void session.loadOlder().catch(()=>setUnavailable(true))
+  },[native.loadingOlder,history.hasMore,history.entries[0]?.event?.seq,native.historyLoadStatus])
+
+  const busy=sending||following||native.running||!!native.pendingSubmissions.length||native.awaitingFirstTurn
+  const blocked=!!(busy || !owned || native.openState!=='open'||native.removed||history.hasMore||
+    model.routable!==true||model.status==='selecting')
+  const room=useMemo(()=>ws&&owned?recent(ctx,ws,spaces.archivedSessionIds):[],[ws,owned,spaces.archivedSessionIds,sessionList])
+  const spaceTitle=workspace.title==='default-workspace'?'默认工作区':workspace.title||workspace.path
+  const pendingList=room.filter(r=>r.course.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
+  async function send(text,question) {
+    if(lock.current || blocked || !text.trim())return
+    if(text!==setup && isSlash(text)) {setError('课堂内容含有独立的斜杠指令，请删去该指令或在 DSH 会话中直接使用。');return}
+    lock.current=true
+    setSending(true)
+    setError('')
+    const signal=lifetime.current.signal
+    const before=eventSource.getSnapshot()
+    const commit=async()=>{
+      await checkSkill(ctx,sessionId,signal,description)
+      signal.throwIfAborted()
+      if (!stillOwned(ctx,workspace,sessionId)) throw Error('工作区已变更，请从原工作区重新进入。')
+      const live=session.getSnapshot()
+      const latest=eventSource.getSnapshot()
+      const latestQuestion=project(messages(latest.entries).rows).pending
+      if(live.openState!=='open'||live.running||live.removed||live.pendingSubmissions.length||
+        latestQuestion?.id!==pending?.id||latest.entries.at(-1)?.event?.seq!==before.entries.at(-1)?.event?.seq||
+        (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
+      if(models.store.getSnapshot().routable!==true) throw Error('当前模型不可用，请在 DSH 选择模型。')
+      const response=await session.prompt([{type:'text',text}], 'queue',signal)
+      if(!response.ok || response.value?.accepted!==true) throw Error('未能确认发送结果，请先查看 DSH 原会话，避免重复提交。')
+      if(setup && text===setup) {
+        remember(workspace,meta,sessionId)
+        void session.rename(lessonTitle(meta.course)).catch(()=>{})
+        setSetup('')
+      }
+      const asked=text.startsWith('【先问老师 #')
+      if(asked && liveDraft.current?.question===draft.question) {
+        const current={...liveDraft.current,question:''}
+        setData({key:draftKey,draft:current})
+        writeCache(draftKey,current)
+      } else if(!asked && (question || (text===draft.thought.trim() && liveDraft.current===draft))) {
+        writeCache(draftKey,undefined)
+        setData({key:draftKey,draft:freshDraft()})
+      }
+      if(!asked)setAsking(false)
+      setFollowing(true)
+      if(!text.startsWith('【整理课堂笔记】'))setTab('class')
+    }
+    try {
+      if(window.navigator?.locks?.request) {
+        await window.navigator.locks.request('lh-send:'+sessionId,{ifAvailable:true},held=>{
+          if(!held)throw Error('另一窗口正在提交本课，请稍候。')
+          return commit()
+        })
+      } else await commit()
+    } catch(e) {if(!signal.aborted)setError(e.message||'发送失败，请检查 DSH 连接。')}
+    finally {lock.current=false;setSending(false)}
+  }
+  function submit(e) {
+    e.preventDefault()
+    if(!blocked&&!pending)void send(setup||draft.thought.trim())
+  }
+  async function stop() {
+    try{const r=await session.cancel();if(!r.ok) throw Error()}catch{setError('请在 DSH 原会话中检查停止状态。')}
+  }
+  function download() {
+    const url=URL.createObjectURL(new Blob([notebook(meta.course,state)],{type:'text/markdown;charset=utf-8'}))
+    const a=window.document.createElement('a')
+    a.href=url
+    a.download=meta.course.replace(/[<>:"/\\|?*\u0000-\u001f]/gu,'_')+'-学习记录.md'
+    a.click()
+    setTimeout(()=>URL.revokeObjectURL(url),15000)
+  }
+  function navigate(next){setTab(next);setSidebar(false);setAsking(false)}
+  const changes=async id=>{
+    navigate('class')
+    try { await switchTo(id) } catch(e){setError(e.message)}
+  }
+  const alert=error || (!owned?'暂时无法确认课程归属，请检查 DSH 连接和工作区。':
+    native.openState!=='open'?'DSH 会话连接中断，请重新连接后再试。':
+    model.routable===false?'请在 DSH 设置中配置模型，或在下方选择可用模型。':
+    model.status==='error'?'DSH 模型目录加载失败。':
+    native.historyLoadStatus==='error'||unavailable?'较早的记录未读全，请从原会话重开课堂。':
+    history.hasMore?'正在恢复课堂记录…':
+    native.lastAgentError?'老师这次没有完成回复，请在 DSH 查看原因或重试。':noteWarning)
+  const navigation=[
+    ['library',LibraryBig,'全局课程'],['review',ListChecks,'错题复测',state.missed.length],
+    ['new',Plus,'新建课程'],['notes',NotebookPen,'课堂笔记'],['history',History,'学习记录',state.questions.length],
+  ]
+  const tools=[['class',GraduationCap,'课堂'],['review',ListChecks,'错题复测'],['history',History,'学习记录']]
+  return <div className={['study',sidebar?'show-side':'',folded?'folded':'',asking?'asking':''].join(' ')} data-tone={theme}>
+    {sidebar&&<button className="scrim" onClick={()=>setSidebar(false)} aria-label="关闭课程菜单"/>}
+    <aside>
+      <div className="brand">
+        <button aria-label="回到本课" onClick={()=>navigate('class')}><LhMark className="logo"/></button>
+        <span>DSH <b>学习</b></span>
+        <button title="收起侧栏" aria-label="收起侧栏" onClick={()=>{setSidebar(false);setFolded(true)}}><PanelLeft/></button>
+      </div>
+      <div className="space-row">
+        <button className="workspace" title={workspace.path} onClick={()=>navigate('library')}><FolderOpen/><span>{spaceTitle}</span><ChevronDown/></button>
+        <button title="新建课程" aria-label="在工作区新建课程" onClick={()=>navigate('new')}><FolderPlus/></button>
+      </div>
+      <button className="path" title={meta.directory} onClick={()=>navigate('notes')}>{meta.directory}</button>
+      <nav>{navigation.map(([id,Icon,name,n])=><button key={id} aria-current={tab===id?'page':undefined} onClick={()=>navigate(id)}>
+        <Icon/>{name}{n>0&&<span>{n}</span>}</button>)}</nav>
+      <div className="search-row">
+        <span>课程</span><label><Search/><input aria-label="搜索课程" type="search" placeholder="搜索课程…" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
+      </div>
+      <div className="courses" aria-label="最近上课">
+        {pendingList.map(r=><button key={r.sessionId} aria-current={r.sessionId===sessionId?'true':undefined} onClick={()=>void changes(r.sessionId)}>
+          <strong>{r.course}</strong>
+          <small>{r.sessionId===sessionId?(pending?'等待回答':busy?'上课中':'当前课堂'):(r.directory||'继续上课')}</small>
+        </button>)}
+        {!pendingList.length&&filter&&<p className="hint">没有找到匹配的课程</p>}
+      </div>
+      <div className="bottom-nav">
+        <button onClick={go}><ExternalLink/>DSH 工作区</button>
+        <button onClick={()=>{const next=theme==='dark'?'light':'dark';setTheme(next);writeCache('learnharness-theme',next)}} title="切换明暗主题" aria-label="切换明暗主题">{theme==='light'?<Moon/>:<Sun/>}{theme==='light'?'深色模式':'浅色模式'}</button>
+      </div>
+    </aside>
+    <div className="desk">
+      <header>
+        <button className="menu" aria-label="课程菜单" onClick={()=>{setSidebar(true);setFolded(false)}}><PanelLeft/></button>
+        <h1 title={meta.course}>{meta.course}</h1>
+        <button className="sync" onClick={go} title="在 DSH 查看原会话">
+          <span className={busy?'activity spin':'activity'}/>{owned?'DSH 会话':'连接中'}
+        </button>
+        <button aria-label="关闭课堂" title="关闭课堂，保留 DSH 会话" onClick={close}><X/></button>
+      </header>
+      <div className="toolbar">
+        <button title={workspace.path} onClick={()=>navigate('library')}><Folder/><span>{spaceTitle}</span></button>
+        <div className="tabs">
+          {tools.map(([id,Icon,name])=><button key={id} title={name} aria-label={name} aria-pressed={tab===id} onClick={()=>navigate(id)}><Icon/></button>)}
+        </div>
+        <div className="spacer"/>
+        <button title="查看 DSH 会话" onClick={go}><ExternalLink/><span>原会话</span></button>
+        <button title="课堂笔记" onClick={()=>navigate(tab==='notes'?'class':'notes')}><FileText/>{tab==='notes'?'课堂':'笔记'}</button>
+      </div>
+      {alert&&<div className="notice" role="alert"><span>{alert}</span>
+        <button onClick={go}>打开 DSH</button>
+        {(model.routable===false||model.status==='error')&&<button onClick={()=>void models.load().catch(()=>{})}>刷新模型</button>}
+        {error&&<button aria-label="关闭提示" onClick={()=>setError('')}><X/></button>}
+      </div>}
+      {tab==='class'?<>
+        <Journal asking={asking} state={state} running={busy&&!asking} streaming={asking?'':streaming} course={meta.course} initial={setup} send={send} blocked={blocked}/>
+        <div className="dock">
+          {waiting&&<div className="waiting-note">如果 DSH 正在等待授权，请回原会话处理。<button onClick={go}>查看 DSH</button></div>}
+          {pending?<Question key={pending.id} q={pending} draft={draft} update={update} blocked={blocked} send={send}
+              asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
+            <>
+            {!busy&&!setup&&rows.length>0&&<div className="shortcuts">
+              <button disabled={blocked} onClick={()=>void send('请接着上一段讲解继续，给我一道随堂题，先不显示答案。')}><ChevronRight/>继续学习</button>
+              <button disabled={blocked} onClick={()=>void send('请把刚才的难点换个例子讲，先不要出新题。')}><CircleHelp/>换个例子</button>
+              {state.grading&&<button disabled={blocked} onClick={()=>void send('请核对上一次作答，按「### 批改 · 正确」或「### 批改 · 需复习」给出明确结论和依据。')}><ClipboardCheck/>补充批改</button>}
+            </div>}
+            <form className="chat" onSubmit={submit}>
+              {!setup&&<textarea rows="2" aria-label="课堂消息" maxLength={8000} placeholder="提问、补充学习目标，或让老师继续…"
+                value={draft.thought} onChange={e=>update({thought:e.target.value})} onKeyDown={e=>submitKey(e,submit)}/>}
+              <div className="quiz-actions"><span>↵ 提交 · ⇧↵ 换行</span>
+                {native.running?<button type="button" className="stop" onClick={stop}><Square/>停止</button>:
+                  <button type="submit" className="primary" disabled={blocked||(!setup&&!draft.thought.trim())}>
+                    {setup?'开始上课':'发送'}<ArrowUp/>
+                  </button>}
+              </div>
+            </form>
+            </>}
+          <div className="footnote"><span>{embedded?'当前页课堂':'请保持 DSH 原页面开启'}</span>
+            <Models directory={models} state={model} report={setError} disabled={!!busy}/>
+          </div>
+        </div>
+      </>:tab==='library'||tab==='new'?
+        <Library key={tab} view={view} spaces={spaces} workspace={workspace} firstMode={tab==='new'?'new':'courses'} navigate={navigate}/>:
+        <Ledger files={{ctx,workspace,sessionId,meta,owned}} tab={tab} setTab={navigate} state={state} course={meta.course} send={send} blocked={blocked||!!setup} download={download} busy={busy} go={go}/>}
+    </div>
+    {pending&&asking&&tab==='class'&&<Discussion q={pending} draft={draft} update={update} send={send} blocked={blocked}
+      close={()=>setAsking(false)} state={state} streaming={streaming} busy={busy} running={native.running} stop={stop} go={go}/>}
+  </div>
+}
