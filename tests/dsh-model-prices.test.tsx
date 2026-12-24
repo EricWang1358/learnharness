@@ -4,7 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { LanguageProvider } from "../components/ui-language.tsx";
 import { ModelMenuList } from "../components/settings/model-menu.tsx";
 import type { ModelCatalogEntry } from "../src/core/contracts/models.ts";
-import { deepSeekOffPeak, dshQuote } from "../src/server/dsh-prices.ts";
+import { deepSeekOffPeak, dshQuote, dshReferenceModel } from "../src/server/dsh-prices.ts";
+import { sessionCost } from "../src/server/pricing.ts";
+import type { ChatRecord } from "../src/core/contracts.ts";
 
 function model(id: string, provider = "deepseek-official", name = id): ModelCatalogEntry {
 	return {
@@ -55,6 +57,30 @@ test("routed model IDs and formatting variants show the catalog reference withou
 	</LanguageProvider>);
 	assert.match(html, /参考 \$/);
 	assert.doesNotMatch(html, /价格未知/);
+});
+
+test("kimi-k3.2-flash local reference row prices routed turns (official K3 table)", () => {
+	// The bundled pi-ai catalog has no k3.2-flash yet; the local reference
+	// row (Moonshot official per-MTok USD: input .30 / output 1.20 /
+	// cache hit .006) must price every routed spelling of the model.
+	const q = dshQuote("magpie-responses", "tianyuai/k3.2-flash");
+	assert.equal(q?.source, "reference");
+	assert.ok(q?.quotes.some(r => r.input === 0.3 && r.output === 1.2));
+	assert.equal(dshQuote("kimi-code", "k3.2-flash")?.source, "reference");
+	assert.equal(dshQuote("moonshotai", "kimi-k3.2-flash")?.source, "catalog");
+	assert.equal(dshQuote("magpie-responses", "tianyuai/k3.2-flash-custom"), undefined);
+	const ref = dshReferenceModel("magpie-responses", "tianyuai/k3.2-flash");
+	assert.equal(ref?.cost.input, 0.3);
+	assert.equal(ref?.cost.output, 1.2);
+	assert.equal(ref?.cost.cacheRead, 0.006);
+	// End to end: a DSH turn on this route is priced, not "unpriced".
+	const record = {
+		turns: [{ id: "t1", messageId: "m1", model: "magpie-responses:tianyuai/k3.2-flash", steps: [{ inputTokens: 1_000_000, outputTokens: 1_000_000 }] }],
+		messages: [{ id: "m1", role: "assistant", api: "dsh", content: [] }],
+	} as unknown as ChatRecord;
+	const priced = sessionCost(record);
+	assert.equal(priced.unpriced, 0);
+	assert.ok(Math.abs(priced.cost - 1.5) < 1e-9, `1M in + 1M out at .30/1.20 = $1.50, got ${priced.cost}`);
 });
 
 test("imported models distinguish estimates, zero quotes and free labels in both languages", () => {

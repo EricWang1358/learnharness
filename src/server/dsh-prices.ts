@@ -65,6 +65,27 @@ function priceIndex() {
 			}
 		}
 	}
+	// LOCAL REFERENCE ROWS: models routed providers already bill but the
+	// bundled pi-ai catalog has not picked up yet. Official Kimi K3 pricing
+	// (per MTok, USD), verified 2026-12-24 against the K3 series table:
+	// kimi-k3.2-flash — input $0.30, output $1.20, cache hit $0.006,
+	// cache write (5m) $0.30, 1h write $0.60.
+	// https://platform.moonshot.ai/docs/pricing/chat
+	// Injected only while the catalog lacks every spelling of the model, so
+	// an upstream row supersedes this wholesale instead of splitting evidence.
+	if (!prices.has("kimi-k3.2-flash") && !prices.has("k3.2-flash")) {
+		const cost = { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3, cacheWrite1h: 0.6 };
+		for (const id of ["kimi-k3.2-flash", "k3.2-flash"]) {
+			const model = { id, name: "Kimi K3.2 Flash", provider: "moonshotai", api: "openai-completions", cost } as unknown as Model<Api>;
+			models.set(id, [model]);
+			prices.set(id, [{ provider: "moonshotai", input: cost.input, output: cost.output }]);
+			for (const [aliases, key] of [[ids, modelKey(id)], [names, modelKey("Kimi K3.2 Flash")]] as const) {
+				const matches = aliases.get(key) ?? new Set<string>();
+				matches.add(id);
+				aliases.set(key, matches);
+			}
+		}
+	}
 	index = { prices, models, ids, names };
 	return index;
 }
