@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -91,6 +91,44 @@ export function mainChecks(env) {
 	return checks.map(name => "tests/dsh/" + name + ".smoke.ts");
 }
 
+// Three balanced shards for tests/dsh/providers.smoke.ts (independent random
+// ports + per-test temp homes). Every top-level test title must match exactly
+// one shard; any future unlisted test falls into an extra shard, never skipped.
+export const PROVIDER_SMOKE_SHARDS = [
+	/^(?:desktop graph lookup reaches the model on demand in creator, teaching and practice and follows live settings|DSH prices distinguish direct catalog entries, routed references and ambiguous aliases)$/,
+	/^(?:Windows DSH settings, live catalog and classroom use the same provider|custom Chat effort defaults stay in sync with the catalog and the wire without changing a saved map)$/,
+	/^(?:provider discovery and per-model settings survive a DSH restart|creator practice can check an assistant then pose a booklet question with a blank target|the bundled DeepSeek adapter can open deepseek-flash with max reasoning|packaged picker resolves the routed Flash model without changing its ID or billing)$/,
+];
+
+export function providerSmokeShardPatterns(source) {
+	const titles = [...source.matchAll(/^test\("([^"]+)"/gmu)].map((m) => m[1]);
+	const patterns = PROVIDER_SMOKE_SHARDS.map((re) => re.source);
+	const rest = titles.filter((title) => !PROVIDER_SMOKE_SHARDS.some((re) => re.test(title)));
+	if (rest.length) patterns.push("^(?:" + rest.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")$");
+	return patterns;
+}
+
+async function runMainChecks(checks, env) {
+	const baseArgs = ["--import", "tsx", "--test"];
+	const runEnv = { ...env };
+	const unsharded = () => execFileSync(process.execPath, [...baseArgs, "--test-concurrency=1", ...checks], { cwd: root, stdio: "inherit", env: runEnv });
+	if (env.LH_DSH_SMOKE_SHARDS === "0" || checks.length !== 1 || checks[0] !== "tests/dsh/providers.smoke.ts") {
+		return unsharded();
+	}
+	const source = readFileSync(join(root, checks[0]), "utf8");
+	const patterns = providerSmokeShardPatterns(source);
+	const started = Date.now();
+	const results = await Promise.all(patterns.map((pattern, index) => new Promise((resolvePromise) => {
+		const child = spawn(process.execPath, [...baseArgs, "--test-concurrency=1", "--test-name-pattern=" + pattern, checks[0]],
+			{ cwd: root, env: runEnv, stdio: "inherit", windowsHide: true });
+			child.on("error", (error) => resolvePromise(String(error)));
+			child.on("exit", (code, signal) => resolvePromise(code === 0 ? null : `shard ${index + 1} exited ${code ?? signal}`));
+		})));
+	console.log(`[package-windows-dsh] ${patterns.length} parallel smoke shards took ${((Date.now() - started) / 1000).toFixed(1)}s`);
+	const failures = results.filter(Boolean);
+	if (failures.length) throw new Error("Main smoke shards failed: " + failures.join(", "));
+}
+
 async function main() {
 	if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Windows x64 required");
 	const { config: { env } } = JSON.parse(readFileSync(join(root, ".next/required-server-files.json"), "utf8"));
@@ -121,9 +159,7 @@ async function main() {
 		// until the checks finish, including for manually activated builds.
 		linkMain("-RecordOnly");
 		// Run isolated integration tests against the new binaries before switching shortcuts.
-		execFileSync(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=1", ...mainChecks(process.env)], {
-			cwd: root, stdio: "inherit", env: { ...process.env, LH_DSH_SMOKE_SERVER: server, LH_DSH_SMOKE_ELECTRON: exe },
-		});
+		await runMainChecks(mainChecks(process.env), { ...process.env, LH_DSH_SMOKE_SERVER: server, LH_DSH_SMOKE_ELECTRON: exe });
 		if (process.env.LH_MAIN_STAGE_ONLY !== "1") {
 			writeFileSync(join(directory, ".main-managed"), id, { flag: "wx" });
 			linkMain();
