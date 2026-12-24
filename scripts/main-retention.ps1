@@ -170,6 +170,26 @@ function Get-MainExtendedPath([string]$Path) {
     throw 'Expected an absolute Main path'
 }
 
+# Runtime base assembly hardlinks read-only (0o444) cache files into packages.
+# NTFS hardlinks share attributes, so packaged node_modules files carry the
+# ReadOnly bit and [IO.Directory]::Delete throws EACCES on them. Clearing the
+# bit on links inside the old package never removes the shared cache inode.
+function Clear-MainReadOnly([string]$Path) {
+    $stack = [Collections.Generic.Stack[string]]::new()
+    $stack.Push((Get-MainExtendedPath $Path))
+    while ($stack.Count -gt 0) {
+        $dir = $stack.Pop()
+        foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($dir)) {
+            $attr = [IO.File]::GetAttributes($entry)
+            if ($attr -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($attr -band [IO.FileAttributes]::Directory) { $stack.Push($entry); continue }
+            if ($attr -band [IO.FileAttributes]::ReadOnly) {
+                [IO.File]::SetAttributes($entry, $attr -band (-bnot [IO.FileAttributes]::ReadOnly))
+            }
+        }
+    }
+}
+
 function Remove-PreviousMainBuilds([IO.DirectoryInfo]$Current, $Shell) {
     $root = $Current.Parent.FullName
     $exe = Join-Path $Current.FullName 'win-unpacked\LearnHarness DSH Main.exe'
@@ -202,6 +222,7 @@ function Remove-PreviousMainBuilds([IO.DirectoryInfo]$Current, $Shell) {
             Assert-MainPath $expected
             if ((Resolve-Path -LiteralPath $expected).ProviderPath -ine $old.FullName -or
                 $old.Parent.FullName -ine $root -or $expected -ieq $Current.FullName) { throw 'Main path changed' }
+            Clear-MainReadOnly $expected
             [IO.Directory]::Delete((Get-MainExtendedPath $expected), $true)
             if (Test-Path -LiteralPath $expected) { throw 'Incomplete Main removal' }
             Write-Host "Removed previous Main $id"

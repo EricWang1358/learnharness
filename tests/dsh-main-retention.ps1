@@ -41,6 +41,9 @@ function New-TestBuild([int]$Number) {
         $file = [IO.Path]::Combine($docs, ('description-' + ('a' * 112) + '.md'))
         if ($file.Length -lt 260) { throw 'Test path is too short' }
         [IO.File]::WriteAllText((Get-MainExtendedPath $file), 'Packaged description')
+        [IO.File]::SetAttributes((Get-MainExtendedPath $file), [IO.FileAttributes]::ReadOnly)
+        $roNode = Join-Path $folder 'resources\server\dsh\node.exe'
+        [IO.File]::SetAttributes($roNode, [IO.FileAttributes]::ReadOnly)
     }
     Write-MainInventory $build
     if ($server) {
@@ -100,5 +103,6 @@ try {
     $target = (Resolve-Path -LiteralPath $testPath).ProviderPath
     if ($target -ine (Join-Path $parent $testName) -or $testName -cnotmatch '^lh-[0-9a-f]{16}$') { throw 'Unexpected test path' }
     Assert-MainPath $target
+    Clear-MainReadOnly $target
     [IO.Directory]::Delete((Get-MainExtendedPath $target), $true)
 }
