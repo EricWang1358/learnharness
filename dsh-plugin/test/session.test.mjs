@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {recent, identifyActiveLesson, originalLesson, findLesson, startClass, stillOwned} from '../src/session.js'
+import {recent, identifyActiveLesson, originalLesson, findLesson, startClass, stillOwned, desktopSurface, refreshLessonTitles, waitForModel, checkModel} from '../src/session.js'
 import {lessonTitle,courseFromText} from '../src/lesson.js'
 import {readCourseFile,notesFile,progressFile} from '../src/course-files.js'
 
@@ -43,6 +43,113 @@ function fixture({existing=true, route=true, journal=[entry(5)]}={}) {
     {checkWorkspace(){},description,...extra})
   return {ctx,ws,calls,spaces,byId,binding,directory,view,native,start}
 }
+
+test('same-named lessons distinguish user activity without opening journals',()=>{
+  const {ctx,ws,byId,calls}=fixture()
+  const first=new Date(2026,10,3,10,17).getTime()
+  const last=first+120000
+  byId.old.updatedAt=last+100
+  byId.old.projectionValues={sessionListMetadata:{lastPromptAt:first},modelSelection:{lastUsed:{model:'example/algebra'}}}
+  assert.equal(recent(ctx,ws)[0].detail,undefined)
+  ws.sessionIds.push('next','another')
+  for(const id of ['next','another'])byId[id]={id,title:byId.old.title,updatedAt:last}
+  const list=recent(ctx,ws)
+  assert.deepEqual(list.map(x=>x.sessionId),['next','another','old'])
+  assert.deepEqual(list.map(x=>x.detail),['11/03 10:19','11/03 10:19 #2','11/03 10:17 · algebra'])
+  assert.deepEqual(recent(ctx,ws,['next','another']).map(x=>x.detail),[undefined])
+  assert.deepEqual(calls,[])
+})
+
+test('a catalog refresh after selecting a model can finish before submission',async()=>{
+  const current={provider:'test',model:'math',reasoningEffort:'high'}
+  const state={status:'loading',routable:null,current}
+  const listeners=new Set()
+  const directory={store:{getSnapshot:()=>state,subscribe:f=>{listeners.add(f);return ()=>listeners.delete(f)}},load:async()=>{}}
+  const waiting=waitForModel(directory,signal())
+  assert.equal(listeners.size,1)
+  state.status='ready'
+  state.routable=true
+  for (const fn of listeners)fn()
+  await waiting
+  assert.equal(listeners.size,0)
+  checkModel(state,{...current})
+  for (const key of ['provider','model','reasoningEffort']) {
+    assert.throws(()=>checkModel(state,{...current,[key]:'different'}),/有变化/)
+  }
+  assert.throws(()=>checkModel({...state,pending:current},current),/有变化/)
+  assert.throws(()=>checkModel({...state,routable:false},current),/不可用/)
+  await waitForModel({store:store(state)},signal())
+})
+
+test('cancelled, stuck or failed catalog refresh never leaks a submission listener',async()=>{
+  let subscriptions=0
+  const directory={store:{getSnapshot:()=>({routable:null}),subscribe(){subscriptions++;return ()=>subscriptions--}},load:async()=>{}}
+  const cancel=new AbortController()
+  const waiting=waitForModel(directory,cancel.signal)
+  cancel.abort()
+  await assert.rejects(waiting,{name:'AbortError'})
+  await assert.rejects(waitForModel(directory,signal(),5),/仍在同步/)
+  await assert.rejects(waitForModel({...directory,load:async()=>{throw Error()}},signal()),/目录加载失败/)
+  assert.equal(subscriptions,0)
+})
+
+test('desktop uses the current surface and ordinary Web still offers an independent window',()=>{
+  assert.equal(desktopSurface({dshDesktopBoot:{}}),true)
+  assert.equal(desktopSurface({navigator:{userAgent:'Chrome/145.0.0 Electron/40.0.0'}}),true)
+  assert.equal(desktopSurface({navigator:{userAgent:'Mozilla Chrome/145.0.0 Safari/537.36'}}),false)
+})
+
+test('cold desktop titles use public projections, skip excluded sessions, and never open unrelated histories',async()=>{
+  const {ctx,ws,spaces,byId,calls,start}=fixture()
+  delete byId.old.title
+  for(const [id,fields] of Object.entries({archived:{},blank:{blank:true},child:{parentId:'old'},named:{title:'笔记'},busy:{running:true}})){
+    byId[id]={id,...fields}
+    ws.sessionIds.push(id)
+  }
+  spaces.archivedSessionIds.push('archived')
+  const ids=[]
+  ctx.sessions.refreshProjections=async id=>{ids.push(id);byId[id].title=lessonTitle('微积分')}
+  const controller=new AbortController()
+  controller.abort()
+  await refreshLessonTitles(ctx,[ws],controller.signal)
+  assert.deepEqual(ids,[])
+  await Promise.all([refreshLessonTitles(ctx,[ws],signal()),refreshLessonTitles(ctx,[ws],signal())])
+  assert.deepEqual(ids,['old'])
+  assert.deepEqual(calls,[])
+  assert.equal(recent(ctx,ws,spaces.archivedSessionIds)[0].sessionId,'old')
+  delete byId.old.title
+  await start('续学')
+  assert.equal(calls.some(x=>x[0]==='create'||x[0]==='prompt'),false)
+  assert.ok(calls.some(x=>x[0]==='accepted'&&x[1]==='old'))
+})
+
+test('metadata refresh has a small budget and survives a missing or inaccessible projection',async()=>{
+  const {ctx,ws,byId}=fixture()
+  for(let n=0;n<60;n++){
+    const id='id'+n
+    ws.sessionIds.push(id)
+    byId[id]={id,updatedAt:n}
+  }
+  const seen=[]
+  ctx.sessions.refreshProjections=async id=>{seen.push(id);throw Error('offline')}
+  await refreshLessonTitles(ctx,[ws],signal())
+  assert.equal(seen.length,12)
+  assert.equal(seen[0],'id59')
+  assert.equal(seen.at(-1),'id48')
+})
+
+test('a queued but uncommitted opening is not advertised again until DSH updates that session',async()=>{
+  const saved=globalThis.window
+  try{
+    const memory=new Map()
+    globalThis.window={localStorage:{getItem:key=>memory.get(key),setItem:(key,value)=>memory.set(key,value)}}
+    const {ctx,ws,byId,start}=fixture({journal:[]})
+    await assert.rejects(start('续学',{sessionId:'old'}),err=>err.originalSessionId==='old')
+    assert.equal(recent(ctx,ws).length,0)
+    byId.old.updatedAt++
+    assert.equal(recent(ctx,ws).length,1)
+  }finally{if(saved===undefined)delete globalThis.window;else globalThis.window=saved}
+})
 
 test('opening a prior class retains its DSH session, model store and activity without a prompt or a rename',async()=>{
   for(const intent of ['续学','错题复测','整理课堂笔记']) {

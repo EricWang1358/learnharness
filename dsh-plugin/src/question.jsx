@@ -101,7 +101,7 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
 
 export function Discussion({q,draft,update,send,blocked,close,state,streaming,busy,running,stop,go}) {
   const end=useRef(null)
-  const turns=state.transcript.slice(state.transcript.findIndex(row=>row.id===q.id)+1)
+  const turns=state.transcript.filter(row=>row.hintFor===q.id)
   useLayoutEffect(()=>{if(end.current)end.current.scrollTop=end.current.scrollHeight},[turns.length,streaming])
   function submit(e) {
     e.preventDefault()

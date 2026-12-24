@@ -3,8 +3,8 @@ import React, {useState, useEffect, useSyncExternalStore, useMemo, useRef, useLa
 import {ArrowUp, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardCheck, Download, ExternalLink, FileText, Folder, FolderOpen, FolderPlus, History, LibraryBig, NotebookPen, PanelLeft, Plus, Search, Square, X, Moon, Sun, ListChecks, RotateCcw, LoaderCircle, GraduationCap} from 'lucide-react'
 import {LhMark} from '../../components/lh-mark.tsx'
 import {Question, Discussion, Record, submitKey} from './question.jsx'
-import {actionText, confidenceStops, learnerText, isSlash, lessonTitle, messages, notebook, project} from './lesson.js'
-import {checkSkill, readCache, recent, stillOwned, writeCache, remember, originalLesson} from './session.js'
+import {actionText, classroomStatus, confidenceStops, learnerText, isSlash, lessonTitle, messages, notebook, project} from './lesson.js'
+import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, originalLesson, desktopSurface, markUnverified} from './session.js'
 import {Prose} from './prose.jsx'
 import sheet from './studio.css'
 
@@ -25,7 +25,8 @@ export function createStudio(ctx, require, Library) {
       if (!window.document) return {show(){},closed(){return false},discard(){}}
       const {createRoot}=require('react-dom/client')
       let popup=null, dialog=null
-      if (!inline) {
+      const desktop = desktopSurface()
+      if (!inline && !desktop) {
         try {popup=window.open('about:blank','_blank','popup=yes,width=1440,height=950,resizable=yes,scrollbars=yes')} catch { /* embedded below */ }
       }
       if (popup && (popup.closed || !popup.document)) popup=null
@@ -38,11 +39,12 @@ export function createStudio(ctx, require, Library) {
       } else {
         dialog=doc.createElement('dialog')
         dialog.setAttribute('aria-label','LearnHarness 学习课堂')
-        dialog.style.cssText='position:fixed;inset:0;padding:0;border:0;margin:auto;width:100%;height:100%;max-height:none;max-width:none;background:transparent;overflow:hidden'
+        dialog.style.cssText='position:fixed;inset:0;padding:0;border:0;margin:auto;width:100%;height:100%;max-height:none;max-width:none;background:transparent;overflow:hidden;-webkit-app-region:no-drag'
         doc.body.append(dialog)
         dialog.showModal()
       }
       const host=doc.createElement('div')
+      if (desktop) host.setAttribute('data-desktop','')
       ;(dialog || doc.body).append(host)
       const shadow=host.attachShadow({mode:'open'})
       const style=doc.createElement('style')
@@ -154,7 +156,7 @@ function Models({directory,state,disabled,report}) {
     } catch(e) {report(e.message)}
   }
   return <div className="models">
-    <select aria-label="DSH 会话模型" title="与 DSH 原会话同步" disabled={busy||!choices.length} value={index}
+    <select aria-label="DSH 会话模型" title={selected ? [selected.g.name||selected.g.id,selected.m.name||selected.m.id].join(' · ') : '与 DSH 原会话同步'} disabled={busy||!choices.length} value={index}
       onChange={e=>{const next=choices[Number(e.target.value)];void pick(next,next?.m.reasoning?.defaultEffort)}}>
       {index<0&&<option value={-1} disabled>{state.status==='loading'?'加载模型…':'在 DSH 选择模型'}</option>}
       {groups.map(group=><optgroup key={group.id} label={group.id==='deepseek-account'?'DeepSeek 账号':group.name||group.id}>
@@ -191,7 +193,7 @@ function Journal({asking,state,streaming,running,blocked,send,course,initial}) {
   }}>
     <div className="paper">
       {state.transcript.map(row=>{
-        if(asking && state.pending && row.id>state.pending.id) return null
+        if(asking && state.pending && row.hintFor===state.pending.id) return null
         if(row.start) return row.start.topic?<div key={row.id} className="learner">{row.start.topic}</div>:null
         if(row.who==='user')return <div key={row.id} className="learner">{learnerText(row.text)}</div>
         const current=row.question && state.pending===row.question
@@ -232,12 +234,15 @@ function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go}) {
         onClick={()=>void send('请按本课的学习进度记录查找待复测的知识点，排除本会话已经复测通过的内容。换一个情境出一道复测题，没有记录请告诉我。')}>
         <RotateCcw/>从学习进度中复测
       </button></div>}
-      {state.pending&&reviews&&<p className="hint">当前题尚未提交，回到课堂完成后再开始复测。</p>}
+      {state.pending&&reviews&&items.length>0&&<p className="hint">{state.pending.parent||state.parked ?
+        '正在复测，回到课堂答完这道题即可。' : '现在复测会暂存当前题和草稿，批改后自动回到原题。'}</p>}
       {!items.length&&<div className="empty"><ClipboardCheck/><h3>{reviews?'本次会话暂无待复测的题':'还没有答题记录'}</h3><p>{reviews?'答错或选择「我还不会」的题会出现在这里。':'从课堂的第一道题开始。'}</p></div>}
       {items.slice().reverse().map(q=><article key={q.id}>
         <Record q={q}/>
         {q.answer&&<details><summary>我的答案与讲解</summary><p className="quoted">{learnerText(q.answer)}</p><Prose text={q.feedback}/></details>}
-        {q.status==='待复测'&&!q.passed&&<button className="primary" disabled={blocked||!!state.pending} onClick={()=>void send(actionText('复测',q))}><RotateCcw/>换题复测</button>}
+        {q.status==='待复测'&&!q.passed&&<button className="primary" disabled={blocked||!!state.parked||!!state.pending?.parent||!!state.grading}
+          onClick={()=>void send(actionText('复测',q,{pendingId:state.pending?.id}))}><RotateCcw/>
+          {state.pending?.parent||state.parked?'复测中':state.pending?'暂存当前题，先复测':'换题复测'}</button>}
       </article>)}
     </>}
   </div></main>
@@ -259,6 +264,12 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
   const owned=stillOwned(ctx,workspace,sessionId)
   const {rows,streaming}=useMemo(()=>messages(history.entries),[history])
   const state=useMemo(()=>project(rows),[rows])
+  const {approval, failure}=useMemo(()=>classroomStatus(history.entries,native),[history,native])
+  useEffect(()=>{
+    if(!owned || history.hasMore || native.historyLoadStatus==='error')return
+    if(failure && !rows.length) markUnverified(ctx,workspace,sessionId)
+    if(rows[0]?.who==='user' && rows[0].text.startsWith('/learnharness ')) remember(workspace,meta,sessionId)
+  },[owned,history.hasMore,native.historyLoadStatus,failure,rows.length===0,sessionId])
   const pending=state.pending
   const [theme,setTheme]=useState(defaultTheme)
   const [tab,setTab]=useState(action==='错题复测'?'review':action==='整理课堂笔记'?'notes':'class')
@@ -316,7 +327,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
 
   const busy=sending||following||native.running||!!native.pendingSubmissions.length||native.awaitingFirstTurn
   const blocked=!!(busy || !owned || native.openState!=='open'||native.removed||history.hasMore||
-    model.routable!==true||model.status==='selecting')
+    model.routable!==true||model.status==='selecting'||model.pending)
   const room=useMemo(()=>ws&&owned?recent(ctx,ws,spaces.archivedSessionIds):[],[ws,owned,spaces.archivedSessionIds,sessionList])
   const spaceTitle=workspace.title==='default-workspace'?'默认工作区':workspace.title||workspace.path
   const pendingList=room.filter(r=>r.course.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
@@ -330,6 +341,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
     const before=eventSource.getSnapshot()
     const commit=async()=>{
       await checkSkill(ctx,sessionId,signal,description)
+      await waitForModel(models,signal)
       signal.throwIfAborted()
       if (!stillOwned(ctx,workspace,sessionId)) throw Error('工作区已变更，请从原工作区重新进入。')
       const live=session.getSnapshot()
@@ -338,7 +350,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
       if(live.openState!=='open'||live.running||live.removed||live.pendingSubmissions.length||
         latestQuestion?.id!==pending?.id||latest.entries.at(-1)?.event?.seq!==before.entries.at(-1)?.event?.seq||
         (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
-      if(models.store.getSnapshot().routable!==true) throw Error('当前模型不可用，请在 DSH 选择模型。')
+      checkModel(models.store.getSnapshot(),model.current)
       const response=await session.prompt([{type:'text',text}], 'queue',signal)
       if(!response.ok || response.value?.accepted!==true) throw Error('未能确认发送结果，请先查看 DSH 原会话，避免重复提交。')
       if(setup && text===setup) {
@@ -395,7 +407,8 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
     model.status==='error'?'DSH 模型目录加载失败。':
     native.historyLoadStatus==='error'||unavailable?'较早的记录未读全，请从原会话重开课堂。':
     history.hasMore?'正在恢复课堂记录…':
-    native.lastAgentError?'老师这次没有完成回复，请在 DSH 查看原因或重试。':noteWarning)
+    approval?'DSH 正在等待你确认操作。请先查看命令和目标目录，再决定是否允许。':
+    failure||noteWarning)
   const navigation=[
     ['library',LibraryBig,'全局课程'],['review',ListChecks,'错题复测',state.missed.length],
     ['new',Plus,'新建课程'],['notes',NotebookPen,'课堂笔记'],['history',History,'学习记录',state.questions.length],
@@ -422,7 +435,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
       <div className="courses" aria-label="最近上课">
         {pendingList.map(r=><button key={r.sessionId} aria-current={r.sessionId===sessionId?'true':undefined} onClick={()=>void changes(r.sessionId)}>
           <strong>{r.course}</strong>
-          <small>{r.sessionId===sessionId?(pending?'等待回答':busy?'上课中':'当前课堂'):(r.directory||'继续上课')}</small>
+          <small>{r.sessionId===sessionId?(pending?'等待回答':busy?'上课中':'当前课堂'):(r.detail||r.directory||'继续上课')}</small>
         </button>)}
         {!pendingList.length&&filter&&<p className="hint">没有找到匹配的课程</p>}
       </div>
@@ -450,14 +463,15 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
         <button title="课堂笔记" onClick={()=>navigate(tab==='notes'?'class':'notes')}><FileText/>{tab==='notes'?'课堂':'笔记'}</button>
       </div>
       {alert&&<div className="notice" role="alert"><span>{alert}</span>
-        <button onClick={go}>打开 DSH</button>
-        {(model.routable===false||model.status==='error')&&<button onClick={()=>void models.load().catch(()=>{})}>刷新模型</button>}
+        <button onClick={go}>{approval?'去 DSH 确认':'打开 DSH'}</button>
+        {(model.routable!==true||model.status==='error')&&<button onClick={()=>void models.load().catch(()=>{})}>刷新模型</button>}
         {error&&<button aria-label="关闭提示" onClick={()=>setError('')}><X/></button>}
       </div>}
       {tab==='class'?<>
-        <Journal asking={asking} state={state} running={busy&&!asking} streaming={asking?'':streaming} course={meta.course} initial={setup} send={send} blocked={blocked}/>
+        <Journal asking={asking} state={state} running={busy&&!asking&&!approval} streaming={asking?'':streaming} course={meta.course} initial={setup} send={send} blocked={blocked}/>
         <div className="dock">
-          {waiting&&<div className="waiting-note">如果 DSH 正在等待授权，请回原会话处理。<button onClick={go}>查看 DSH</button></div>}
+          {waiting&&!approval&&<div className="waiting-note">可在原会话查看处理进度。<button onClick={go}>查看 DSH</button></div>}
+          {state.parked&&<div className="waiting-note" role="status">原题和草稿已暂存，复测批改后自动恢复。</div>}
           {pending?<Question key={pending.id} q={pending} draft={draft} update={update} blocked={blocked} send={send}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
             <>
@@ -477,13 +491,13 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
               </div>
             </form>
             </>}
-          <div className="footnote"><span>{embedded?'当前页课堂':'请保持 DSH 原页面开启'}</span>
+          <div className="footnote"><span>{model.status==='loading'?'正在同步 DSH 模型…':embedded?'当前窗口课堂':'请保持 DSH 原页面开启'}</span>
             <Models directory={models} state={model} report={setError} disabled={!!busy}/>
           </div>
         </div>
       </>:tab==='library'||tab==='new'?
         <Library key={tab} view={view} spaces={spaces} workspace={workspace} firstMode={tab==='new'?'new':'courses'} navigate={navigate}/>:
-        <Ledger files={{ctx,workspace,sessionId,meta,owned}} tab={tab} setTab={navigate} state={state} course={meta.course} send={send} blocked={blocked||!!setup} download={download} busy={busy} go={go}/>}
+        <Ledger files={{ctx,workspace,sessionId,meta,owned}} tab={tab} setTab={navigate} state={state} course={meta.course} send={send} blocked={blocked||!!setup} download={download} busy={busy&&!approval} go={go}/>}
     </div>
     {pending&&asking&&tab==='class'&&<Discussion q={pending} draft={draft} update={update} send={send} blocked={blocked}
       close={()=>setAsking(false)} state={state} streaming={streaming} busy={busy} running={native.running} stop={stop} go={go}/>}
