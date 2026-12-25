@@ -67,7 +67,10 @@ export function OverlayScrollArea({ scrollRef, areaClassName, edgeOnly = false, 
 			for (const child of Array.from(el.children)) resize.observe(child);
 		};
 		observeChildren();
-		const mutations = new MutationObserver(() => { observeChildren(); scheduleMeasure(); });
+		const mutations = new MutationObserver((records) => {
+			if (records.some((record) => record.target === el)) observeChildren();
+			scheduleMeasure();
+		});
 		mutations.observe(el, { childList: true, subtree: true });
 		window.addEventListener("resize", updateEdge);
 		updateEdge();
@@ -126,7 +129,7 @@ export function OverlayScrollArea({ scrollRef, areaClassName, edgeOnly = false, 
 				<div aria-hidden="true" data-testid="overlay-scroll-thumb" data-visible={visible}
 					onPointerDown={onThumbDown} onPointerMove={onThumbMove} onPointerUp={onThumbUp} onPointerCancel={onThumbUp}
 					className={cn("absolute z-10 rounded-full transition-opacity motion-reduce:transition-none",
-						edgeOnly ? "ds-course-thumb" : "right-0.5 w-1.5 bg-border duration-300 hover:bg-muted-foreground",
+						edgeOnly ? "ds-course-thumb" : "right-0.5 w-1.5 bg-border duration-200 ease-[var(--lh-ease-apple)] hover:bg-muted-foreground",
 						dragging && !edgeOnly && "bg-muted-foreground", visible ? "opacity-100" : "pointer-events-none opacity-0")}
 					style={{ top: 0, height: thumb.height, transform: `translate3d(0, ${thumb.top}px, 0)` }} />
 			)}

@@ -335,12 +335,13 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 					<button
 						type="button"
 						onClick={() => setWhyOpen((v) => !v)}
+						aria-expanded={whyOpen}
 						className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
 					>
 						{dsh ? whyOpen ? uiText("收起解析") : uiText("查看解析") : whyOpen ? uiText("Hide why") : uiText("Why")}
 					</button>
 					<ExpandablePanel open={whyOpen}>
-						<div data-open-explanation={explanationKey} className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
+						<div data-open-explanation={explanationKey} className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/75">
 							<span className="font-medium text-muted-foreground">{dsh ? uiText("解析") : uiText("Why:")}{" "}</span>
 							{/* Keep the first paragraph beside the label, not every paragraph:
 							   later paragraphs must retain their recovered document structure. */}

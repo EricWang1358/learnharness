@@ -274,6 +274,9 @@
 .dsh-retry summary { font-weight: 500; }
 .dsh-editor input[type=checkbox] { accent-color: var(--ink); }
 @media (prefers-reduced-motion: no-preference) {
+	.dsh-model-heading button svg {
+		transition: transform 150ms var(--lh-ease-apple);
+	}
 	.dsh-button, .dsh-primary {
 		transition: transform 100ms var(--lh-ease-apple);
 	}

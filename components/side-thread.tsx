@@ -246,8 +246,10 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, onIniti
 		area: box.parentElement?.firstElementChild,
 		dock: dockAnchor?.() ?? null,
 	}), [dockAnchor]);
+	const getAnchorRect = useCallback(() => anchorPlacement(anchor, composer, dockAnchor).rect, [anchor, composer, dockAnchor]);
 	const place = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
-		const content = box.firstElementChild as HTMLElement | null;
+		const surface = box.querySelector<HTMLElement>("[data-floating-surface]");
+		const content = (surface?.firstElementChild ?? box.firstElementChild) as HTMLElement | null;
 		const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
 		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
 		const source = anchorPlacement(anchor, composer, dockAnchor);
@@ -255,7 +257,7 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, onIniti
 		return placeSideThread({ ...source, dock, viewport, contentHeight: natural + 26 });
 	}, [anchor, composer, dockAnchor]);
 	return <FloatingWindow boxRef={boxRef} title={uiText("Side question")} testId="side-thread-popover" resizeTestPrefix="side-thread-resize"
-		zIndex={60} place={place} observeAnchor={observeAnchor} initialFrame={state.initialFrame} onFrameCommit={onFrameCommit}
+		zIndex={60} place={place} observeAnchor={observeAnchor} getAnchorRect={getAnchorRect} initialFrame={state.initialFrame} onFrameCommit={onFrameCommit}
 		onPlaced={() => {
 			const box = boxRef.current;
 			if (!box || state.restored) return;

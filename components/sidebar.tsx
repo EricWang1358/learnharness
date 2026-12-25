@@ -183,8 +183,8 @@ export function SidebarProvider({ children, product = false }: { children: React
 		const stored = localStorage.getItem(STORAGE_KEY);
 		// Default: open (first run introduces the sidebar).
 		setOpen(stored === null ? true : stored === "1");
-		setMounted(true);
-		return () => off?.();
+		const frame = requestAnimationFrame(() => setMounted(true));
+		return () => { cancelAnimationFrame(frame); off?.(); };
 	}, []);
 
 	// Narrow-window auto-close/auto-restore (see SIDEBAR_AUTOCLOSE note):
@@ -240,7 +240,9 @@ export function SidebarProvider({ children, product = false }: { children: React
 	return (
 		<SidebarContext.Provider value={sidebarContextValue}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
-			<div className={cn("flex h-dvh overflow-hidden", mounted && "motion-safe:[&_.sidebar-motion]:transition-[transform,opacity] motion-reduce:[&_.sidebar-motion]:transition-none [&_.sidebar-motion]:ease-[var(--lh-ease-apple)]")}>{children}</div>
+			<div className={cn("flex h-dvh overflow-hidden", mounted
+				? "motion-safe:[&_.sidebar-motion]:transition-[transform,opacity] motion-reduce:[&_.sidebar-motion]:transition-none [&_.sidebar-motion]:ease-[var(--lh-ease-apple)]"
+				: "[&_.sidebar-motion]:transition-none")}>{children}</div>
 		</SidebarContext.Provider>
 	);
 }
@@ -1090,11 +1092,13 @@ function SessionsSidebar() {
 
 	return (
 		<aside
-			className={cn("sidebar-motion relative shrink-0 duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none", open ? "w-72 opacity-100" : "pointer-events-none w-0 opacity-0")}
+			className={cn("sidebar-motion relative shrink-0 overflow-visible duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+				open ? "w-72 bg-background" : "pointer-events-none z-20 w-0")}
 			aria-hidden={!open}
 			inert={!open}
 		>
-			<div className="sidebar-motion flex h-full w-72 flex-col border-r bg-background duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none"
+			<div className={cn("sidebar-motion flex h-full w-72 flex-col border-r bg-background duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+				open ? "opacity-100" : "pointer-events-none opacity-0")}
 				style={{ transform: open ? "none" : "translate3d(-100%, 0, 0)" }}>
 				{/* LH wordmark — the owner's header; close toggle sits at the edge.
 				    Merged chrome (2026-09-17): in Electron this band is the
@@ -1285,7 +1289,7 @@ function SessionsSidebar() {
 							aria-label={uiText("Retry loading the session list")} aria-describedby={listReadId}
 							aria-disabled={listRead === "retrying" || undefined}
 							onClick={() => { if (listRead === "failed") void refresh(); }}
-							className="mt-2 rounded-sm border bg-background px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:opacity-50">
+							className="mt-2 rounded-sm border bg-background px-2 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-disabled:opacity-50">
 							{uiText("Retry")}
 						</button>}
 					</div>
@@ -1525,9 +1529,10 @@ function ProductSidebar({ pathname }: { pathname: string }) {
 	return <>
 		{open && <button type="button" aria-label={uiText("Dismiss sidebar")} onClick={toggle}
 			className="fixed inset-0 z-30 bg-foreground/10 min-[928px]:hidden" />}
-		<aside className={cn("sidebar-motion relative shrink-0 duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none max-[928px]:fixed max-[928px]:inset-y-0 max-[928px]:z-40",
-			open ? "w-72 opacity-100" : "pointer-events-none w-0 opacity-0")} aria-hidden={!open} inert={!open}>
-			<div className="sidebar-motion flex h-full w-72 flex-col border-r bg-background duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none"
+		<aside className={cn("sidebar-motion relative shrink-0 overflow-visible duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none max-[928px]:fixed max-[928px]:inset-y-0 max-[928px]:z-40",
+			open ? "w-72 bg-background" : "pointer-events-none z-20 w-0")} aria-hidden={!open} inert={!open}>
+			<div className={cn("sidebar-motion flex h-full w-72 flex-col border-r bg-background duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+				open ? "opacity-100" : "pointer-events-none opacity-0")}
 				style={{ transform: open ? "none" : "translate3d(-100%, 0, 0)" }}>
 				<div className="lh-drag lh-lights-gutter flex items-center justify-between px-4 py-3">
 					<span className="grid size-9 place-items-center"><LhMark className="size-6" /></span>

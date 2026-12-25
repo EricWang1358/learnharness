@@ -29,7 +29,7 @@ import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, rightPanelOrigin } from 
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
 import { activeProblemOccurrenceOf, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
-import { nativeAnalysis, type NativeSegments, type ViewSegments } from "@/components/session-core";
+import { nativeAnalysis, visibleQueuedSteersByIds, type NativeSegments, type ViewSegments } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
 import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
@@ -529,6 +529,116 @@ type PluginToolRenderers = ReturnType<typeof usePlugins>["snapshot"]["toolRender
 
 const EMPTY_MALFORMED_QUESTIONS: readonly MalformedQuestionCall[] = [];
 const EMPTY_SIDE_HISTORY_IDS: ReadonlySet<string> = new Set();
+
+export function computeRowBusy(opts: {
+	busy: boolean;
+	isLiveTail: boolean;
+	matchesMalformed: boolean;
+	isDsh: boolean;
+	hasReasoning: boolean;
+	hasActiveDshReply: boolean;
+	isLastMessage: boolean;
+}): boolean {
+	return opts.busy && (opts.isLiveTail || opts.matchesMalformed ||
+		(opts.isDsh && opts.hasReasoning && (opts.hasActiveDshReply || opts.isLastMessage)));
+}
+
+interface RowPartFlags {
+	hasReasoning: boolean;
+	allDataParts: boolean;
+	hasProbeHandoff: boolean;
+	hasPluginProblemSubmission: boolean;
+	hasNonBuiltinTool: boolean;
+	partIds: ReadonlySet<string> | null;
+	dshReplyPrefixes: ReadonlySet<string> | null;
+	problemKeys: ReadonlySet<string> | null;
+	toolCallKeys: ReadonlySet<string> | null;
+}
+
+const rowPartFlagsCache = new WeakMap<LhViewMessage, RowPartFlags>();
+const pluginProblemSnapshotsCache = new WeakMap<LhViewMessage, {
+	analysis: ReturnType<typeof nativeAnalysis>;
+	snapshots: readonly PluginProblemSnapshotValue[];
+}>();
+
+function getRowPartFlags(message: LhViewMessage): RowPartFlags {
+	const cached = rowPartFlagsCache.get(message);
+	if (cached) return cached;
+	const parts = message.parts;
+	let hasReasoning = false;
+	let allDataParts = parts.length > 0;
+	let hasProbeHandoff = false;
+	let hasPluginProblemSubmission = false;
+	let hasNonBuiltinTool = false;
+	let partIds: Set<string> | null = null;
+	let dshReplyPrefixes: Set<string> | null = null;
+	let problemKeys: Set<string> | null = null;
+	let toolCallKeys: Set<string> | null = null;
+	const isAssistant = message.role === "assistant";
+	for (let i = 0; i < parts.length; i++) {
+		const p = parts[i]!;
+		const type = p.type;
+		if (type === "reasoning") hasReasoning = true;
+		if (type.startsWith("data-")) {
+			if (type === "data-probe-handoff") hasProbeHandoff = true;
+			else if (type === "data-plugin-problem-submission") hasPluginProblemSubmission = true;
+		} else {
+			allDataParts = false;
+		}
+		if (type.startsWith("tool-")) {
+			const key = `${p.sourceMessageId}\0${p.sourceContentIndex}\0${p.toolCallId}`;
+			if (!toolCallKeys) toolCallKeys = new Set();
+			toolCallKeys.add(key);
+			if (type === "tool-problem") {
+				if (!problemKeys) problemKeys = new Set();
+				problemKeys.add(key);
+			}
+			if (isAssistant && !hasNonBuiltinTool && !isBuiltinToolPart(type) && !p.pluginProblem && !p.pluginQuestion) {
+				hasNonBuiltinTool = true;
+			}
+		}
+		if (p.id) {
+			if (!partIds) partIds = new Set();
+			partIds.add(p.id);
+			let idx = p.id.indexOf("-r");
+			while (idx !== -1) {
+				if (!dshReplyPrefixes) dshReplyPrefixes = new Set();
+				dshReplyPrefixes.add(p.id.slice(0, idx));
+				idx = p.id.indexOf("-r", idx + 1);
+			}
+		}
+	}
+	const flags: RowPartFlags = {
+		hasReasoning,
+		allDataParts,
+		hasProbeHandoff,
+		hasPluginProblemSubmission,
+		hasNonBuiltinTool,
+		partIds,
+		dshReplyPrefixes,
+		problemKeys,
+		toolCallKeys,
+	};
+	rowPartFlagsCache.set(message, flags);
+	return flags;
+}
+
+function getPluginProblemSnapshots(
+	message: LhViewMessage,
+	flags: RowPartFlags,
+	analysis: ReturnType<typeof nativeAnalysis>,
+): readonly PluginProblemSnapshotValue[] | undefined {
+	if (!flags.hasPluginProblemSubmission) return undefined;
+	const cached = pluginProblemSnapshotsCache.get(message);
+	if (cached && cached.analysis === analysis) return cached.snapshots;
+	const snapshots = message.parts.map((part) => {
+		if (part.type !== "data-plugin-problem-submission") return null;
+		const submitted = readPluginProblemSubmission(part.data);
+		return submitted ? analysis.pluginProblem(submitted.problemId) : null;
+	});
+	pluginProblemSnapshotsCache.set(message, { analysis, snapshots });
+	return snapshots;
+}
 
 function isBuiltinToolPart(type: string): boolean {
 	switch (type) {
@@ -1410,7 +1520,7 @@ export function Chat({
 
 	const analysis = useMemo(() => nativeAnalysis(native), [native]);
 	const { pending: authority, malformedQuestions, activeProblem, activeProblemOccurrence } = analysis;
-	const queuedSteers = steerQueue.filter(item => !analysis.ids.has(item.id));
+	const queuedSteers = visibleQueuedSteersByIds(steerQueue, analysis.ids);
 	// Only canonical plugin snapshots can own the dock, never speculative calls.
 	const { pendingPlugin, unreadablePlugin, pluginProblemIdentity } = useMemo(() => ({
 		pendingPlugin: pendingPluginQuestionOf(canonicalMessages),
@@ -2821,6 +2931,18 @@ export function Chat({
 							<TranscriptHistory column={transcriptColumnRef} scroll={scrollContextRef}
 								historyEnd={!managedDshBeta ? newestTurnFrom : 0}
 								getPartCount={!managedDshBeta && restoredRows.size ? metadata.getPartCount : undefined}
+								getRowKey={(index) => {
+									const m = rowAt(index);
+									if (!m) return `m-${index}`;
+									const flags = getRowPartFlags(m);
+									const rawKey = m.id || `m-${index}`;
+									const isMarkerRow = m.role === "user" && (
+										isSubagentSteer(m) ||
+										flags.hasProbeHandoff ||
+										flags.allDataParts
+									);
+									return isMarkerRow ? rawKey : (dshRenderKeys?.get(m.id) ?? rawKey);
+								}}
 								initialWindowedRow={(index) => {
 									const row = rowAt(index);
 									return row?.role === "assistant" && restoredRows.has(row.id || `m-${index}`) && row.parts.length > PART_WINDOW_THRESHOLD;
@@ -2829,11 +2951,12 @@ export function Chat({
 								count={count}
 								renderItem={(mi) => {
 								const m = rowAt(mi)!;
+								const flags = getRowPartFlags(m);
 								const rawKey = m.id || `m-${mi}`;
 								const isMarkerRow = m.role === "user" && (
 									isSubagentSteer(m) ||
-									m.parts.some((p) => p.type === "data-probe-handoff") ||
-									(m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")))
+									flags.hasProbeHandoff ||
+									flags.allDataParts
 								);
 								const rowKey = isMarkerRow ? rawKey : (dshRenderKeys?.get(m.id) ?? rawKey);
 								const isRestored = restoredRows.has(rawKey);
@@ -2842,30 +2965,30 @@ export function Chat({
 								const isLiveTail = status === "streaming" && isLastMessage;
 								const showTeachDivider = m.role === "assistant" && mi > 0 && metadata.phaseAt(mi) === "teach" && metadata.phaseAt(mi - 1) !== "teach";
 								const teachStep = showTeachDivider ? teachStepIndex(m.parts) : -1;
-								const rowActiveMarkdownPartId = activeMarkdownPartId && m.parts.some((p) => p.id === activeMarkdownPartId)
+								const rowActiveMarkdownPartId = activeMarkdownPartId && flags.partIds?.has(activeMarkdownPartId)
 									? activeMarkdownPartId : undefined;
-								const rowDshReplyId = dshReplyId && m.parts.some((p) => p.id?.startsWith(dshReplyId + "-r"))
+								const rowDshReplyId = dshReplyId && flags.dshReplyPrefixes?.has(dshReplyId)
 									? dshReplyId : undefined;
-								const rowDockedProblem = dockedProblem && m.parts.some((p) =>
-									p.type === "tool-problem" && p.toolCallId === dockedProblem.toolCallId &&
-									p.sourceMessageId === dockedProblem.messageId && p.sourceContentIndex === dockedProblem.contentIndex)
+								const rowDockedProblem = dockedProblem && flags.problemKeys?.has(`${dockedProblem.messageId}\0${dockedProblem.contentIndex}\0${dockedProblem.toolCallId}`)
 									? dockedProblem : null;
-								const matchesMalformed = malformedQuestions.length > 0 && m.parts.some((p) =>
-									p.type.startsWith("tool-") && malformedQuestions.some((call) =>
-										call.messageId === p.sourceMessageId && call.contentIndex === p.sourceContentIndex && call.toolCallId === p.toolCallId));
+								const matchesMalformed = malformedQuestions.length > 0 && !!flags.toolCallKeys &&
+									malformedQuestions.some((call) =>
+										flags.toolCallKeys!.has(`${call.messageId}\0${call.contentIndex}\0${call.toolCallId}`));
 								const rowMalformedQuestions = !busy && matchesMalformed
 									? malformedQuestions : EMPTY_MALFORMED_QUESTIONS;
-								const rowBusy = busy && (isLiveTail || matchesMalformed ||
-									(process.env.LH_RELEASE_PREFIX === "dsh-" && m.parts.some((p) => p.type === "reasoning")));
-								const pluginProblemSnapshots = isMarkerRow && m.parts.some((p) => p.type === "data-plugin-problem-submission")
-									? m.parts.map((part) => {
-										if (part.type !== "data-plugin-problem-submission") return null;
-										const submitted = readPluginProblemSubmission(part.data);
-										return submitted ? analysis.pluginProblem(submitted.problemId) : null;
-									})
+								const rowBusy = computeRowBusy({
+									busy,
+									isLiveTail,
+									matchesMalformed,
+									isDsh: process.env.LH_RELEASE_PREFIX === "dsh-",
+									hasReasoning: flags.hasReasoning,
+									hasActiveDshReply: Boolean(rowDshReplyId),
+									isLastMessage,
+								});
+								const pluginProblemSnapshots = isMarkerRow
+									? getPluginProblemSnapshots(m, flags, analysis)
 									: undefined;
-								const hasNonBuiltinTool = m.role === "assistant" && m.parts.some((p) =>
-									p.type.startsWith("tool-") && !isBuiltinToolPart(p.type) && !p.pluginProblem && !p.pluginQuestion);
+								const hasNonBuiltinTool = flags.hasNonBuiltinTool;
 								return (
 									<TranscriptMessageRow
 										key={rowKey}
@@ -3916,6 +4039,7 @@ export function DockOverlay({
 	// same kind of motion".)
 	const expandIntentRef = useRef(false);
 	const intentTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	useEffect(() => () => { clearTimeout(intentTimerRef.current); }, []);
 	const suppressFoldDuringReveal = () => {
 		expandIntentRef.current = true;
 		clearTimeout(intentTimerRef.current);
@@ -4035,9 +4159,11 @@ export function DockOverlay({
 		if (prevExpandedForFadeRef.current === expanded) return;
 		prevExpandedForFadeRef.current = expanded;
 		if (nativeOpening || reducedDockMotion()) return;
-		const fade = contentRef.current?.animate(
+		const el = contentRef.current;
+		const easing = (el && getComputedStyle(el).getPropertyValue("--lh-ease-apple").trim()) || "cubic-bezier(0.32, 0.72, 0, 1)";
+		const fade = el?.animate(
 			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
-			{ duration: 160, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+			{ duration: 120, easing },
 		);
 		return () => fade?.cancel();
 	}, [expanded, nativeOpening]);

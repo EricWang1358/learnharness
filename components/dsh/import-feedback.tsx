@@ -237,7 +237,7 @@ export function DshImportFeedback({ reports, dismiss, recognize, retry, work, ca
 			{target && confirmation && <HostDialog open onClose={() => setTarget(undefined)} initialFocusRef={cancel}
 				aria-labelledby={title} aria-describedby={detail}
 				backdropProps={{ className: "ds-access-backdrop" }}
-				frame={<div data-testid="image-import-confirm" className="ds flex max-h-[calc(100dvh-60px)] w-full min-w-0 max-w-[450px] flex-col overflow-y-auto rounded-[18px] border border-(--ds-line) bg-(--ds-surface) p-5 shadow-(--ds-shadow) max-[400px]:p-4" />}>
+				frame={<div data-testid="image-import-confirm" className="settings-dialog-pop ds flex max-h-[calc(100dvh-60px)] w-full min-w-0 max-w-[450px] flex-col overflow-y-auto rounded-[18px] border border-(--ds-line) bg-(--ds-surface) p-5 shadow-(--ds-shadow) max-[400px]:p-4" />}>
 				<h2 id={title} className="shrink-0">{t("Send scanned pages for recognition?")}</h2>
 				<div id={detail} tabIndex={0} className="mt-3 min-h-12 space-y-3 overflow-y-auto overscroll-contain leading-relaxed [overflow-wrap:anywhere]">
 					<div>{t("DSH extracts text directly from PDFs with a text layer. In this PDF, DSH found only scanned images and no extractable text.")}</div>

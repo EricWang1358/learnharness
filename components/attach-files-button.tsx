@@ -45,6 +45,10 @@ export function attachmentPopupPlacement(button: { left: number; right: number }
 	};
 }
 
+export function attachmentPopupWidth(popup: { offsetWidth: number; getBoundingClientRect(): Pick<DOMRect, "width"> }): number {
+	return popup.offsetWidth || popup.getBoundingClientRect().width;
+}
+
 const noSubscribe = () => () => {};
 /** The bridge is fixed for the window's life; the server render is always
  *  the browser case, so hydration never mismatches. */
@@ -116,7 +120,7 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 		const place = () => {
 			frame = undefined;
 			const next = attachmentPopupPlacement(button.getBoundingClientRect(), composer.getBoundingClientRect(),
-				popup.getBoundingClientRect().width, { width: window.innerWidth, height: window.innerHeight });
+				attachmentPopupWidth(popup), { width: window.innerWidth, height: window.innerHeight });
 			const old = committedPlacement.current;
 			if (old && old.left === next.left && old.bottom === next.bottom &&
 				old.maxWidth === next.maxWidth && old.maxHeight === next.maxHeight) return;
@@ -213,8 +217,9 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 			{(open || notice) && <AttachmentPopup anchorRef={buttonRef} rootRef={popupRef} open={open} close={() => setOpen(false)}><div ref={popupRef} role={open ? "menu" : "status"}
 				aria-label={open ? hint : undefined}
 				data-testid="attachment-popup"
+				data-side={open ? "up" : undefined}
 				style={{ position: "fixed", zIndex: 60, ...(placement ?? { left: 0, top: 0, visibility: "hidden" }), overflowY: "auto" }}
-				className={open ? "w-max rounded-lg border bg-card p-1 shadow-lg" : "w-64 rounded-lg border bg-card p-2 text-xs text-muted-foreground shadow-lg"}
+				className={open ? "lh-menu-enter w-max rounded-lg border bg-card p-1 shadow-lg" : "w-64 rounded-lg border bg-card p-2 text-xs text-muted-foreground shadow-lg"}
 				onKeyDown={(event) => {
 					const buttons = Array.from(popupRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
 					const index = buttons.indexOf(document.activeElement as HTMLButtonElement);

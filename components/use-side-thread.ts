@@ -393,11 +393,12 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[] | {
 	}, [chatId]);
 	const expand = useCallback(() => changeMode("panel"), [changeMode]);
 	const float = useCallback(() => changeMode("popover"), [changeMode]);
+	const hasHistory = useCallback((sourceMessageId: string) => {
+		const segmentId = sourceMessageId ? segments.byMessage.get(sourceMessageId) ?? null : segments.current;
+		return threads.some((thread) => thread.anchor.messageId === segmentId && thread.messages.length > 0);
+	}, [segments, threads]);
 	return { state, getState, threads, open, close, restorePanel, restoreFloating, leave, ask, stop, draftFor, saveDraft, currentSegmentId: segments.current,
 		expand, float,
-		hasHistory: (sourceMessageId: string) => {
-			const segmentId = sourceMessageId ? segments.byMessage.get(sourceMessageId) ?? null : segments.current;
-			return threads.some((thread) => thread.anchor.messageId === segmentId && thread.messages.length > 0);
-		},
+		hasHistory,
 	};
 }

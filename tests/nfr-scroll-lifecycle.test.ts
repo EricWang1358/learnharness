@@ -5,7 +5,9 @@ import { parseHTML } from "linkedom";
 import React, { act, createElement, StrictMode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useAnchoredPlacement } from "../components/anchored-popup-placement.ts";
-import { SessionKindFilterGroup } from "../components/sidebar.tsx";
+import { attachmentPopupPlacement, attachmentPopupWidth } from "../components/attach-files-button.tsx";
+import { FloatingWindow } from "../components/floating-window.tsx";
+import { SessionKindFilterGroup, SidebarProvider } from "../components/sidebar.tsx";
 
 test("tracked popup rests between invalidations, bounds motion and releases listeners", async () => {
 	const { window, document } = parseHTML(`<html><body><aside></aside><div data-page-frame><header data-top-bar-flow><button></button></header></div><div id="popup"></div><div id="root"></div></body></html>`);
@@ -115,5 +117,227 @@ test("capture scroll listeners are passive and removed in the same phase", () =>
 		const match = source.match(/addEventListener\("scroll", (\w+), \{ capture: true, passive: true \}\)/);
 		assert(match, name);
 		assert(source.includes(`removeEventListener("scroll", ${match[1]}, { capture: true })`), name);
+	}
+});
+
+test("FloatingWindow tracks anchor moves with stable callbacks, intrinsic growth and untransformed root", async () => {
+	const { window, document } = parseHTML(`<html><body><div id="area"></div><div id="root"></div></body></html>`);
+	Object.defineProperty(window, "innerWidth", { value: 1000, configurable: true });
+	Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+	const frames = new Map<number, FrameRequestCallback>();
+	const observed = new Map<Element, Set<{ callback: () => void }>>();
+	let serial = 0;
+	let anchorTop = 500;
+	let contentHeight = 140;
+	let placeCalls = 0;
+	let activeObservers = 0;
+	const values = {
+		React, window, document, Element: window.Element, MutationObserver: window.MutationObserver,
+		IS_REACT_ACT_ENVIRONMENT: true,
+		requestAnimationFrame(callback: FrameRequestCallback) { frames.set(++serial, callback); return serial; },
+		cancelAnimationFrame(id: number) { frames.delete(id); },
+		ResizeObserver: class {
+			entry: { callback: () => void };
+			mine = new Set<Element>();
+			constructor(callback: () => void) { this.entry = { callback }; activeObservers++; }
+			observe(element: Element) {
+				this.mine.add(element);
+				const list = observed.get(element) ?? new Set();
+				list.add(this.entry);
+				observed.set(element, list);
+			}
+			disconnect() {
+				if (this.mine.size) {
+					for (const element of this.mine) observed.get(element)?.delete(this.entry);
+					this.mine.clear();
+				}
+				activeObservers = Math.max(0, activeObservers - 1);
+			}
+		},
+	};
+	const saved = new Map(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, values);
+	const flushFrame = async () => {
+		const entries = Array.from(frames.entries());
+		frames.clear();
+		await act(async () => { for (const [, callback] of entries) callback(performance.now()); });
+	};
+	const boxRef = { current: null as HTMLDivElement | null };
+	const getAnchorRect = () => ({ left: 100, right: 200, top: anchorTop, bottom: anchorTop + 20 });
+	const observeAnchor = () => ({ area: document.querySelector("#area") });
+	const place = () => {
+		placeCalls++;
+		return anchorTop > 400
+			? contentHeight > 300
+				? { style: { left: 100, width: 320, bottom: 304 }, maxHeight: 400 }
+				: { style: { left: 100, width: 320, top: 524 }, maxHeight: 268 }
+			: { style: { left: 100, width: 320, top: 104 }, maxHeight: 688 };
+	};
+	function Probe({ tick }: { tick: number }) {
+		return createElement(FloatingWindow, {
+			boxRef, title: "Side", testId: "fw-probe", zIndex: 60,
+			place, observeAnchor, getAnchorRect,
+			children: () => createElement("div", { "data-side-scroll": "" },
+				createElement("div", { id: "intrinsic-msg", "data-tick": tick }, "msg")),
+		});
+	}
+	try {
+		const { createRoot } = await import("react-dom/client");
+		const app = createRoot(document.querySelector("#root")!);
+		await act(async () => { app.render(createElement(Probe, { tick: 0 })); });
+		await flushFrame();
+		const box = document.querySelector<HTMLElement>('[data-testid="fw-probe"]')!;
+		const surface = box.querySelector<HTMLElement>("[data-floating-surface]")!;
+		const intrinsic = box.querySelector<HTMLElement>("#intrinsic-msg")!;
+		assert(!box.className.includes("lh-panel-enter"), "measured root stays untransformed");
+		assert(surface.className.includes("lh-panel-enter"), "inner surface animates once placed");
+		assert.equal(box.style.top, "524px");
+		assert(observed.get(intrinsic)?.size, "intrinsic [data-side-scroll] child is observed");
+
+		// Unchanged rerender with stable callbacks must skip place().
+		const callsBeforeNoop = placeCalls;
+		await act(async () => { app.render(createElement(Probe, { tick: 1 })); });
+		assert.equal(placeCalls, callsBeforeNoop);
+
+		// Position-only anchor move (500 -> 80) with stable callbacks updates placement.
+		anchorTop = 80;
+		await act(async () => { app.render(createElement(Probe, { tick: 2 })); });
+		assert.equal(box.style.top, "104px");
+		assert(placeCalls > callsBeforeNoop);
+
+		// Intrinsic content growth (140 -> 460) flips top -> bottom via ResizeObserver + rAF.
+		anchorTop = 500;
+		await act(async () => { app.render(createElement(Probe, { tick: 3 })); });
+		assert.equal(box.style.top, "524px");
+		contentHeight = 460;
+		for (const listener of observed.get(intrinsic) ?? []) listener.callback();
+		await flushFrame();
+		assert.equal(box.style.bottom, "304px");
+		assert.equal(box.style.top, "");
+
+		await act(async () => { app.unmount(); });
+		assert.equal(frames.size, 0);
+		assert.equal(activeObservers, 0);
+	} finally {
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});
+
+test("attachment popup right-edge clamp uses untransformed layout width", () => {
+	const scaledPopup = { offsetWidth: 200, getBoundingClientRect: () => ({ width: 194 }) };
+	const width = attachmentPopupWidth(scaledPopup);
+	assert.equal(width, 200);
+	const clamped = attachmentPopupPlacement({ left: 950, right: 990 }, { top: 600 }, width, { width: 1000, height: 800 });
+	assert.equal(clamped.left, 792);
+	const fallback = attachmentPopupWidth({ offsetWidth: 0, getBoundingClientRect: () => ({ width: 194 }) });
+	assert.equal(fallback, 194);
+});
+
+test("SidebarProvider gates sidebar transitions behind a post-commit rAF", async () => {
+	const { window, document } = parseHTML(`<html><body><div id="root"></div></body></html>`);
+	const frames = new Map<number, FrameRequestCallback>();
+	let serial = 0;
+	const store = new Map<string, string>([["lh:sidebar", "0"]]);
+	const values = {
+		React, window, document,
+		localStorage: {
+			getItem: (key: string) => store.get(key) ?? null,
+			setItem: (key: string, value: string) => { store.set(key, value); },
+		},
+		IS_REACT_ACT_ENVIRONMENT: true,
+		requestAnimationFrame(callback: FrameRequestCallback) { frames.set(++serial, callback); return serial; },
+		cancelAnimationFrame(id: number) { frames.delete(id); },
+	};
+	const saved = new Map(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, values);
+	try {
+		const { createRoot } = await import("react-dom/client");
+		const app = createRoot(document.querySelector("#root")!);
+		await act(async () => { app.render(createElement(SidebarProvider, null, createElement("span", null, "child"))); });
+		const shell = document.querySelector<HTMLElement>("#root > div")!;
+		assert(shell.className.includes("[&_.sidebar-motion]:transition-none"), "transitions explicitly disabled pre-rAF");
+		assert(!shell.className.includes("transition-[transform,opacity]"));
+		assert.equal(frames.size, 1);
+		const [id, callback] = frames.entries().next().value!;
+		frames.delete(id);
+		await act(async () => { callback(performance.now()); });
+		assert(shell.className.includes("transition-[transform,opacity]"), "transitions enabled after post-commit rAF");
+		await act(async () => { app.unmount(); });
+
+		// Unmount before rAF fires cancels the pending frame cleanly.
+		const app2 = createRoot(document.querySelector("#root")!);
+		await act(async () => { app2.render(createElement(SidebarProvider, null, createElement("span", null, "child"))); });
+		assert.equal(frames.size, 1);
+		await act(async () => { app2.unmount(); });
+		assert.equal(frames.size, 0);
+	} finally {
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});
+
+test("FloatingWindow keeps stateful plugin children mounted across float -> dock -> float", async () => {
+	const { window, document } = parseHTML(`<html><body><div id="root"></div></body></html>`);
+	const frames = new Map<number, FrameRequestCallback>();
+	let serial = 0;
+	Object.defineProperty(window, "innerWidth", { value: 1000, configurable: true });
+	Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+	Object.assign(window, {
+		requestAnimationFrame(callback: FrameRequestCallback) { frames.set(++serial, callback); return serial; },
+		cancelAnimationFrame(id: number) { frames.delete(id); },
+	});
+	const values = {
+		React, window, document, Element: window.Element, MutationObserver: window.MutationObserver,
+		IS_REACT_ACT_ENVIRONMENT: true,
+		requestAnimationFrame: window.requestAnimationFrame,
+		cancelAnimationFrame: window.cancelAnimationFrame,
+	};
+	const saved = new Map(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, values);
+	let mounts = 0;
+	let setDraft!: (value: string) => void;
+	function StatefulChild() {
+		const [draft, update] = React.useState("initial");
+		setDraft = update;
+		React.useEffect(() => { mounts++; }, []);
+		return createElement("output", { id: "plugin-draft" }, draft);
+	}
+	const boxRef = { current: null as HTMLDivElement | null };
+	const place = () => ({ style: { left: 40, top: 40, width: 320 }, maxHeight: 400 });
+	function Probe({ docked }: { docked: boolean }) {
+		return createElement(FloatingWindow, {
+			boxRef, title: "Plugin", testId: "fw-pin-probe", zIndex: 60, docked, place,
+			children: () => createElement(React.Fragment, null,
+				!docked && createElement("div", { id: "fake-header" }, "Header"),
+				createElement("div", { id: "plugin-body" }, createElement(StatefulChild))),
+		});
+	}
+	try {
+		const { createRoot } = await import("react-dom/client");
+		const app = createRoot(document.querySelector("#root")!);
+		await act(async () => { app.render(createElement(Probe, { docked: false })); });
+		assert.equal(mounts, 1);
+		assert(document.querySelector<HTMLElement>('[data-testid="fw-pin-probe"]')!.className.includes("overflow-visible"));
+		await act(async () => { setDraft("unsaved edit"); });
+		assert.equal(document.querySelector("#plugin-draft")!.textContent, "unsaved edit");
+
+		await act(async () => { app.render(createElement(Probe, { docked: true })); });
+		assert.equal(mounts, 1, "float -> dock must not remount children");
+		assert.equal(document.querySelector("#plugin-draft")!.textContent, "unsaved edit");
+		assert(document.querySelector<HTMLElement>('[data-testid="fw-pin-probe"]')!.className.includes("overflow-hidden"));
+
+		await act(async () => { app.render(createElement(Probe, { docked: false })); });
+		assert.equal(mounts, 1, "dock -> float must not remount children");
+		assert.equal(document.querySelector("#plugin-draft")!.textContent, "unsaved edit");
+		assert(document.querySelector<HTMLElement>('[data-testid="fw-pin-probe"]')!.className.includes("overflow-visible"));
+
+		await act(async () => { app.unmount(); });
+	} finally {
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
 	}
 });

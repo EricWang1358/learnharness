@@ -131,7 +131,7 @@ export function useAnchoredPlacement({ root, content, anchorRef, anchorTestid, g
 				if (!properties.size) moving.delete(target);
 			} else {
 				if (!(anchor && target.contains(anchor)) && !target.matches("aside, [data-right-panel], .sidebar-motion")) return;
-				if (!moving.size) deadline = performance.now() + 450;
+				deadline = Math.max(deadline, performance.now() + 450);
 				const properties = moving.get(target) ?? new Set<string>();
 				properties.add(event.propertyName);
 				moving.set(target, properties);

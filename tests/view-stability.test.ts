@@ -14,12 +14,12 @@ import {
 	type LhViewMessage,
 } from "../src/core/index.ts";
 import { reasoningGroups } from "../components/dsh-lesson-display.ts";
-import { nativeAnalysis, SessionModel, settledPrefix } from "../components/session-core.ts";
+import { authoritySignature, nativeAnalysis, SessionModel, settledPrefix, visibleQueuedSteers, visibleQueuedSteersByIds } from "../components/session-core.ts";
 import { parseHTML } from "linkedom";
 import { act, createElement, StrictMode, type ReactNode } from "react";
 import { hydrateRoot, type Root } from "react-dom/client";
 import type { StickToBottomContext } from "use-stick-to-bottom";
-import { TranscriptMessageRow, transcriptReader } from "../components/chat.tsx";
+import { computeRowBusy, TranscriptMessageRow, transcriptReader } from "../components/chat.tsx";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import {
 	computeHistoryStart,
@@ -1252,5 +1252,228 @@ describe("hydrated transcript windows", () => {
 		assert.equal(column.querySelector("strong"), first);
 		assert.equal(column.querySelectorAll("strong").length, 2);
 		assert.doesNotMatch(column.textContent!, /\*\*line/);
+	});
+
+	it("skips getBoundingClientRect calls on scrolled-up same-row streaming updates while keeping 0px drift on keyed swap", async t => {
+		const { refs, render, owner, column, win } = transcriptDom(t);
+		const state = refs.scroll.current.state;
+		state.scrollTop = 100;
+		const update = (key: string, totalParts: number, streamText: string) => render([
+			createElement(TranscriptHistory, {
+				...refs, key: "history", historyEnd: 0, partCounts: [1, totalParts, 1], initialWindowedRow: index => index === 1 && totalParts > 14,
+				children: [
+					item(0, 1),
+					createElement("div", { key, "data-transcript-row": "" },
+						createElement(TranscriptPartWindow, {
+							...refs, enabled: totalParts > 14, totalParts, children: () => Array.from({ length: 10 }, (_, i) => item(i, 10)),
+						})),
+					createElement("div", { key: "live", "data-transcript-row": "", "data-item": 2 }, streamText),
+				],
+			}),
+			item(99, 100),
+		]);
+		await update("a", 65, "tok0");
+		owner("part");
+		const sibling = column.querySelector('[data-item="99"]');
+		assert.ok(sibling);
+		const initialSiblingTop = sibling.getBoundingClientRect().top;
+
+		let rectCalls = 0;
+		const origRect = win.HTMLElement.prototype.getBoundingClientRect;
+		win.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+			rectCalls++;
+			return origRect.call(this);
+		};
+		try {
+			for (let i = 1; i <= 5; i++) {
+				await update("a", 65, `tok${i}`);
+			}
+			assert.equal(rectCalls, 0, "same-row streaming updates must not force getBoundingClientRect when scrolled up with suppressButton");
+		} finally {
+			win.HTMLElement.prototype.getBoundingClientRect = origRect;
+		}
+
+		await update("b", 3, "tok5");
+		owner("history");
+		assert.equal(state.scrollTop, 100);
+		assert.ok(sibling.isConnected);
+		assert.equal(sibling.getBoundingClientRect().top - initialSiblingTop, 0);
+	});
+	for (const variant of ["outer-swap", "inner-swap", "same-key-resnap"] as const) {
+		it(`preserves 0px drift across [1,65] -> [1,65] renderItem snap collapse (55 -> 0) for ${variant}`, async t => {
+			const { refs, render, owner, column, win } = transcriptDom(t);
+			const state = refs.scroll.current.state;
+			state.scrollTop = 100;
+			const update = (outerKey: string, innerKey: string, snapped: number, streamText = "tok0") => render([
+				createElement(TranscriptHistory, {
+					...refs,
+					key: "history",
+					historyEnd: 0,
+					count: 3,
+					getPartCount: index => index === 1 ? 65 : 1,
+					getRowKey: index => index === 1 ? outerKey : index === 0 ? "m0" : "live",
+					initialWindowedRow: index => index === 1,
+					renderItem: index => {
+						if (index === 0) return item(0, 1);
+						if (index === 2) return createElement("div", { key: "live", "data-transcript-row": "", "data-item": 2 }, streamText);
+						return createElement("div", { key: outerKey, "data-transcript-row": "" },
+							createElement(TranscriptPartWindow, {
+								...refs,
+								key: innerKey,
+								enabled: true,
+								totalParts: 65,
+								snapStart: () => snapped,
+								children: start => Array.from({ length: 65 - start }, (_, i) => item(start + i, 65)),
+							}));
+					},
+				}),
+				item(99, 100),
+			]);
+
+			await update("A", "wA", 55, "tok0");
+			owner("part");
+			const sibling = column.querySelector('[data-item="99"]');
+			assert.ok(sibling);
+			const initialTop = sibling.getBoundingClientRect().top;
+			assert.equal(initialTop, 188);
+
+			// Unchanged same-row streaming updates must perform 0 layout reads.
+			let rectCalls = 0;
+			const origRect = win.HTMLElement.prototype.getBoundingClientRect;
+			win.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+				rectCalls++;
+				return origRect.call(this);
+			};
+			try {
+				await update("A", "wA", 55, "tok1");
+				await update("A", "wA", 55, "tok2");
+				assert.equal(rectCalls, 0, `${variant}: unchanged streaming must do 0 getBoundingClientRect calls`);
+			} finally {
+				win.HTMLElement.prototype.getBoundingClientRect = origRect;
+			}
+
+			if (variant === "outer-swap") {
+				await update("B", "wA", 0, "tok2");
+			} else if (variant === "inner-swap") {
+				await update("A", "wB", 0, "tok2");
+			} else {
+				await update("A", "wA", 0, "tok2");
+			}
+			owner("history");
+			assert.equal(state.scrollTop, 1420, `${variant}: scrollTop must compensate +1320px for 55 revealed items`);
+			assert.ok(sibling.isConnected);
+			assert.equal(sibling.getBoundingClientRect().top, 188, `${variant}: surviving sibling must keep exact 188px top (0px drift)`);
+		});
+	}
+});
+
+describe("authoritySignature, computeRowBusy, and visibleQueuedSteersByIds", () => {
+	it("never aliases data: quiz questions or middle-differing image payloads while keeping MB images compact", () => {
+		const bigA = "A".repeat(1_200_000);
+		const bigB = "B" + "A".repeat(1_199_999);
+		const bigC = "A".repeat(1_199_999) + "C";
+		const bigD = "A".repeat(1_200_001);
+		const bigMidX = "A".repeat(600_000) + "X" + "A".repeat(599_999);
+		const bigMidY = "A".repeat(600_000) + "Y" + "A".repeat(599_999);
+		const userWithImage = (data: string, mimeType = "image/png"): LhMessage => ({
+			role: "user",
+			id: "u_img",
+			content: [
+				{ type: "text", text: "See image" },
+				{ type: "image", mimeType, data },
+			],
+			timestamp: 1,
+		} as LhMessage);
+		const liveProse = (text: string) => assistant("a_live", [{ type: "text", text }], "pending");
+
+		const sigA = authoritySignature([userWithImage(bigA), liveProse("hello")]);
+		assert.ok(sigA.signature.length < 1000, `signature must stay compact, got length ${sigA.signature.length}`);
+		assert.equal(sigA.imagePayloads.length, 1);
+		assert.equal(sigA.imagePayloads[0], bigA);
+		assert.deepEqual(
+			authoritySignature([userWithImage(bigA), liveProse("hello world")]),
+			sigA,
+			"assistant text updates keep signature and image refs stable",
+		);
+		assert.notDeepEqual(authoritySignature([userWithImage(bigB), liveProse("hello")]), sigA, "prefix change invalidates");
+		assert.notDeepEqual(authoritySignature([userWithImage(bigC), liveProse("hello")]), sigA, "suffix change invalidates");
+		assert.notDeepEqual(authoritySignature([userWithImage(bigD), liveProse("hello")]), sigA, "length change invalidates");
+		assert.notDeepEqual(authoritySignature([userWithImage(bigA, "image/jpeg"), liveProse("hello")]), sigA, "mimeType change invalidates");
+
+		// Middle-byte difference with identical length & head/tail MUST invalidate nativeAnalysis.
+		const base: LhMessage[] = [{ ...newUserMessage("base"), id: "u0" }];
+		const midX = nativeAnalysis({ base, tail: [userWithImage(bigMidX)], rows: [...base, userWithImage(bigMidX)] });
+		const midXAgain = nativeAnalysis({ base, tail: [userWithImage(bigMidX)], rows: [...base, userWithImage(bigMidX)] });
+		assert.equal(midXAgain, midX, "identical MB image payload reuses cached nativeAnalysis");
+		const midY = nativeAnalysis({ base, tail: [userWithImage(bigMidY)], rows: [...base, userWithImage(bigMidY)] });
+		assert.notEqual(midY, midX, "middle-byte difference in image payload must invalidate cached nativeAnalysis");
+
+		// Quiz question starting with data:image/png;base64,... differing only in middle MUST invalidate!
+		const quizWith = (marker: string) => assistant("q_live", [toolCall("tc_q", "quiz", {
+			question: `data:image/png;base64,${"a".repeat(200)}${marker}${"b".repeat(200)}`,
+			options: [{ label: "A" }, { label: "B" }],
+			correctAnswer: "A",
+			explanation: "ok",
+		})], "toolUse");
+		const qx = quizWith("X");
+		const qy = quizWith("Y");
+		const analysisX = nativeAnalysis({ base, tail: [qx], rows: [...base, qx] });
+		const analysisY = nativeAnalysis({ base, tail: [qy], rows: [...base, qy] });
+		assert.notEqual(analysisY, analysisX, "quiz data: question differing in middle must invalidate nativeAnalysis");
+		assert.notEqual(
+			(analysisY.pending?.input as { question?: string } | undefined)?.question,
+			(analysisX.pending?.input as { question?: string } | undefined)?.question,
+		);
+		assert.deepEqual(analysisY.pending, pendingQuestionOf([...base, qy]));
+	});
+
+	it("keeps rowBusy true for a non-last active DSH reply followed by a marker and false for settled historical rows", () => {
+		assert.equal(computeRowBusy({
+			busy: true,
+			isLiveTail: false,
+			matchesMalformed: false,
+			isDsh: true,
+			hasReasoning: true,
+			hasActiveDshReply: true,
+			isLastMessage: false,
+		}), true);
+		assert.equal(computeRowBusy({
+			busy: true,
+			isLiveTail: false,
+			matchesMalformed: false,
+			isDsh: true,
+			hasReasoning: true,
+			hasActiveDshReply: false,
+			isLastMessage: false,
+		}), false);
+		assert.equal(computeRowBusy({
+			busy: true,
+			isLiveTail: false,
+			matchesMalformed: false,
+			isDsh: true,
+			hasReasoning: true,
+			hasActiveDshReply: false,
+			isLastMessage: true,
+		}), true);
+	});
+
+	it("keeps visibleQueuedSteersByIds in exact parity with visibleQueuedSteers", () => {
+		const queue = [
+			{ id: "s1", text: "first" },
+			{ id: "s2", text: "second" },
+			{ id: "s3", text: "third" },
+		];
+		const cases: LhMessage[][] = [
+			[],
+			[{ id: "other" } as LhMessage],
+			[{ id: "s1" } as LhMessage, { id: "s3" } as LhMessage],
+			[{ id: "s1" } as LhMessage, { id: "s2" } as LhMessage, { id: "s3" } as LhMessage],
+			[{ id: undefined } as unknown as LhMessage, { id: "s2" } as LhMessage],
+		];
+		for (const messages of cases) {
+			const ids = new Set(messages.map((m) => (m as { id?: string }).id));
+			assert.deepEqual(visibleQueuedSteersByIds(queue, ids), visibleQueuedSteers(queue, messages));
+		}
+		assert.deepEqual(visibleQueuedSteersByIds([], new Set(["s1"])), []);
 	});
 });

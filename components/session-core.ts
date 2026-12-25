@@ -325,14 +325,50 @@ export interface NativeSegments {
 	readonly rows: LhMessage[];
 }
 
+export interface AuthoritySignature {
+	readonly signature: string;
+	readonly imagePayloads: readonly string[];
+}
+
 // Preserve block positions and all wire annotations. Only assistant prose and
 // reasoning strings are irrelevant to authority; user and result text is not.
-function authoritySignature(tail: readonly LhMessage[]) {
-	return JSON.stringify(tail.map(message => message.role !== "assistant" ? message : {
-		...message,
-		content: message.content.map(block => block.type === "text" ? { ...block, text: undefined }
-			: block.type === "thinking" ? { ...block, thinking: undefined } : block),
-	}));
+// Restrict compaction strictly to binary image blocks (`type === "image"` with
+// string `data`), storing exact string references for O(1) identity comparison
+// so image-bearing tails never serialize megabytes per token and can never alias.
+export function authoritySignature(tail: readonly LhMessage[]): AuthoritySignature {
+	const imagePayloads: string[] = [];
+	const signature = JSON.stringify(
+		tail.map(message => message.role !== "assistant" ? message : {
+			...message,
+			content: message.content.map(block => block.type === "text" ? { ...block, text: undefined }
+				: block.type === "thinking" ? { ...block, thinking: undefined } : block),
+		}),
+		function (this: unknown, key: string, value: unknown) {
+			if (
+				key === "data" &&
+				typeof value === "string" &&
+				this &&
+				typeof this === "object" &&
+				(this as { type?: unknown }).type === "image"
+			) {
+				const idx = imagePayloads.length;
+				imagePayloads.push(value);
+				return `__lh_img_${idx}__:${value.length}`;
+			}
+			return value;
+		},
+	);
+	return { signature, imagePayloads };
+}
+
+function sameAuthoritySignature(a: AuthoritySignature, b: AuthoritySignature): boolean {
+	if (a.signature !== b.signature) return false;
+	const len = a.imagePayloads.length;
+	if (len !== b.imagePayloads.length) return false;
+	for (let i = 0; i < len; i++) {
+		if (a.imagePayloads[i] !== b.imagePayloads[i]) return false;
+	}
+	return true;
 }
 
 function analyzeNative(rows: readonly LhMessage[]) {
@@ -354,13 +390,13 @@ function analyzeNative(rows: readonly LhMessage[]) {
 	};
 }
 
-const nativeAnalyses = new WeakMap<NativeSegments["base"], { signature: string; value: ReturnType<typeof analyzeNative> }>();
+const nativeAnalyses = new WeakMap<NativeSegments["base"], { key: AuthoritySignature; value: ReturnType<typeof analyzeNative> }>();
 export function nativeAnalysis(native: NativeSegments) {
-	const signature = authoritySignature(native.tail);
+	const key = authoritySignature(native.tail);
 	const prior = nativeAnalyses.get(native.base);
-	if (prior?.signature === signature) return prior.value;
+	if (prior && sameAuthoritySignature(prior.key, key)) return prior.value;
 	const value = analyzeNative(native.rows);
-	nativeAnalyses.set(native.base, { signature, value });
+	nativeAnalyses.set(native.base, { key, value });
 	return value;
 }
 
@@ -402,6 +438,14 @@ export interface SteerQueueItem {
 	text: string;
 }
 
+/** Filter queued steers against a precomputed set of message ids. */
+export function visibleQueuedSteersByIds(
+	queue: readonly SteerQueueItem[],
+	ids: ReadonlySet<string | undefined>,
+): SteerQueueItem[] {
+	return queue.filter((s) => !ids.has(s.id));
+}
+
 /** The indicator's fold (pure): a queued steer stays visible until its id
  *  lands in the message list — from the live stream's upsert, the settle
  *  sync, or a reload. A steer parked server-side (stranded behind a
@@ -411,7 +455,7 @@ export function visibleQueuedSteers(
 	messages: readonly LhMessage[],
 ): SteerQueueItem[] {
 	const ids = new Set(messages.map((m) => (m as { id?: string }).id));
-	return queue.filter((s) => !ids.has(s.id));
+	return visibleQueuedSteersByIds(queue, ids);
 }
 
 export interface SessionModelOptions extends SessionModelDeps {

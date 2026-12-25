@@ -1279,9 +1279,23 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	}
 }
 
+@keyframes lh-reasoning-enter {
+	from {
+		opacity: 0;
+		transform: translate3d(0, -4px, 0);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+}
+
 @media (prefers-reduced-motion: no-preference) {
 	.lh-scroll-btn-enter {
 		animation: lh-scroll-btn-enter 130ms var(--lh-ease-apple);
+	}
+	.lh-reasoning-enter {
+		animation: lh-reasoning-enter 140ms var(--lh-ease-apple);
 	}
 	.lh-panel-enter {
 		animation: lh-panel-enter 140ms var(--lh-ease-apple);

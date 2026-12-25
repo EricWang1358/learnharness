@@ -262,7 +262,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 				className: "fixed inset-0 z-50 flex items-center justify-center bg-black/50",
 			}}
 			frame={<div
-				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-xl border bg-card p-5 shadow-2xl"
+				className="settings-dialog-pop max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-xl border bg-card p-5 shadow-2xl"
 				onClick={(e) => e.stopPropagation()}
 			/>}
 		>

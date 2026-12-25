@@ -80,7 +80,7 @@ export function HtmlPreview({ filename, html }: { filename: string; html: string
 		<details><summary>{t("查看源码")}</summary><pre>{html}</pre></details>
 		{running === "web" && <HostDialog open onClose={stop} initialFocusRef={close} aria-labelledby={title}
 			backdropProps={{ className: "ds-access-backdrop" }}
-			frame={<div className="ds flex h-full max-h-[900px] w-full max-w-[1200px] flex-col overflow-hidden rounded-2xl border border-(--ds-line) bg-(--ds-surface) shadow-(--ds-shadow)" />}>
+			frame={<div className="settings-dialog-pop ds flex h-full max-h-[900px] w-full max-w-[1200px] flex-col overflow-hidden rounded-2xl border border-(--ds-line) bg-(--ds-surface) shadow-(--ds-shadow)" />}>
 			<div className="ds-row shrink-0 border-b border-(--ds-line) px-4 py-2">
 				<strong className="shrink-0">{t("交互预览")}</strong>
 				<span id={title} className="flex-1 truncate" title={filename}>{filename}</span>

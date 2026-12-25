@@ -17,6 +17,7 @@ type Props = {
 	 *  courses defer earlier giant assistant groups on initial open. */
 	partCounts?: readonly number[];
 	getPartCount?: (index: number) => number;
+	getRowKey?: (index: number) => string | number;
 	initialWindowedRow?: (index: number) => boolean;
 	loadEarlierLabel?: string;
 };
@@ -71,6 +72,7 @@ export function snapReasoningStart(index: number, parts: readonly { type: string
 
 const TranscriptHistoryCoordinatorContext = createContext<{
 	refresh: () => void;
+	handoff: (anchor: Anchor, ownerNode?: Element | null, preMutation?: boolean) => boolean;
 	revealAll: boolean;
 } | null>(null);
 
@@ -239,6 +241,17 @@ class Boundary {
 	}
 }
 
+function leadingPartCount(props: Props, index: number): number | undefined {
+	if (props.partCounts) return props.partCounts[index];
+	return props.getPartCount?.(index);
+}
+
+function leadingKey(props: Props, index: number): string | number | null | undefined {
+	if (props.getRowKey) return props.getRowKey(index);
+	const child = props.children?.[index];
+	return child && typeof child === "object" && "key" in child ? (child as { key: string | number | null }).key : undefined;
+}
+
 const buttonClass = "cursor-pointer rounded-full border border-border/70 px-3 py-1 font-ui text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none";
 const rowCount = (props: Props) => props.count ?? props.children?.length ?? 0;
 
@@ -296,6 +309,7 @@ export class TranscriptHistory extends Component<Props, HistoryState, Anchor> {
 			row = row.nextElementSibling;
 		}
 		const pending = !!(row?.matches(selector) || row?.querySelector(selector));
+		if (pending || !this.state.suppressButton) this.pendingHandoffAnchor = null;
 		const replaced = this.leadingRow !== row;
 		this.leadingRow = row;
 		if (replaced || node.hidden !== pending) {
@@ -304,36 +318,100 @@ export class TranscriptHistory extends Component<Props, HistoryState, Anchor> {
 		}
 		if (pending !== this.state.suppressButton) this.setState({ suppressButton: pending });
 	};
-	private coordinator = { refresh: this.refresh, revealAll: false };
+	private handoff = (anchor: Anchor, ownerNode?: Element | null, preMutation = false): boolean => {
+		if (!this.state.start || !this.state.suppressButton) return false;
+		if (ownerNode && this.leadingRow && this.leadingRow !== ownerNode && !this.leadingRow.contains(ownerNode)) return false;
+		const positions: { row: Element; top: number }[] = [];
+		// Only sample outside-owner siblings pre-mutation (e.g. componentWillUnmount);
+		// in componentDidUpdate the DOM has already shifted so reuse anchor.positions.
+		if (preMutation) {
+			const scroll = this.props.scroll.current;
+			if (scroll && !scroll.state.isAtBottom) {
+				const parent = this.boundary.node?.parentElement ?? this.props.column.current;
+				const nextOutside = this.leadingRow?.nextElementSibling ?? null;
+				const tailOutside = parent?.lastElementChild ?? null;
+				for (const row of new Set([nextOutside, tailOutside])) {
+					if (!row || row === this.boundary.node || row === this.leadingRow) continue;
+					if (ownerNode && (row === ownerNode || row.contains(ownerNode))) continue;
+					positions.push({ row, top: row.getBoundingClientRect().top });
+				}
+			}
+		}
+		if (anchor?.positions.length) {
+			for (const pos of anchor.positions) {
+				if (!positions.some(p => p.row === pos.row)) positions.push(pos);
+			}
+		}
+		if (!positions.length) return false;
+		this.pendingHandoffAnchor = {
+			positions,
+			...(anchor?.focusParent ? { focusParent: anchor.focusParent, before: anchor.before } : {}),
+		};
+		return true;
+	};
+	private coordinator = { refresh: this.refresh, handoff: this.handoff, revealAll: false };
 	private leadingRow: Element | null = null;
 	private pendingHandoffAnchor: Anchor = null;
-	private revealed = { refresh: this.refresh, revealAll: true };
+	private committedLeadingKey: string | number | null | undefined = undefined;
+	private committedLeadingPartCount: number | undefined = undefined;
+	private committedLeadingWindowed: boolean | undefined = undefined;
+	private revealed = { refresh: this.refresh, handoff: () => false, revealAll: true };
+
+	private recordLeading() {
+		if (this.state.start <= 0) {
+			this.committedLeadingKey = undefined;
+			this.committedLeadingPartCount = undefined;
+			this.committedLeadingWindowed = undefined;
+			return;
+		}
+		this.committedLeadingKey = leadingKey(this.props, this.state.start);
+		this.committedLeadingPartCount = leadingPartCount(this.props, this.state.start);
+		this.committedLeadingWindowed = this.props.initialWindowedRow?.(this.state.start);
+	}
 
 	componentDidMount() {
 		if (window.location.hash) { this.setState({ start: 0, revealAll: true }); return; }
+		this.recordLeading();
 		this.refresh();
 		// Even a single-row transcript owns navigation: new rows may mount
 		// after Find/hash has already dispatched its event.
 		this.boundary.sync(this.props.scroll, false, true);
 	}
 
-	getSnapshotBeforeUpdate(_: Props, previous: HistoryState): Anchor {
+	getSnapshotBeforeUpdate(prevProps: Props, previous: HistoryState): Anchor {
 		if (previous.suppressButton && !this.state.suppressButton && this.pendingHandoffAnchor) return this.pendingHandoffAnchor;
-		if (previous.start === this.state.start && previous.suppressButton === this.state.suppressButton &&
-			(!this.state.suppressButton || this.props.scroll.current?.state.isAtBottom)) return null;
+		const structuralChange =
+			previous.start !== this.state.start ||
+			previous.suppressButton !== this.state.suppressButton ||
+			previous.count !== this.state.count ||
+			rowCount(prevProps) !== rowCount(this.props);
+		if (!structuralChange) {
+			if (!this.state.suppressButton || this.props.scroll.current?.state.isAtBottom) return null;
+			const leadingChanged =
+				this.committedLeadingKey !== leadingKey(this.props, this.state.start) ||
+				this.committedLeadingPartCount !== leadingPartCount(this.props, this.state.start) ||
+				this.committedLeadingWindowed !== this.props.initialWindowedRow?.(this.state.start);
+			if (!leadingChanged) return null;
+		}
 		return this.boundary.snapshot(this.props);
 	}
 
 	componentDidUpdate(_: Props, previous: HistoryState, anchor?: Anchor) {
 		const changed = previous.start !== this.state.start || previous.suppressButton !== this.state.suppressButton;
-		this.pendingHandoffAnchor = null;
+		if (changed) this.pendingHandoffAnchor = null;
 		// A replaced inner owner cannot compensate its own removal. Carry the
 		// pre-removal position through the synchronous outer-button commit.
 		// A surviving owner already adjusted scrollTop in its layout phase.
 		const replaced = !changed && this.state.suppressButton && anchor?.positions[0]?.row.isConnected === false;
+		this.recordLeading();
 		if (this.state.start > 0) this.refresh();
-		else this.leadingRow = null;
-		if (replaced && this.boundary.node && !this.boundary.node.hidden) this.pendingHandoffAnchor = anchor ?? null;
+		else {
+			this.leadingRow = null;
+			this.pendingHandoffAnchor = null;
+		}
+		if (replaced && this.boundary.node && !this.boundary.node.hidden && !this.pendingHandoffAnchor) {
+			this.pendingHandoffAnchor = anchor ?? null;
+		}
 		this.boundary.sync(this.props.scroll, changed, !this.state.revealAll);
 		if (changed) this.boundary.restore(this.props, anchor);
 	}
@@ -389,13 +467,33 @@ export class TranscriptPartWindow extends Component<PartWindowProps, PartState, 
 
 	static getDerivedStateFromProps(props: PartWindowProps, state: PartState) {
 		if (state.revealedByNavigation) return null;
-		const { totalParts, enabled, initialTail = DEFAULT_PART_TAIL } = props;
+		const { totalParts, enabled, initialTail = DEFAULT_PART_TAIL, snapStart } = props;
 		if (enabled !== state.enabled || initialTail !== state.initialTail ||
 			(state.totalParts <= initialTail + 4 && totalParts > initialTail + 4)) return openingParts(props);
-		if (totalParts === state.totalParts) return null;
-		if (totalParts > state.totalParts) return { totalParts };
+		if (totalParts === state.totalParts) {
+			if (state.start > 0 && snapStart) {
+				const snapped = Math.max(0, Math.min(state.start, snapStart(state.start)));
+				if (snapped < state.start) {
+					return { start: snapped, initialPartStart: Math.min(state.initialPartStart, snapped) };
+				}
+			}
+			return null;
+		}
+		if (totalParts > state.totalParts) {
+			if (state.start > 0 && snapStart) {
+				const snapped = Math.max(0, Math.min(state.start, snapStart(state.start)));
+				if (snapped < state.start) {
+					return { totalParts, start: snapped, initialPartStart: Math.min(state.initialPartStart, snapped) };
+				}
+			}
+			return { totalParts };
+		}
 		const opening = openingParts(props);
-		return { ...opening, start: Math.min(state.start, opening.start), initialPartStart: Math.min(state.initialPartStart, opening.start) };
+		let nextStart = Math.min(state.start, opening.start);
+		if (nextStart > 0 && snapStart) {
+			nextStart = Math.max(0, Math.min(nextStart, snapStart(nextStart)));
+		}
+		return { ...opening, start: nextStart, initialPartStart: Math.min(state.initialPartStart, nextStart) };
 	}
 
 	private get from() { return this.context?.revealAll ? 0 : this.state.start; }
@@ -421,13 +519,29 @@ export class TranscriptPartWindow extends Component<PartWindowProps, PartState, 
 
 	componentDidUpdate(_: PartWindowProps, previous: PartState, anchor?: Anchor) {
 		const changed = this.committedStart !== this.from;
+		const ownerNode = this.boundary.node;
 		this.committedStart = this.from;
+		const handedOff = changed && this.from === 0 && !!anchor &&
+			!!this.context?.handoff({ positions: anchor.positions }, ownerNode, false);
 		if (changed || previous.enabled !== this.state.enabled) this.context?.refresh();
 		this.boundary.sync(this.props.scroll, changed);
-		if (changed) this.boundary.restore(this.props, anchor);
+		if (changed) {
+			if (handedOff) {
+				if (anchor?.focusParent) {
+					this.boundary.restore(this.props, { positions: [], focusParent: anchor.focusParent, before: anchor.before });
+				}
+			} else {
+				this.boundary.restore(this.props, anchor);
+			}
+		}
 	}
 
-	componentWillUnmount() { this.boundary.dispose(); }
+	componentWillUnmount() {
+		if (this.from > 0 && this.context && this.boundary.node) {
+			this.context.handoff(this.boundary.snapshot(this.props), this.boundary.node, true);
+		}
+		this.boundary.dispose();
+	}
 
 	render() {
 		const { children, loadEarlierLabel } = this.props;

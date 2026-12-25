@@ -1687,7 +1687,7 @@ export function GraphView({
 					{showReadFeedback && <button ref={retryButton} type="button" data-testid="graph-read-retry"
 						aria-label={uiText("Retry loading the knowledge graph")} aria-describedby={readStatusId}
 						aria-disabled={readPhase === "retrying" || undefined} onClick={retryGraph}
-						className="lh-no-drag shrink-0 rounded-md border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:opacity-50">
+						className="lh-no-drag shrink-0 rounded-md border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-disabled:opacity-50">
 						{uiText("Retry")}
 					</button>}
 				</div>

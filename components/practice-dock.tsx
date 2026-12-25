@@ -231,7 +231,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 		>
 			<CornerBrackets />
 			{!expanded && bar}
-			<div hidden={!expanded}>
+			<div hidden={!expanded} className={expanded ? "dock-variant" : undefined}>
 			{!customInput && <CaseMaterial key={problemCallId} input={input} />}
 			{/* The agent's half: the 'Problem' eyebrow (mirroring the quiz
 			    cards' label row — owner round, 2026-10-05) + the statement,

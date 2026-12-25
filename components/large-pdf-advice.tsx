@@ -86,7 +86,7 @@ function LargePdfAdvice({ request, finish }: { request: Request; finish: (procee
 		: tooLarge ? (zh ? "提取其余文件" : "Extract other files") : (zh ? "继续提取" : "Extract anyway");
 	return <HostDialog open aria-labelledby={heading} aria-describedby={description} onClose={() => close()}
 		backdropProps={{ className: "ds-access-backdrop" }}
-		frame={<section data-testid="large-pdf-advice" className="ds flex max-h-[calc(100dvh-60px)] w-full max-w-[450px] flex-col overflow-y-auto overscroll-contain rounded-[18px] border border-(--ds-line) bg-(--ds-surface) p-5 shadow-(--ds-shadow) max-[400px]:p-4" />}>
+		frame={<section data-testid="large-pdf-advice" className="settings-dialog-pop ds flex max-h-[calc(100dvh-60px)] w-full max-w-[450px] flex-col overflow-y-auto overscroll-contain rounded-[18px] border border-(--ds-line) bg-(--ds-surface) p-5 shadow-(--ds-shadow) max-[400px]:p-4" />}>
 		<header className="ds-row shrink-0">
 			<h2 id={heading} className="flex-1">{zh ? "PDF 文件较大" : count === 1 ? "Large PDF selected" : "Large PDFs selected"}</h2>
 			<Hint label={zh ? "本次关闭" : "Close for now"} binding="escape" side="left"><button type="button" className="ds-icon" aria-label={zh ? "本次关闭" : "Close for now"} onClick={() => close()}><XIcon size={17} aria-hidden /></button></Hint>

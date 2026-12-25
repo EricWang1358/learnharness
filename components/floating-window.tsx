@@ -46,12 +46,13 @@ type PlaceWindow = (box: HTMLElement, viewport: FloatingViewport) => FloatingPla
 
 /** A painted floating frame; placement and the lifetime of its contents are
  * supplied by its caller. The chrome never takes focus on drag or resize. */
-export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, initialFrame, onFrameCommit, testId, resizeTestPrefix,
+export function FloatingWindow({ boxRef, title, place, observeAnchor, getAnchorRect, onPlaced, initialFrame, onFrameCommit, testId, resizeTestPrefix,
 	zIndex, className, avoidWindowControls = false, docked = false, children }: {
 	boxRef: RefObject<HTMLDivElement | null>;
 	title: string;
 	place: PlaceWindow;
 	observeAnchor?: (box: HTMLElement) => { area?: Element | null; dock?: Element | null };
+	getAnchorRect?: () => { left: number; top: number; right: number; bottom: number } | null;
 	avoidWindowControls?: boolean;
 	docked?: boolean;
 	onPlaced?: () => void;
@@ -66,6 +67,9 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 	const [placement, setPlacement] = useState<FloatingPlacement | null>(null);
 	const [frame, setFrame] = useState<FloatingFrame | null>(initialFrame ?? null);
 	const frameRef = useRef(frame); frameRef.current = frame;
+	const placementRef = useRef(placement); placementRef.current = placement;
+	const lastAnchorRef = useRef<{ left: number; top: number; right: number; bottom: number } | null>(null);
+	const anchorRectReader = useRef(getAnchorRect); anchorRectReader.current = getAnchorRect;
 	const placedCallback = useRef(onPlaced); placedCallback.current = onPlaced;
 	const followAnchor = !!observeAnchor && frame === null && !docked;
 	const measurePlacement = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
@@ -77,25 +81,61 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 	// A parent commit can move a visible anchor without any resize or scroll event.
 	useLayoutEffect(() => {
 		const box = boxRef.current, win = box?.ownerDocument.defaultView;
-		if (followAnchor && box && win) measurePlacement(box, floatingViewport(win, avoidWindowControls));
+		if (!followAnchor || !box || !win) return;
+		const read = anchorRectReader.current;
+		if (!read) return;
+		const next = read();
+		const prev = lastAnchorRef.current;
+		if (placementRef.current !== null && !next && !prev) return;
+		if (placementRef.current !== null && next && prev
+			&& next.left === prev.left && next.top === prev.top && next.right === prev.right && next.bottom === prev.bottom) return;
+		lastAnchorRef.current = next ? { left: next.left, top: next.top, right: next.right, bottom: next.bottom } : null;
+		measurePlacement(box, floatingViewport(win, avoidWindowControls));
 	});
+	useLayoutEffect(() => {
+		const box = boxRef.current, win = box?.ownerDocument.defaultView;
+		if (followAnchor && box && win && !anchorRectReader.current) measurePlacement(box, floatingViewport(win, avoidWindowControls));
+	}, [avoidWindowControls, boxRef, followAnchor, measurePlacement]);
 	useLayoutEffect(() => {
 		const box = boxRef.current;
 		const win = box?.ownerDocument.defaultView;
 		if (!box || !win || docked) return;
 		let raf = 0;
 		const fit = () => {
+			raf = 0;
 			const viewport = floatingViewport(win, avoidWindowControls);
 			const frame = frameRef.current;
 			if (frame) {
 				const next = fitFloatingFrame(frame, viewport);
 				if (next.x !== frame.x || next.y !== frame.y || next.width !== frame.width || next.height !== frame.height) setFrame(next);
-			} else measurePlacement(box, viewport);
+			} else {
+				const rect = anchorRectReader.current?.();
+				if (rect !== undefined) lastAnchorRef.current = rect ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } : null;
+				measurePlacement(box, viewport);
+			}
 		};
 		const rePlace = () => { win.cancelAnimationFrame(raf); raf = win.requestAnimationFrame(fit); };
 		if (!observeAnchor || frameRef.current) fit();
-		const observer = followAnchor ? new MutationObserver(rePlace) : undefined;
-		observer?.observe(box, { childList: true, subtree: true, characterData: true });
+		const contentObserver = followAnchor && typeof ResizeObserver !== "undefined" ? new ResizeObserver(rePlace) : undefined;
+		const observeContent = () => {
+			if (!contentObserver) return;
+			contentObserver.disconnect();
+			contentObserver.observe(box);
+			const surface = box.querySelector("[data-floating-surface]");
+			if (surface) contentObserver.observe(surface);
+			const inner = surface?.firstElementChild ?? box.firstElementChild;
+			if (inner && inner !== surface) contentObserver.observe(inner);
+			for (const scroller of Array.from(box.querySelectorAll("[data-side-scroll]"))) {
+				contentObserver.observe(scroller);
+				for (const child of Array.from(scroller.children)) contentObserver.observe(child);
+			}
+		};
+		observeContent();
+		const observer = followAnchor ? new MutationObserver((records) => {
+			if (records.some((record) => record.type === "childList" && box.contains(record.target))) observeContent();
+			rePlace();
+		}) : undefined;
+		observer?.observe(box, { childList: true, subtree: true });
 		const chromeObserver = new MutationObserver(rePlace);
 		chromeObserver.observe(box.ownerDocument.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-lh-platform"] });
 		const { area, dock } = (followAnchor && observeAnchor?.(box)) || {};
@@ -112,7 +152,7 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 		overlay?.addEventListener("geometrychange", rePlace);
 		return () => {
 			overlay?.removeEventListener("geometrychange", rePlace);
-			win.cancelAnimationFrame(raf); observer?.disconnect(); chromeObserver.disconnect(); layoutObserver?.disconnect();
+			win.cancelAnimationFrame(raf); observer?.disconnect(); contentObserver?.disconnect(); chromeObserver.disconnect(); layoutObserver?.disconnect();
 			if (followAnchor) win.removeEventListener("scroll", rePlace, { capture: true });
 			win.removeEventListener("resize", rePlace);
 		};
@@ -157,9 +197,13 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
 		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };
 	return <div ref={boxRef} role={docked ? "region" : "dialog"} aria-label={title} data-testid={testId} tabIndex={-1}
-		style={docked ? undefined : { position: "fixed", zIndex, ...style }} className={cn("lh-no-drag flex min-h-0 flex-col overflow-hidden outline-none",
-			docked ? "relative flex-1" : "rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]", className)}>
-		{children(start)}
+		style={docked ? undefined : { position: "fixed", zIndex, ...style }} className={cn("lh-no-drag flex min-h-0 flex-col outline-none",
+			docked ? "relative flex-1 overflow-hidden" : "overflow-visible", className)}>
+		<div data-floating-surface=""
+			className={docked ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+				: cn("flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background/85 p-3 text-sm shadow-xl backdrop-blur-[8px]", placed && "lh-panel-enter")}>
+			{children(start)}
+		</div>
 		{!docked && RESIZE_HANDLES.map(({ edge, className }) => <div key={edge} aria-hidden="true" data-floating-resize={edge}
 			data-testid={resizeTestPrefix && (edge === "s" ? resizeTestPrefix : `${resizeTestPrefix}-${edge}`)} className={`absolute touch-none ${className}`}
 			onPointerDown={event => start(event, edge)} />)}

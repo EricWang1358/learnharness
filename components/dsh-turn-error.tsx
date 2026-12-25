@@ -55,7 +55,7 @@ const detailClass = "my-2 max-h-[min(22dvh,10rem)] select-text overflow-y-auto o
 
 function DetailSummary() {
 	const t = useUiText();
-	return <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-xs font-medium focus-visible:outline-2">
+	return <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring">
 		<ChevronRight size={14} aria-hidden className="group-open/diagnostic:rotate-90" />{t("Error details")}
 	</summary>;
 }

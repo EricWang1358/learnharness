@@ -150,7 +150,7 @@ export function RetestMobile({ space, items, course, close }: { space?: string; 
 
 	return <HostDialog open initialFocusRef={heading} aria-labelledby={id}
 		onClose={() => { pending.current?.abort(); close(); return "closed"; }}
-		frame={<div className="ds ds-mobile-export" data-testid="retest-mobile-dialog" />} backdropProps={{ className: "ds-shade" }}>
+		frame={<div className="settings-dialog-pop ds ds-mobile-export" data-testid="retest-mobile-dialog" />} backdropProps={{ className: "ds-shade" }}>
 		<header>
 			<Smartphone size={20} /><h2 ref={heading} id={id} tabIndex={-1}>{t("带到手机")}<MobileBeta full /></h2>
 			<Hint label={t("关闭")} binding="escape" side="left">

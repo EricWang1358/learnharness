@@ -113,7 +113,7 @@ export function ImportTopics({ filePath, onClose, initialSelection, onStudy, bus
 	}
 	return <HostDialog open onClose={onClose} initialFocusRef={input} aria-labelledby={title}
 		backdropProps={{ className: "ds-access-backdrop" }}
-		frame={<div data-testid="import-topics" className="ds flex h-[min(80dvh,44rem)] max-h-[calc(100dvh-56px)] w-full max-w-[44rem] flex-col overflow-hidden rounded-[18px] border border-(--ds-line) bg-(--ds-surface) shadow-(--ds-shadow)" />}>
+		frame={<div data-testid="import-topics" className="settings-dialog-pop ds flex h-[min(80dvh,44rem)] max-h-[calc(100dvh-56px)] w-full max-w-[44rem] flex-col overflow-hidden rounded-[18px] border border-(--ds-line) bg-(--ds-surface) shadow-(--ds-shadow)" />}>
 		<header className="shrink-0 border-b border-(--ds-line) px-5 pt-4 pb-3">
 			<div className="flex items-center gap-2">
 				{!filePath && !listing ? <Hint label={t("Back")} side="bottom">

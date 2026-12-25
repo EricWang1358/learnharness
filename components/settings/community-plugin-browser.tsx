@@ -187,7 +187,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 						const active = selected?.listing.id === listing.id;
 						const countId = listing.downloadCount === undefined ? undefined : `${title}-downloads-${listing.id}`;
 						return <button key={listing.id} type="button" data-community-browse-result="" ref={active ? selectedCardRef : undefined} aria-expanded={active} aria-label={`Open ${listing.name}`} aria-describedby={countId} aria-current={active ? "true" : undefined} aria-controls={active ? detailId : undefined}
-							className={cn("flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring", active ? "border-ring bg-accent/50" : "border-border")}
+							className={cn("flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring", active ? "border-ring bg-accent/50" : "border-border")}
 							onClick={event => {
 								const card = event.currentTarget;
 								const byKeyboard = event.detail === 0 && card.ownerDocument.activeElement === card;
