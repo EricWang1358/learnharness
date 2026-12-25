@@ -829,6 +829,27 @@ describe("question context renders as markdown everywhere (owner, 2026-10-12)", 
 		assert.ok(!html.includes("lh-prose block text-xs"), "no option-subtext slot on quiz rows");
 	});
 
+	it("settled explain card keeps the details line (including fenced code blocks)", () => {
+		const input = {
+			question: "What does this Python snippet print?",
+			details: "```python\nname = 'Ada'\nn = 4\ntag = f'{name.upper()}-{n * 10}'\nprint(tag)\n```",
+			correctAnswer: "ADA-40",
+		};
+		const qd: QuestionData = {
+			id: "d4",
+			kind: "explain",
+			question: input.question,
+			mode: "text",
+			options: [],
+			committedAnswer: input.correctAnswer,
+			createdAt: new Date().toISOString(),
+		};
+		const answer = buildAnswer(qd, { text: "ADA-40" });
+		const html = renderToStaticMarkup(<AnsweredCard answer={answer} input={input} />);
+		assert.match(html, /tag = f/, "details code block survives on settled explain card");
+		assert.match(html, /print\(tag\)/, "full snippet renders on settled explain card");
+	});
+
 	it("legacy settled records (no input prop) render exactly as before", () => {
 		const answer = buildAnswer(askQD(), { values: ["Very"] });
 		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
