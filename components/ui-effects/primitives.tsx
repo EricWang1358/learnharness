@@ -83,21 +83,31 @@ function useContainerScrollProgress(
 			rawProgress.set(0);
 			return;
 		}
-		const update = () => {
+		let last = -1;
+		let rafId: number | null = null;
+		const measure = () => {
+			rafId = null;
 			const max = el.scrollHeight - el.clientHeight;
-			rawProgress.set(max <= 4 ? 0 : clamp(el.scrollTop / max, 0, 1));
+			const next = max <= 4 ? 0 : clamp(el.scrollTop / max, 0, 1);
+			if (Math.abs(next - last) < 0.002) return;
+			last = next;
+			rawProgress.set(next);
 		};
-		update();
-		el.addEventListener("scroll", update, { passive: true });
-		window.addEventListener("resize", update, { passive: true });
-		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+		const schedule = () => {
+			if (rafId !== null) return;
+			rafId = requestAnimationFrame(measure);
+		};
+		measure();
+		el.addEventListener("scroll", schedule, { passive: true });
+		window.addEventListener("resize", schedule, { passive: true });
+		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
 		if (ro) {
 			ro.observe(el);
-			if (el.firstElementChild) ro.observe(el.firstElementChild);
 		}
 		return () => {
-			el.removeEventListener("scroll", update);
-			window.removeEventListener("resize", update);
+			if (rafId !== null) cancelAnimationFrame(rafId);
+			el.removeEventListener("scroll", schedule);
+			window.removeEventListener("resize", schedule);
 			ro?.disconnect();
 		};
 	}, [active, container, containerRef, controlledProgress, rawProgress]);
@@ -106,11 +116,19 @@ function useContainerScrollProgress(
 }
 
 /* ===== Pointer Helper: Glowing Edge (ac-glow-card) ===== */
+const glowRafMap = new WeakMap<HTMLElement, number>();
 export function trackGlowPointer(e: ReactPointerEvent<HTMLElement> | ReactMouseEvent<HTMLElement>) {
 	const el = e.currentTarget;
-	const rect = el.getBoundingClientRect();
-	el.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-	el.style.setProperty("--my", `${e.clientY - rect.top}px`);
+	const { clientX, clientY } = e;
+	const prev = glowRafMap.get(el);
+	if (prev !== undefined) cancelAnimationFrame(prev);
+	const id = requestAnimationFrame(() => {
+		glowRafMap.delete(el);
+		const rect = el.getBoundingClientRect();
+		el.style.setProperty("--mx", `${clientX - rect.left}px`);
+		el.style.setProperty("--my", `${clientY - rect.top}px`);
+	});
+	glowRafMap.set(el, id);
 }
 
 /* ===== Click Helper: Ripple (au-ripple-choice) ===== */
@@ -323,7 +341,7 @@ export function BackgroundBeams({
 	const gid = `lh-fx-beam-${safeId}`;
 	if (!(active ?? enabled) || reduced) return null;
 	return (
-		<div aria-hidden="true" className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`}>
+		<div aria-hidden="true" className={`pointer-events-none absolute inset-0 overflow-hidden [contain:strict] ${className}`}>
 			<svg viewBox="0 0 1000 700" preserveAspectRatio="none" className="h-full w-full">
 				<defs>
 					<linearGradient id={gid} x1="0%" y1="0%" x2="100%" y2="0%">
@@ -1137,7 +1155,7 @@ export function PerspectiveGridOverlay({
 	return (
 		<div
 			aria-hidden="true"
-			className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`}
+			className={`pointer-events-none absolute inset-0 overflow-hidden [contain:strict] ${className}`}
 		>
 			<div className="lh-fx-perspective-floor" />
 			<div className="lh-fx-perspective-horizon absolute inset-x-0 bottom-[42%] h-px" />

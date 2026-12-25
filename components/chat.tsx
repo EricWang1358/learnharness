@@ -2351,7 +2351,7 @@ export function Chat({
 				<TracingBeam container={transcriptElement} />
 				<ProgressiveBlurEdge edge="top" className="opacity-65" />
 				<ProgressiveBlurEdge edge="bottom" className="opacity-65" />
-				<Conversation className="h-full min-w-0 flex-1" initial="instant" targetScrollTop={transcriptScrollTarget} contextRef={scrollContextRef}>
+				<Conversation className="h-full min-w-0 flex-1" initial="instant" resize="instant" targetScrollTop={transcriptScrollTarget} contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<SessionTextZoom transcriptElement={transcriptElement} columnRef={transcriptColumnRef} zoomAtRef={zoomAtRef} />
