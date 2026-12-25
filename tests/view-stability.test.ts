@@ -817,6 +817,22 @@ describe("tail-first TranscriptHistory and TranscriptPartWindow", () => {
 		assert.equal(snapReasoningStart(7, parts, traces), 7);
 	});
 
+	it("SSR emits only the leading restored part button, never two prepend controls", () => {
+		const ref = { current: null };
+		const html = renderToStaticMarkup(createElement(TranscriptHistory, {
+			column: ref, scroll: ref, historyEnd: 0, partCounts: [1, 65],
+			initialWindowedRow: index => index === 1,
+			children: [null, createElement("div", { key: "row", "data-transcript-row": "" },
+				createElement(TranscriptPartWindow, {
+					column: ref, scroll: ref, totalParts: 65, enabled: true, children: start => `START_${start}`,
+				}))],
+		}));
+		assert.match(html, /transcript-part-sentinel/);
+		assert.match(html, /START_55/);
+		assert.doesNotMatch(html, /transcript-history-sentinel/);
+		assert.equal(html.match(/<button/g)?.length, 1);
+	});
+
 	it("defers the history button and observer until the leading part window finishes", () => {
 		const ref = { current: null };
 		const partProps = { column: ref, scroll: ref, enabled: true, totalParts: 65, children: () => null };

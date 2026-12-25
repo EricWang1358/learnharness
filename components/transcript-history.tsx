@@ -14,6 +14,7 @@ type Props = {
 	/** Optional part counts per child message so oversized single-prompt
 	 *  courses defer earlier giant assistant groups on initial open. */
 	partCounts?: readonly number[];
+	initialWindowedRow?: (index: number) => boolean;
 	loadEarlierLabel?: string;
 };
 type State = { start: number };
@@ -22,6 +23,8 @@ const TAIL = 8;
 const BATCH = 6;
 const PART_TAIL = 12;
 const PART_THRESHOLD = 16;
+export const PART_WINDOW_THRESHOLD = 14;
+const DEFAULT_PART_TAIL = PART_WINDOW_THRESHOLD - 4;
 const lastPinMargin = new WeakMap<HTMLDivElement, string>();
 
 /** Pure initial window calculation shared by TranscriptHistory and tests. */
@@ -67,7 +70,7 @@ const TranscriptHistoryCoordinatorContext = createContext<{
 /** Pure initial part-window calculation shared by TranscriptPartWindow and tests. */
 export function computePartWindowStart(
 	totalParts: number,
-	initialTail = 10,
+	initialTail = DEFAULT_PART_TAIL,
 	enabled = true,
 	snapStart?: (index: number) => number,
 ): number {
@@ -121,9 +124,13 @@ export function pinTranscriptTail(
  * content-visibility. Mount only the visible tail on open, and prepend
  * earlier rows on demand when scrolling up (or via Find / hash link).
  * A snapshot before React mutates the DOM protects scrollTop stability. */
-export class TranscriptHistory extends Component<Props, State & { revealAll?: boolean }, Anchor> {
-	state: State & { revealAll?: boolean } = {
-		start: computeHistoryStart(this.props.children.length, this.props.historyEnd, this.props.partCounts),
+type HistoryState = State & { revealAll?: boolean; suppressButton?: boolean };
+export class TranscriptHistory extends Component<Props, HistoryState, Anchor> {
+	private initialStart = computeHistoryStart(this.props.children.length, this.props.historyEnd, this.props.partCounts);
+	state: HistoryState = {
+		start: this.initialStart,
+		suppressButton: this.initialStart > 0 && (this.props.partCounts?.[this.initialStart] ?? 0) > PART_WINDOW_THRESHOLD
+			&& !!this.props.initialWindowedRow?.(this.initialStart),
 	};
 	private frame = 0;
 	private observer: IntersectionObserver | null = null;
@@ -150,6 +157,12 @@ export class TranscriptHistory extends Component<Props, State & { revealAll?: bo
 			row = row.nextElementSibling;
 		}
 		const pending = !!row?.querySelector('[data-testid="transcript-part-sentinel"]');
+		// The server emits only a hidden anchor while the first row owns the button.
+		// Reconcile with the real DOM (a snapped reasoning group may start at 0).
+		if (this.state.suppressButton && !pending) {
+			this.setState({ suppressButton: false });
+			return;
+		}
 		if (sentinel.hidden === pending) return;
 		sentinel.hidden = pending;
 		this.disconnectObserver();
@@ -216,8 +229,8 @@ export class TranscriptHistory extends Component<Props, State & { revealAll?: bo
 		this.scheduleObservation();
 	}
 
-	getSnapshotBeforeUpdate(_: Props, previous: State): Anchor {
-		if (previous.start <= this.state.start) return null;
+	getSnapshotBeforeUpdate(_: Props, previous: HistoryState): Anchor {
+		if (previous.start <= this.state.start && previous.suppressButton === this.state.suppressButton) return null;
 		const state = this.props.scroll.current?.state;
 		if (state?.isAtBottom) return null;
 		const col = this.props.column.current;
@@ -227,9 +240,9 @@ export class TranscriptHistory extends Component<Props, State & { revealAll?: bo
 		return row ? { row, top: row.getBoundingClientRect().top } : null;
 	}
 
-	componentDidUpdate(_: Props, previous: State, anchor?: Anchor) {
-		if (previous.start === this.state.start) return;
-		this.refresh();
+	componentDidUpdate(_: Props, previous: HistoryState, anchor?: Anchor) {
+		if (this.state.suppressButton || previous.start !== this.state.start) this.refresh();
+		if (previous.start === this.state.start && previous.suppressButton === this.state.suppressButton) return;
 		const context = this.props.scroll.current;
 		if (context && anchor?.row.isConnected) {
 			context.state.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top;
@@ -239,6 +252,8 @@ export class TranscriptHistory extends Component<Props, State & { revealAll?: bo
 		if (this.state.start <= 0) {
 			this.disconnectObserver();
 			this.removeListeners();
+		} else if (previous.suppressButton && !this.state.suppressButton) {
+			this.scheduleObservation();
 		} else {
 			this.observeSentinel();
 		}
@@ -259,7 +274,8 @@ export class TranscriptHistory extends Component<Props, State & { revealAll?: bo
 		const from = Math.max(0, Math.min(this.state.start, cap));
 		return (
 			<TranscriptHistoryCoordinatorContext.Provider value={this.state.revealAll ? this.revealed : this.coordinator}>
-				{from > 0 && <div ref={this.setSentinel} data-testid="transcript-history-sentinel" className="py-1 text-center">
+				{from > 0 && (this.state.suppressButton ? <div ref={this.setSentinel} hidden /> :
+				<div ref={this.setSentinel} data-testid="transcript-history-sentinel" className="py-1 text-center">
 					<button
 						type="button"
 						onClick={this.loadMore}
@@ -267,7 +283,7 @@ export class TranscriptHistory extends Component<Props, State & { revealAll?: bo
 					>
 						{loadEarlierLabel ?? "加载更早对话"}
 					</button>
-				</div>}
+				</div>)}
 				{from > 0 ? children.slice(from) : children}
 			</TranscriptHistoryCoordinatorContext.Provider>
 		);
@@ -296,7 +312,7 @@ export class TranscriptPartWindow extends Component<PartWindowProps, State, Anch
 	state = {
 		start: computePartWindowStart(
 			this.props.totalParts,
-			this.props.initialTail ?? 10,
+			this.props.initialTail ?? DEFAULT_PART_TAIL,
 			this.props.enabled,
 			this.props.snapStart,
 		),
@@ -402,7 +418,7 @@ export class TranscriptPartWindow extends Component<PartWindowProps, State, Anch
 	}
 
 	render() {
-		const { enabled, totalParts, initialTail = 10, children, loadEarlierLabel } = this.props;
+		const { enabled, totalParts, initialTail = DEFAULT_PART_TAIL, children, loadEarlierLabel } = this.props;
 		const from = this.context?.revealAll || !enabled || totalParts <= initialTail + 4 ? 0 : Math.max(0, Math.min(this.state.start, totalParts - 1));
 		return (
 			<>

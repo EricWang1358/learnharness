@@ -117,7 +117,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { pinTranscriptTail, snapReasoningStart, TranscriptHistory, TranscriptPartWindow } from "@/components/transcript-history";
+import { PART_WINDOW_THRESHOLD, pinTranscriptTail, snapReasoningStart, TranscriptHistory, TranscriptPartWindow } from "@/components/transcript-history";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
@@ -982,7 +982,7 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
 					data-older-transcript-row={isOlder ? "" : undefined}>
 					<MessageContent className={cn("w-full", blurRevealEnabled && !isRestored && !isOlder && "lh-fx-blur-reveal")}>
 						<TranscriptPartWindow
-							enabled={isRestored && m.parts.length > 14}
+							enabled={isRestored && m.parts.length > PART_WINDOW_THRESHOLD}
 							totalParts={m.parts.length}
 							snapStart={snapPartStart}
 							scroll={scrollContextRef}
@@ -2768,6 +2768,10 @@ export function Chat({
 							<TranscriptHistory column={transcriptColumnRef} scroll={scrollContextRef}
 								historyEnd={workspace && !managedDshBeta ? newestTurnFrom : 0}
 								partCounts={workspace && !managedDshBeta ? historyPartCounts : undefined}
+								initialWindowedRow={(index) => {
+									const row = messages[index];
+									return row?.role === "assistant" && restoredRows.has(row.id || `m-${index}`) && row.parts.length > PART_WINDOW_THRESHOLD;
+								}}
 								loadEarlierLabel={workspace ? uiText("加载更早对话") : uiText("Load earlier")}>
 							{messages.map((m, mi) => {
 								const rawKey = m.id || `m-${mi}`;
