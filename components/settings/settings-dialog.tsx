@@ -642,7 +642,7 @@ export function SettingsDialogBody({
 								}}>{uiText("Retry")}</button>
 						</div>
 					) : (
-						<div>
+						<div key={selected} className="lh-panel-enter">
 							{active === "general" && (
 								<SettingsSection
 									title={dshWindows ? uiText("通用设置") : uiText("General")}

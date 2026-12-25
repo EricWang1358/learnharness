@@ -105,7 +105,7 @@ export function TopBar({
 		<header
 			ref={header}
 			onMouseDown={onMouseDown}
-			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}${glass ? "lh-fx-glass " : ""}lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-3 border-b border-border px-3${companionReveal ? " w-full min-w-0 max-w-full" : ""}`}
+			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}${glass ? "lh-fx-glass-bar " : ""}lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-3 border-b border-border px-3${companionReveal ? " w-full min-w-0 max-w-full" : ""}`}
 		>
 			{companionReveal ? <>
 				<div ref={flow} data-top-bar-flow="" className="contents">{sidebarToggle && <SidebarToggle />}{children}</div>

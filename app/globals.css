@@ -450,7 +450,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 }
 
 .dock-variant {
-	animation: dock-variant-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	animation: dock-variant-in 120ms var(--lh-ease-apple);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1019,7 +1019,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	overflow: hidden;
 	transition-property: width, opacity;
 	transition-duration: 200ms;
-	transition-timing-function: var(--default-transition-timing-function);
+	transition-timing-function: var(--lh-ease-apple);
 }
 .lh-right-panel[hidden]:not([data-right-panel-motion]), [data-right-panel-reveal][hidden]:not([data-right-panel-motion]) {
 	visibility: hidden;
@@ -1038,7 +1038,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	overflow: hidden;
 	transition-property: width, opacity, color, background-color;
 	transition-duration: 200ms;
-	transition-timing-function: var(--default-transition-timing-function);
+	transition-timing-function: var(--lh-ease-apple);
 }
 @media (prefers-reduced-motion: reduce) {
 	.lh-right-panel[data-right-panel-motion],
@@ -1182,6 +1182,49 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 @media (prefers-reduced-motion: reduce) {
 	.lh-card-enter {
 		animation: none;
+	}
+}
+
+/* 120Hz Apple-native GPU-only entrances & loading pulse (gated to
+   no-preference so reduced-motion renders instantly with zero keyframes). */
+@keyframes lh-panel-enter {
+	from {
+		opacity: 0;
+		transform: translate3d(0, 4px, 0);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+}
+
+@keyframes lh-session-arrive {
+	from {
+		opacity: 0.78;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes lh-opening-pulse {
+	0%, 100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.65;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.lh-panel-enter {
+		animation: lh-panel-enter 140ms var(--lh-ease-apple);
+	}
+	.lh-session-arrive {
+		animation: lh-session-arrive 110ms var(--lh-ease-apple);
+	}
+	.lh-opening-pulse {
+		animation: lh-opening-pulse 1.1s ease-in-out infinite;
 	}
 }
 

@@ -16,6 +16,7 @@ type State = { start: number };
 type Anchor = { row: Element; top: number } | null;
 const TAIL = 8;
 const BATCH = 6;
+const lastPinMargin = new WeakMap<HTMLDivElement, string>();
 
 /** Scroll heights are rounded to CSS pixels and scrollTop to device
  * pixels. Align the bottom of the entire content, including the dock, to
@@ -33,16 +34,29 @@ export function pinTranscriptTail(
 	const target = state.calculatedTargetScrollTop;
 	if (state.scrollTop !== target) state.scrollTop = target;
 	if (!target) {
-		column.style.removeProperty("margin-block");
+		if (lastPinMargin.has(column) || column.style.marginBlock !== "") {
+			column.style.removeProperty("margin-block");
+			lastPinMargin.delete(column);
+		}
 		return;
 	}
 	const delta = viewport.getBoundingClientRect().bottom + 1 - content.getBoundingClientRect().bottom;
 	if (Math.abs(delta) > 2) return;
+	if (Math.abs(delta) < 0.01) {
+		if (lastPinMargin.has(column) || column.style.marginBlock !== "") {
+			column.style.removeProperty("margin-block");
+			lastPinMargin.delete(column);
+		}
+		return;
+	}
 	// Chromium lays out in 1/64 screen pixels. Round away from zero by
 	// less than one such unit so CSS doesn't truncate the correction.
 	const units = window.devicePixelRatio * 64;
 	const offset = (Math.round(delta * units) + Math.sign(delta) * 0.25) / units;
-	column.style.marginBlock = `${offset}px ${-offset}px`;
+	const nextMargin = `${offset}px ${-offset}px`;
+	if (lastPinMargin.get(column) === nextMargin) return;
+	column.style.marginBlock = nextMargin;
+	lastPinMargin.set(column, nextMargin);
 }
 
 /** Markdown, tools and disclosures are expensive to mount, even under

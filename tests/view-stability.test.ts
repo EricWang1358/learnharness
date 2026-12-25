@@ -12,6 +12,7 @@ import {
 	type LhViewMessage,
 } from "../src/core/index.ts";
 import { SessionModel } from "../components/session-core.ts";
+import { pinTranscriptTail } from "../components/transcript-history.tsx";
 
 function assistant(id: string, content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "stop"): LhMessage {
 	return {
@@ -370,5 +371,332 @@ describe("SessionModel projected view stability", () => {
 		assert.equal(afterUpdate[1], initial[1]);
 		assert.equal(afterUpdate[2], initial[2]);
 		assert.notEqual(afterUpdate[3], afterStart[3]);
+	});
+
+	it("reuses frozenBase message references with zero re-clone while streaming tail updates", () => {
+		const u1 = { ...newUserMessage("Hello"), id: "u1" };
+		const a1 = assistant("a1", [{ type: "text", text: "Hi there!" }]);
+		const u2 = { ...newUserMessage("Explain promises"), id: "u2" };
+		const model = new SessionModel({ chatId: "chat_frozen_base", initialMessages: [u1, a1, u2] });
+
+		const baseState = model.getState();
+		assert.equal(Object.isFrozen(baseState.nativeMessages), true);
+		const frozenU1 = baseState.nativeMessages[0];
+		const frozenA1 = baseState.nativeMessages[1];
+		const frozenU2 = baseState.nativeMessages[2];
+		// Repeated getState with empty tail returns the exact same frozenBase array.
+		assert.equal(model.getState().nativeMessages, baseState.nativeMessages);
+
+		model.applyWireEvent({
+			type: "message_start",
+			message: assistant("a2", [{ type: "text", text: "Promises" }], "pending"),
+		});
+		const s1 = model.getState();
+		assert.equal(Object.isFrozen(s1.nativeMessages), true);
+		assert.equal(s1.nativeMessages[0], frozenU1);
+		assert.equal(s1.nativeMessages[1], frozenA1);
+		assert.equal(s1.nativeMessages[2], frozenU2);
+		assert.deepEqual(s1.messages, projectView(s1.nativeMessages));
+
+		model.applyWireEvent({
+			type: "message_update",
+			message: assistant("a2", [{ type: "text", text: "Promises represent future values." }], "pending"),
+		});
+		const s2 = model.getState();
+		assert.equal(Object.isFrozen(s2.nativeMessages), true);
+		assert.equal(s2.nativeMessages[0], frozenU1);
+		assert.equal(s2.nativeMessages[1], frozenA1);
+		assert.equal(s2.nativeMessages[2], frozenU2);
+		assert.equal(s2.messages[0], s1.messages[0]);
+		assert.equal(s2.messages[1], s1.messages[1]);
+		assert.equal(s2.messages[2], s1.messages[2]);
+		assert.deepEqual(s2.messages, projectView(s2.nativeMessages));
+	});
+
+	it("matches full projectView identically during active streaming SSE with live streamingIds", async () => {
+		const u1 = { ...newUserMessage("Teach"), id: "u1" };
+		const a1 = assistant("a1", [{ type: "text", text: "Settled reply." }]);
+		const u2 = { ...newUserMessage("More"), id: "u2" };
+		const model = new SessionModel({ chatId: "chat_sse_stream", initialMessages: [u1, a1, u2] });
+
+		const initial = model.getState();
+		const frozenU1 = initial.nativeMessages[0];
+		const encoder = new TextEncoder();
+		let push!: (chunk: string) => void;
+		let close!: () => void;
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				push = (chunk) => controller.enqueue(encoder.encode(chunk));
+				close = () => controller.close();
+			},
+		});
+		const res = new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+		const done = model.consumeStream(res, null, false);
+
+		push(`data: ${JSON.stringify({ type: "message_start", message: assistant("a2", [{ type: "text", text: "" }], "pending") })}\n\n`);
+		await new Promise((r) => setTimeout(r, 0));
+		const emptyStreaming = model.getState();
+		assert.equal(emptyStreaming.status, "streaming");
+		assert.equal(emptyStreaming.nativeMessages[0], frozenU1);
+		assert.equal(emptyStreaming.messages[0], initial.messages[0]);
+		assert.equal(emptyStreaming.messages[1], initial.messages[1]);
+		assert.equal(emptyStreaming.messages[2], initial.messages[2]);
+		assert.deepEqual(emptyStreaming.messages, projectView(emptyStreaming.nativeMessages, {
+			executions: new Map(),
+			inFlight: true,
+			streamingIds: new Set(["a2"]),
+		}));
+
+		push(`data: ${JSON.stringify({ type: "message_update", message: assistant("a2", [{ type: "text", text: "Chunk 1" }], "pending") })}\n\n`);
+		await new Promise((r) => setTimeout(r, 0));
+		const chunk1 = model.getState();
+		assert.equal(chunk1.nativeMessages[0], frozenU1);
+		assert.equal(chunk1.messages[0], initial.messages[0]);
+		assert.equal(chunk1.messages[1], initial.messages[1]);
+		assert.equal(chunk1.messages[2], initial.messages[2]);
+		assert.deepEqual(chunk1.messages, projectView(chunk1.nativeMessages, {
+			executions: new Map(),
+			inFlight: true,
+			streamingIds: new Set(["a2"]),
+		}));
+
+		push(`data: ${JSON.stringify({ type: "message_update", message: assistant("a2", [{ type: "text", text: "Chunk 1 + 2" }], "pending") })}\n\n`);
+		await new Promise((r) => setTimeout(r, 0));
+		const chunk2 = model.getState();
+		assert.equal(chunk2.nativeMessages[0], frozenU1);
+		assert.equal(chunk2.messages[0], initial.messages[0]);
+		assert.equal(chunk2.messages[1], initial.messages[1]);
+		assert.equal(chunk2.messages[2], initial.messages[2]);
+		assert.deepEqual(chunk2.messages, projectView(chunk2.nativeMessages, {
+			executions: new Map(),
+			inFlight: true,
+			streamingIds: new Set(["a2"]),
+		}));
+
+		// Cleanly cancel the test stream (avoid recovery/reconcile fetches).
+		close();
+		await done.catch(() => {});
+	});
+
+	it("matches full projectView identically across multi-step tool merges across base/tail boundary", () => {
+		const u1 = { ...newUserMessage("Step through this"), id: "u1" };
+		const a1 = assistant("a1", [
+			{ type: "text", text: "Calling tool." },
+			toolCall("tc1", "lookup", { q: "x" }),
+		], "toolUse");
+		const tr1 = toolResult("r1", "tc1", "lookup", { value: 42 }, "42");
+		const model = new SessionModel({ chatId: "chat_merge", initialMessages: [u1, a1, tr1] });
+
+		const initial = model.getState();
+		assert.equal(initial.messages.length, 2);
+		assert.deepEqual(initial.messages, projectView(initial.nativeMessages));
+
+		// Second assistant step arrives in tail and must merge into base's trailing assistant group.
+		model.applyWireEvent({
+			type: "message_start",
+			message: assistant("a2", [{ type: "text", text: "Result is" }], "pending"),
+		});
+		const streaming1 = model.getState();
+		assert.equal(streaming1.messages.length, 2, "assistant tail must merge into base assistant group");
+		assert.deepEqual(streaming1.messages, projectView(streaming1.nativeMessages));
+
+		model.applyWireEvent({
+			type: "message_update",
+			message: assistant("a2", [{ type: "text", text: "Result is 42." }], "pending"),
+		});
+		const streaming2 = model.getState();
+		assert.equal(streaming2.messages.length, 2);
+		assert.equal(streaming2.messages[0], initial.messages[0]);
+		assert.deepEqual(streaming2.messages, projectView(streaming2.nativeMessages));
+	});
+
+	it("matches full projectView identically for late tool results and compaction in tail", () => {
+		const u1 = { ...newUserMessage("Question 1"), id: "u1" };
+		const a1 = assistant("a1", [
+			{ type: "text", text: "Checking" },
+			toolCall("tc_base", "quiz", { question: "2+2?", options: [{ label: "4", value: "4" }] }),
+		]);
+		const u2 = { ...newUserMessage("Later user note"), id: "u2" };
+		const model = new SessionModel({ chatId: "chat_late_and_compact", initialMessages: [u1, a1, u2] });
+
+		const initial = model.getState();
+		assert.deepEqual(initial.messages, projectView(initial.nativeMessages));
+
+		// Late tool result in tail resolving a toolCall that lives in base.
+		const lateResult = toolResult("r_late", "tc_base", "quiz", {
+			kind: "quiz",
+			tool: "quiz",
+			questionText: "2+2?",
+			correct: true,
+			answers: [{ index: 1, label: "4", value: "4" }],
+		});
+		model.applyWireEvent({ type: "message_start", message: lateResult });
+		const afterLate = model.getState();
+		assert.deepEqual(afterLate.messages, projectView(afterLate.nativeMessages));
+		assert.notEqual(afterLate.messages[1], initial.messages[1]);
+		assert.equal(afterLate.messages[0], initial.messages[0]);
+		assert.equal(afterLate.messages[2], initial.messages[2]);
+
+		// Compaction marker in tail targeting u2 inside base.
+		const marker = newCompactionMarker("Summary", {
+			firstKeptMessageId: "u2",
+			tokensBefore: 500,
+			at: "2026-12-25T00:00:00.000Z",
+		});
+		model.applyWireEvent({ type: "message_start", message: marker });
+		const afterCompact = model.getState();
+		assert.deepEqual(afterCompact.messages, projectView(afterCompact.nativeMessages));
+		assert.ok(afterCompact.messages.some((m) => m.id === `cut_${marker.id}`));
+		assert.equal(afterCompact.messages[0], afterLate.messages[0]);
+		assert.equal(afterCompact.messages[1], afterLate.messages[1]);
+	});
+
+	it("matches full projectView identically when a conclude toolCall in tail references a problem in base", () => {
+		const u1 = { ...newUserMessage("Practice"), id: "u1" };
+		const a1 = assistant("a1", [
+			toolCall("prob1", "problem", { statement: "Solve x+1=2", mode: "recall", modelSolution: "x = 1" }),
+		], "toolUse");
+		const tr1 = toolResult("rp1", "prob1", "problem", null, "posed");
+		const u2 = { ...newUserMessage("I think x = 1"), id: "u2" };
+		const model = new SessionModel({ chatId: "chat_conclude", initialMessages: [u1, a1, tr1, u2] });
+
+		const initial = model.getState();
+		assert.deepEqual(initial.messages, projectView(initial.nativeMessages));
+
+		model.applyWireEvent({
+			type: "message_start",
+			message: assistant("a2", [
+				toolCall("conc1", "conclude", { outcome: "solved" }),
+			], "toolUse"),
+		});
+		const withConclude = model.getState();
+		assert.deepEqual(withConclude.messages, projectView(withConclude.nativeMessages));
+		const concludePart = withConclude.messages.at(-1)!.parts.find((p) => p.type === "tool-conclude");
+		assert.equal(concludePart?.reveal, "x = 1");
+	});
+
+	it("preserves exact idle messages array reference identity across repeated getState calls", () => {
+		const u1 = { ...newUserMessage("Hello"), id: "u1" };
+		const a1 = assistant("a1", [{ type: "text", text: "World" }]);
+		const model = new SessionModel({ chatId: "chat_idle_id", initialMessages: [u1, a1] });
+
+		const s1 = model.getState();
+		const s2 = model.getState();
+		const s3 = model.getState();
+		assert.equal(s2.messages, s1.messages, "idle getState must keep identical messages array ref");
+		assert.equal(s3.messages, s1.messages, "repeated idle getState must keep identical messages array ref");
+	});
+
+	it("matches full projectView identically when base has legacy reused practice IDs and tail streams a problem", async () => {
+		const u1 = { ...newUserMessage("Old practice"), id: "u1" };
+		const a1 = assistant("a1", [
+			toolCall("call_0", "problem", { statement: "First", mode: "recall", modelSolution: "s1" }),
+		], "toolUse");
+		const tr1 = toolResult("rp1", "call_0", "problem", null, "posed");
+		const a2 = assistant("a2", [
+			toolCall("call_0", "conclude", { outcome: "solved" }),
+		], "toolUse");
+		const tr2 = toolResult("rc1", "call_0", "conclude", null, "concluded");
+		const u2 = { ...newUserMessage("Next problem"), id: "u2" };
+		const model = new SessionModel({ chatId: "chat_legacy_practice", initialMessages: [u1, a1, tr1, a2, tr2, u2] });
+
+		const encoder = new TextEncoder();
+		let push!: (chunk: string) => void;
+		let close!: () => void;
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				push = (chunk) => controller.enqueue(encoder.encode(chunk));
+				close = () => controller.close();
+			},
+		});
+		const res = new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+		const done = model.consumeStream(res, null, false);
+
+		push(`data: ${JSON.stringify({ type: "message_start", message: assistant("a3", [toolCall("p_new", "problem", { statement: "New", mode: "recall", modelSolution: "s2" })], "pending") })}\n\n`);
+		push(`data: ${JSON.stringify({ type: "tool_execution_end", toolCallId: "p_new", toolName: "problem", result: { content: [{ type: "text", text: "bad input" }], details: null }, isError: true })}\n\n`);
+		await new Promise((r) => setTimeout(r, 0));
+
+		const state = model.getState();
+		assert.equal(state.status, "streaming");
+		assert.deepEqual(state.messages, projectView(state.nativeMessages, {
+			executions: new Map([["p_new", {
+				isError: true,
+				output: null,
+				errorText: "bad input",
+				result: { content: [{ type: "text", text: "bad input" }], details: null, isError: true },
+			}]]),
+			inFlight: true,
+			streamingIds: new Set(["a3"]),
+		}));
+
+		close();
+		await done.catch(() => {});
+	});
+});
+
+describe("pinTranscriptTail margin write guard", () => {
+	it("clears a prior non-zero marginBlock when delta returns to 0 and deduplicates CSSOM-rounded writes", () => {
+		const prevWindow = (globalThis as { window?: unknown }).window;
+		(globalThis as { window?: unknown }).window = { devicePixelRatio: 1, location: { hash: "" } };
+		try {
+			const viewportBottom = 500;
+			let contentBottom = 500.5;
+			let rawMargin = "";
+			let setCount = 0;
+			let removeCount = 0;
+			const column = {
+				style: {
+					get marginBlock() { return rawMargin; },
+					set marginBlock(value: string) {
+						setCount++;
+						// Simulate Chrome CSSOM float rounding that breaks raw string equality.
+						rawMargin = value.replace(/(\d+\.\d{6})\d+px/g, "$1px");
+					},
+					removeProperty(prop: string) {
+						if (prop === "margin-block") {
+							removeCount++;
+							rawMargin = "";
+						}
+					},
+				},
+			} as unknown as HTMLDivElement;
+			const ctx = {
+				state: {
+					isAtBottom: true,
+					animation: undefined,
+					calculatedTargetScrollTop: 100,
+					scrollTop: 100,
+				},
+				scrollRef: { current: { getBoundingClientRect: () => ({ bottom: viewportBottom }) } },
+				contentRef: { current: { getBoundingClientRect: () => ({ bottom: contentBottom }) } },
+			} as unknown as Parameters<typeof pinTranscriptTail>[0];
+
+			// 1) delta = +0.5 -> writes rounded offset once
+			pinTranscriptTail(ctx, column);
+			assert.equal(setCount, 1);
+			assert.notEqual(rawMargin, "");
+
+			// 2) same delta = +0.5 -> deduped via WeakMap even though CSSOM rounded string differs
+			pinTranscriptTail(ctx, column);
+			assert.equal(setCount, 1, "identical offset must not rewrite marginBlock");
+
+			// 3) delta returns to 0 (opposing margins sum to 0 so rect bottom is invariant) -> must clear stale margin
+			contentBottom = 501;
+			pinTranscriptTail(ctx, column);
+			assert.equal(removeCount, 1, "stale non-zero marginBlock must be removed when delta returns to 0");
+			assert.equal(rawMargin, "");
+
+			// 4) repeated delta = 0 -> no redundant removeProperty
+			pinTranscriptTail(ctx, column);
+			assert.equal(removeCount, 1, "already-cleared marginBlock must not trigger redundant removeProperty");
+
+			// 5) !target when clean -> no redundant removeProperty
+			ctx.state.calculatedTargetScrollTop = 0;
+			pinTranscriptTail(ctx, column);
+			assert.equal(removeCount, 1);
+		} finally {
+			if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+			else (globalThis as { window?: unknown }).window = prevWindow;
+		}
 	});
 });

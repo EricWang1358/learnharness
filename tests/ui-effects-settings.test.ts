@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import {
 	ALL_UI_EFFECT_IDS,
@@ -254,5 +256,59 @@ describe("parseUiEffects & parseAppearanceSettingsBody (strict PUT write side)",
 				enabledIds: ["rb-shiny"],
 			});
 		}
+	});
+});
+
+describe("ui-effects.css idle GPU & renderer animation guardrails", () => {
+	it("never attaches unguarded infinite idle animations to ambient layers or resting chrome", () => {
+		const css = readFileSync(resolve(import.meta.dirname, "../app/ui-effects.css"), "utf8");
+		// Strip comments so prose references cannot trigger false positives.
+		const uncommented = css.replace(/\/\*[\s\S]*?\*\//g, "");
+		const rules = uncommented.match(/[^{}]+\{[^{}]*\}/g) ?? [];
+		const infiniteSelectors = rules
+			.filter((block) => /\binfinite\b/.test(block))
+			.flatMap((block) =>
+				block
+					.slice(0, block.indexOf("{"))
+					.split(",")
+					.map((s) => s.trim())
+					.filter(Boolean),
+			);
+
+		const forbiddenAtRest = [
+			/\.lh-fx-mesh-/,
+			/\.lh-fx-vignette\b/,
+			/\.lh-fx-ambient-pulse\b/,
+			/\.lh-fx-beam\b/,
+			/\.lh-fx-perspective-floor\b/,
+		];
+		for (const selector of infiniteSelectors) {
+			for (const pattern of forbiddenAtRest) {
+				assert.equal(
+					pattern.test(selector),
+					false,
+					`idle infinite animation forbidden for selector: ${selector}`,
+				);
+			}
+			if (selector.includes(".lh-fx-shiny")) {
+				assert.match(
+					selector,
+					/data-lh-shiny-live="true"|:hover/,
+					`resting .lh-fx-shiny must stay static: ${selector}`,
+				);
+			}
+			if (selector.includes(".lh-fx-border-trail")) {
+				assert.match(
+					selector,
+					/:hover|:focus-within/,
+					`resting .lh-fx-border-trail must stay static: ${selector}`,
+				);
+			}
+		}
+
+		// Top bar frosted glass must never trigger backdrop-filter readbacks.
+		const glassBarMatch = uncommented.match(/\.lh-fx-glass-bar\s*\{[^}]*\}/);
+		assert.ok(glassBarMatch, "expected .lh-fx-glass-bar rule");
+		assert.doesNotMatch(glassBarMatch[0], /backdrop-filter/);
 	});
 });

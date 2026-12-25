@@ -15,9 +15,13 @@
 
 import { rememberDraft, restoreDraft } from "./dsh/drafts.ts";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
-import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import {
 	ANTIGRAVITY_PROVIDER,
+	PRACTICE_CONCLUDE_TOOL,
+	PRACTICE_PROBLEM_TOOL,
+	SEND_TO_USER_TOOL,
+	activeCompactionOf,
 	answerRetryInput,
 	needsContinuation,
 	pendingDshAnswer,
@@ -43,6 +47,7 @@ import {
 	type LhMessage,
 	type LhViewMessage,
 	type LiveExecution,
+	type LiveTurnState,
 	type QuestionAnswerData,
 	type QuestionDraft,
 	type TurnUsage,
@@ -427,6 +432,23 @@ export class SessionModel {
 	/** Synchronous ready check for the gate (send/read mount logic). */
 	readyRef = true;
 
+	private frozenBaseCache: {
+		raw: readonly LhMessage[];
+		frozen: readonly LhMessage[];
+		hasConfirmed: boolean;
+		baseIds: ReadonlySet<string>;
+		baseToolCallIds: ReadonlySet<string>;
+		baseOutputErrorIds: ReadonlySet<string>;
+		baseHasConclude: boolean;
+		baseHasLegacyPractice: boolean;
+		baseHasAgyAssistant: boolean;
+		baseCompactionKeptId: string | null;
+	} | null = null;
+	private projectedBaseCache: {
+		frozenBase: readonly LhMessage[];
+		view: LhViewMessage[];
+	} | null = null;
+	private lastSplitBase: readonly LhMessage[] | null = null;
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
 	private projectedView: LhViewMessage[] = [];
 
@@ -460,20 +482,144 @@ export class SessionModel {
 		this.onReattachSettled = fn;
 	}
 
+	/** Compute and cache the frozen base snapshot and boundary metadata once
+	 *  per `this.base` reference so streaming tokens never re-clone or re-scan
+	 *  settled historical messages. */
+	private getFrozenBase() {
+		if (this.frozenBaseCache?.raw === this.base) return this.frozenBaseCache;
+		const frozen = copyImmutableData(this.base);
+		let hasConfirmed = false;
+		let baseHasConclude = false;
+		let baseHasAgyAssistant = false;
+		const baseIds = new Set<string>();
+		const baseToolCallIds = new Set<string>();
+		const baseOutputErrorIds = new Set<string>();
+		for (const m of frozen) {
+			if (typeof m.id === "string") baseIds.add(m.id);
+			const role = (m as { role?: string }).role;
+			if (role === "user") {
+				hasConfirmed = true;
+			} else if (role === "assistant") {
+				hasConfirmed = true;
+				const assistant = m as AssistantMessage;
+				if (assistant.provider === ANTIGRAVITY_PROVIDER) baseHasAgyAssistant = true;
+				for (const block of assistant.content) {
+					if (block.type === "toolCall") {
+						baseToolCallIds.add(block.id);
+						if (block.name === PRACTICE_CONCLUDE_TOOL) baseHasConclude = true;
+					}
+				}
+			} else if (role === "toolResult") {
+				const result = m as ToolResultMessage;
+				if (result.toolName === SEND_TO_USER_TOOL && result.isError) {
+					baseOutputErrorIds.add(result.toolCallId);
+				}
+			}
+		}
+		let baseHasLegacyPractice = false;
+		if (baseHasConclude) {
+			const seen = new Map<string, boolean>();
+			outer: for (const m of frozen) {
+				if ((m as { role?: string }).role !== "assistant") continue;
+				for (const block of (m as AssistantMessage).content) {
+					if (block.type !== "toolCall") continue;
+					const practice = block.name === PRACTICE_PROBLEM_TOOL || block.name === PRACTICE_CONCLUDE_TOOL;
+					const previous = seen.get(block.id);
+					if (previous !== undefined && (previous || practice)) {
+						baseHasLegacyPractice = true;
+						break outer;
+					}
+					seen.set(block.id, practice);
+				}
+			}
+		}
+		const baseCompactionKeptId = activeCompactionOf(frozen)?.details.firstKeptMessageId ?? null;
+		this.frozenBaseCache = {
+			raw: this.base,
+			frozen,
+			hasConfirmed,
+			baseIds,
+			baseToolCallIds,
+			baseOutputErrorIds,
+			baseHasConclude,
+			baseHasLegacyPractice,
+			baseHasAgyAssistant,
+			baseCompactionKeptId,
+		};
+		return this.frozenBaseCache;
+	}
+
+	/** Verify that splitting projectView(base ++ tail, live) into
+	 *  [...projectView(base, undefined), ...projectView(tail, live)] is
+	 *  guaranteed equivalent to a full projection. */
+	private canSplitProject(
+		baseMeta: NonNullable<SessionModel["frozenBaseCache"]>,
+		baseView: readonly LhViewMessage[],
+		tail: readonly LhMessage[],
+		live: LiveTurnState | undefined,
+	): boolean {
+		if (live) {
+			for (const id of live.streamingIds) if (baseMeta.baseIds.has(id)) return false;
+			for (const tcId of live.executions.keys()) if (baseMeta.baseToolCallIds.has(tcId)) return false;
+		}
+		if (tail.length === 0) return true;
+		if (baseMeta.baseHasLegacyPractice) return false;
+		if (baseMeta.baseCompactionKeptId !== null && !baseMeta.baseIds.has(baseMeta.baseCompactionKeptId)) {
+			return false;
+		}
+		const baseEndsAssistant = baseView.length > 0 && baseView[baseView.length - 1]!.role === "assistant";
+		if (baseEndsAssistant && tail[0]!.role !== "user") return false;
+		let tailToolCallIds: Set<string> | undefined;
+		for (const m of tail) {
+			if (typeof m.id === "string" && baseMeta.baseIds.has(m.id)) return false;
+			const role = (m as { role?: string }).role;
+			if (role === "custom") {
+				if ((m as LhMarkerMessage).customType === "compaction") return false;
+			} else if (role === "toolResult") {
+				if (baseMeta.baseToolCallIds.has((m as ToolResultMessage).toolCallId)) return false;
+			} else if (role === "assistant") {
+				const assistant = m as AssistantMessage;
+				if (baseMeta.baseHasAgyAssistant && assistant.provider === ANTIGRAVITY_PROVIDER && assistant.stopReason === "error") {
+					return false;
+				}
+				for (const block of assistant.content) {
+					if (block.type !== "toolCall") continue;
+					if (block.name === PRACTICE_CONCLUDE_TOOL) return false;
+					if (baseMeta.baseOutputErrorIds.has(block.id)) return false;
+					if (baseMeta.baseHasConclude) {
+						if (baseMeta.baseToolCallIds.has(block.id)) return false;
+						if (!tailToolCallIds) tailToolCallIds = new Set();
+						if (tailToolCallIds.has(block.id)) return false;
+						tailToolCallIds.add(block.id);
+					}
+				}
+			}
+		}
+		return true;
+	}
+
 	/** Status/dock updates do not change native history. Immutable message
 	 * identities let all historical question readers share the same analysis. */
 	private nativeHistory(): LhMessage[] {
 		if (this.history?.base === this.base && this.history.tail === this.tail) return this.history.messages;
-		const messages = copyImmutableData([...this.base, ...this.tail]);
+		const baseMeta = this.getFrozenBase();
+		if (this.tail.length === 0) {
+			const messages = baseMeta.frozen as LhMessage[];
+			this.history = { base: this.base, tail: this.tail, messages };
+			return messages;
+		}
+		const frozenTail = copyImmutableData(this.tail);
+		const messages = Object.freeze([...baseMeta.frozen, ...frozenTail]) as LhMessage[];
 		this.history = { base: this.base, tail: this.tail, messages };
 		return messages;
 	}
 
 	getState(selectedModel?: string): SessionState {
-		const live =
+		const live: LiveTurnState | undefined =
 			this.statusValue === "submitted" || this.statusValue === "streaming"
 				? { executions: this.executions, inFlight: true, streamingIds: this.streamingIds }
 				: undefined;
+		const baseMeta = this.getFrozenBase();
 		const messages = this.nativeHistory();
 		const latest = failedResponseAtEnd(messages);
 		// Presentation/compaction markers do not resolve a failure. While
@@ -484,7 +630,43 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = stabilizeViewMessages(this.projectedView, projectView(messages, live));
+		if (!this.projectedBaseCache || this.projectedBaseCache.frozenBase !== baseMeta.frozen) {
+			this.projectedBaseCache = {
+				frozenBase: baseMeta.frozen,
+				view: projectView(baseMeta.frozen, undefined),
+			};
+			this.lastSplitBase = null;
+		}
+		const baseView = this.projectedBaseCache.view;
+		let view: LhViewMessage[];
+		if (this.canSplitProject(baseMeta, baseView, this.tail, live)) {
+			const tailView = this.tail.length === 0
+				? []
+				: projectView(copyImmutableData(this.tail), live);
+			if (this.lastSplitBase === baseMeta.frozen && this.projectedView.length >= baseView.length) {
+				const prevTailLen = this.projectedView.length - baseView.length;
+				if (prevTailLen === 0 && tailView.length === 0) {
+					view = this.projectedView;
+				} else {
+					const prevTail = this.projectedView.slice(baseView.length);
+					const nextTail = stabilizeViewMessages(prevTail, tailView);
+					view = nextTail === prevTail ? this.projectedView : [...baseView, ...nextTail];
+				}
+			} else {
+				const candidate = tailView.length === 0 ? baseView : [...baseView, ...tailView];
+				view = stabilizeViewMessages(this.projectedView, candidate);
+				if (baseView.length === 0 || view.length >= baseView.length) {
+					this.projectedBaseCache = {
+						frozenBase: baseMeta.frozen,
+						view: view.slice(0, baseView.length),
+					};
+				}
+				this.lastSplitBase = baseMeta.frozen;
+			}
+		} else {
+			this.lastSplitBase = null;
+			view = stabilizeViewMessages(this.projectedView, projectView(messages, live));
+		}
 		this.projectedView = view;
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
@@ -503,7 +685,7 @@ export class SessionModel {
 			canonicalMessages: this.base,
 			managedMarkdown: this.managedMarkdown,
 			...(this.dshRetrying && { dshRetrying: true }),
-			hasConfirmedConversation: this.base.some(m => m.role === "user" || m.role === "assistant"),
+			hasConfirmedConversation: baseMeta.hasConfirmed,
 			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds, selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)),
 			status: this.statusValue,
 			evaluating: this.statusValue === "submitted" && this.evaluationOwner !== null && this.evaluationOwner === this.consumeAbort,

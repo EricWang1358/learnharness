@@ -23,6 +23,7 @@ import {
 	useSpring,
 	useTransform,
 	type MotionStyle,
+	type MotionValue,
 } from "motion/react";
 import { Check, RotateCcw } from "lucide-react";
 import { useUiEffect, useUiEffectIntensity } from "./hooks.ts";
@@ -156,11 +157,13 @@ export function spawnRipple(el: HTMLElement | null, clientX: number, clientY: nu
 /* ===== 1. Shiny Text (rb-shiny) ===== */
 export function ShinyText({
 	active,
+	live = false,
 	className = "",
 	style,
 	children,
 }: {
 	active?: boolean;
+	live?: boolean;
 	className?: string;
 	style?: CSSProperties;
 	children: ReactNode;
@@ -169,7 +172,11 @@ export function ShinyText({
 	const reduced = useClientReducedMotion();
 	const on = (active ?? enabled) && !reduced;
 	return (
-		<span className={`${on ? "lh-fx-shiny " : ""}${className}`} style={style}>
+		<span
+			data-lh-shiny-live={on && live ? "true" : undefined}
+			className={`${on ? "lh-fx-shiny " : ""}${className}`}
+			style={style}
+		>
 			{children}
 		</span>
 	);
@@ -198,6 +205,65 @@ export function BlurReveal({
 }
 
 /* ===== 3. Text Pressure (rb-text-pressure) ===== */
+const NO_POINTER = Number.NaN;
+
+function TextPressureGlyph({
+	ch,
+	idx,
+	mouseX,
+	centersRef,
+	intensity,
+	useShiny,
+	registerRef,
+}: {
+	ch: string;
+	idx: number;
+	mouseX: MotionValue<number>;
+	centersRef: RefObject<number[]>;
+	intensity: number;
+	useShiny: boolean;
+	registerRef: (idx: number, el: HTMLSpanElement | null) => void;
+}) {
+	const spanRef = useRef<HTMLSpanElement | null>(null);
+	const boost = useTransform(mouseX, (x) => {
+		if (!Number.isFinite(x)) return 0;
+		const cx = centersRef.current?.[idx] ?? 0;
+		return Math.max(0, 1 - Math.abs(x - cx) / 110);
+	});
+	const rawScale = useTransform(boost, (b) => 1 + b * 0.2 * intensity);
+	const rawY = useTransform(boost, (b) => -b * 4 * intensity);
+	const scale = useSpring(rawScale, { stiffness: 360, damping: 32 });
+	const y = useSpring(rawY, { stiffness: 360, damping: 32 });
+
+	useEffect(() => {
+		const applyVisual = (b: number) => {
+			const el = spanRef.current;
+			if (!el) return;
+			if (useShiny) el.classList.toggle("lh-fx-shiny", b < 0.2);
+			el.style.color = b > 0.35 ? "var(--lh-accent)" : "";
+		};
+		applyVisual(boost.get());
+		return boost.on("change", applyVisual);
+	}, [boost, useShiny]);
+
+	return (
+		<motion.span
+			ref={(el) => {
+				spanRef.current = el;
+				registerRef(idx, el);
+			}}
+			className={`inline-block ${useShiny ? "lh-fx-shiny" : ""}`}
+			style={{
+				whiteSpace: "pre",
+				scale,
+				y,
+			}}
+		>
+			{ch}
+		</motion.span>
+	);
+}
+
 export function TextPressure({
 	text,
 	active,
@@ -218,7 +284,7 @@ export function TextPressure({
 	const on = (active ?? enabled) && !reduced;
 	const useShiny = (shiny ?? shinyEnabled) && !reduced;
 
-	const [mouseX, setMouseX] = useState<number | null>(null);
+	const mouseX = useMotionValue<number>(NO_POINTER);
 	const ref = useRef<HTMLDivElement>(null);
 	const glyphRefs = useRef<(HTMLSpanElement | null)[]>([]);
 	const centersRef = useRef<number[]>([]);
@@ -226,6 +292,10 @@ export function TextPressure({
 	const pendingXRef = useRef<number | null>(null);
 	const lastXRef = useRef<number | null>(null);
 	const rafRef = useRef(0);
+
+	const registerGlyphRef = useCallback((idx: number, el: HTMLSpanElement | null) => {
+		glyphRefs.current[idx] = el;
+	}, []);
 
 	const measureCenters = useCallback(() => {
 		const el = ref.current;
@@ -248,7 +318,7 @@ export function TextPressure({
 				rafRef.current = 0;
 			}
 			lastXRef.current = null;
-			setMouseX(null);
+			mouseX.set(NO_POINTER);
 			return;
 		}
 		const el = ref.current;
@@ -263,7 +333,7 @@ export function TextPressure({
 				rafRef.current = 0;
 			}
 		};
-	}, [on, measureCenters]);
+	}, [on, measureCenters, mouseX]);
 
 	if (!on) {
 		return (
@@ -289,7 +359,7 @@ export function TextPressure({
 							Math.abs(nextX - lastXRef.current) >= 1.5
 						) {
 							lastXRef.current = nextX;
-							setMouseX(nextX);
+							mouseX.set(nextX === null ? NO_POINTER : nextX);
 						}
 					});
 				}
@@ -301,39 +371,23 @@ export function TextPressure({
 				}
 				pendingXRef.current = null;
 				lastXRef.current = null;
-				setMouseX(null);
+				mouseX.set(NO_POINTER);
 			}}
 			className={`flex flex-wrap items-center ${className}`}
 			style={style}
 		>
-			{[...text].map((ch, idx) => {
-				let boost = 0;
-				if (mouseX !== null) {
-					const cx = centersRef.current[idx] ?? 0;
-					const d = Math.abs(mouseX - cx);
-					boost = Math.max(0, 1 - d / 110);
-				}
-				return (
-					<motion.span
-						key={`${idx}-${ch}`}
-						ref={(el) => {
-							glyphRefs.current[idx] = el;
-						}}
-						animate={{
-							scale: 1 + boost * 0.2 * intensity,
-							y: -boost * 4 * intensity,
-						}}
-						transition={{ type: "spring", stiffness: 360, damping: 32 }}
-						className={`inline-block ${useShiny && boost < 0.2 ? "lh-fx-shiny" : ""}`}
-						style={{
-							whiteSpace: "pre",
-							color: boost > 0.35 ? "var(--lh-accent)" : undefined,
-						}}
-					>
-						{ch}
-					</motion.span>
-				);
-			})}
+			{[...text].map((ch, idx) => (
+				<TextPressureGlyph
+					key={`${idx}-${ch}`}
+					ch={ch}
+					idx={idx}
+					mouseX={mouseX}
+					centersRef={centersRef}
+					intensity={intensity}
+					useShiny={useShiny}
+					registerRef={registerGlyphRef}
+				/>
+			))}
 		</div>
 	);
 }
@@ -422,6 +476,190 @@ export function TiltCard({
 }
 
 /* ===== 6. Tracing Beam (ac-tracing-beam) ===== */
+const noopSubscribe = () => () => {};
+const TRANSCRIPT_SCROLL_SELECTOR = '[role="log"] > div.overflow-auto';
+
+function getCssScrollTimelineSnapshot(): boolean {
+	return (
+		typeof CSS !== "undefined" &&
+		typeof CSS.supports === "function" &&
+		CSS.supports("timeline-scope", "--a") &&
+		CSS.supports("animation-timeline", "scroll()")
+	);
+}
+
+const scrollableObservers = new WeakMap<
+	HTMLElement,
+	{ count: number; ro: ResizeObserver | null; observedChild: Element | null; update: () => void }
+>();
+
+function releaseScrollableMarker(scrollEl: HTMLElement) {
+	const entry = scrollableObservers.get(scrollEl);
+	if (!entry) return;
+	entry.count--;
+	if (entry.count > 0) return;
+	entry.ro?.disconnect();
+	scrollableObservers.delete(scrollEl);
+	scrollEl.removeAttribute("data-lh-scrollable");
+}
+
+function retainScrollableMarker(scrollEl: HTMLElement): () => void {
+	const existing = scrollableObservers.get(scrollEl);
+	if (existing) {
+		existing.count++;
+		existing.update();
+		return () => releaseScrollableMarker(scrollEl);
+	}
+	const update = () => {
+		const entry = scrollableObservers.get(scrollEl);
+		if (!entry) return;
+		const firstChild = scrollEl.firstElementChild;
+		if (firstChild !== entry.observedChild && entry.ro) {
+			if (entry.observedChild) entry.ro.unobserve(entry.observedChild);
+			entry.observedChild = firstChild;
+			if (firstChild) entry.ro.observe(firstChild);
+		}
+		const next = scrollEl.scrollHeight - scrollEl.clientHeight > 1 ? "true" : "false";
+		if (scrollEl.getAttribute("data-lh-scrollable") !== next) {
+			scrollEl.setAttribute("data-lh-scrollable", next);
+		}
+	};
+	const ro = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+	const entry = { count: 1, ro, observedChild: null as Element | null, update };
+	scrollableObservers.set(scrollEl, entry);
+	ro?.observe(scrollEl);
+	const firstChild = scrollEl.firstElementChild;
+	if (firstChild) {
+		entry.observedChild = firstChild;
+		ro?.observe(firstChild);
+	}
+	update();
+	return () => releaseScrollableMarker(scrollEl);
+}
+
+function useTranscriptScrollableMarker(
+	active: boolean,
+	anchorRef: RefObject<HTMLElement | null>,
+	container?: HTMLElement | null,
+) {
+	useEffect(() => {
+		if (!active) return;
+		const scope = anchorRef.current?.closest?.("[data-page-main-body]") ?? null;
+		const scrollEl =
+			container ?? scope?.querySelector<HTMLElement>(TRANSCRIPT_SCROLL_SELECTOR) ?? null;
+		if (!scrollEl) return;
+		return retainScrollableMarker(scrollEl);
+	}, [active, anchorRef, container]);
+}
+
+function TracingBeamGradient({ gradId }: { gradId: string }) {
+	return (
+		<svg className="h-full w-full" preserveAspectRatio="none" viewBox="0 0 2 100">
+			<defs>
+				<linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+					<stop offset="0%" stopColor="var(--lh-accent)" stopOpacity="0.45" />
+					<stop offset="55%" stopColor="var(--lh-success)" stopOpacity="0.95" />
+					<stop offset="100%" stopColor="var(--lh-warning)" stopOpacity="1" />
+				</linearGradient>
+			</defs>
+			<rect x="0" y="0" width="2" height="100" fill={`url(#${gradId})`} />
+		</svg>
+	);
+}
+
+function TracingBeamCss({
+	gradId,
+	container,
+	className,
+}: {
+	gradId: string;
+	container: HTMLElement;
+	className: string;
+}) {
+	const rootRef = useRef<HTMLDivElement>(null);
+	useTranscriptScrollableMarker(true, rootRef, container);
+	return (
+		<div
+			ref={rootRef}
+			aria-hidden="true"
+			data-lh-decorative-fx=""
+			className={`pointer-events-none absolute inset-y-3 left-1.5 z-20 flex w-3 flex-col items-center ${className}`}
+		>
+			<div
+				className="relative h-full w-[2px] rounded-full"
+				style={{ background: "color-mix(in oklab, var(--lh-accent) 18%, transparent)" }}
+			>
+				<div className="lh-fx-trace-fill-css absolute inset-0 origin-top overflow-hidden rounded-full">
+					<TracingBeamGradient gradId={gradId} />
+				</div>
+				<div className="lh-fx-trace-beacon-track pointer-events-none absolute inset-0 overflow-visible">
+					<span
+						className="absolute top-0 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-(--lh-accent) bg-card"
+						style={{
+							boxShadow: "0 0 10px color-mix(in oklab, var(--lh-accent) 80%, transparent)",
+						}}
+					/>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function TracingBeamJs({
+	gradId,
+	container,
+	containerRef,
+	controlledProgress,
+	className,
+}: {
+	gradId: string;
+	container?: HTMLElement | null;
+	containerRef?: RefObject<HTMLElement | null>;
+	controlledProgress?: number;
+	className: string;
+}) {
+	const progress = useContainerScrollProgress(true, containerRef, controlledProgress, container);
+	const trackRef = useRef<HTMLDivElement>(null);
+	const trackHeight = useMotionValue(0);
+
+	useEffect(() => {
+		const el = trackRef.current;
+		if (!el) return;
+		const update = () => trackHeight.set(el.clientHeight);
+		update();
+		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+		ro?.observe(el);
+		return () => ro?.disconnect();
+	}, [trackHeight]);
+
+	const dotY = useTransform([progress, trackHeight], (values: number[]) => (values[0] ?? 0) * (values[1] ?? 0) - 4);
+
+	return (
+		<div
+			aria-hidden="true"
+			data-lh-decorative-fx=""
+			className={`pointer-events-none absolute inset-y-3 left-1.5 z-20 flex w-3 flex-col items-center ${className}`}
+		>
+			<div
+				ref={trackRef}
+				className="relative h-full w-[2px] rounded-full"
+				style={{ background: "color-mix(in oklab, var(--lh-accent) 18%, transparent)" }}
+			>
+				<motion.div className="absolute inset-0 origin-top overflow-hidden rounded-full" style={{ scaleY: progress }}>
+					<TracingBeamGradient gradId={gradId} />
+				</motion.div>
+				<motion.span
+					className="absolute top-0 left-1/2 size-2 -translate-x-1/2 rounded-full border-2 border-(--lh-accent) bg-card"
+					style={{
+						y: dotY,
+						boxShadow: "0 0 10px color-mix(in oklab, var(--lh-accent) 80%, transparent)",
+					}}
+				/>
+			</div>
+		</div>
+	);
+}
+
 export function TracingBeam({
 	active,
 	container,
@@ -437,59 +675,33 @@ export function TracingBeam({
 }) {
 	const enabled = useUiEffect("ac-tracing-beam");
 	const reduced = useClientReducedMotion();
+	const cssSupported = useSyncExternalStore(noopSubscribe, getCssScrollTimelineSnapshot, () => false);
 	const on = (active ?? enabled) && !reduced;
 	const rawId = useId();
 	const gradId = `lh-fx-trace-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
-	const progress = useContainerScrollProgress(on, containerRef, controlledProgress, container);
-	const trackRef = useRef<HTMLDivElement>(null);
-	const trackHeight = useMotionValue(0);
-
-	useEffect(() => {
-		if (!on) return;
-		const el = trackRef.current;
-		if (!el) return;
-		const update = () => trackHeight.set(el.clientHeight);
-		update();
-		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
-		ro?.observe(el);
-		return () => ro?.disconnect();
-	}, [on, trackHeight]);
-
-	const dotY = useTransform([progress, trackHeight], (values: number[]) => (values[0] ?? 0) * (values[1] ?? 0) - 4);
 
 	if (!on) return null;
+	const canUseCssTimeline =
+		cssSupported &&
+		typeof controlledProgress !== "number" &&
+		!containerRef &&
+		Boolean(
+			container &&
+				typeof container.matches === "function" &&
+				container.matches(TRANSCRIPT_SCROLL_SELECTOR) &&
+				container.closest?.("[data-page-main-body]"),
+		);
+	if (canUseCssTimeline && container) {
+		return <TracingBeamCss gradId={gradId} container={container} className={className} />;
+	}
 	return (
-		<div
-			aria-hidden="true"
-			data-lh-decorative-fx=""
-			className={`pointer-events-none absolute inset-y-3 left-1.5 z-20 flex w-3 flex-col items-center ${className}`}
-		>
-			<div
-				ref={trackRef}
-				className="relative h-full w-[2px] rounded-full"
-				style={{ background: "color-mix(in oklab, var(--lh-accent) 18%, transparent)" }}
-			>
-				<motion.div className="absolute inset-0 origin-top overflow-hidden rounded-full" style={{ scaleY: progress }}>
-					<svg className="h-full w-full" preserveAspectRatio="none" viewBox="0 0 2 100">
-						<defs>
-							<linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-								<stop offset="0%" stopColor="var(--lh-accent)" stopOpacity="0.45" />
-								<stop offset="55%" stopColor="var(--lh-success)" stopOpacity="0.95" />
-								<stop offset="100%" stopColor="var(--lh-warning)" stopOpacity="1" />
-							</linearGradient>
-						</defs>
-						<rect x="0" y="0" width="2" height="100" fill={`url(#${gradId})`} />
-					</svg>
-				</motion.div>
-				<motion.span
-					className="absolute top-0 left-1/2 size-2 -translate-x-1/2 rounded-full border-2 border-(--lh-accent) bg-card"
-					style={{
-						y: dotY,
-						boxShadow: "0 0 10px color-mix(in oklab, var(--lh-accent) 80%, transparent)",
-					}}
-				/>
-			</div>
-		</div>
+		<TracingBeamJs
+			gradId={gradId}
+			container={container}
+			containerRef={containerRef}
+			controlledProgress={controlledProgress}
+			className={className}
+		/>
 	);
 }
 
@@ -539,10 +751,16 @@ export function ProgressiveBlurEdge({
 	style?: CSSProperties;
 }) {
 	const enabled = useUiEffect("mp-progressive-blur");
-	if (!(active ?? enabled)) return null;
+	const reduced = useClientReducedMotion();
+	const cssSupported = useSyncExternalStore(noopSubscribe, getCssScrollTimelineSnapshot, () => false);
+	const on = active ?? enabled;
+	const edgeRef = useRef<HTMLDivElement>(null);
+	useTranscriptScrollableMarker(on && !reduced && cssSupported, edgeRef);
+	if (!on) return null;
 	const edgeCls = edge === "top" ? "top-0 lh-fx-prog-top" : "bottom-0 lh-fx-prog-bot";
 	return (
 		<div
+			ref={edgeRef}
 			aria-hidden="true"
 			data-lh-decorative-fx=""
 			className={`pointer-events-none absolute inset-x-0 z-10 h-7 ${edgeCls} ${className}`}
@@ -1089,7 +1307,7 @@ export const LiquidButton = forwardRef<HTMLButtonElement, LiquidButtonProps>(fun
 					preserveAspectRatio="none"
 					className="absolute bottom-[calc(100%-2px)] left-0 h-[18px] w-[200%]"
 					animate={showWave ? { x: ["0%", "-50%"] } : { x: "0%" }}
-					transition={{ duration: 2.2, repeat: Infinity, ease: "linear" }}
+					transition={showWave ? { duration: 2.2, repeat: Infinity, ease: "linear" } : { duration: 0.15 }}
 				>
 					<path
 						d="M0,14 C30,2 60,26 90,14 C120,2 150,26 180,14 C210,2 240,26 240,14 L240,28 L0,28 Z"
@@ -1102,7 +1320,7 @@ export const LiquidButton = forwardRef<HTMLButtonElement, LiquidButtonProps>(fun
 					preserveAspectRatio="none"
 					className="absolute bottom-[calc(100%-2px)] left-0 h-[14px] w-[200%]"
 					animate={showWave ? { x: ["-50%", "0%"] } : { x: "0%" }}
-					transition={{ duration: 1.5, repeat: Infinity, ease: "linear" }}
+					transition={showWave ? { duration: 1.5, repeat: Infinity, ease: "linear" } : { duration: 0.15 }}
 				>
 					<path
 						d="M0,14 C30,26 60,2 90,14 C120,26 150,2 180,14 C210,26 240,2 240,14 L240,28 L0,28 Z"
@@ -1646,11 +1864,7 @@ export function MeshGradientOverlay({
 			aria-hidden="true"
 			data-lh-decorative-fx=""
 			className={`lh-fx-mesh-layer pointer-events-none fixed inset-0 z-0 overflow-hidden ${className}`}
-		>
-			<div className="lh-fx-mesh-cloud lh-fx-mesh-a" />
-			<div className="lh-fx-mesh-cloud lh-fx-mesh-b" />
-			<div className="lh-fx-mesh-cloud lh-fx-mesh-c" />
-		</div>
+		/>
 	);
 }
 

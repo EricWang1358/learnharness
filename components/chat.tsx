@@ -315,7 +315,7 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 			<BrailleSpinner label={evaluating ? uiText("Evaluating") : uiText("Thinking")} />
 			{shinyEnabled ? (
-				<ShinyText>
+				<ShinyText live>
 					<TextMorph text={label} morphKey={evaluating ? "evaluating" : "thinking"} />
 				</ShinyText>
 			) : morphEnabled ? (
@@ -485,7 +485,7 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 	return (
 		<ConversationContent scrollClassName="overflow-auto overscroll-contain" className="min-h-full gap-0 p-0"
 			style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
-			<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
+			<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-session-arrive flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
 				{children}
 			</div>
 			<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
@@ -2690,10 +2690,13 @@ export function Chat({
 									p.type === "tool-problem" && p.toolCallId === dockedProblem.toolCallId &&
 									p.sourceMessageId === dockedProblem.messageId && p.sourceContentIndex === dockedProblem.contentIndex)
 									? dockedProblem : null;
-								const rowMalformedQuestions = !busy && malformedQuestions.length > 0 && m.parts.some((p) =>
+								const matchesMalformed = malformedQuestions.length > 0 && m.parts.some((p) =>
 									p.type.startsWith("tool-") && malformedQuestions.some((call) =>
-										call.messageId === p.sourceMessageId && call.contentIndex === p.sourceContentIndex && call.toolCallId === p.toolCallId))
+										call.messageId === p.sourceMessageId && call.contentIndex === p.sourceContentIndex && call.toolCallId === p.toolCallId));
+								const rowMalformedQuestions = !busy && matchesMalformed
 									? malformedQuestions : EMPTY_MALFORMED_QUESTIONS;
+								const rowBusy = busy && (isLiveTail || matchesMalformed ||
+									(process.env.LH_RELEASE_PREFIX === "dsh-" && m.parts.some((p) => p.type === "reasoning")));
 								const pluginProblemSnapshots = isMarkerRow && m.parts.some((p) => p.type === "data-plugin-problem-submission")
 									? m.parts.map((part) => {
 										if (part.type !== "data-plugin-problem-submission") return null;
@@ -2712,7 +2715,7 @@ export function Chat({
 										isRestored={isRestored}
 										isOlder={isOlder}
 										isLiveTail={isLiveTail}
-										busy={busy}
+										busy={rowBusy}
 										showTeachDivider={showTeachDivider}
 										teachStep={teachStep}
 										activeMarkdownPartId={rowActiveMarkdownPartId}
@@ -2779,7 +2782,7 @@ export function Chat({
 							{compacting && (
 								<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 									<BrailleSpinner label={uiText("Compacting context")} />
-									{shinyEnabled ? <ShinyText>{uiText("COMPACTING CONTEXT…")}</ShinyText> : <Shimmer duration={1}>{uiText("COMPACTING CONTEXT…")}</Shimmer>}
+									{shinyEnabled ? <ShinyText live>{uiText("COMPACTING CONTEXT…")}</ShinyText> : <Shimmer duration={1}>{uiText("COMPACTING CONTEXT…")}</Shimmer>}
 								</span>
 							)}
 							{process.env.LH_RELEASE_PREFIX === "dsh-" && busy && !compacting ? (
@@ -2792,7 +2795,7 @@ export function Chat({
 							) : dshRetrying ? (
 								<span role="status" data-testid="dsh-retry" className="flex items-center gap-2 font-ui text-xs font-medium text-muted-foreground">
 									<BrailleSpinner label={uiText("Retrying")} />
-									{shinyEnabled ? <ShinyText>{uiText("DSH IS RETRYING…")}</ShinyText> : <Shimmer duration={1}>{uiText("DSH IS RETRYING…")}</Shimmer>}
+									{shinyEnabled ? <ShinyText live>{uiText("DSH IS RETRYING…")}</ShinyText> : <Shimmer duration={1}>{uiText("DSH IS RETRYING…")}</Shimmer>}
 								</span>
 							) : (status === "submitted" || turnInFlight) && (
 								<PendingTurnIndicator evaluating={evaluating} />

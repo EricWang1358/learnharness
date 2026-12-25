@@ -240,7 +240,7 @@ export function SidebarProvider({ children, product = false }: { children: React
 	return (
 		<SidebarContext.Provider value={sidebarContextValue}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
-			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
+			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity] [&_.sidebar-motion]:ease-[var(--lh-ease-apple)]")}>{children}</div>
 		</SidebarContext.Provider>
 	);
 }
@@ -403,7 +403,7 @@ export const SessionRow = memo(function SessionRow({
 			style={{ paddingLeft: sidebarRowBox(depth).paddingLeft - (isDsh ? 6 : 0) }}
 		>
 			<SessionStatus busy={(chat.busy && (compact || !chat.pendingQuestion)) || chat.compacting} />
-			<span className="min-w-0 flex-1">
+			<span className={cn("min-w-0 flex-1", opening && "lh-opening-pulse")}>
 				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
 				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat, uiText, chinese, now)}</span>}
 			</span>
@@ -1063,7 +1063,7 @@ function SessionsSidebar() {
 
 	return (
 		<aside
-			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
+			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200 ease-[var(--lh-ease-apple)]", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 		>
 			<div className="flex h-full w-72 flex-col border-r bg-background">
@@ -1513,7 +1513,7 @@ function ProductSidebar({ pathname }: { pathname: string }) {
 	return <>
 		{open && <button type="button" aria-label={uiText("Dismiss sidebar")} onClick={toggle}
 			className="fixed inset-0 z-30 bg-foreground/10 min-[928px]:hidden" />}
-		<aside className={cn("sidebar-motion shrink-0 overflow-hidden duration-200 max-[928px]:fixed max-[928px]:inset-y-0 max-[928px]:z-40",
+		<aside className={cn("sidebar-motion shrink-0 overflow-hidden duration-200 ease-[var(--lh-ease-apple)] max-[928px]:fixed max-[928px]:inset-y-0 max-[928px]:z-40",
 			open ? "w-72" : "w-0")} aria-hidden={!open} inert={!open}>
 			<div className="flex h-full w-72 flex-col border-r bg-background">
 				<div className="lh-drag lh-lights-gutter flex items-center justify-between px-4 py-3">
