@@ -34,6 +34,8 @@ export function UiEffectsSection({
 	const [draftIntensity, setDraftIntensity] = useState(resolved.intensity);
 	const intensityRef = useRef<HTMLInputElement>(null);
 	const draggingRef = useRef(false);
+	const previewRafRef = useRef<number | null>(null);
+	const pendingPreviewRef = useRef<UiEffectsSettings | null>(null);
 
 	useEffect(() => {
 		if (!draggingRef.current) {
@@ -43,6 +45,11 @@ export function UiEffectsSection({
 
 	useEffect(() => {
 		return () => {
+			if (previewRafRef.current !== null) {
+				cancelAnimationFrame(previewRafRef.current);
+				previewRafRef.current = null;
+			}
+			pendingPreviewRef.current = null;
 			if (draggingRef.current) {
 				draggingRef.current = false;
 				setPreview(null);
@@ -51,6 +58,11 @@ export function UiEffectsSection({
 	}, [setPreview]);
 
 	const commitUiEffects = (next: UiEffectsSettings) => {
+		if (previewRafRef.current !== null) {
+			cancelAnimationFrame(previewRafRef.current);
+			previewRafRef.current = null;
+		}
+		pendingPreviewRef.current = null;
 		setPreview(null);
 		return onSectionChange({ ...appearance, uiEffects: next }, "uiEffects");
 	};
@@ -81,7 +93,17 @@ export function UiEffectsSection({
 		const clamped = clampUiEffectIntensity(raw);
 		draggingRef.current = true;
 		setDraftIntensity(clamped);
-		setPreview({ ...base(), intensity: clamped });
+		pendingPreviewRef.current = { ...base(), intensity: clamped };
+		if (previewRafRef.current === null) {
+			previewRafRef.current = requestAnimationFrame(() => {
+				previewRafRef.current = null;
+				const pending = pendingPreviewRef.current;
+				pendingPreviewRef.current = null;
+				if (pending && draggingRef.current) {
+					setPreview(pending);
+				}
+			});
+		}
 	};
 
 	const handleIntensityCommit = (raw: number) => {
@@ -163,6 +185,11 @@ export function UiEffectsSection({
 						onChange={(e) => handleIntensityPreview(Number(e.target.value))}
 						onPointerUp={(e) => handleIntensityCommit(Number(e.currentTarget.value))}
 						onPointerCancel={() => {
+							if (previewRafRef.current !== null) {
+								cancelAnimationFrame(previewRafRef.current);
+								previewRafRef.current = null;
+							}
+							pendingPreviewRef.current = null;
 							draggingRef.current = false;
 							setDraftIntensity(resolved.intensity);
 							setPreview(null);

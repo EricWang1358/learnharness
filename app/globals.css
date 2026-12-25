@@ -100,6 +100,12 @@
 	--lh-prose-leading: 1.5;
 	/* Markdown heading weight (appearance settings; 900 = the Black cut). */
 	--lh-heading-weight: 900;
+	/* Apple-native motion tokens (critically damped deceleration, zero bounce). */
+	--lh-ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+	--lh-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+	--lh-dur-fast: 120ms;
+	--lh-dur-med: 180ms;
+	--lh-dur-slow: 260ms;
 	/* Chat diagrams (Pele): bind to house tokens so dark, light, and custom
 	   themes cascade into SVGs without re-rendering. */
 	--pele-bg: var(--background);
@@ -251,6 +257,7 @@ body {
 	max-height: calc(100vh - 4rem);
 	max-height: stretch;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -399,17 +406,6 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 
 /* The sweep stays inside the straight part of the rim, even on the unclipped home form. */
 [data-attachment-composer][data-working] { position: relative; }
-[data-attachment-composer][data-working]::after {
-	content: "";
-	position: absolute;
-	top: 0;
-	left: 40%;
-	width: 20%;
-	height: 1px;
-	background: var(--foreground);
-	opacity: 0.35;
-	pointer-events: none;
-}
 @keyframes lh-composer-sweep {
 	from { transform: translateX(-175%); opacity: 0; }
 	35%, 65% { opacity: 0.45; }
@@ -417,6 +413,15 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 }
 @media (prefers-reduced-motion: no-preference) {
 	[data-attachment-composer][data-working]::after {
+		content: "";
+		position: absolute;
+		top: 0;
+		left: 40%;
+		width: 20%;
+		height: 1px;
+		background: var(--foreground);
+		opacity: 0.35;
+		pointer-events: none;
 		animation: lh-composer-sweep 1.6s ease-in-out 3;
 	}
 	[data-attachment-composer] .lh-composer-send:enabled:not([aria-disabled="true"]) {
@@ -506,6 +511,9 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 [data-streamdown="mermaid"],
 [data-lh-overlay-chart] {
 	--pele-font: var(--font-prose);
+}
+[data-streamdown="mermaid"] {
+	contain: layout style;
 }
 [data-streamdown="mermaid"] svg {
 	max-width: 100% !important;
@@ -1016,6 +1024,9 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 .lh-right-panel[hidden]:not([data-right-panel-motion]), [data-right-panel-reveal][hidden]:not([data-right-panel-motion]) {
 	visibility: hidden;
 }
+.lh-right-panel[hidden]:not([data-right-panel-motion])::before {
+	display: none;
+}
 .lh-right-panel[hidden] {
 	overflow: hidden;
 	width: 0;
@@ -1025,9 +1036,15 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 [data-right-panel-reveal][data-right-panel-motion] {
 	display: inline-flex;
 	overflow: hidden;
-	transition-property: width, margin, opacity, color, background-color;
+	transition-property: width, opacity, color, background-color;
 	transition-duration: 200ms;
 	transition-timing-function: var(--default-transition-timing-function);
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-right-panel[data-right-panel-motion],
+	[data-right-panel-reveal][data-right-panel-motion] {
+		transition: none;
+	}
 }
 [data-right-panel-reveal][hidden] {
 	width: 0;
@@ -1169,10 +1186,10 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 }
 
 /* Let Chromium remember a row's measured height before it becomes older.
-   Adding the estimate only at that transition can use the 800px fallback
-   for a frame and clamp the transcript's scroll position. */
+   Adding the estimate only at that transition can use the fallback for a
+   frame and clamp the transcript's scroll position. */
 [data-transcript-row] {
-	contain-intrinsic-block-size: auto 800px;
+	contain-intrinsic-block-size: auto 260px;
 }
 
 /* The latest learner turn and the question dock stay fully laid out. */

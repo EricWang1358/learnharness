@@ -349,6 +349,7 @@ function useTranscriptAnchoring(dockReserve: number) {
 	// Even "instant" starts in a later frame in use-stick-to-bottom. Place
 	// the tail before paint, including the opening dock's measured reserve.
 	// Once the first layout has landed, leave live turns to the usual spring.
+	const alignRef = useRef<(() => void) | null>(null);
 	useIsoLayoutEffect(() => {
 		const content = contentRef.current;
 		if (!opening.current || !content || !scrollRef.current) return;
@@ -356,6 +357,7 @@ function useTranscriptAnchoring(dockReserve: number) {
 			if (!opening.current || !state.isAtBottom || state.escapedFromLock || window.location.hash) return;
 			if (state.scrollDifference > 0) state.scrollTop = state.calculatedTargetScrollTop;
 		};
+		alignRef.current = align;
 		align();
 		let frame = 0;
 		const initialLayout = new ResizeObserver(() => {
@@ -367,10 +369,14 @@ function useTranscriptAnchoring(dockReserve: number) {
 		});
 		initialLayout.observe(content);
 		return () => {
+			alignRef.current = null;
 			cancelAnimationFrame(frame);
 			initialLayout.disconnect();
 		};
-	}, [contentRef, scrollRef, state, dockReserve]);
+	}, [contentRef, scrollRef, state]);
+	useIsoLayoutEffect(() => {
+		if (opening.current) alignRef.current?.();
+	}, [dockReserve]);
 
 	useIsoLayoutEffect(() => {
 		const viewport = scrollRef.current;
@@ -497,7 +503,7 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 		};
 	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement, transcriptColumnRef, scrollContextRef]);
 	return (
-		<ConversationContent scrollClassName="overflow-auto" className="min-h-full gap-0 p-0"
+		<ConversationContent scrollClassName="overflow-auto overscroll-contain" className="min-h-full gap-0 p-0"
 			style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 			<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
 				{children}
@@ -515,7 +521,7 @@ function PlanChip({ open, onToggle }: { open: boolean; onToggle(): void }) {
 		<button type="button" data-testid="plan-chip" aria-expanded={open}
 			onClick={e => { blurAfterPointerClick(e); onToggle(); }}
 			className={cn(
-				"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
+				"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.98]",
 				open ? "border-border bg-accent text-foreground" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
 			)}>
 			<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
@@ -2197,23 +2203,29 @@ export function Chat({
 		});
 	};
 
+	const prepareTextRef = useRef(prepareText);
+	prepareTextRef.current = prepareText;
+	const sendText = useCallback((t: string) => { void prepareTextRef.current(t); }, []);
+	const openSetup = useCallback(() => { if (!managedDshBeta) setSetupOpen(true); }, [managedDshBeta]);
+	const chatActionsValue = useMemo(() => ({
+		chatId,
+		syncFromServer,
+		sendText,
+		openSetup,
+	}), [chatId, syncFromServer, sendText, openSetup]);
+	const openFigure = useCallback((svg: string, inverted: boolean) => setFigureFocus({ svg, inverted }), []);
+	const openImage = useCallback((image: SessionImage) => setFigureFocus({ image }), []);
+	const sessionMermaidValue = useMemo(() => ({
+		openMermaid: setMermaidFocus,
+		openFigure,
+		openImage,
+	}), [openFigure, openImage]);
+	const jobsValue = useMemo(() => jobs, [jobs]);
+
 	return (
-		<ChatActionsContext.Provider
-			value={{
-				chatId,
-				syncFromServer,
-				sendText: (t: string) => { void prepareText(t); },
-				openSetup: () => { if (!managedDshBeta) setSetupOpen(true); },
-			}}
-		>
-		<SessionMermaidContext.Provider
-			value={{
-				openMermaid: setMermaidFocus,
-				openFigure: (svg, inverted) => setFigureFocus({ svg, inverted }),
-				openImage: image => setFigureFocus({ image }),
-			}}
-		>
-		<JobsContext.Provider value={jobs}>
+		<ChatActionsContext.Provider value={chatActionsValue}>
+		<SessionMermaidContext.Provider value={sessionMermaidValue}>
+		<JobsContext.Provider value={jobsValue}>
 		<CitationActionsContext.Provider value={citationActions}>
 		{/* The session surface: the transcript column (header + scroller) and
 		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
@@ -2983,14 +2995,25 @@ function SessionTextZoom({
  *  (its ref lands after first render, like SessionMessageNavigation's). */
 function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLElement | null) => void }) {
 	const { scrollRef } = useStickToBottomContext();
-	useEffect(() => {
+	useIsoLayoutEffect(() => {
 		if (scrollRef.current) { onElement(scrollRef.current); return () => onElement(null); }
-		const id = window.setInterval(() => {
-			if (!scrollRef.current) return;
-			window.clearInterval(id);
-			onElement(scrollRef.current);
-		}, 50);
-		return () => { window.clearInterval(id); onElement(null); };
+		let frame = 0;
+		let attempts = 0;
+		const maxAttempts = 60;
+		const check = () => {
+			if (scrollRef.current) {
+				frame = 0;
+				onElement(scrollRef.current);
+				return;
+			}
+			if (++attempts < maxAttempts) frame = requestAnimationFrame(check);
+			else frame = 0;
+		};
+		frame = requestAnimationFrame(check);
+		return () => {
+			if (frame) cancelAnimationFrame(frame);
+			onElement(null);
+		};
 	}, [scrollRef, onElement]);
 	return null;
 }
@@ -3300,19 +3323,40 @@ export function DockOverlay({
 	useIsoLayoutEffect(() => {
 		const block = blockRef.current;
 		if (!block) return;
-		const measure = () => {
-			setRem(rootRem(block.ownerDocument));
-			const next = Math.round(block.offsetWidth);
+		let frame = 0;
+		const updateRem = () => {
+			const nextRem = rootRem(block.ownerDocument);
+			setRem((prev) => (prev === nextRem ? prev : nextRem));
+		};
+		const applyWidth = (rawWidth: number) => {
+			const next = Math.round(rawWidth);
 			if (Math.abs(next - blockWRef.current) > 1) {
 				blockWRef.current = next;
 				setBlockW(next);
 				geometryAtRef.current = Date.now();
 			}
 		};
-		measure();
-		const ro = new ResizeObserver(measure);
+		updateRem();
+		applyWidth(block.offsetWidth);
+		let pendingWidth = block.offsetWidth;
+		const ro = new ResizeObserver((entries) => {
+			const entry = entries?.[entries.length - 1];
+			pendingWidth = entry ? entry.contentRect.width : block.offsetWidth;
+			if (frame) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				applyWidth(pendingWidth);
+			});
+		});
 		ro.observe(block);
-		return () => ro.disconnect();
+		window.addEventListener("resize", updateRem, { passive: true });
+		const offZoom = window.lh?.onZoom?.(updateRem);
+		return () => {
+			if (frame) cancelAnimationFrame(frame);
+			ro.disconnect();
+			window.removeEventListener("resize", updateRem);
+			offZoom?.();
+		};
 	}, []);
 
 	// Native questions solve their own layout; a plugin editor can instead
@@ -3432,13 +3476,23 @@ export function DockOverlay({
 		const content = el?.firstElementChild as HTMLElement | null | undefined;
 		if (!el || !content) return;
 		let prevH = content.getBoundingClientRect().height;
-		const ro = new ResizeObserver(() => {
-			const h = content.getBoundingClientRect().height;
-			if (h > prevH + 0.5) growthAtRef.current = Date.now();
-			prevH = Math.max(prevH, h);
+		let pendingH = prevH;
+		let frame = 0;
+		const flush = () => {
+			frame = 0;
+			prevH = Math.max(prevH, pendingH);
+		};
+		const ro = new ResizeObserver((entries) => {
+			const entry = entries?.[entries.length - 1];
+			pendingH = entry ? entry.contentRect.height : content.getBoundingClientRect().height;
+			if (pendingH > prevH + 0.5) growthAtRef.current = Date.now();
+			if (!frame) frame = requestAnimationFrame(flush);
 		});
 		ro.observe(content);
-		return () => ro.disconnect();
+		return () => {
+			if (frame) cancelAnimationFrame(frame);
+			ro.disconnect();
+		};
 	}, [scrollRef]);
 
 	// Wheel over the dock must still scroll the transcript (owner, scroll
@@ -3521,7 +3575,9 @@ export function DockOverlay({
 	useEffect(() => {
 		const el = scrollRef.current;
 		if (!el) return;
-		const onScroll = () => {
+		let frame = 0;
+		const run = () => {
+			frame = 0;
 			if (!pendingRef.current) return;
 			// Resize mute (owner, resize round): a geometry change re-clamps
 			// scrollTop and the browser emits the clamp as a scroll event —
@@ -3548,8 +3604,15 @@ export function DockOverlay({
 				void scrollToBottom();
 			}
 		};
+		const onScroll = () => {
+			if (!pendingRef.current || frame) return;
+			frame = requestAnimationFrame(run);
+		};
 		el.addEventListener("scroll", onScroll, { passive: true });
-		return () => el.removeEventListener("scroll", onScroll);
+		return () => {
+			if (frame) cancelAnimationFrame(frame);
+			el.removeEventListener("scroll", onScroll);
+		};
 	}, [scrollRef, scrollToBottom, zoomAtRef]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
@@ -3580,7 +3643,7 @@ export function DockOverlay({
 		if (nativeOpening || reducedDockMotion()) return;
 		const fade = contentRef.current?.animate(
 			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
-			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+			{ duration: 160, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
 		);
 		return () => fade?.cancel();
 	}, [expanded, nativeOpening]);
@@ -3588,6 +3651,8 @@ export function DockOverlay({
 	// term (the fold) belongs to EVERY docked variant — question AND
 	// practice (owner fix, 2026-10-06). Typing growth keeps the key and
 	// never animates; the fold/unfold morphs like teaching always has.
+	const measureBlockRef = useRef(measureBlock);
+	measureBlockRef.current = measureBlock;
 	useIsoLayoutEffect(() => {
 		const el = shellRef.current;
 		if (!el) return;
@@ -3596,15 +3661,15 @@ export function DockOverlay({
 		// closing and ordinary typing retain their existing behavior.
 		nativeExit.current = lastNative.current && !ownsDock;
 		lastNative.current = nativeOpening;
-		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock,
+		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, () => measureBlockRef.current(),
 			nativeOpening || nativeExit.current ? viewportRef.current : null);
 	});
 	// The width morph (adaptive question layout): AFTER the height morph has
 	// measured its natural target at the final width; same duration/easing.
 	useIsoLayoutEffect(() => {
 		const el = dockRef.current;
-		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock, nativeOpening || nativeExit.current);
-	});
+		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, () => measureBlockRef.current(), nativeOpening || nativeExit.current);
+	}, [adaptedW, DOCK_W, nativeOpening]);
 
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
@@ -3760,10 +3825,10 @@ export function DockOverlay({
 						data-testid="plan-marginalia"
 						onClick={onOpenPlan}
 						style={{ left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
-						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-300 ease-out ${
+						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-opacity duration-150 ease-out ${
 							expanded && flankW >= MARGIN_MIN_W
-								? "pointer-events-auto opacity-100 blur-0"
-								: "pointer-events-none opacity-0 blur-md"
+								? "pointer-events-auto opacity-100"
+								: "pointer-events-none opacity-0"
 						}`}
 					>
 						{plan}

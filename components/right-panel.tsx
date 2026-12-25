@@ -75,12 +75,20 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 		const desktop = navigator.userAgent.includes("Electron");
 		let previousTotal = 0, previousChrome = 0;
 		let measuredPreference = state.getSnapshot().preferredWidth;
-		const measure = () => {
+		let probeWidth = overlayProbe.current?.getBoundingClientRect().width ?? 0;
+		const measure = (entries?: ResizeObserverEntry[]) => {
+			if (entries?.length) {
+				for (const entry of entries) {
+					if (entry.target === overlayProbe.current) probeWidth = entry.contentRect.width;
+				}
+			} else {
+				probeWidth = overlayProbe.current?.getBoundingClientRect().width ?? 0;
+			}
 			const preference = state.getSnapshot().preferredWidth;
 			const total = body.clientWidth;
 			if (!(total > 0)) return;
 			const rem = rootRem(element.ownerDocument);
-			const chromeMinimum = panelChromeMinimum(overlayProbe.current?.getBoundingClientRect().width ?? 0, rem);
+			const chromeMinimum = panelChromeMinimum(probeWidth, rem);
 			// A preference update starts a new measurement, as on initial attach.
 			if (preference === measuredPreference && previousTotal && (previousTotal !== total || previousChrome !== chromeMinimum)) state.finishMotion();
 			measuredPreference = preference;
@@ -102,11 +110,12 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 		if (overlayProbe.current) observer?.observe(overlayProbe.current);
 		// The probe tracks the renderer's env(titlebar-area-*) value even
 		// when only the native overlay rectangle (not the frame) changes.
-		window.addEventListener("resize", measure);
+		const onResize = () => measure();
+		window.addEventListener("resize", onResize);
 		const offZoom = window.lh?.onZoom?.(measure);
 		return () => {
 			measurePreferredWidth.current = undefined;
-			observer?.disconnect(); offZoom?.(); window.removeEventListener("resize", measure);
+			observer?.disconnect(); offZoom?.(); window.removeEventListener("resize", onResize);
 		};
 	}, [region, state, sidebarRequested]);
 	// Dragging and restoring a saved width still remeasure before paint, but

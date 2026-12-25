@@ -35,12 +35,10 @@
 @keyframes lh-fx-blur-reveal {
 	0% {
 		opacity: 0;
-		filter: blur(min(4px, calc(4px * var(--fx-intensity, 1))));
-		transform: translate3d(0, calc(4px * var(--fx-intensity, 1)), 0);
+		transform: translate3d(0, 4px, 0);
 	}
 	100% {
 		opacity: 1;
-		filter: none;
 		transform: translate3d(0, 0, 0);
 	}
 }
@@ -199,7 +197,7 @@
 
 /* ===== 2. Blur Reveal (rb-blur-reveal) ===== */
 [data-fx-rb-blur-reveal="on"] .lh-fx-blur-reveal {
-	animation: lh-fx-blur-reveal 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+	animation: lh-fx-blur-reveal 0.24s cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 /* ===== 3. Background Beams (ac-beams) ===== */
@@ -389,10 +387,10 @@
 	opacity: 0;
 	pointer-events: none;
 	contain: strict;
-	transform: translateZ(0);
 }
 [data-fx-ld-ambient-pulse="on"] .lh-fx-ambient-pulse {
 	will-change: opacity;
+	transform: translateZ(0);
 	animation: lh-fx-ambient 3.6s ease-in-out infinite;
 	box-shadow:
 		inset 0 0 calc(24px * var(--fx-intensity, 1)) color-mix(in oklab, var(--lh-accent) 26%, transparent),
@@ -453,13 +451,14 @@
 	/* 12. Letter Spread (b2-mp-letter-spread) */
 	.lh-fx-letter-spread {
 		display: inline-block;
-		letter-spacing: 0.01em;
-		transition: letter-spacing 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+		transform-origin: left center;
+		transform: scaleX(1);
+		transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1);
 	}
 	[data-fx-b2-mp-letter-spread="on"] .lh-fx-letter-spread:hover,
 	[data-fx-b2-mp-letter-spread="on"] .lh-fx-letter-spread:focus-visible,
 	[data-fx-b2-mp-letter-spread="on"] :focus-within > .lh-fx-letter-spread {
-		letter-spacing: calc(min(0.22em, 0.12em * var(--fx-intensity, 1)));
+		transform: scaleX(calc(min(1.06, 1 + 0.03 * var(--fx-intensity, 1))));
 	}
 
 	/* 13. Corner Brackets (b2-cu-corner-brackets) */
@@ -469,18 +468,31 @@
 		height: 10px;
 		pointer-events: none;
 		border-color: color-mix(in oklab, var(--lh-accent) calc(min(92%, 68% * var(--fx-intensity, 1))), transparent);
-		transition: width 0.2s ease, height 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+		transform: scale(0.7);
+		transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s cubic-bezier(0.32, 0.72, 0, 1);
 		opacity: 0;
+	}
+	.lh-fx-corner-bracket:is(.top-1.left-1) {
+		transform-origin: top left;
+	}
+	.lh-fx-corner-bracket:is(.top-1.right-1) {
+		transform-origin: top right;
+	}
+	.lh-fx-corner-bracket:is(.bottom-1.left-1) {
+		transform-origin: bottom left;
+	}
+	.lh-fx-corner-bracket:is(.bottom-1.right-1) {
+		transform-origin: bottom right;
 	}
 	[data-fx-b2-cu-corner-brackets="on"] .lh-fx-corner-bracket {
 		opacity: 1;
+		transform: scale(1);
 	}
 
 	/* 14. Mesh Gradient (b2-ld-mesh-drift) — pure pre-softened radial gradients, zero runtime blur() */
 	.lh-fx-mesh-layer {
 		pointer-events: none;
 		contain: strict;
-		transform: translateZ(0);
 		opacity: 0;
 		transition: opacity 0.35s ease;
 	}
@@ -490,6 +502,8 @@
 	.lh-fx-mesh-cloud {
 		position: absolute;
 		border-radius: 9999px;
+	}
+	[data-fx-b2-ld-mesh-drift="on"] .lh-fx-mesh-cloud {
 		will-change: transform;
 		transform: translateZ(0);
 	}
@@ -555,11 +569,11 @@
 	.lh-fx-vignette {
 		pointer-events: none;
 		contain: strict;
-		transform: translateZ(0);
 		opacity: 0;
 	}
 	[data-fx-b2-ld-vignette-breath="on"] .lh-fx-vignette {
 		will-change: opacity;
+		transform: translateZ(0);
 		background: radial-gradient(
 			ellipse at center,
 			transparent 52%,
@@ -595,6 +609,17 @@
 	.lh-fx-mesh-c,
 	.lh-fx-vignette {
 		animation: none !important;
+		will-change: auto !important;
+	}
+	.lh-fx-prog-top,
+	.lh-fx-prog-bot,
+	.lh-fx-mesh-layer,
+	.lh-fx-mesh-cloud,
+	.lh-fx-corner-bracket,
+	.lh-fx-letter-spread,
+	.lh-fx-texture-btn {
+		will-change: auto !important;
+		transition: none !important;
 	}
 	[data-fx-b2-rb-highlighter="on"] .lh-fx-highlight-bar {
 		transform: scaleX(1) skewX(-8deg);
@@ -608,7 +633,6 @@
 	}
 	[data-fx-rb-blur-reveal="on"] .lh-fx-blur-reveal {
 		opacity: 1;
-		filter: none;
 		transform: none;
 	}
 	.lh-fx-beam,
@@ -625,12 +649,11 @@
 	.lh-fx-texture-btn,
 	.lh-fx-letter-spread,
 	.lh-fx-corner-bracket {
-		transition: none !important;
 		transform: none !important;
 	}
 	[data-fx-b2-mp-letter-spread="on"] .lh-fx-letter-spread:hover,
 	[data-fx-b2-mp-letter-spread="on"] .lh-fx-letter-spread:focus-visible,
 	[data-fx-b2-mp-letter-spread="on"] :focus-within > .lh-fx-letter-spread {
-		letter-spacing: 0.01em;
+		transform: none;
 	}
 }

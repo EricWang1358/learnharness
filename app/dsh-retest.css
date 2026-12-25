@@ -51,7 +51,7 @@
 .ds-retest-bulk label, .ds-retest-layout input[type=checkbox] { cursor: pointer; }
 .ds-retest-search svg { position: absolute; left: 10px; color: var(--ds-muted); pointer-events: none; }
 .ds.ds-retest .ds-retest-search input { width: 100%; padding-left: 31px; font-size: 13px; }
-.ds-retest-list, .ds-retest-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ds-retest-list, .ds-retest-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; }
 .ds-retest-list { display: flex; flex-direction: column; gap: 5px; padding: 4px 4px 12px; margin-inline: -4px; }
 .ds-retest-row { display: flex; flex: none; position: relative; min-width: 0; }
 .ds-retest-row > label { display: grid; place-items: center; position: absolute; top: 0; bottom: 0; width: 37px; cursor: pointer; }
@@ -168,6 +168,8 @@
 .ds-mobile-choices {
 	max-height: clamp(126px, 24dvh, 210px);
 	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-gutter: stable;
 	border: 1px solid var(--ds-line);
 	border-radius: 10px;
 	scroll-padding-block: 8px;
@@ -293,4 +295,14 @@
 @media (max-width: 760px) and (max-height: 750px) {
 	.ds-retest-layout > aside { max-height: 34dvh; overflow: auto; }
 	.ds-retest-list { min-height: 62px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+	.ds-retest-tabs > button,
+	.ds-retest-row > button {
+		transition: transform 100ms var(--lh-ease-apple);
+	}
+	.ds-retest-tabs > button:active:not(:disabled):not([aria-disabled="true"]),
+	.ds-retest-row > button:active:not(:disabled):not([aria-disabled="true"]) {
+		transform: scale(0.98);
+	}
 }

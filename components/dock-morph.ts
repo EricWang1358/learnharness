@@ -1,8 +1,8 @@
 /** Private WAAPI owner for DockOverlay. Plugin animations are independent. */
 const DURATION = 120;
-const EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+const EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 const EPSILON = 1;
-const TRANSITION = { duration: 260, easing: "cubic-bezier(0.29, 0.2, 0.3, 1)" };
+const TRANSITION = { duration: 260, easing: "cubic-bezier(0.32, 0.72, 0, 1)" };
 
 /** Removing the preparation row can clamp the scroll offset before the
  * larger question spacer is measured in the same paint. Start at the last

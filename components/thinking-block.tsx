@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { useDisclosure } from "@/components/disclosure-store";
@@ -38,7 +39,7 @@ import { ShinyText, SpringDisclosure } from "@/components/ui-effects/primitives"
  *  Appearance "Your thinking" setting; ⌘T (toggle-user-thinking) sets
  *  every row through the disclosure store. */
 
-export function ThinkingBlock({
+export const ThinkingBlock = memo(function ThinkingBlock({
 	label = "YOUR THINKING",
 	text,
 	images,
@@ -100,4 +101,4 @@ export function ThinkingBlock({
 			</SpringDisclosure>
 		</div>
 	);
-}
+});

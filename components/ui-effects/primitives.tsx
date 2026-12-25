@@ -21,10 +21,13 @@ import {
 	useMotionTemplate,
 	useMotionValue,
 	useSpring,
+	useTransform,
 	type MotionStyle,
 } from "motion/react";
 import { Check, RotateCcw } from "lucide-react";
 import { useUiEffect, useUiEffectIntensity } from "./hooks.ts";
+
+const APPLE_EASE = [0.32, 0.72, 0, 1] as const;
 
 function subscribeReducedMotion(onChange: () => void): () => void {
 	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
@@ -221,6 +224,7 @@ export function TextPressure({
 	const centersRef = useRef<number[]>([]);
 	const rectLeftRef = useRef(0);
 	const pendingXRef = useRef<number | null>(null);
+	const lastXRef = useRef<number | null>(null);
 	const rafRef = useRef(0);
 
 	const measureCenters = useCallback(() => {
@@ -243,6 +247,7 @@ export function TextPressure({
 				cancelAnimationFrame(rafRef.current);
 				rafRef.current = 0;
 			}
+			lastXRef.current = null;
 			setMouseX(null);
 			return;
 		}
@@ -277,7 +282,15 @@ export function TextPressure({
 				if (rafRef.current === 0) {
 					rafRef.current = requestAnimationFrame(() => {
 						rafRef.current = 0;
-						setMouseX(pendingXRef.current);
+						const nextX = pendingXRef.current;
+						if (
+							nextX === null ||
+							lastXRef.current === null ||
+							Math.abs(nextX - lastXRef.current) >= 1.5
+						) {
+							lastXRef.current = nextX;
+							setMouseX(nextX);
+						}
 					});
 				}
 			}}
@@ -287,6 +300,7 @@ export function TextPressure({
 					rafRef.current = 0;
 				}
 				pendingXRef.current = null;
+				lastXRef.current = null;
 				setMouseX(null);
 			}}
 			className={`flex flex-wrap items-center ${className}`}
@@ -309,7 +323,7 @@ export function TextPressure({
 							scale: 1 + boost * 0.2 * intensity,
 							y: -boost * 4 * intensity,
 						}}
-						transition={{ type: "spring", stiffness: 360, damping: 20 }}
+						transition={{ type: "spring", stiffness: 360, damping: 32 }}
 						className={`inline-block ${useShiny && boost < 0.2 ? "lh-fx-shiny" : ""}`}
 						style={{
 							whiteSpace: "pre",
@@ -427,7 +441,21 @@ export function TracingBeam({
 	const rawId = useId();
 	const gradId = `lh-fx-trace-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 	const progress = useContainerScrollProgress(on, containerRef, controlledProgress, container);
-	const dotTop = useMotionTemplate`calc(${progress} * 100% - 4px)`;
+	const trackRef = useRef<HTMLDivElement>(null);
+	const trackHeight = useMotionValue(0);
+
+	useEffect(() => {
+		if (!on) return;
+		const el = trackRef.current;
+		if (!el) return;
+		const update = () => trackHeight.set(el.clientHeight);
+		update();
+		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+		ro?.observe(el);
+		return () => ro?.disconnect();
+	}, [on, trackHeight]);
+
+	const dotY = useTransform([progress, trackHeight], (values: number[]) => (values[0] ?? 0) * (values[1] ?? 0) - 4);
 
 	if (!on) return null;
 	return (
@@ -436,6 +464,7 @@ export function TracingBeam({
 			className={`pointer-events-none absolute inset-y-3 left-1.5 z-20 flex w-3 flex-col items-center ${className}`}
 		>
 			<div
+				ref={trackRef}
 				className="relative h-full w-[2px] rounded-full"
 				style={{ background: "color-mix(in oklab, var(--lh-accent) 18%, transparent)" }}
 			>
@@ -452,9 +481,9 @@ export function TracingBeam({
 					</svg>
 				</motion.div>
 				<motion.span
-					className="absolute left-1/2 size-2 -translate-x-1/2 rounded-full border-2 border-(--lh-accent) bg-card"
+					className="absolute top-0 left-1/2 size-2 -translate-x-1/2 rounded-full border-2 border-(--lh-accent) bg-card"
 					style={{
-						top: dotTop,
+						y: dotY,
 						boxShadow: "0 0 10px color-mix(in oklab, var(--lh-accent) 80%, transparent)",
 					}}
 				/>
@@ -486,7 +515,7 @@ export function SlidingNumber({
 					initial={{ y: "65%", opacity: 0 }}
 					animate={{ y: "0%", opacity: 1 }}
 					exit={{ y: "-65%", opacity: 0 }}
-					transition={{ type: "spring", stiffness: 420, damping: 28 }}
+					transition={{ duration: 0.18, ease: APPLE_EASE }}
 					className="inline-block"
 				>
 					{text}
@@ -541,10 +570,10 @@ export function TextMorph({
 			<AnimatePresence mode="popLayout" initial={false}>
 				<motion.span
 					key={morphKey ?? text}
-					initial={{ opacity: 0, y: 6, filter: "blur(3px)" }}
-					animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-					exit={{ opacity: 0, y: -6, filter: "blur(3px)" }}
-					transition={{ duration: 0.2, ease: "easeOut" }}
+					initial={{ opacity: 0, y: 6 }}
+					animate={{ opacity: 1, y: 0 }}
+					exit={{ opacity: 0, y: -6 }}
+					transition={{ duration: 0.18, ease: APPLE_EASE }}
 					className="inline-block"
 				>
 					{text}
@@ -679,7 +708,7 @@ export function ExpandablePanel({
 					initial={{ height: 0, opacity: 0 }}
 					animate={{ height: "auto", opacity: 1 }}
 					exit={{ height: 0, opacity: 0 }}
-					transition={{ type: "spring", stiffness: 360, damping: 32, mass: 0.75 }}
+					transition={{ duration: 0.22, ease: APPLE_EASE }}
 					className={`overflow-hidden ${className}`}
 				>
 					{children}
@@ -720,17 +749,8 @@ export function ShiftCard({
 				...style,
 				borderColor: open && on ? "color-mix(in oklab, var(--lh-accent) 55%, var(--border))" : undefined,
 			}}
-			animate={
-				on
-					? {
-							y: open ? -3 * intensity : 0,
-							boxShadow: open
-								? "0 14px 30px -14px color-mix(in oklab, var(--lh-accent) 42%, transparent)"
-								: "0 0 0 transparent",
-					  }
-					: { y: 0, boxShadow: "none" }
-			}
-			transition={{ type: "spring", stiffness: 320, damping: 24 }}
+			animate={on ? { y: open ? -3 * intensity : 0 } : { y: 0 }}
+			transition={{ duration: 0.22, ease: APPLE_EASE }}
 			onPointerMove={onPointerMove}
 			onPointerEnter={() => on && setOpen(true)}
 			onPointerLeave={() => setOpen(false)}
@@ -744,7 +764,7 @@ export function ShiftCard({
 				<motion.div
 					initial={false}
 					animate={{ height: open ? "auto" : 0, opacity: open ? 1 : 0 }}
-					transition={{ type: "spring", stiffness: 340, damping: 30 }}
+					transition={{ duration: 0.22, ease: APPLE_EASE }}
 					className="relative z-10 overflow-hidden"
 				>
 					<div
@@ -783,7 +803,7 @@ export function SpringDisclosure({
 					initial={{ opacity: 0, height: 0, y: -4 }}
 					animate={{ opacity: 1, height: "auto", y: 0 }}
 					exit={{ opacity: 0, height: 0, y: -4 }}
-					transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.7 }}
+					transition={{ duration: 0.22, ease: APPLE_EASE }}
 					className={`overflow-hidden ${className}`}
 				>
 					{children}
@@ -904,7 +924,7 @@ export function FlipCard({
 		<div className={`relative flex flex-col gap-2 ${className}`} style={{ perspective: "1200px", ...style }}>
 			<motion.div
 				animate={{ rotateY: flipped ? 180 : 0 }}
-				transition={{ type: "spring", stiffness: 250, damping: 24, mass: 0.7 }}
+				transition={{ type: "spring", stiffness: 300, damping: 32, mass: 0.7 }}
 				className="grid w-full"
 				style={{ transformStyle: "preserve-3d" }}
 			>
@@ -1303,9 +1323,9 @@ export const HoldConfirmButton = forwardRef<HTMLButtonElement, HoldConfirmButton
 	const enabled = useUiEffect("b2-cu-hold-confirm");
 	const reduced = useClientReducedMotion();
 	const on = (active ?? enabled) && !reduced;
-	const [progress, setProgress] = useState(0);
 	const [confirmed, setConfirmed] = useState(false);
 
+	const fillRef = useRef<HTMLSpanElement>(null);
 	const rafRef = useRef<number | null>(null);
 	const resetTimerRef = useRef<number | null>(null);
 	const startTimeRef = useRef<number | null>(null);
@@ -1316,6 +1336,13 @@ export const HoldConfirmButton = forwardRef<HTMLButtonElement, HoldConfirmButton
 		onConfirmRef.current = onConfirm;
 	}, [onConfirm]);
 
+	const setFillScale = useCallback((scale: number, animate: boolean) => {
+		const el = fillRef.current;
+		if (!el) return;
+		el.style.transition = animate ? "transform 0.18s cubic-bezier(0.32, 0.72, 0, 1)" : "none";
+		el.style.transform = `scaleX(${scale})`;
+	}, []);
+
 	const stopLoop = useCallback(() => {
 		if (rafRef.current !== null) {
 			cancelAnimationFrame(rafRef.current);
@@ -1323,6 +1350,20 @@ export const HoldConfirmButton = forwardRef<HTMLButtonElement, HoldConfirmButton
 		}
 		startTimeRef.current = null;
 	}, []);
+
+	const safeHoldMs = Math.max(200, holdMs);
+	const blocked = disabled || rest["aria-disabled"] === true || rest["aria-disabled"] === "true";
+	const blockedRef = useRef(blocked);
+
+	useEffect(() => {
+		blockedRef.current = blocked;
+		if (!on || blocked) {
+			stopLoop();
+			if (!firedRef.current) {
+				setFillScale(0, true);
+			}
+		}
+	}, [on, blocked, stopLoop, setFillScale]);
 
 	useEffect(() => {
 		return () => {
@@ -1334,29 +1375,40 @@ export const HoldConfirmButton = forwardRef<HTMLButtonElement, HoldConfirmButton
 		};
 	}, [stopLoop]);
 
-	const safeHoldMs = Math.max(200, holdMs);
-	const blocked = disabled || rest["aria-disabled"] === true || rest["aria-disabled"] === "true";
-
 	const startHold = useCallback(() => {
 		if (blocked || !on) return;
 		stopLoop();
+		if (resetTimerRef.current !== null) {
+			window.clearTimeout(resetTimerRef.current);
+			resetTimerRef.current = null;
+		}
 		firedRef.current = false;
 		setConfirmed(false);
+		setFillScale(0, false);
 		startTimeRef.current = performance.now();
 		const tick = (now: number) => {
-			const elapsed = now - (startTimeRef.current ?? now);
-			const next = clamp(elapsed / safeHoldMs, 0, 1);
-			setProgress(next);
-			if (next >= 1) {
+			if (blockedRef.current) {
 				stopLoop();
 				if (!firedRef.current) {
+					setFillScale(0, true);
+				}
+				return;
+			}
+			const elapsed = now - (startTimeRef.current ?? now);
+			const next = clamp(elapsed / safeHoldMs, 0, 1);
+			setFillScale(next, false);
+			if (next >= 1) {
+				stopLoop();
+				if (!firedRef.current && !blockedRef.current) {
 					firedRef.current = true;
 					setConfirmed(true);
 					onConfirmRef.current();
 					if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
 					resetTimerRef.current = window.setTimeout(() => {
+						resetTimerRef.current = null;
+						firedRef.current = false;
 						setConfirmed(false);
-						setProgress(0);
+						setFillScale(0, true);
 					}, 1200);
 				}
 				return;
@@ -1364,13 +1416,13 @@ export const HoldConfirmButton = forwardRef<HTMLButtonElement, HoldConfirmButton
 			rafRef.current = requestAnimationFrame(tick);
 		};
 		rafRef.current = requestAnimationFrame(tick);
-	}, [blocked, on, safeHoldMs, stopLoop]);
+	}, [blocked, on, safeHoldMs, setFillScale, stopLoop]);
 
 	const cancelHold = useCallback(() => {
 		if (firedRef.current) return;
 		stopLoop();
-		setProgress(0);
-	}, [stopLoop]);
+		setFillScale(0, true);
+	}, [setFillScale, stopLoop]);
 
 	const toneVar = variant === "danger" ? "var(--lh-error)" : "var(--lh-accent)";
 	const doneVar = "var(--lh-success)";
@@ -1460,12 +1512,12 @@ export const HoldConfirmButton = forwardRef<HTMLButtonElement, HoldConfirmButton
 			}}
 		>
 			<span
+				ref={fillRef}
 				aria-hidden="true"
-				className="pointer-events-none absolute inset-y-0 left-0"
+				className="pointer-events-none absolute inset-0 origin-left"
 				style={{
-					width: `${progress * 100}%`,
+					transform: "scaleX(0)",
 					backgroundColor: `color-mix(in oklab, ${activeTone} 28%, transparent)`,
-					transition: progress === 0 ? "width 0.18s ease" : "none",
 				}}
 			/>
 			<span className="relative z-10 inline-flex items-center gap-1.5">

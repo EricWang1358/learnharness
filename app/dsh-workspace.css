@@ -13,7 +13,7 @@
 }
 [data-dsh-desktop] [data-page-frame] { container-type: inline-size; }
 .ds-access-backdrop { position: fixed; display: grid; place-items: center; inset: 0; padding: 36px 18px 18px; background: #1116; }
-.ds.ds-permissions { width: min(460px,100%); max-height: calc(100dvh - 60px); overflow: auto; background: var(--ds-surface); box-shadow: var(--ds-shadow); padding: 22px; border-radius: 18px; border: 1px solid var(--ds-line); }
+.ds.ds-permissions { width: min(460px,100%); max-height: calc(100dvh - 60px); overflow: auto; overscroll-behavior: contain; background: var(--ds-surface); box-shadow: var(--ds-shadow); padding: 22px; border-radius: 18px; border: 1px solid var(--ds-line); }
 .ds-permissions h2 { font-size: 18px; font-weight: 600; }
 .ds-permissions p { color: var(--ds-muted); font-size: 13px; line-height: 1.55; margin: 4px 0; }
 .ds-permissions small { color: var(--ds-muted); font-size: 12px; }
@@ -94,13 +94,16 @@
 	background: currentColor; opacity: .6;
 }
 /* Keep the visual thumb thin without reducing the drag target. */
-.ds-course-thumb { right: 0; width: 10px; touch-action: none; transition-duration: 160ms; }
+.ds-course-thumb { right: 0; width: 10px; touch-action: none; }
 .ds-course-thumb::before {
 	content: ""; position: absolute; inset-block: 0; right: 3px; width: 3px;
 	border-radius: 4px; background: var(--ds-ink); opacity: .24;
 }
 .ds-course-thumb:is(:hover, :active)::before { width: 4px; opacity: .46; }
-.ds-course-thumb[data-visible=true] { transition-duration: 75ms; }
+@media (prefers-reduced-motion: no-preference) {
+	.ds-course-thumb { transition-property: opacity; transition-duration: 160ms; }
+	.ds-course-thumb[data-visible=true] { transition-duration: 75ms; }
+}
 /* DSH conversations share a two-row composer. Keep the actual editor,
    controls and portal anchors mounted while LearnHarness swaps in a card. */
 [data-dsh-desktop] [data-testid="user-message"] {
@@ -392,13 +395,17 @@
 .ds-segment[data-expanded=true] .ds-mode-label { grid-template-columns: 1fr; opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
 	.ds-mode-label { transition: grid-template-columns 180ms ease-out, opacity 140ms ease-out; }
-	.ds-toolbar .ds-segment button { transition: background-color 150ms, color 150ms; }
-	[data-testid=dsh-access-menu][tabindex] { animation: ds-access-open 160ms ease-out; }
+	.ds-toolbar .ds-segment button { transition: background-color 150ms, color 150ms, transform 100ms var(--lh-ease-apple); }
+	.ds .ds-button, .ds-navitem, .ds-segment button { transition: transform 100ms var(--lh-ease-apple); }
+	.ds .ds-button:active:not(:disabled):not([aria-disabled="true"]),
+	.ds-navitem:active:not(:disabled):not([aria-disabled="true"]),
+	.ds-segment button:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(0.98); }
+	[data-testid=dsh-access-menu][tabindex] { animation: ds-access-open 120ms var(--lh-ease-apple); }
 }
 @keyframes ds-access-open {
 	/* The full menu must receive clicks from its first frame. */
-	from { opacity: .75; }
-	to { opacity: 1; }
+	from { opacity: .4; transform: translateY(-2px) scale(0.98); }
+	to { opacity: 1; transform: none; }
 }
 .ds-intro { text-align: center; display: flex; flex-direction: column; align-items: center; max-width: 490px; margin: auto; padding-inline: 20px; gap: 12px; }
 .ds-intro h2 { color: var(--foreground); font-size: clamp(24px,3.5vw,34px); line-height: 1.4; font-weight: 600; }
@@ -500,7 +507,7 @@
 .ds-markdown h1 { font-size: 21px; }
 .ds-markdown h2 { font-size: 17px; }
 .ds .ds-conflict { border-color: var(--ds-warn); }
-.ds-conflict pre { margin: 0; background: var(--ds-side); padding: 8px; border-radius: 6px; max-height: 240px; overflow: auto; }
+.ds-conflict pre { margin: 0; background: var(--ds-side); padding: 8px; border-radius: 6px; max-height: 240px; overflow: auto; overscroll-behavior: contain; }
 .ds-conflict .ds-row { flex-wrap: wrap; }
 .ds-traces { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .ds-traces summary { list-style-type: none; min-height: 28px; padding: 3px 5px; color: var(--ds-muted); }
@@ -511,11 +518,11 @@
 .ds-traces details { margin-left: 10px; border-left: 1px solid var(--ds-line); padding-left: 5px; }
 .ds-traces details[open] > summary { color: var(--ds-ink); }
 .ds-traces time { font-size: 11px; color: var(--ds-muted); }
-.ds-traces pre { max-height: 300px; overflow: auto; }
+.ds-traces pre { max-height: 300px; overflow: auto; overscroll-behavior: contain; }
 .ds-attempt { padding: 6px 0; font-size: 13px; flex-wrap: wrap; }
 .ds-attempt span { color: var(--ds-muted); }
 .ds-creator { display: flex; flex-direction: column; gap: 10px; min-height: 100%; }
-.ds-thread { display: flex; flex: 1; flex-direction: column; gap: 20px; overflow: auto; min-height: 170px; max-height: calc(100dvh - 430px); }
+.ds-thread { display: flex; flex: 1; flex-direction: column; gap: 20px; overflow: auto; overscroll-behavior: contain; min-height: 170px; max-height: calc(100dvh - 430px); }
 .ds-interlude { display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
 .ds-interlude b { align-self: end; background: var(--ds-chosen); padding: 10px 14px; border-radius: 13px; max-width: 95%; }
 .ds-interlude summary { cursor: pointer; color: var(--ds-muted); }
@@ -549,7 +556,7 @@
 .ds-flavor .ds-subagents { display: block; }
 .ds-subagents summary { cursor: pointer; font-size: 15px; font-weight: 600; }
 .ds-flavor .ds-subagents > :not(summary) { margin-top: 14px; }
-.ds-subagents .ds-allowed { overflow-y: auto; max-height: 220px; display: grid; gap: 8px; padding: 6px; }
+.ds-subagents .ds-allowed { overflow-y: auto; overscroll-behavior: contain; max-height: 220px; display: grid; gap: 8px; padding: 6px; }
 .ds-subagents .ds-allowed label { overflow-wrap: anywhere; }
 .ds-subagents .ds-row input[type=number] { width: 7em; flex: none; margin-left: auto; }
 .ds-flavor label.ds-row > span { width: 105px; }

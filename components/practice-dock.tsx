@@ -238,8 +238,8 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 			    markdown + LaTeX rendered, capped by the measured column
 			    (--dock-max-h; the old fixed 40vh cut long problems short). */}
 			<div data-dock-scroll-area="" className={interactive
-				? cn("max-h-[var(--dock-max-h,55dvh)] overflow-y-auto border-b border-border/60", STACKED_AREA_PAD)
-				: "max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2"}>
+				? cn("max-h-[var(--dock-max-h,55dvh)] overflow-y-auto overscroll-contain border-b border-border/60", STACKED_AREA_PAD)
+				: "max-h-[var(--dock-max-h,40vh)] overflow-y-auto overscroll-contain px-4 pt-3 pb-2"}>
 				<div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 					{magneticEnabled ? (
 						<MagneticPill className="text-[11px] uppercase tracking-wide">

@@ -585,7 +585,10 @@ function QuestionDockForm({
 		viewReader.current = read;
 		return () => { if (viewReader.current === read) viewReader.current = null; };
 	}, [viewReader, qd, kind]);
-	const viewPresentationKey = JSON.stringify({ ...toClientQuestion(qd), questionType: qd.questionType });
+	const viewPresentationKey = useMemo(
+		() => JSON.stringify({ ...toClientQuestion(qd), questionType: qd.questionType }),
+		[qd],
+	);
 	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, sel, other, text, thinking, confIdx, viewPresentationKey]);
 	const submit = () => {
 		if (!canSubmit || compactionRunning || preparing) return;
@@ -701,6 +704,9 @@ function QuestionDockForm({
 		el.focus();
 	};
 
+	const kbdStateRef = useRef({ kbdIdx, sel, confIdx, canSubmit, kbdAct, focusRow, submit });
+	kbdStateRef.current = { kbdIdx, sel, confIdx, canSubmit, kbdAct, focusRow, submit };
+
 	useEffect(() => {
 		if (!active || rowCount === 0) {
 			otherFocusKey.current = null;
@@ -710,6 +716,7 @@ function QuestionDockForm({
 			if (otherFocusKey.current === (e.code || e.key)) otherFocusKey.current = null;
 		};
 		const onKeyDown = (e: KeyboardEvent) => {
+			const { kbdIdx, sel, confIdx, canSubmit, kbdAct, focusRow, submit } = kbdStateRef.current;
 			const key = e.code || e.key;
 			// A fresh press is also a release boundary if keyup was missed.
 			if (!e.repeat && otherFocusKey.current === key) otherFocusKey.current = null;
@@ -818,7 +825,7 @@ function QuestionDockForm({
 			document.removeEventListener("keydown", onKeyDown);
 			document.removeEventListener("keyup", onKeyUp, true);
 		};
-	});
+	}, [active, rowCount, kind, optionCount, requireModifier, controller]);
 
 	// Keep the walked row visible (the question area scrolls internally).
 	useEffect(() => {
@@ -940,7 +947,8 @@ function QuestionDockForm({
 					const letter = optionBadgeLetter(displayedOptionLetter(qd.optionOrder, i + 1), opt.label);
 					return (
 						<QuestionOptionRow key={opt.value} multiple={qd.mode === "multi-select"} selected={isSel}
-							highlighted={i === kbdIdx} letter={letter} data-kbdrow={i} onClick={() => toggle(i)}>
+							highlighted={i === kbdIdx} letter={letter} data-kbdrow={i} onClick={() => toggle(i)}
+							className="transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]">
 								<HostMarkdown className="lh-question-text" text={opt.label} passiveLinks />
 								{kind !== "quiz" && opt.description && (
 									// Option subtext renders in Source Sans 3 (owner's mockup);
@@ -968,7 +976,7 @@ function QuestionDockForm({
 						className={cn(
 							// Option-row layout + radio circle (owner); the dashed
 							// outline stays — this is the deliberate non-answer.
-							QC_OPTION_ROW, "border-dashed",
+							QC_OPTION_ROW, "border-dashed transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]",
 							rippleEnabled && "relative overflow-hidden",
 							sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
 							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
@@ -1068,19 +1076,19 @@ function QuestionDockForm({
 				data-dock-scroll-area={columns ? undefined : ""}
 				data-session-find-root=""
 				data-testid={columns ? "question-columns" : undefined}
-				className={columns ? "grid" : cn("max-h-[var(--dock-max-h,55dvh)] overflow-y-auto", STACKED_AREA_PAD)}
+				className={columns ? "grid" : cn("max-h-[var(--dock-max-h,55dvh)] overflow-y-auto overscroll-contain", STACKED_AREA_PAD)}
 				style={columns ? { gridTemplateColumns: `minmax(0, 1fr) ${columns.answer}px` } : undefined}
 			>
 				<div
 					data-dock-scroll-area={columns ? "" : undefined}
-					className={columns ? cn("max-h-[var(--dock-max-h,55dvh)] min-w-0 overflow-y-auto", QUESTION_COLUMN_PAD) : "contents"}
+					className={columns ? cn("max-h-[var(--dock-max-h,55dvh)] min-w-0 overflow-y-auto overscroll-contain", QUESTION_COLUMN_PAD) : "contents"}
 				>
 					{questionPart}
 				</div>
 				<div className={columns ? cn("max-h-[var(--dock-max-h,55dvh)] min-h-0 min-w-0", ANSWER_COLUMN_FRAME) : "contents"}>
 					<div
 						data-dock-scroll-area={columns ? "" : undefined}
-						className={columns ? cn("flex min-h-0 flex-col overflow-y-auto", ANSWER_OPTIONS_PAD) : "contents"}
+						className={columns ? cn("flex min-h-0 flex-col overflow-y-auto overscroll-contain", ANSWER_OPTIONS_PAD) : "contents"}
 					>
 						{optionList}
 						{confidenceRow}

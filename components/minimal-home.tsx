@@ -246,7 +246,7 @@ export function MinimalHome({
 								<button
 									type="button"
 									onClick={() => setChainsOpen(true)}
-									className="cursor-pointer rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+									className="cursor-pointer rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-[color,background-color,transform] duration-100 hover:bg-accent active:scale-[0.98]"
 								>
 									{uiText("打开")}
 								</button>
@@ -267,7 +267,7 @@ export function MinimalHome({
 								<button
 									type="button"
 									onClick={() => setChainsOpen(true)}
-									className="cursor-pointer rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+									className="cursor-pointer rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-[color,background-color,transform] duration-100 hover:bg-accent active:scale-[0.98]"
 								>
 									{uiText("查看")}
 								</button>
@@ -304,7 +304,7 @@ export function MinimalHome({
 								type="button"
 								onClick={() => setChainsOpen(true)}
 								data-testid="open-chain-table"
-								className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
+								className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-accent active:scale-[0.98]"
 							>
 								<ListTreeIcon className="size-3" />
 								Chains

@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ConfidenceReadout } from "@/components/confidence-rail";
 import { AnsweredOptionRow, ANSWERED_OPTION_LIST } from "@/components/question-option-presentation";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -29,6 +29,8 @@ import { ExpandablePanel, FlipCard, MarkerHighlighter, ReactionPop, SlidingNumbe
 
 /** The nearest scrolling ancestor (the transcript), for "near the screen". */
 function scrollParent(el: HTMLElement): HTMLElement | null {
+	const fast = el.parentElement?.closest<HTMLElement>(".overflow-y-auto, .overflow-auto");
+	if (fast && /(auto|scroll)/.test(getComputedStyle(fast).overflowY)) return fast;
 	for (let p = el.parentElement; p; p = p.parentElement) {
 		if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) return p;
 	}
@@ -45,7 +47,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * client — the card reveals his answer, the committed correct answer, and
  * the explanation, with NO verdict chips (owner ruling 2026-09-27).
  */
-export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanationKey, restored = false }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; explanationKey?: string; restored?: boolean }) {
+export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanationKey, restored = false }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; explanationKey?: string; restored?: boolean }) {
 	const uiText = useUiText();
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
@@ -392,4 +394,4 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanati
 		</div>
 		</>
 	);
-}
+});

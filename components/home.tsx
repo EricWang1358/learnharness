@@ -4,7 +4,7 @@ import { useWorkspace } from "./dsh/workspace";
 import { CourseActions, CourseToolbar } from "./dsh/course-controls";
 import { ImportTopics, OpenImportTopics } from "./dsh/import-topics";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
@@ -234,7 +234,9 @@ export function Home({
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(slot), files, request.signal);
 			if (request.signal.aborted) return;
-			router.push(target);
+			startTransition(() => {
+				router.push(target);
+			});
 		} catch {
 			if (request.signal.aborted) return;
 			startingRef.current = null;
@@ -421,7 +423,7 @@ export function Home({
 										disabled={busy}
 										onClick={() => chooseMode(m)}
 										className={
-											"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
+											"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-[color,background-color,transform] duration-100 active:scale-[0.98] " +
 											(mode === m
 												? "bg-accent text-foreground"
 												: "text-muted-foreground hover:text-foreground")

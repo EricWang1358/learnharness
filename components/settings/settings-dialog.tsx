@@ -24,11 +24,13 @@
 import { useUiText } from "../ui-language";
 import {
 	createContext,
+	startTransition,
 	useCallback,
 	useContext,
 	useEffect,
 	useId,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 	type ReactElement,
@@ -298,7 +300,9 @@ export function SettingsDialogBody({
 	}, []);
 	const [location, setLocation] = useState<{ section: SectionId; target?: string }>({ section: initialSection });
 	const active = location.section;
-	const setActive = useCallback((section: SectionId, target?: string) => setLocation({ section, target }), []);
+	const setActive = useCallback((section: SectionId, target?: string) => {
+		startTransition(() => setLocation({ section, target }));
+	}, []);
 	useSettingDestination(contentRef, location, dshWindows);
 	// A deep-link fired while the dialog is ALREADY open (first exercised by
 	// the wave-6 embedding picker's "Add a provider key first…" link — the
@@ -309,7 +313,10 @@ export function SettingsDialogBody({
 		setActive(initialSection);
 	}, [initialSection, navigationRequest, setActive]);
 
-	const enabledPlugins = snapshot.plugins.filter(plugin => plugin.info.enabled && (plugin.info.origin === "core" || snapshot.communityEnabled));
+	const enabledPlugins = useMemo(
+		() => snapshot.plugins.filter(plugin => plugin.info.enabled && (plugin.info.origin === "core" || snapshot.communityEnabled)),
+		[snapshot.plugins, snapshot.communityEnabled],
+	);
 	const activePluginId = active.startsWith("plugin:") ? active.slice("plugin:".length) : null;
 	const installedPlugin = snapshot.plugins.find(plugin => plugin.info.id === activePluginId);
 	const restrictedPlugin = installedPlugin?.info.origin === "community" && !snapshot.communityEnabled;
@@ -323,12 +330,15 @@ export function SettingsDialogBody({
 	}, [missingPlugin, management, setActive]);
 	const selected = missingPlugin ? management : active;
 	const visibleError = !activePluginId && selected !== "plugins" && selected !== "core-plugins" ? error : null;
-	const navSections: ({ id: SectionId; label: string } & ({ icon: LucideIcon } | { plugin: PluginInfo }))[] = [
-		...(dshWindows ? dshSections : SECTIONS),
-		{ id: "core-plugins", label: dshWindows ? uiText("核心插件") : uiText("Core plugins"), icon: PlugIcon },
-		{ id: "plugins", label: dshWindows ? uiText("社区插件") : uiText("Community plugins"), icon: PuzzleIcon },
-		...enabledPlugins.map(({ info }) => ({ id: `plugin:${info.id}` as const, label: info.manifest?.name ?? info.id, plugin: info })),
-	];
+	const navSections: ({ id: SectionId; label: string } & ({ icon: LucideIcon } | { plugin: PluginInfo }))[] = useMemo(
+		() => [
+			...(dshWindows ? dshSections : SECTIONS),
+			{ id: "core-plugins", label: dshWindows ? uiText("核心插件") : uiText("Core plugins"), icon: PlugIcon },
+			{ id: "plugins", label: dshWindows ? uiText("社区插件") : uiText("Community plugins"), icon: PuzzleIcon },
+			...enabledPlugins.map(({ info }) => ({ id: `plugin:${info.id}` as const, label: info.manifest?.name ?? info.id, plugin: info })),
+		],
+		[enabledPlugins, uiText],
+	);
 	const finder = useSettingsFinder(navSections, setActive, navigationRequest);
 
 	// A save may finish after its original dialog closes. Publish its
@@ -559,7 +569,7 @@ export function SettingsDialogBody({
 				<nav
 					aria-label={uiText("Settings sections")}
 					data-testid="settings-nav"
-					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-2"
+					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain border-r border-border p-2"
 				>
 					{finder.list ?? navSections.map((s, index) => (
 						<div key={s.id} className="shrink-0">
@@ -568,7 +578,7 @@ export function SettingsDialogBody({
 								type="button"
 								data-testid={`settings-nav-${s.id}`}
 								aria-current={selected === s.id}
-								className={`flex w-full items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-colors ${
+								className={`flex w-full items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-[color,background-color,transform] duration-100 active:scale-[0.98] ${
 									selected === s.id
 										? "bg-accent text-foreground"
 										: "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -592,7 +602,7 @@ export function SettingsDialogBody({
 				    nothing may shift when the lock engages. */}
 				<div
 					ref={contentRef}
-					className="min-w-0 flex-1 overflow-y-auto"
+					className="min-w-0 flex-1 overflow-y-auto overscroll-contain"
 					data-testid="settings-content"
 				>
 					{!dshWindows && visibleError && (

@@ -101,10 +101,10 @@
 .dsh-trial .dsh-button { display: inline-flex; align-items: center; gap: 7px; }
 .dsh-trial .dsh-button[aria-pressed=true] { border-color: var(--warn); }
 .dsh-trial small { color: var(--quiet); }
-.dsh-trial output { display: block; margin-top: 10px; padding: 10px 13px; background: var(--selected); border-radius: 10px; overflow-wrap: anywhere; max-height: 100px; overflow-y: auto; }
+.dsh-trial output { display: block; margin-top: 10px; padding: 10px 13px; background: var(--selected); border-radius: 10px; overflow-wrap: anywhere; max-height: 100px; overflow-y: auto; overscroll-behavior: contain; }
 .dsh-add { margin-top: 12px; border-style: dashed; border-radius: 18px; justify-content: center; padding: 13px; font-size: 15px; }
 .dsh-refresh { align-self: center; font-size: 13px; border: none; color: var(--quiet); }
-.dsh-muted { color: var(--quiet); font-size: 13px; margin: 10px 0; overflow-wrap: anywhere; max-height: 136px; overflow: auto; }
+.dsh-muted { color: var(--quiet); font-size: 13px; margin: 10px 0; overflow-wrap: anywhere; max-height: 136px; overflow: auto; overscroll-behavior: contain; }
 .dsh-error { color: var(--warn); font-size: 14px; position: sticky; top: 0; background: var(--surface); padding: 10px; }
 .dsh-error button { text-decoration: underline; cursor: pointer; }
 .dsh-line + .dsh-editor { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
@@ -163,7 +163,7 @@
 	display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px;
 	color: var(--muted-foreground); font: 400 12px/18px var(--ds-font);
 }
-.ds-sample-page { max-height: clamp(235px, 36vh, 345px); overflow: auto; }
+.ds-sample-page { max-height: clamp(235px, 36vh, 345px); overflow: auto; overscroll-behavior: contain; }
 .ds-classroom-sample p { margin: 6px 0; }
 .ds-classroom-sample .ds-sample-answer {
 	padding: 6px 12px; border-radius: 8px; background: var(--muted);
@@ -187,7 +187,7 @@
 .dsh-import-row .dsh-muted { margin: 5px 0 5px 23px; }
 .dsh-import-row:has(input:checked) strong { color: var(--ink); }
 .dsh-panel > form { border-radius: 19px; border: 1px solid var(--line); padding: 16px; }
-.dsh-document { background: var(--selected); border-radius: 10px; padding: 13px; font: 14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38vh; overflow-y: auto; }
+.dsh-document { background: var(--selected); border-radius: 10px; padding: 13px; font: 14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38vh; overflow-y: auto; overscroll-behavior: contain; }
 .dsh-editor textarea { min-height: 85px; resize: vertical; }
 /* Desktop settings share a type scale independent of lesson prose and zoom. */
 .dsh-frame .lh-settings-section { padding: 16px 2px; border-top: 1px solid var(--line); }
@@ -265,7 +265,7 @@
 .dsh-efforts > div { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .dsh-efforts .dsh-toggle { flex: none; flex-wrap: nowrap; }
 .dsh-editor .dsh-efforts input:not([type=checkbox]) { margin: 0; padding: 4px 6px; }
-.dsh-discovered-list { max-height: 215px; overflow: auto; }
+.dsh-discovered-list { max-height: 215px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .dsh-discovered-list label { padding: 6px; overflow-wrap: anywhere; border-radius: 6px; }
 .dsh-discovered-list label:hover { background: var(--selected); }
 .dsh-discovered-list small, .dsh-bulk summary { color: var(--quiet); }
@@ -273,3 +273,12 @@
 .dsh-bulk summary, .dsh-retry summary { cursor: pointer; }
 .dsh-retry summary { font-weight: 500; }
 .dsh-editor input[type=checkbox] { accent-color: var(--ink); }
+@media (prefers-reduced-motion: no-preference) {
+	.dsh-button, .dsh-primary {
+		transition: transform 100ms var(--lh-ease-apple);
+	}
+	.dsh-button:active:not(:disabled):not([aria-disabled="true"]),
+	.dsh-primary:active:not(:disabled):not([aria-disabled="true"]) {
+		transform: scale(0.98);
+	}
+}

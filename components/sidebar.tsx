@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiLanguage, useUiText } from "./ui-language";
-import { createContext, startTransition, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useOptimistic, useRef, useState } from "react";
+import { createContext, memo, startTransition, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
@@ -232,8 +232,13 @@ export function SidebarProvider({ children, product = false }: { children: React
 		return () => window.removeEventListener(event, onToggle);
 	}, [toggle]);
 
+	const sidebarContextValue = useMemo(
+		() => ({ open: narrow ? product && peek : open, requestedOpen: open, toggle }),
+		[narrow, product, peek, open, toggle],
+	);
+
 	return (
-		<SidebarContext.Provider value={{ open: narrow ? product && peek : open, requestedOpen: open, toggle }}>
+		<SidebarContext.Provider value={sidebarContextValue}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
 			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>
@@ -330,8 +335,8 @@ export function timeAgo(iso: string, now = new Date(), chinese = isDsh): string 
  *  typography round 5): it informed no decision — clutter. messageCount
  *  still rides the API payload, so this is a one-line flip back if it's
  *  ever wanted. */
-function sessionMeta(chat: ChatListItem, uiText: (label: string) => string, chinese: boolean): string {
-	const ago = timeAgo(chat.updatedAt, new Date(), chinese);
+function sessionMeta(chat: ChatListItem, uiText: (label: string) => string, chinese: boolean, now?: Date): string {
+	const ago = timeAgo(chat.updatedAt, now, chinese);
 	if (chat.compacting) return `${uiText("Compacting context")} · ${ago}`;
 	if (chat.pendingQuestion) return `${uiText("Waiting for input")} · ${ago}`;
 	if ((chat.kind ?? "teach") === "practice" && chat.pendingProblem) {
@@ -346,11 +351,13 @@ function sessionMeta(chat: ChatListItem, uiText: (label: string) => string, chin
  * state-aware meta. Exported for render tests — pure function of the
  * list item.
  */
-export function SessionRow({
+export const SessionRow = memo(function SessionRow({
 	chat,
 	active,
 	opening = false,
 	onOpen,
+	onPrefetch,
+	now,
 	kbdSelected = false,
 	onContextMenu,
 	depth = 0,
@@ -361,6 +368,10 @@ export function SessionRow({
 	active: boolean;
 	opening?: boolean;
 	onOpen: () => void;
+	/** Prefetch session route on hover/focus (optional so pure render tests stay router-free). */
+	onPrefetch?: () => void;
+	/** Shared timestamp from the list owner to avoid per-row Date allocations. */
+	now?: Date;
 	/** Folder depth in the sidebar tree (0 = unfiled). */
 	depth?: number;
 	/** Keyboard-cycle highlight (shortcut wave A: Alt+↑/↓ + Alt+Enter) —
@@ -375,6 +386,8 @@ export function SessionRow({
 		<button
 			type="button"
 			onClick={onOpen}
+			onPointerEnter={onPrefetch}
+			onFocus={onPrefetch}
 			onContextMenu={onContextMenu}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
 			data-session-id={chat.id}
@@ -382,7 +395,7 @@ export function SessionRow({
 			aria-busy={opening || undefined}
 			aria-current={active ? "page" : undefined}
 			className={cn(
-				"relative flex w-full items-center gap-2 pr-3 text-left hover:bg-accent",
+				"relative flex w-full items-center gap-2 pr-3 text-left hover:bg-accent active:scale-[0.98]",
 				compact ? SIDEBAR_COMPACT_ROW : "py-2",
 				(active || opening) && "bg-accent",
 				kbdSelected && !active && "bg-accent/60 ring-1 ring-inset ring-border",
@@ -392,7 +405,7 @@ export function SessionRow({
 			<SessionStatus busy={(chat.busy && (compact || !chat.pendingQuestion)) || chat.compacting} />
 			<span className="min-w-0 flex-1">
 				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
-				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat, uiText, chinese)}</span>}
+				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat, uiText, chinese, now)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with
@@ -402,7 +415,54 @@ export function SessionRow({
 			)}
 		</button>
 	);
-}
+});
+
+/** Keeps SessionRow memoization effective inside SessionsSidebar without
+ *  changing SessionRow's exported prop contract. */
+const SidebarSessionRow = memo(function SidebarSessionRow({
+	chat,
+	depth,
+	compact,
+	active,
+	opening,
+	kbdSelected,
+	now,
+	onOpenChat,
+	onPrefetchChat,
+	onContextMenuChat,
+}: {
+	chat: ChatListItem;
+	depth: number;
+	compact: boolean;
+	active: boolean;
+	opening: boolean;
+	kbdSelected: boolean;
+	now: Date;
+	onOpenChat: (id: string) => void;
+	onPrefetchChat: (id: string) => void;
+	onContextMenuChat: (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => void;
+}) {
+	const onOpen = useCallback(() => onOpenChat(chat.id), [onOpenChat, chat.id]);
+	const onPrefetch = useCallback(() => onPrefetchChat(chat.id), [onPrefetchChat, chat.id]);
+	const onContextMenu = useCallback(
+		(e: React.MouseEvent<HTMLButtonElement>) => onContextMenuChat(e, chat),
+		[onContextMenuChat, chat],
+	);
+	return (
+		<SessionRow
+			chat={chat}
+			depth={depth}
+			compact={compact}
+			active={active}
+			opening={opening}
+			kbdSelected={kbdSelected}
+			now={now}
+			onOpen={onOpen}
+			onPrefetch={onPrefetch}
+			onContextMenu={onContextMenu}
+		/>
+	);
+});
 
 type RenamePhase = "editing" | "saving" | "failed";
 type SidebarRename = { id: string; phase: RenamePhase; draft?: string };
@@ -508,6 +568,7 @@ function SessionsSidebar() {
 	const interactions = useInteractionLayers();
 	const { open, toggle } = useSidebar();
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
+	const [now, setNow] = useState<Date>(() => new Date());
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
 	const [kbdId, setKbdId] = useState<string | null>(null);
@@ -574,12 +635,15 @@ function SessionsSidebar() {
 		}
 		setFolderOpen(id, !openFolders.has(id));
 	}, [searching, query, openFolders, setFolderOpen]);
+	const inWorkspace = Boolean(w?.state);
+	const workspaceCourses = w?.state?.courses;
+	const workspaceActive = w?.state?.active;
 	const tree = useMemo(() => {
 		if (!chats) return null;
 		const include = kindFilter === "all" ? undefined : (c: ChatListItem) => (c.kind ?? "teach") === kindFilter;
-		const inSpace = w?.state ? chats.filter(c => w.state!.courses[c.id]?.spaceId === w.state!.active) : chats;
+		const inSpace = inWorkspace && workspaceCourses ? chats.filter(c => workspaceCourses[c.id]?.spaceId === workspaceActive) : chats;
 		return buildSessionTree(inSpace, organization, { query, include });
-	}, [chats, kindFilter, organization, query, w?.state]);
+	}, [chats, kindFilter, organization, query, inWorkspace, workspaceCourses, workspaceActive]);
 	const rows = useMemo(() => tree && flattenSessionTree(tree, isFolderOpen), [tree, isFolderOpen]);
 	// The keyboard walk follows the visible session rows in tree order.
 	const shown = useMemo(() => rows?.flatMap((r) => r.type === "session" ? [r.session] : []) ?? null, [rows]);
@@ -602,6 +666,7 @@ function SessionsSidebar() {
 			const rows = readSessionRows(await res.json());
 			const focused = retryButton.current;
 			if (focused && document.activeElement === focused) retryFocusFrom.current = focused;
+			setNow(new Date());
 			setChats(removedDuringRead.size ? rows.filter(row => !removedDuringRead.has(row.id)) : rows);
 			setListRead(previous => previous === "retrying" ? "recovered" : "ready");
 		} catch {
@@ -641,12 +706,14 @@ function SessionsSidebar() {
 			const { id, running } = (e as CustomEvent<{ id: string; running: boolean }>).detail;
 			if (running) {
 				if (chatsRef.current?.some((c) => c.id === id)) {
+					setNow(new Date());
 					setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, busy: true } : c)) : prev));
 				} else {
 					void refresh(); // the brand-new session: it isn't in the snapshot yet
 				}
 				return;
 			}
+			setNow(new Date());
 			setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, busy: false } : c)) : prev));
 			void refresh(); // settle: the server snapshot is now truthful — land it now
 		};
@@ -705,16 +772,18 @@ function SessionsSidebar() {
 	// Mark a click immediately. Next owns cancellation and the real active
 	// course, so an interrupted transition cannot leave a stale selection.
 	const [opening, setOpening] = useOptimistic<string | null>(null);
-	const openCourse = (id: string) => {
+	const prefetchCourse = useCallback((id: string) => {
+		router?.prefetch?.(`/chat/${id}`);
+	}, [router]);
+	const openCourse = useCallback((id: string) => {
 		setKbdId(null);
 		const href = `/chat/${id}`;
-		if (!isDsh) return router.push(href);
 		if (opening === id || (!opening && pathname === href)) return;
 		startTransition(() => {
 			setOpening(id);
 			router.push(href);
 		});
-	};
+	}, [opening, pathname, router, setOpening]);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 
@@ -729,12 +798,12 @@ function SessionsSidebar() {
 	}, []);
 	const [deleting, setDeleting] = useState<ChatListItem | null>(null);
 
-	const openContext = (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => {
+	const openContext = useCallback((e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => {
 		e.preventDefault(); // suppress the native menu
 		ctxAnchorRef.current = e.currentTarget;
 		setCtxFolderId(null);
 		setCtxChatId(chat.id);
-	};
+	}, []);
 
 	// The menu contract (agent-section's): any pointerdown outside the menu
 	// or its row closes it; Esc is CLAIMED so it never also aborts a turn
@@ -939,15 +1008,17 @@ function SessionsSidebar() {
 							onCancel={() => { if (renameRef.current === edit && edit.phase !== "saving") replaceRenameEdit(null); }}
 						/>
 					) : (
-						<SessionRow
+						<SidebarSessionRow
 							chat={c}
 							depth={depth}
 							compact={compactSessionList}
 							active={pathname === `/chat/${c.id}`}
 							opening={opening === c.id}
 							kbdSelected={kbdId === c.id}
-							onOpen={() => openCourse(c.id)}
-							onContextMenu={(e) => openContext(e, c)}
+							now={now}
+							onOpenChat={openCourse}
+							onPrefetchChat={prefetchCourse}
+							onContextMenuChat={openContext}
 						/>
 					)}
 				</SourceDragRow>
@@ -1169,7 +1240,7 @@ function SessionsSidebar() {
 							data-testid={`kind-filter-${f}`}
 							onClick={() => setFilter(f)}
 							className={cn(
-								"flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors",
+								"flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-[color,background-color,transform] duration-100 active:scale-[0.98]",
 								kindFilter === f
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:text-foreground",
@@ -1194,7 +1265,7 @@ function SessionsSidebar() {
 						: announcedTitle ? uiText("Keyboard selection: {title}").replace("{title}", () => announcedTitle) : ""}
 				</p>
 
-				<OverlayScrollArea scrollRef={listRef} edgeOnly={isDsh} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
+				<OverlayScrollArea scrollRef={listRef} edgeOnly={isDsh} data-testid="session-list" className="flex flex-col overscroll-contain" {...folderDrop.containerProps}>
 					<div className={showListRetry ? "mx-3 mb-2 rounded-md border bg-card p-2 text-xs"
 						: listRead === "loading" ? "px-4 py-4 text-xs text-muted-foreground" : "sr-only"}>
 						<p id={listReadId} role="status" aria-atomic="true" data-testid="sidebar-list-status">{listReadText}</p>
@@ -1454,7 +1525,7 @@ function ProductSidebar({ pathname }: { pathname: string }) {
 					</Hint>
 				</div>
 				<div className="px-5 py-2 text-xs uppercase tracking-widest text-muted-foreground/70">{uiText("Teaching")}</div>
-				{chat ? <SessionRow chat={chat} active={active} onOpen={onOpen} /> :
+				{chat ? <SessionRow chat={chat} active={active} onOpen={onOpen} onPrefetch={() => router?.prefetch?.(url)} /> :
 					!failed && <button type="button" onClick={onOpen}
 						className={cn("flex items-center gap-2 px-5 py-3 text-sm hover:bg-accent", active && "bg-accent")}>
 						<PlusIcon className="size-3.5" />{uiText("New session")}
