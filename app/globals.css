@@ -1189,7 +1189,18 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
    Adding the estimate only at that transition can use the fallback for a
    frame and clamp the transcript's scroll position. */
 [data-transcript-row] {
-	contain-intrinsic-block-size: auto 260px;
+	contain-intrinsic-block-size: auto 800px;
+}
+
+/* CodeLab (CodeMirror 6): vertically center 12px line-number digits inside
+   each measured 14px/1.6 line box without altering CM6's 0px width sizer. */
+.lab-editor .cm-editor .cm-gutter.cm-lineNumbers .cm-gutterElement {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	padding-block: 0;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
 }
 
 /* The latest learner turn and the question dock stay fully laid out. */
