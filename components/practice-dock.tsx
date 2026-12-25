@@ -21,6 +21,8 @@ import { STACKED_AREA_PAD } from "./question-layout";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
+import { useUiEffect } from "@/components/ui-effects/hooks";
+import { BlurReveal, ExpandablePanel, MagneticPill, SlidingNumber, TextMorph, trackGlowPointer } from "@/components/ui-effects/primitives";
 
 /**
  * The practice dock (practice sessions, owner design 2026-10-04): an
@@ -110,6 +112,12 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 		if (nativeDsh && expanded) resumePracticeInput(inputRef.current, controller);
 	}, [nativeDsh, expanded, problemCallId, draftKey, controller, gradingNow]);
 	const [nativeThinking, setNativeThinking] = useState("");
+	const [detailsOpen, setDetailsOpen] = useState(false);
+	const glowEnabled = useUiEffect("ac-glow-card");
+	const textureEnabled = useUiEffect("cu-texture-btn");
+	const expandableEnabled = useUiEffect("cu-expandable-card");
+	const magneticEnabled = useUiEffect("mp-magnetic-pill");
+	const glassEnabled = useUiEffect("ld-glass-refract");
 	const storageKey = nativeDsh && draftKey ? "lh.dsh.practice." + draftKey : undefined;
 	useLayoutEffect(() => {
 		if (!storageKey) return;
@@ -214,7 +222,13 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 	const interactive = nativeDsh && typeof input.statement === "string";
 	const fillBlank = interactive && isPracticeFillBlank(input.statement);
 	return (
-		<div ref={element => { rootRef.current = element; }} data-testid="practice-dock" data-problem={problemCallId}>
+		<div
+			ref={element => { rootRef.current = element; }}
+			data-testid="practice-dock"
+			data-problem={problemCallId}
+			onPointerMove={glowEnabled ? trackGlowPointer : undefined}
+			className={cn(glowEnabled && "lh-fx-glow-edge")}
+		>
 			{!expanded && bar}
 			<div hidden={!expanded}>
 			{!customInput && <CaseMaterial key={problemCallId} input={input} />}
@@ -225,16 +239,51 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 			<div data-dock-scroll-area="" className={interactive
 				? cn("max-h-[var(--dock-max-h,55dvh)] overflow-y-auto border-b border-border/60", STACKED_AREA_PAD)
 				: "max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2"}>
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
-				<ProblemFigure statement={input.statement} caseMaterial={input.caseMaterial} attachments={input.attachments} />
-				{interactive ? (
-					<PracticeAnswer statement={input.statement} retestMultiple={retestProgress ? input.retestMultiple : undefined}
-						value={thinking} onChange={changeThinking} focusInput={focusInput} />
-				) : (
-					<div className="lh-prose text-[15px]">
-						<ToolContentResponse className="lh-question-text">{input.statement}</ToolContentResponse>
-					</div>
+				<div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+					{magneticEnabled ? (
+						<MagneticPill className="text-[11px] uppercase tracking-wide">
+							{retestProgress ? (
+								<>{uiText("错题复测")} · <SlidingNumber value={retestProgress} /></>
+							) : label}
+						</MagneticPill>
+					) : (
+						<span>
+							{retestProgress ? (
+								<>{uiText("错题复测")} · <SlidingNumber value={retestProgress} /></>
+							) : label}
+						</span>
+					)}
+					{expandableEnabled && (
+						<button
+							type="button"
+							aria-expanded={detailsOpen}
+							onClick={() => setDetailsOpen((v) => !v)}
+							className="cursor-pointer rounded-full px-2 py-0.5 text-[11px] font-medium normal-case tracking-normal text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							{detailsOpen ? (dshPractice ? uiText("收起提示") : uiText("Hide tips")) : (dshPractice ? uiText("解题提示") : uiText("Tips"))}
+						</button>
+					)}
+				</div>
+				{expandableEnabled && (
+					<ExpandablePanel open={detailsOpen} className="mb-2">
+						<div className="rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+							{dshPractice
+								? uiText(requireModifier ? "写出推导思路或直接选择答案，Ctrl+Enter 提交，Enter 换行。" : "写出推导思路或直接选择答案，Enter 提交，Shift+Enter 换行。")
+								: uiText("Write your reasoning out loud. Enter submits, Shift+Enter adds a newline.")}
+						</div>
+					</ExpandablePanel>
 				)}
+				<BlurReveal key={problemCallId}>
+					<ProblemFigure statement={input.statement} caseMaterial={input.caseMaterial} attachments={input.attachments} />
+					{interactive ? (
+						<PracticeAnswer statement={input.statement} retestMultiple={retestProgress ? input.retestMultiple : undefined}
+							value={thinking} onChange={changeThinking} focusInput={focusInput} />
+					) : (
+						<div className="lh-prose text-[15px]">
+							<ToolContentResponse className="lh-question-text">{input.statement}</ToolContentResponse>
+						</div>
+					)}
+				</BlurReveal>
 			</div>
 
 			{customInput?.editor}
@@ -244,19 +293,28 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 			<div
 				data-testid="practice-thinking-field"
 				data-dock-answer={nativeDsh ? "" : undefined}
-				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+				onPointerMove={glowEnabled ? trackGlowPointer : undefined}
+				className={cn(
+					"m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50",
+					glowEnabled && "lh-fx-glow-edge",
+					glassEnabled && "lh-fx-glass",
+				)}
 			>
 				<div className="flex flex-wrap items-center justify-between gap-x-2 px-2.5 pt-2 text-xs font-medium text-muted-foreground">
 					<span className="uppercase tracking-wide">{fillBlank ? uiText("你的答案") : uiText("YOUR THINKING")}</span>
 					{nativeDsh && grading && (grading.state === "grading" ? (
 						<span role="status" data-testid="practice-grading" className="inline-flex items-center gap-1">
-							<LoaderCircleIcon aria-hidden className="size-3 motion-safe:animate-spin" />{uiText("正在批改…")}
+							<LoaderCircleIcon aria-hidden className="size-3 motion-safe:animate-spin" />
+							<TextMorph text={uiText("正在批改…")} morphKey={grading.state} />
 						</span>
 					) : (
 						<div className="flex flex-wrap items-center gap-x-2">
 							<span role="status" data-testid="practice-recorded"
 								title={uiText("主讲记录本题结果后，会显示“下一题”。")}>
-								{grading.state === "submitted" ? uiText("已提交，仍可补充") : uiText("批改未完成，作答已保存")}
+								<TextMorph
+									text={grading.state === "submitted" ? uiText("已提交，仍可补充") : uiText("批改未完成，作答已保存")}
+									morphKey={grading.state}
+								/>
 							</span>
 							<Hint
 								label={grading.includesImages ? uiText("继续批改（含图片）") : uiText("继续批改")}
@@ -315,7 +373,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 						data-testid="practice-send"
 						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length)) || compactionRunning || preparing || gradingNow}
 						onClick={() => submit()}
-						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+						className={cn("ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium", textureEnabled && "lh-fx-texture-btn")}
 					>
 						{dshPractice ? uiText("提交作答") : customInput ? uiText("Submit") : uiText("Submit thinking")}
 					</Button>

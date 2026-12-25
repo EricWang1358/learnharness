@@ -1,0 +1,1096 @@
+"use client";
+
+import {
+	forwardRef,
+	useCallback,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+	useSyncExternalStore,
+	type ButtonHTMLAttributes,
+	type CSSProperties,
+	type MouseEvent as ReactMouseEvent,
+	type PointerEvent as ReactPointerEvent,
+	type ReactNode,
+	type RefObject,
+} from "react";
+import {
+	AnimatePresence,
+	motion,
+	useMotionTemplate,
+	useMotionValue,
+	useSpring,
+	type MotionStyle,
+} from "motion/react";
+import { Check, RotateCcw } from "lucide-react";
+import { useUiEffect, useUiEffectIntensity } from "./hooks.ts";
+
+function subscribeReducedMotion(onChange: () => void): () => void {
+	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+	const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+	if (!mq) return () => {};
+	if (typeof mq.addEventListener === "function") {
+		mq.addEventListener("change", onChange);
+		return () => mq.removeEventListener?.("change", onChange);
+	}
+	if (typeof mq.addListener === "function") {
+		mq.addListener(onChange);
+		return () => mq.removeListener?.(onChange);
+	}
+	return () => {};
+}
+
+function getReducedMotionSnapshot(): boolean {
+	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+	return Boolean(window.matchMedia("(prefers-reduced-motion: reduce)")?.matches);
+}
+
+/** SSR-safe reduced-motion hook: always returns false on SSR & initial hydration
+ *  pass so server and client DOM stay structurally identical, then syncs to the
+ *  live media query immediately after mount (CSS already suppresses motion on
+ *  first paint). */
+function useClientReducedMotion(): boolean {
+	return useSyncExternalStore(subscribeReducedMotion, getReducedMotionSnapshot, () => false);
+}
+
+function clamp(v: number, min: number, max: number): number {
+	return Math.min(max, Math.max(min, v));
+}
+
+function useContainerScrollProgress(
+	active: boolean,
+	containerRef?: RefObject<HTMLElement | null>,
+	controlledProgress?: number,
+	container?: HTMLElement | null,
+) {
+	const rawProgress = useMotionValue(
+		active && typeof controlledProgress === "number" ? clamp(controlledProgress, 0, 1) : 0,
+	);
+	const progress = useSpring(rawProgress, { stiffness: 260, damping: 32, restDelta: 0.001 });
+
+	useEffect(() => {
+		if (!active) {
+			rawProgress.set(0);
+			return;
+		}
+		if (typeof controlledProgress === "number") {
+			rawProgress.set(clamp(controlledProgress, 0, 1));
+			return;
+		}
+		const el = container ?? containerRef?.current;
+		if (!el) {
+			rawProgress.set(0);
+			return;
+		}
+		const update = () => {
+			const max = el.scrollHeight - el.clientHeight;
+			rawProgress.set(max <= 4 ? 0 : clamp(el.scrollTop / max, 0, 1));
+		};
+		update();
+		el.addEventListener("scroll", update, { passive: true });
+		window.addEventListener("resize", update, { passive: true });
+		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+		if (ro) {
+			ro.observe(el);
+			if (el.firstElementChild) ro.observe(el.firstElementChild);
+		}
+		return () => {
+			el.removeEventListener("scroll", update);
+			window.removeEventListener("resize", update);
+			ro?.disconnect();
+		};
+	}, [active, container, containerRef, controlledProgress, rawProgress]);
+
+	return progress;
+}
+
+/* ===== Pointer Helper: Glowing Edge (ac-glow-card) ===== */
+export function trackGlowPointer(e: ReactPointerEvent<HTMLElement> | ReactMouseEvent<HTMLElement>) {
+	const el = e.currentTarget;
+	const rect = el.getBoundingClientRect();
+	el.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+	el.style.setProperty("--my", `${e.clientY - rect.top}px`);
+}
+
+/* ===== Click Helper: Ripple (au-ripple-choice) ===== */
+export function spawnRipple(el: HTMLElement | null, clientX: number, clientY: number) {
+	if (!el || typeof document === "undefined") return;
+	if (document.documentElement.getAttribute("data-fx-au-ripple-choice") !== "on") return;
+	if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+	const rect = el.getBoundingClientRect();
+	const size = Math.max(rect.width, rect.height, 44) * 0.65;
+	const dot = document.createElement("span");
+	dot.className = "lh-fx-ripple-dot";
+	dot.style.width = `${size}px`;
+	dot.style.height = `${size}px`;
+	dot.style.left = `${clientX - rect.left}px`;
+	dot.style.top = `${clientY - rect.top}px`;
+	el.appendChild(dot);
+	window.setTimeout(() => {
+		dot.remove();
+	}, 600);
+}
+
+/* ===== 1. Shiny Text (rb-shiny) ===== */
+export function ShinyText({
+	active,
+	className = "",
+	style,
+	children,
+}: {
+	active?: boolean;
+	className?: string;
+	style?: CSSProperties;
+	children: ReactNode;
+}) {
+	const enabled = useUiEffect("rb-shiny");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	return (
+		<span className={`${on ? "lh-fx-shiny " : ""}${className}`} style={style}>
+			{children}
+		</span>
+	);
+}
+
+/* ===== 2. Blur Reveal (rb-blur-reveal) ===== */
+export function BlurReveal({
+	active,
+	className = "",
+	style,
+	children,
+}: {
+	active?: boolean;
+	className?: string;
+	style?: CSSProperties;
+	children: ReactNode;
+}) {
+	const enabled = useUiEffect("rb-blur-reveal");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	return (
+		<div className={`${on ? "lh-fx-blur-reveal " : ""}${className}`} style={style}>
+			{children}
+		</div>
+	);
+}
+
+/* ===== 3. Text Pressure (rb-text-pressure) ===== */
+export function TextPressure({
+	text,
+	active,
+	shiny,
+	className = "",
+	style,
+}: {
+	text: string;
+	active?: boolean;
+	shiny?: boolean;
+	className?: string;
+	style?: CSSProperties;
+}) {
+	const enabled = useUiEffect("rb-text-pressure");
+	const shinyEnabled = useUiEffect("rb-shiny");
+	const intensity = useUiEffectIntensity();
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	const useShiny = (shiny ?? shinyEnabled) && !reduced;
+
+	const [mouseX, setMouseX] = useState<number | null>(null);
+	const ref = useRef<HTMLDivElement>(null);
+	const glyphRefs = useRef<(HTMLSpanElement | null)[]>([]);
+	const centersRef = useRef<number[]>([]);
+	const rectLeftRef = useRef(0);
+	const pendingXRef = useRef<number | null>(null);
+	const rafRef = useRef(0);
+
+	const measureCenters = useCallback(() => {
+		const el = ref.current;
+		if (!el) return;
+		const r = el.getBoundingClientRect();
+		rectLeftRef.current = r.left;
+		centersRef.current = glyphRefs.current.map((span, idx) => {
+			if (span) {
+				const sr = span.getBoundingClientRect();
+				return sr.left - r.left + sr.width / 2;
+			}
+			return ((idx + 0.5) / Math.max(1, text.length)) * Math.max(1, r.width);
+		});
+	}, [text]);
+
+	useEffect(() => {
+		if (!on) {
+			if (rafRef.current) {
+				cancelAnimationFrame(rafRef.current);
+				rafRef.current = 0;
+			}
+			setMouseX(null);
+			return;
+		}
+		const el = ref.current;
+		if (!el) return;
+		measureCenters();
+		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measureCenters) : null;
+		ro?.observe(el);
+		return () => {
+			ro?.disconnect();
+			if (rafRef.current) {
+				cancelAnimationFrame(rafRef.current);
+				rafRef.current = 0;
+			}
+		};
+	}, [on, measureCenters]);
+
+	if (!on) {
+		return (
+			<div className={className} style={style}>
+				{useShiny ? <span className="lh-fx-shiny">{text}</span> : text}
+			</div>
+		);
+	}
+
+	return (
+		<div
+			ref={ref}
+			onPointerEnter={measureCenters}
+			onPointerMove={(e) => {
+				pendingXRef.current = e.clientX - rectLeftRef.current;
+				if (rafRef.current === 0) {
+					rafRef.current = requestAnimationFrame(() => {
+						rafRef.current = 0;
+						setMouseX(pendingXRef.current);
+					});
+				}
+			}}
+			onPointerLeave={() => {
+				if (rafRef.current) {
+					cancelAnimationFrame(rafRef.current);
+					rafRef.current = 0;
+				}
+				pendingXRef.current = null;
+				setMouseX(null);
+			}}
+			className={`flex flex-wrap items-center ${className}`}
+			style={style}
+		>
+			{[...text].map((ch, idx) => {
+				let boost = 0;
+				if (mouseX !== null) {
+					const cx = centersRef.current[idx] ?? 0;
+					const d = Math.abs(mouseX - cx);
+					boost = Math.max(0, 1 - d / 110);
+				}
+				return (
+					<motion.span
+						key={`${idx}-${ch}`}
+						ref={(el) => {
+							glyphRefs.current[idx] = el;
+						}}
+						animate={{
+							scale: 1 + boost * 0.2 * intensity,
+							y: -boost * 4 * intensity,
+						}}
+						transition={{ type: "spring", stiffness: 360, damping: 20 }}
+						className={`inline-block ${useShiny && boost < 0.2 ? "lh-fx-shiny" : ""}`}
+						style={{
+							whiteSpace: "pre",
+							color: boost > 0.35 ? "var(--lh-accent)" : undefined,
+						}}
+					>
+						{ch}
+					</motion.span>
+				);
+			})}
+		</div>
+	);
+}
+
+/* ===== 4. Background Beams (ac-beams) ===== */
+export function BackgroundBeams({
+	active,
+	idPrefix,
+	className = "",
+}: {
+	active?: boolean;
+	idPrefix?: string;
+	className?: string;
+}) {
+	const enabled = useUiEffect("ac-beams");
+	const reduced = useClientReducedMotion();
+	const rawId = useId();
+	const safeId = (idPrefix ?? rawId).replace(/[^a-zA-Z0-9_-]/g, "");
+	const gid = `lh-fx-beam-${safeId}`;
+	if (!(active ?? enabled) || reduced) return null;
+	return (
+		<div aria-hidden="true" className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`}>
+			<svg viewBox="0 0 1000 700" preserveAspectRatio="none" className="h-full w-full">
+				<defs>
+					<linearGradient id={gid} x1="0%" y1="0%" x2="100%" y2="0%">
+						<stop offset="0%" stopColor="var(--lh-accent)" stopOpacity="0" />
+						<stop offset="50%" stopColor="var(--lh-accent)" stopOpacity="0.9" />
+						<stop offset="100%" stopColor="var(--lh-success)" stopOpacity="0.85" />
+					</linearGradient>
+				</defs>
+				<path className="lh-fx-beam" stroke={`url(#${gid})`} d="M-40,120 C240,55 430,270 1040,135" />
+				<path className="lh-fx-beam lh-fx-beam-2" stroke={`url(#${gid})`} d="M-60,420 C260,295 585,540 1060,360" />
+				<path className="lh-fx-beam lh-fx-beam-3" stroke={`url(#${gid})`} d="M140,-40 C380,260 660,175 910,740" />
+			</svg>
+		</div>
+	);
+}
+
+/* ===== 5. 3D Tilt Card (ac-tilt-card) ===== */
+export function TiltCard({
+	active,
+	className = "",
+	style,
+	onClick,
+	children,
+}: {
+	active?: boolean;
+	className?: string;
+	style?: CSSProperties;
+	onClick?: () => void;
+	children: ReactNode;
+}) {
+	const enabled = useUiEffect("ac-tilt-card");
+	const intensity = useUiEffectIntensity();
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	const rx = useMotionValue(0);
+	const ry = useMotionValue(0);
+	const srx = useSpring(rx, { stiffness: 260, damping: 20 });
+	const sry = useSpring(ry, { stiffness: 260, damping: 20 });
+	const transform = useMotionTemplate`perspective(760px) rotateX(${srx}deg) rotateY(${sry}deg)`;
+
+	return (
+		<motion.div
+			className={className}
+			style={{ ...style, ...(on ? { transform, transformStyle: "preserve-3d" } : {}) }}
+			onPointerMove={(e) => {
+				trackGlowPointer(e);
+				if (on) {
+					const r = e.currentTarget.getBoundingClientRect();
+					const px = (e.clientX - r.left) / Math.max(1, r.width);
+					const py = (e.clientY - r.top) / Math.max(1, r.height);
+					rx.set((0.5 - py) * 10 * intensity);
+					ry.set((px - 0.5) * 12 * intensity);
+				}
+			}}
+			onPointerLeave={() => {
+				rx.set(0);
+				ry.set(0);
+			}}
+			onClick={onClick}
+		>
+			{children}
+		</motion.div>
+	);
+}
+
+/* ===== 6. Tracing Beam (ac-tracing-beam) ===== */
+export function TracingBeam({
+	active,
+	container,
+	containerRef,
+	progress: controlledProgress,
+	className = "",
+}: {
+	active?: boolean;
+	container?: HTMLElement | null;
+	containerRef?: RefObject<HTMLElement | null>;
+	progress?: number;
+	className?: string;
+}) {
+	const enabled = useUiEffect("ac-tracing-beam");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	const rawId = useId();
+	const gradId = `lh-fx-trace-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+	const progress = useContainerScrollProgress(on, containerRef, controlledProgress, container);
+	const dotTop = useMotionTemplate`calc(${progress} * 100% - 4px)`;
+
+	if (!on) return null;
+	return (
+		<div
+			aria-hidden="true"
+			className={`pointer-events-none absolute inset-y-3 left-1.5 z-20 flex w-3 flex-col items-center ${className}`}
+		>
+			<div
+				className="relative h-full w-[2px] rounded-full"
+				style={{ background: "color-mix(in oklab, var(--lh-accent) 18%, transparent)" }}
+			>
+				<motion.div className="absolute inset-0 origin-top overflow-hidden rounded-full" style={{ scaleY: progress }}>
+					<svg className="h-full w-full" preserveAspectRatio="none" viewBox="0 0 2 100">
+						<defs>
+							<linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+								<stop offset="0%" stopColor="var(--lh-accent)" stopOpacity="0.45" />
+								<stop offset="55%" stopColor="var(--lh-success)" stopOpacity="0.95" />
+								<stop offset="100%" stopColor="var(--lh-warning)" stopOpacity="1" />
+							</linearGradient>
+						</defs>
+						<rect x="0" y="0" width="2" height="100" fill={`url(#${gradId})`} />
+					</svg>
+				</motion.div>
+				<motion.span
+					className="absolute left-1/2 size-2 -translate-x-1/2 rounded-full border-2 border-(--lh-accent) bg-card"
+					style={{
+						top: dotTop,
+						boxShadow: "0 0 10px color-mix(in oklab, var(--lh-accent) 80%, transparent)",
+					}}
+				/>
+			</div>
+		</div>
+	);
+}
+
+/* ===== 7. Sliding Number (mp-sliding-num) ===== */
+export function SlidingNumber({
+	value,
+	active,
+	className = "",
+}: {
+	value: string | number;
+	active?: boolean;
+	className?: string;
+}) {
+	const enabled = useUiEffect("mp-sliding-num");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	const text = String(value);
+	if (!on) return <span className={`tabular-nums ${className}`}>{text}</span>;
+	return (
+		<span className={`inline-flex overflow-hidden align-bottom tabular-nums ${className}`}>
+			<AnimatePresence mode="popLayout" initial={false}>
+				<motion.span
+					key={text}
+					initial={{ y: "65%", opacity: 0 }}
+					animate={{ y: "0%", opacity: 1 }}
+					exit={{ y: "-65%", opacity: 0 }}
+					transition={{ type: "spring", stiffness: 420, damping: 28 }}
+					className="inline-block"
+				>
+					{text}
+				</motion.span>
+			</AnimatePresence>
+		</span>
+	);
+}
+
+/* ===== 8. Progressive Blur Edge (mp-progressive-blur) ===== */
+export function ProgressiveBlurEdge({
+	edge,
+	active,
+	className = "",
+	style,
+}: {
+	edge: "top" | "bottom";
+	active?: boolean;
+	className?: string;
+	style?: CSSProperties;
+}) {
+	const enabled = useUiEffect("mp-progressive-blur");
+	if (!(active ?? enabled)) return null;
+	const edgeCls = edge === "top" ? "top-0 lh-fx-prog-top" : "bottom-0 lh-fx-prog-bot";
+	return (
+		<div
+			aria-hidden="true"
+			className={`pointer-events-none absolute inset-x-0 z-10 h-7 ${edgeCls} ${className}`}
+			style={style}
+		/>
+	);
+}
+
+/* ===== 9. Text Morph (mp-text-morph) ===== */
+export function TextMorph({
+	text,
+	morphKey,
+	active,
+	className = "",
+}: {
+	text: string;
+	morphKey?: string | number;
+	active?: boolean;
+	className?: string;
+}) {
+	const enabled = useUiEffect("mp-text-morph");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	if (!on) return <span className={className}>{text}</span>;
+	return (
+		<span className={`inline-flex items-center overflow-hidden ${className}`}>
+			<AnimatePresence mode="popLayout" initial={false}>
+				<motion.span
+					key={morphKey ?? text}
+					initial={{ opacity: 0, y: 6, filter: "blur(3px)" }}
+					animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+					exit={{ opacity: 0, y: -6, filter: "blur(3px)" }}
+					transition={{ duration: 0.2, ease: "easeOut" }}
+					className="inline-block"
+				>
+					{text}
+				</motion.span>
+			</AnimatePresence>
+		</span>
+	);
+}
+
+/* ===== 10. Magnetic Pill (mp-magnetic-pill) ===== */
+export function MagneticPill({
+	active,
+	className = "",
+	style,
+	onClick,
+	ariaLabel,
+	children,
+}: {
+	active?: boolean;
+	className?: string;
+	style?: CSSProperties;
+	onClick?: (e: ReactMouseEvent<HTMLButtonElement>) => void;
+	ariaLabel?: string;
+	children: ReactNode;
+}) {
+	const enabled = useUiEffect("mp-magnetic-pill");
+	const intensity = useUiEffectIntensity();
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+
+	const rawX = useMotionValue(0);
+	const rawY = useMotionValue(0);
+	const gx = useMotionValue(50);
+	const gy = useMotionValue(50);
+	const x = useSpring(rawX, { stiffness: 360, damping: 20, mass: 0.35 });
+	const y = useSpring(rawY, { stiffness: 360, damping: 20, mass: 0.35 });
+	const [hovered, setHovered] = useState(false);
+
+	const sheen = useMotionTemplate`radial-gradient(64px circle at ${gx}% ${gy}%, color-mix(in oklab, var(--lh-accent) 34%, transparent), transparent 72%)`;
+
+	const onMove = (e: ReactPointerEvent<HTMLElement>) => {
+		if (!on) return;
+		const r = e.currentTarget.getBoundingClientRect();
+		const px = (e.clientX - r.left) / Math.max(1, r.width);
+		const py = (e.clientY - r.top) / Math.max(1, r.height);
+		rawX.set(clamp((px - 0.5) * 12 * intensity, -7, 7));
+		rawY.set(clamp((py - 0.5) * 8 * intensity, -5, 5));
+		gx.set(px * 100);
+		gy.set(py * 100);
+	};
+
+	const onLeave = () => {
+		setHovered(false);
+		rawX.set(0);
+		rawY.set(0);
+	};
+
+	const baseStyle: MotionStyle = {
+		backgroundColor: "color-mix(in oklab, var(--lh-accent) 14%, transparent)",
+		borderColor: "color-mix(in oklab, var(--lh-accent) 34%, var(--border))",
+		color: "var(--foreground)",
+		...style,
+		...(on ? { x, y } : {}),
+	};
+
+	const baseCls = `relative inline-flex items-center gap-1.5 overflow-hidden rounded-full border px-2.5 py-0.5 text-xs font-medium select-none ${onClick ? "cursor-pointer" : ""} ${className}`;
+
+	const inner = (
+		<>
+			{on && (
+				<motion.span
+					aria-hidden="true"
+					className="pointer-events-none absolute inset-0 rounded-full transition-opacity duration-200"
+					style={{ background: sheen, opacity: hovered ? 1 : 0 }}
+				/>
+			)}
+			<span className="relative z-10 inline-flex items-center gap-1.5">{children}</span>
+		</>
+	);
+
+	if (onClick) {
+		return (
+			<motion.button
+				type="button"
+				aria-label={ariaLabel}
+				onClick={onClick}
+				onPointerEnter={() => on && setHovered(true)}
+				onPointerMove={onMove}
+				onPointerLeave={onLeave}
+				whileTap={on ? { scale: 0.96 } : undefined}
+				className={baseCls}
+				style={baseStyle}
+			>
+				{inner}
+			</motion.button>
+		);
+	}
+
+	return (
+		<motion.span
+			onPointerEnter={() => on && setHovered(true)}
+			onPointerMove={onMove}
+			onPointerLeave={onLeave}
+			className={baseCls}
+			style={baseStyle}
+		>
+			{inner}
+		</motion.span>
+	);
+}
+
+/* ===== 11. Expandable Panel (cu-expandable-card) ===== */
+export function ExpandablePanel({
+	open,
+	active,
+	className = "",
+	children,
+}: {
+	open: boolean;
+	active?: boolean;
+	className?: string;
+	children: ReactNode;
+}) {
+	const enabled = useUiEffect("cu-expandable-card");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	if (!on) return open ? <div className={className}>{children}</div> : null;
+	return (
+		<AnimatePresence initial={false}>
+			{open && (
+				<motion.div
+					initial={{ height: 0, opacity: 0 }}
+					animate={{ height: "auto", opacity: 1 }}
+					exit={{ height: 0, opacity: 0 }}
+					transition={{ type: "spring", stiffness: 360, damping: 32, mass: 0.75 }}
+					className={`overflow-hidden ${className}`}
+				>
+					{children}
+				</motion.div>
+			)}
+		</AnimatePresence>
+	);
+}
+
+/* ===== 12. Shift Card (cu-shift-card) ===== */
+export function ShiftCard({
+	active,
+	actions,
+	actionHint = "悬停查看快捷操作",
+	className = "",
+	style,
+	onPointerMove,
+	children,
+}: {
+	active?: boolean;
+	actions?: ReactNode;
+	actionHint?: string;
+	className?: string;
+	style?: CSSProperties;
+	onPointerMove?: (e: ReactPointerEvent<HTMLDivElement>) => void;
+	children: ReactNode;
+}) {
+	const enabled = useUiEffect("cu-shift-card");
+	const intensity = useUiEffectIntensity();
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	const [open, setOpen] = useState(false);
+
+	return (
+		<motion.div
+			className={`group relative overflow-hidden rounded-xl border border-border bg-card ${className}`}
+			style={{
+				...style,
+				borderColor: open && on ? "color-mix(in oklab, var(--lh-accent) 55%, var(--border))" : undefined,
+			}}
+			animate={
+				on
+					? {
+							y: open ? -3 * intensity : 0,
+							boxShadow: open
+								? "0 14px 30px -14px color-mix(in oklab, var(--lh-accent) 42%, transparent)"
+								: "0 0 0 transparent",
+					  }
+					: { y: 0, boxShadow: "none" }
+			}
+			transition={{ type: "spring", stiffness: 320, damping: 24 }}
+			onPointerMove={onPointerMove}
+			onPointerEnter={() => on && setOpen(true)}
+			onPointerLeave={() => setOpen(false)}
+			onFocus={() => on && setOpen(true)}
+			onBlur={(e) => {
+				if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
+			}}
+		>
+			<div className="relative z-10">{children}</div>
+			{on && actions && (
+				<motion.div
+					initial={false}
+					animate={{ height: open ? "auto" : 0, opacity: open ? 1 : 0 }}
+					transition={{ type: "spring", stiffness: 340, damping: 30 }}
+					className="relative z-10 overflow-hidden"
+				>
+					<div
+						className="flex items-center justify-between gap-2 border-t border-border px-3.5 py-2 text-xs text-muted-foreground"
+						style={{ backgroundColor: "color-mix(in oklab, var(--lh-accent) 8%, var(--card))" }}
+					>
+						<span className="truncate">{actionHint}</span>
+						<div className="flex shrink-0 items-center gap-1.5">{actions}</div>
+					</div>
+				</motion.div>
+			)}
+		</motion.div>
+	);
+}
+
+/* ===== 13. Spring Disclosure (au-spring-collapse) ===== */
+export function SpringDisclosure({
+	open,
+	active,
+	className = "",
+	children,
+}: {
+	open: boolean;
+	active?: boolean;
+	className?: string;
+	children: ReactNode;
+}) {
+	const enabled = useUiEffect("au-spring-collapse");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	if (!on) return open ? <div className={className}>{children}</div> : null;
+	return (
+		<AnimatePresence initial={false}>
+			{open && (
+				<motion.div
+					initial={{ opacity: 0, height: 0, y: -4 }}
+					animate={{ opacity: 1, height: "auto", y: 0 }}
+					exit={{ opacity: 0, height: 0, y: -4 }}
+					transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.7 }}
+					className={`overflow-hidden ${className}`}
+				>
+					{children}
+				</motion.div>
+			)}
+		</AnimatePresence>
+	);
+}
+
+/* ===== 14. Animated Check (au-animated-check) ===== */
+export function AnimatedCheck({
+	checked,
+	active,
+	className = "",
+}: {
+	checked: boolean;
+	active?: boolean;
+	className?: string;
+}) {
+	const enabled = useUiEffect("au-animated-check");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	return (
+		<span
+			className={`grid size-4 shrink-0 place-items-center rounded-full border transition-colors ${className}`}
+			style={
+				checked
+					? {
+							borderColor: "var(--lh-accent)",
+							backgroundColor: "var(--lh-accent)",
+							color: "var(--primary-foreground)",
+					  }
+					: { borderColor: "var(--muted-foreground)" }
+			}
+		>
+			{checked &&
+				(on ? (
+					<motion.svg viewBox="0 0 16 16" className="size-3" fill="none">
+						<motion.path
+							d="M3.5 8.5L6.5 11.5L12.5 4.8"
+							stroke="currentColor"
+							strokeWidth="2.2"
+							strokeLinecap="round"
+							strokeLinejoin="round"
+							initial={{ pathLength: 0 }}
+							animate={{ pathLength: 1 }}
+							transition={{ duration: 0.28, ease: "easeOut" }}
+						/>
+					</motion.svg>
+				) : (
+					<Check className="size-3" strokeWidth={2.5} />
+				))}
+		</span>
+	);
+}
+
+/* ===== 15. 3D Flip Card (au-flip-card) ===== */
+export function FlipCard({
+	active,
+	front,
+	back,
+	flipped: controlledFlipped,
+	defaultFlipped = false,
+	onFlipChange,
+	frontLabel = "翻看解答",
+	backLabel = "翻回题目",
+	className = "",
+	style,
+}: {
+	active?: boolean;
+	front: ReactNode;
+	back: ReactNode;
+	flipped?: boolean;
+	defaultFlipped?: boolean;
+	onFlipChange?: (next: boolean) => void;
+	frontLabel?: string;
+	backLabel?: string;
+	className?: string;
+	style?: CSSProperties;
+}) {
+	const enabled = useUiEffect("au-flip-card");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+
+	const [internalFlipped, setInternalFlipped] = useState(defaultFlipped);
+	const isControlled = typeof controlledFlipped === "boolean";
+	const flipped = isControlled ? controlledFlipped : internalFlipped;
+
+	const toggle = useCallback(() => {
+		const next = !flipped;
+		if (!isControlled) setInternalFlipped(next);
+		onFlipChange?.(next);
+	}, [flipped, isControlled, onFlipChange]);
+
+	if (!on) {
+		return (
+			<div className={`flex flex-col gap-2 ${className}`} style={style}>
+				<div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
+					{flipped ? back : front}
+				</div>
+				<div className="flex justify-end">
+					<button
+						type="button"
+						aria-pressed={flipped}
+						aria-label={flipped ? backLabel : frontLabel}
+						onClick={toggle}
+						className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-accent"
+					>
+						<RotateCcw className="size-3" aria-hidden="true" />
+						{flipped ? backLabel : frontLabel}
+					</button>
+				</div>
+			</div>
+		);
+	}
+
+	return (
+		<div className={`relative flex flex-col gap-2 ${className}`} style={{ perspective: "1200px", ...style }}>
+			<motion.div
+				animate={{ rotateY: flipped ? 180 : 0 }}
+				transition={{ type: "spring", stiffness: 250, damping: 24, mass: 0.7 }}
+				className="grid w-full"
+				style={{ transformStyle: "preserve-3d" }}
+			>
+				<div
+					aria-hidden={flipped}
+					inert={flipped ? true : undefined}
+					className="col-start-1 row-start-1 flex flex-col justify-between overflow-hidden rounded-xl border border-border bg-card p-4 text-card-foreground"
+					style={{
+						backfaceVisibility: "hidden",
+						WebkitBackfaceVisibility: "hidden",
+						pointerEvents: flipped ? "none" : "auto",
+					}}
+				>
+					<div>{front}</div>
+				</div>
+				<div
+					aria-hidden={!flipped}
+					inert={!flipped ? true : undefined}
+					className="col-start-1 row-start-1 flex flex-col justify-between overflow-hidden rounded-xl border p-4 text-card-foreground"
+					style={{
+						backgroundImage: "linear-gradient(160deg, color-mix(in oklab, var(--lh-success) 12%, var(--card)), var(--card) 60%)",
+						borderColor: "color-mix(in oklab, var(--lh-success) 48%, var(--border))",
+						backfaceVisibility: "hidden",
+						WebkitBackfaceVisibility: "hidden",
+						transform: "rotateY(180deg)",
+						pointerEvents: flipped ? "auto" : "none",
+					}}
+				>
+					<div>{back}</div>
+				</div>
+			</motion.div>
+			<div className="flex justify-end">
+				<button
+					type="button"
+					aria-pressed={flipped}
+					aria-label={flipped ? backLabel : frontLabel}
+					onClick={toggle}
+					className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+					style={{
+						borderColor: flipped
+							? "color-mix(in oklab, var(--lh-success) 52%, var(--border))"
+							: "color-mix(in oklab, var(--lh-accent) 48%, var(--border))",
+					}}
+				>
+					<RotateCcw className="size-3" aria-hidden="true" />
+					{flipped ? backLabel : frontLabel}
+				</button>
+			</div>
+		</div>
+	);
+}
+
+/* ===== 16. Liquid Button (au-liquid-button) ===== */
+export type LiquidButtonProps = Omit<
+	ButtonHTMLAttributes<HTMLButtonElement>,
+	"onDrag" | "onDragStart" | "onDragEnd" | "onAnimationStart" | "onAnimationEnd" | "onAnimationIteration"
+> & {
+	active?: boolean;
+	variant?: "accent" | "success";
+	ariaLabel?: string;
+};
+
+export const LiquidButton = forwardRef<HTMLButtonElement, LiquidButtonProps>(function LiquidButton(
+	{
+		active,
+		variant = "accent",
+		type = "button",
+		disabled = false,
+		ariaLabel,
+		className = "",
+		style,
+		children,
+		onPointerEnter,
+		onPointerLeave,
+		onFocus,
+		onBlur,
+		...rest
+	},
+	ref,
+) {
+	const enabled = useUiEffect("au-liquid-button");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	const [hovered, setHovered] = useState(false);
+
+	const accentVar = variant === "success" ? "var(--lh-success)" : "var(--lh-accent)";
+	const fillVar = variant === "success" ? "var(--lh-fx-btn-success-fill, var(--lh-success))" : "var(--lh-fx-btn-fill, var(--lh-accent))";
+	const softBg = `color-mix(in oklab, ${accentVar} 14%, transparent)`;
+	const softBorder = `color-mix(in oklab, ${accentVar} 44%, var(--border))`;
+	const resolvedAriaLabel = ariaLabel ?? rest["aria-label"];
+
+	if (!on) {
+		return (
+			<button
+				{...rest}
+				ref={ref}
+				type={type}
+				disabled={disabled}
+				aria-label={resolvedAriaLabel}
+				onPointerEnter={onPointerEnter}
+				onPointerLeave={onPointerLeave}
+				onFocus={onFocus}
+				onBlur={onBlur}
+				className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-medium text-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+				style={{
+					backgroundColor: softBg,
+					borderColor: softBorder,
+					...style,
+				}}
+			>
+				{children}
+			</button>
+		);
+	}
+
+	const showWave = hovered && !disabled;
+
+	return (
+		<motion.button
+			{...rest}
+			ref={ref}
+			type={type}
+			disabled={disabled}
+			aria-label={resolvedAriaLabel}
+			onPointerEnter={(e) => {
+				setHovered(true);
+				onPointerEnter?.(e);
+			}}
+			onPointerLeave={(e) => {
+				setHovered(false);
+				onPointerLeave?.(e);
+			}}
+			onFocus={(e) => {
+				setHovered(true);
+				onFocus?.(e);
+			}}
+			onBlur={(e) => {
+				setHovered(false);
+				onBlur?.(e);
+			}}
+			whileTap={disabled ? undefined : { scale: 0.96 }}
+			className={`relative inline-flex cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-xl border px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+			style={{
+				backgroundColor: softBg,
+				borderColor: showWave ? fillVar : softBorder,
+				color: showWave ? "var(--primary-foreground)" : "var(--foreground)",
+				transition: "color 220ms ease, border-color 220ms ease",
+				...style,
+			}}
+		>
+			<motion.span
+				aria-hidden="true"
+				className="pointer-events-none absolute inset-x-0 bottom-0 h-full"
+				initial={false}
+				animate={{ y: showWave ? "0%" : "185%" }}
+				transition={{ type: "spring", stiffness: 210, damping: 24 }}
+			>
+				<motion.svg
+					viewBox="0 0 240 28"
+					preserveAspectRatio="none"
+					className="absolute bottom-[calc(100%-2px)] left-0 h-[18px] w-[200%]"
+					animate={showWave ? { x: ["0%", "-50%"] } : { x: "0%" }}
+					transition={{ duration: 2.2, repeat: Infinity, ease: "linear" }}
+				>
+					<path
+						d="M0,14 C30,2 60,26 90,14 C120,2 150,26 180,14 C210,2 240,26 240,14 L240,28 L0,28 Z"
+						fill={fillVar}
+						fillOpacity="0.58"
+					/>
+				</motion.svg>
+				<motion.svg
+					viewBox="0 0 240 28"
+					preserveAspectRatio="none"
+					className="absolute bottom-[calc(100%-2px)] left-0 h-[14px] w-[200%]"
+					animate={showWave ? { x: ["-50%", "0%"] } : { x: "0%" }}
+					transition={{ duration: 1.5, repeat: Infinity, ease: "linear" }}
+				>
+					<path
+						d="M0,14 C30,26 60,2 90,14 C120,26 150,2 180,14 C210,26 240,2 240,14 L240,28 L0,28 Z"
+						fill={fillVar}
+					/>
+				</motion.svg>
+				<span className="block h-full w-full" style={{ backgroundColor: fillVar }} />
+			</motion.span>
+			<span className="relative z-10 inline-flex items-center gap-1.5">{children}</span>
+		</motion.button>
+	);
+});
+
+/* ===== 17. Ambient Pulse Frame (ld-ambient-pulse) ===== */
+export function AmbientPulseFrame({
+	active,
+	className = "",
+}: {
+	active?: boolean;
+	className?: string;
+}) {
+	const enabled = useUiEffect("ld-ambient-pulse");
+	const reduced = useClientReducedMotion();
+	if (!(active ?? enabled) || reduced) return null;
+	return (
+		<div
+			aria-hidden="true"
+			className={`lh-fx-ambient-pulse pointer-events-none fixed inset-0 z-[1] ${className}`}
+		/>
+	);
+}

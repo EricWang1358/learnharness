@@ -47,6 +47,14 @@ import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-e
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { ToolPartRenderer, transcriptToolDisplay } from "@/components/plugin-renderers";
+import { useUiEffect } from "@/components/ui-effects/hooks";
+import {
+	MagneticPill,
+	ProgressiveBlurEdge,
+	ShinyText,
+	TextMorph,
+	TracingBeam,
+} from "@/components/ui-effects/primitives";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MarkdownCopy } from "@/components/markdown-copy";
@@ -298,10 +306,21 @@ function DshWorkIndicator({ activity, prose }: { activity?: DshActivity; prose?:
  * host-managed submission evaluation. The spinner keeps its identity. */
 export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	const uiText = useUiText();
+	const shinyEnabled = useUiEffect("rb-shiny");
+	const morphEnabled = useUiEffect("mp-text-morph");
+	const label = process.env.LH_RELEASE_PREFIX === "dsh-" ? evaluating ? uiText("批改中…") : uiText("思考中…") : evaluating ? uiText("EVALUATING…") : uiText("THINKING…");
 	return (
 		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 			<BrailleSpinner label={evaluating ? uiText("Evaluating") : uiText("Thinking")} />
-			<Shimmer duration={1}>{process.env.LH_RELEASE_PREFIX === "dsh-" ? evaluating ? uiText("批改中…") : uiText("思考中…") : evaluating ? uiText("EVALUATING…") : uiText("THINKING…")}</Shimmer>
+			{shinyEnabled ? (
+				<ShinyText>
+					<TextMorph text={label} morphKey={evaluating ? "evaluating" : "thinking"} />
+				</ShinyText>
+			) : morphEnabled ? (
+				<TextMorph text={label} morphKey={evaluating ? "evaluating" : "thinking"} />
+			) : (
+				<Shimmer duration={1}>{label}</Shimmer>
+			)}
 		</span>
 	);
 }
@@ -894,6 +913,9 @@ export function Chat({
 
 	const localStream = status === "submitted" || status === "streaming";
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
+	const shinyEnabled = useUiEffect("rb-shiny");
+	const blurRevealEnabled = useUiEffect("rb-blur-reveal");
+	const magneticEnabled = useUiEffect("mp-magnetic-pill");
 	const markdownReply = kind !== "practice" && !busy && pathname === "/chat/" + encodeURIComponent(chatId)
 		? canonicalMessages.findLast(message => message.role === "assistant")
 		: undefined;
@@ -1533,6 +1555,18 @@ export function Chat({
 	// server's registry mutex is the structural gate; this is the
 	// affordance).
 	const [compacting, setCompacting] = useState(initiallyCompacting);
+	useEffect(() => {
+		if (typeof document === "undefined") return;
+		const root = document.documentElement;
+		if (busy || compacting) {
+			root.setAttribute("data-fx-state", "thinking");
+			return () => {
+				if (root.getAttribute("data-fx-state") === "thinking") root.removeAttribute("data-fx-state");
+			};
+		}
+		root.removeAttribute("data-fx-state");
+		return undefined;
+	}, [busy, compacting]);
 	submissionLive.current.ready = !compacting && reconciliation === "ready";
 	// A failed model response (issue #110): Retry keeps the saved input
 	// and completed work, without another learner message. Offered from
@@ -2139,7 +2173,8 @@ export function Chat({
 					// appear inline as graded records.
 					if (part.state === "output-available") {
 						return rendered(<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId}
-							explanationKey={JSON.stringify([part.sourceMessageId, part.sourceContentIndex])} />);
+							explanationKey={JSON.stringify([part.sourceMessageId, part.sourceContentIndex])}
+							restored={restoredRows.has(m.id || `m-${mi}`) || mi < newestTurnFrom} />);
 					}
 					return rendered(null, "plain-tool");
 				}
@@ -2289,8 +2324,17 @@ export function Chat({
 							aria-hidden="true"
 							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
 						>
-							<DumbbellIcon className="size-3" />
-							{workspace ? uiText("练习") : uiText("Practice")}
+							{magneticEnabled ? (
+								<MagneticPill className="pointer-events-none text-[11px] uppercase tracking-wide">
+									<DumbbellIcon className="size-3" />
+									{workspace ? uiText("练习") : uiText("Practice")}
+								</MagneticPill>
+							) : (
+								<>
+									<DumbbellIcon className="size-3" />
+									{workspace ? uiText("练习") : uiText("Practice")}
+								</>
+							)}
 						</span>
 					) : (
 						workspace?.state?.courses[chatId]?.mode === "create"
@@ -2303,6 +2347,9 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
+				<TracingBeam container={transcriptElement} />
+				<ProgressiveBlurEdge edge="top" className="opacity-65" />
+				<ProgressiveBlurEdge edge="bottom" className="opacity-65" />
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" targetScrollTop={transcriptScrollTarget} contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
@@ -2443,7 +2490,7 @@ export function Chat({
 									<Message from="assistant" className="max-w-full" data-transcript-row=""
 										data-restored-transcript-row={restoredRows.has(m.id || `m-${mi}`) ? "" : undefined}
 										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
-									<MessageContent className="w-full">
+									<MessageContent className={cn("w-full", blurRevealEnabled && !restoredRows.has(m.id || `m-${mi}`) && mi >= newestTurnFrom && "lh-fx-blur-reveal")}>
 											{renderAssistantParts(m, mi)}
 										</MessageContent>
 										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
@@ -2489,7 +2536,7 @@ export function Chat({
 							{compacting && (
 								<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 									<BrailleSpinner label={uiText("Compacting context")} />
-									<Shimmer duration={1}>{uiText("COMPACTING CONTEXT…")}</Shimmer>
+									{shinyEnabled ? <ShinyText>{uiText("COMPACTING CONTEXT…")}</ShinyText> : <Shimmer duration={1}>{uiText("COMPACTING CONTEXT…")}</Shimmer>}
 								</span>
 							)}
 							{process.env.LH_RELEASE_PREFIX === "dsh-" && busy && !compacting ? (
@@ -2502,7 +2549,7 @@ export function Chat({
 							) : dshRetrying ? (
 								<span role="status" data-testid="dsh-retry" className="flex items-center gap-2 font-ui text-xs font-medium text-muted-foreground">
 									<BrailleSpinner label={uiText("Retrying")} />
-									<Shimmer duration={1}>{uiText("DSH IS RETRYING…")}</Shimmer>
+									{shinyEnabled ? <ShinyText>{uiText("DSH IS RETRYING…")}</ShinyText> : <Shimmer duration={1}>{uiText("DSH IS RETRYING…")}</Shimmer>}
 								</span>
 							) : (status === "submitted" || turnInFlight) && (
 								<PendingTurnIndicator evaluating={evaluating} />
@@ -3196,6 +3243,7 @@ export function DockOverlay({
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const shellRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
+	const glassEnabled = useUiEffect("ld-glass-refract");
 	const mode = pluginQuestion ? `plugin-question:${pendingId}` : unreadablePlugin ? "unreadable-plugin-question" : pending
 		? `question:${pending.key}`
 		: practice
@@ -3597,7 +3645,7 @@ export function DockOverlay({
 						/>
 					)}
 					<div ref={shellRef} data-attachment-composer="" data-working={(mode === "chat" && composerWorking) || undefined}
-						className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
+						className={cn("pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg", glassEnabled && "lh-fx-glass")}>
 						{preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}

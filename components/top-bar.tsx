@@ -42,6 +42,7 @@
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { SidebarToggle } from "@/components/sidebar";
+import { useUiEffect } from "@/components/ui-effects/hooks";
 
 export function TopBar({
 	drag = true,
@@ -60,6 +61,7 @@ export function TopBar({
 }) {
 	const header = useRef<HTMLElement>(null);
 	const flow = useRef<HTMLDivElement>(null);
+	const glass = useUiEffect("ld-glass-refract");
 	const hasCompanionReveal = !!companionReveal;
 	useLayoutEffect(() => {
 		if (!header.current) return;
@@ -103,7 +105,7 @@ export function TopBar({
 		<header
 			ref={header}
 			onMouseDown={onMouseDown}
-			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-3 border-b border-border px-3${companionReveal ? " w-full min-w-0 max-w-full" : ""}`}
+			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}${glass ? "lh-fx-glass " : ""}lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-3 border-b border-border px-3${companionReveal ? " w-full min-w-0 max-w-full" : ""}`}
 		>
 			{companionReveal ? <>
 				<div ref={flow} data-top-bar-flow="" className="contents">{sidebarToggle && <SidebarToggle />}{children}</div>

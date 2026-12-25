@@ -26,6 +26,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import type { SearchEngineId } from "./search.ts";
+import { resolveUiEffects } from "./ui-effects.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
 	DISCLOSURE_KINDS,
@@ -259,6 +260,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 				italicColor: md.italicColor ?? factoryMd.italicColor,
 			},
 			expandByDefault: resolveExpandByDefault(appearance.expandByDefault),
+			uiEffects: resolveUiEffects(appearance.uiEffects),
 		},
 		graph: {
 			// Wave 7 collapse (owner ruling 2026-09-23): the master switch ONLY —

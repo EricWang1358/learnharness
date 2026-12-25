@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { SubmittedImages } from "./submitted-images";
 import { PathText } from "@/components/file-path-chip";
+import { ShinyText, SpringDisclosure } from "@/components/ui-effects/primitives";
 
 /** The unified user-thinking row (owner round, 2026-10-05): ONE visual
  *  language for every surface where the learner's own thinking renders —
@@ -91,12 +92,12 @@ export function ThinkingBlock({
 				aria-expanded={open}
 				className="flex w-full items-center gap-2 font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
 			>
-				{label}
+				<ShinyText>{label}</ShinyText>
 				<ChevronDownIcon className={cn("size-4 shrink-0 transition-transform motion-reduce:transition-none", open ? "rotate-180" : "rotate-0")} />
 			</button>
-			{open && (
+			<SpringDisclosure open={open}>
 				<div>{text && <span className="lh-prose mt-1.5 block whitespace-pre-wrap text-[15px] italic text-foreground/50"><PathText text={text} /></span>}<SubmittedImages images={images} /></div>
-			)}
+			</SpringDisclosure>
 		</div>
 	);
 }

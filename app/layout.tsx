@@ -3,6 +3,7 @@ import { JetBrains_Mono, Source_Sans_3 } from "next/font/google";
 import { connection } from "next/server";
 import "katex/dist/katex.min.css";
 import "./globals.css";
+import "./ui-effects.css";
 import "./dsh-settings.css";
 import "./dsh-workspace.css";
 import "./dsh-retest.css";
@@ -13,6 +14,7 @@ import { ServerEventsProvider } from "@/components/server-events";
 import { AppearanceProvider } from "@/components/settings/appearance";
 import UpdateBanner from "@/components/update-banner";
 import { PluginsProvider } from "@/components/plugins";
+import { resolveUiEffects, uiEffectCssVars, uiEffectRootAttrs } from "@/src/core";
 import { privateDshBetaRequested, readThemeBoot } from "@/src/server";
 
 // Chrome = JetBrains Mono, teaching prose = Source Sans 3, titles = CMU
@@ -32,12 +34,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	// prerendered route (settings) would bake the BUILD machine's record.
 	await connection();
 	const { uiLanguage, appearance, theme, vars } = readThemeBoot();
+	const uiEffectsResolved = resolveUiEffects(appearance?.uiEffects);
+	const htmlVars = { ...vars, ...uiEffectCssVars(uiEffectsResolved) };
+	const htmlFxAttrs = uiEffectRootAttrs(uiEffectsResolved);
 	const product = privateDshBetaRequested() && process.env.LH_WINDOWS_PRIVATE_DSH_PROFILE === "product-v1";
 	return (
 		<html
 			lang={uiLanguage === "zh" ? "zh-CN" : "en"}
 			className={`${theme.mode} ${ui.variable} ${prose.variable}`}
-			style={vars as React.CSSProperties}
+			style={htmlVars as React.CSSProperties}
+			{...htmlFxAttrs}
 			suppressHydrationWarning
 		>
 			<body className="min-h-dvh antialiased">

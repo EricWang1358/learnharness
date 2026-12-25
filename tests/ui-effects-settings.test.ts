@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+	ALL_UI_EFFECT_IDS,
+	COOL_UI_PROMPT_VERSION,
+	DEFAULT_UI_EFFECT_IDS,
+	FACTORY_SETTINGS,
+	parseUiEffects,
+	resolveSettings,
+	resolveUiEffects,
+	sanitizeUserSettings,
+	sanitizeUiEffects,
+	UI_EFFECT_GROUPS,
+	UI_EFFECT_INTENSITY_DEFAULT,
+	UI_EFFECT_INTENSITY_MAX,
+	UI_EFFECT_INTENSITY_MIN,
+	uiEffectCssVars,
+	uiEffectRootAttrs,
+} from "../src/core/index.ts";
+import { parseAppearanceSettingsBody } from "../src/server/settings-body.ts";
+import { resolveAppearance } from "../components/settings/appearance.tsx";
+
+const EXPECTED_21_IDS = [
+	// reactbits (3)
+	"rb-shiny",
+	"rb-blur-reveal",
+	"rb-text-pressure",
+	// aceternity (4)
+	"ac-beams",
+	"ac-glow-card",
+	"ac-tilt-card",
+	"ac-tracing-beam",
+	// motion-primitives (4)
+	"mp-sliding-num",
+	"mp-progressive-blur",
+	"mp-text-morph",
+	"mp-magnetic-pill",
+	// cult-ui (3)
+	"cu-texture-btn",
+	"cu-expandable-card",
+	"cu-shift-card",
+	// animate-ui (5)
+	"au-ripple-choice",
+	"au-spring-collapse",
+	"au-animated-check",
+	"au-flip-card",
+	"au-liquid-button",
+	// libraries-dev (2)
+	"ld-glass-refract",
+	"ld-ambient-pulse",
+] as const;
+
+describe("UI effects catalog & defaults", () => {
+	it("contains the exact 21 effect IDs across 6 groups with zero omissions or extras", () => {
+		assert.equal(UI_EFFECT_GROUPS.length, 6);
+		assert.equal(ALL_UI_EFFECT_IDS.length, 21);
+		assert.deepEqual([...ALL_UI_EFFECT_IDS], [...EXPECTED_21_IDS]);
+		assert.equal(new Set(ALL_UI_EFFECT_IDS).size, 21);
+	});
+
+	it("defaults all 21 effects ON at 1.0x intensity before answering prompt", () => {
+		assert.deepEqual([...DEFAULT_UI_EFFECT_IDS], [...EXPECTED_21_IDS]);
+		assert.equal(UI_EFFECT_INTENSITY_DEFAULT, 1.0);
+		assert.equal(COOL_UI_PROMPT_VERSION, "cool-ui-v1");
+
+		const eff = resolveSettings(null);
+		assert.deepEqual(eff.appearance.uiEffects.enabledIds, [...EXPECTED_21_IDS]);
+		assert.equal(eff.appearance.uiEffects.intensity, 1.0);
+		assert.deepEqual(eff.appearance.uiEffects.presets, {});
+		assert.equal(eff.appearance.uiEffects.promptVersion, undefined);
+
+		const app = resolveAppearance(undefined);
+		assert.deepEqual(app.uiEffects.enabledIds, [...EXPECTED_21_IDS]);
+		assert.equal(app.uiEffects.intensity, 1.0);
+		assert.deepEqual(FACTORY_SETTINGS.appearance.uiEffects.enabledIds, [...EXPECTED_21_IDS]);
+	});
+
+	it("generates deterministic root attrs and CSS vars", () => {
+		const allOn = resolveUiEffects(undefined);
+		const onAttrs = uiEffectRootAttrs(allOn);
+		assert.equal(onAttrs["data-ui-effects"], "on");
+		for (const id of EXPECTED_21_IDS) {
+			assert.equal(onAttrs[`data-fx-${id}`], "on");
+		}
+		assert.deepEqual(uiEffectCssVars(allOn), { "--fx-intensity": "1" });
+
+		const allOff = resolveUiEffects({ enabledIds: [], intensity: 0.6 });
+		const offAttrs = uiEffectRootAttrs(allOff);
+		assert.equal(offAttrs["data-ui-effects"], "off");
+		for (const id of EXPECTED_21_IDS) {
+			assert.equal(offAttrs[`data-fx-${id}`], "off");
+		}
+		assert.deepEqual(uiEffectCssVars(allOff), { "--fx-intensity": "0.6" });
+	});
+});
+
+describe("sanitizeUiEffects (lenient disk read side)", () => {
+	it("returns undefined for non-objects", () => {
+		assert.equal(sanitizeUiEffects(null), undefined);
+		assert.equal(sanitizeUiEffects("on"), undefined);
+		assert.equal(sanitizeUiEffects([]), undefined);
+	});
+
+	it("dedupes valid IDs, drops unknown IDs, preserves explicit empty array", () => {
+		const cleaned = sanitizeUiEffects({
+			enabledIds: ["rb-shiny", "bogus-id", "rb-shiny", "ld-glass-refract", 42],
+		});
+		assert.deepEqual(cleaned?.enabledIds, ["rb-shiny", "ld-glass-refract"]);
+
+		const empty = sanitizeUiEffects({ enabledIds: [] });
+		assert.deepEqual(empty?.enabledIds, []);
+	});
+
+	it("clamps intensity to [0.4, 1.8] and drops non-finite values", () => {
+		assert.equal(sanitizeUiEffects({ intensity: 0.1 })?.intensity, UI_EFFECT_INTENSITY_MIN);
+		assert.equal(sanitizeUiEffects({ intensity: 3.5 })?.intensity, UI_EFFECT_INTENSITY_MAX);
+		assert.equal(sanitizeUiEffects({ intensity: 1.256 })?.intensity, 1.26);
+		assert.equal(sanitizeUiEffects({ intensity: Number.NaN })?.intensity, undefined);
+		assert.equal(sanitizeUiEffects({ intensity: Number.POSITIVE_INFINITY })?.intensity, undefined);
+		assert.equal(sanitizeUiEffects({ intensity: "high" })?.intensity, undefined);
+	});
+
+	it("sanitizes preset slots 1/2/3 and drops invalid slots", () => {
+		const cleaned = sanitizeUiEffects({
+			presets: {
+				"1": { enabledIds: ["rb-shiny", "bad", "rb-shiny"], intensity: 0.2 },
+				"2": { enabledIds: [], intensity: 2.9 },
+				"4": { enabledIds: ["rb-shiny"], intensity: 1.0 },
+				"3": { enabledIds: "bad", intensity: 1.0 },
+			},
+			promptVersion: " cool-ui-v1 ",
+		});
+		assert.deepEqual(cleaned?.presets, {
+			"1": { enabledIds: ["rb-shiny"], intensity: 0.4 },
+			"2": { enabledIds: [], intensity: 1.8 },
+		});
+		assert.equal(cleaned?.promptVersion, "cool-ui-v1");
+	});
+
+	it("integrates cleanly through sanitizeUserSettings", () => {
+		const record = sanitizeUserSettings({
+			version: 1,
+			appearance: {
+				theme: "default",
+				uiEffects: { enabledIds: ["ac-beams", "invalid"], intensity: 5 },
+			},
+		});
+		assert.deepEqual(record?.appearance?.uiEffects, {
+			enabledIds: ["ac-beams"],
+			intensity: 1.8,
+		});
+	});
+});
+
+describe("parseUiEffects & parseAppearanceSettingsBody (strict PUT write side)", () => {
+	it("accepts valid full payloads including presets 1/2/3 and promptVersion", () => {
+		const payload = {
+			enabledIds: ["rb-shiny", "rb-shiny", "au-flip-card"],
+			intensity: 1.3,
+			presets: {
+				"1": { enabledIds: ["rb-shiny"], intensity: 0.8 },
+				"2": { enabledIds: [], intensity: 0.4 },
+				"3": { enabledIds: [...EXPECTED_21_IDS], intensity: 1.8 },
+			},
+			promptVersion: COOL_UI_PROMPT_VERSION,
+		};
+		const parsed = parseUiEffects(payload);
+		assert.ok(parsed.ok);
+		assert.deepEqual(parsed.value.enabledIds, ["rb-shiny", "au-flip-card"]);
+		assert.equal(parsed.value.intensity, 1.3);
+		assert.equal(parsed.value.promptVersion, COOL_UI_PROMPT_VERSION);
+
+		const body = parseAppearanceSettingsBody({ uiEffects: payload });
+		assert.ok(body.ok);
+		assert.deepEqual(body.settings.uiEffects?.enabledIds, ["rb-shiny", "au-flip-card"]);
+	});
+
+	it("accepts explicit empty enabledIds (all off / plain mode)", () => {
+		const body = parseAppearanceSettingsBody({
+			uiEffects: { enabledIds: [], promptVersion: COOL_UI_PROMPT_VERSION },
+		});
+		assert.ok(body.ok);
+		assert.deepEqual(body.settings.uiEffects, {
+			enabledIds: [],
+			promptVersion: COOL_UI_PROMPT_VERSION,
+		});
+	});
+
+	it("rejects invalid IDs, out-of-range intensity, bad preset keys/values, and malformed promptVersion", () => {
+		const badCases: unknown[] = [
+			"on",
+			null,
+			[],
+			{ enabledIds: "rb-shiny" },
+			{ enabledIds: ["not-a-real-effect"] },
+			{ intensity: 0.39 },
+			{ intensity: 1.81 },
+			{ intensity: Number.NaN },
+			{ intensity: "1.0" },
+			{ presets: [] },
+			{ presets: { "4": { enabledIds: [], intensity: 1.0 } } },
+			{ presets: { "1": { enabledIds: ["bad"], intensity: 1.0 } } },
+			{ presets: { "2": { enabledIds: [], intensity: 2.0 } } },
+			{ presets: { "3": "invalid" } },
+			{ promptVersion: "" },
+			{ promptVersion: 123 },
+			{ promptVersion: "x".repeat(65) },
+		];
+		for (const bad of badCases) {
+			assert.equal(parseUiEffects(bad).ok, false, JSON.stringify(bad));
+			assert.equal(parseAppearanceSettingsBody({ uiEffects: bad }).ok, false, JSON.stringify(bad));
+		}
+	});
+
+	it("never throws when enabledIds contains objects without callable toString", () => {
+		const nullProto = Object.create(null) as Record<string, unknown>;
+		const badToString = { toString: 42 };
+		for (const weird of [nullProto, badToString]) {
+			const parsed = parseUiEffects({ enabledIds: [weird] });
+			assert.equal(parsed.ok, false);
+			if (!parsed.ok) assert.match(parsed.error, /unknown uiEffects id object/);
+
+			const presetParsed = parseUiEffects({
+				presets: { "1": { enabledIds: [weird], intensity: 1.0 } },
+			});
+			assert.equal(presetParsed.ok, false);
+			if (!presetParsed.ok) assert.match(presetParsed.error, /unknown uiEffects id object in presets\.1/);
+
+			assert.deepEqual(sanitizeUiEffects({ enabledIds: [weird, "rb-shiny"] }), {
+				enabledIds: ["rb-shiny"],
+			});
+		}
+	});
+});

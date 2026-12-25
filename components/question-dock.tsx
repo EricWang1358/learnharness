@@ -66,6 +66,8 @@ import {
 } from "@/components/question-layout";
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
 import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, trackReadingPosition, visibleFocused } from "@/components/dock-switch";
+import { useUiEffect } from "@/components/ui-effects/hooks";
+import { BlurReveal, LiquidButton, spawnRipple, trackGlowPointer } from "@/components/ui-effects/primitives";
 
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
 
@@ -424,6 +426,11 @@ function QuestionDockForm({
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const uiText = useUiText();
 	const kind = toolQuestionKind(toolName);
+	const glowEnabled = useUiEffect("ac-glow-card");
+	const rippleEnabled = useUiEffect("au-ripple-choice");
+	const textureEnabled = useUiEffect("cu-texture-btn");
+	const liquidEnabled = useUiEffect("au-liquid-button");
+	const glassEnabled = useUiEffect("ld-glass-refract");
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(active && onPrepareSubmission), imageDraft);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -914,7 +921,9 @@ function QuestionDockForm({
 				{qd.mode === "multi-select" && " · " + uiText("select all that apply")}
 			</div>
 			<div className={QC_QUESTION}>
-				<ToolContentResponse className="lh-question-text">{qd.question}</ToolContentResponse>
+				<BlurReveal key={toolCallId}>
+					<ToolContentResponse className="lh-question-text">{qd.question}</ToolContentResponse>
+				</BlurReveal>
 			</div>
 			{input.details && (
 				<div className={QC_CONTEXT}>
@@ -950,15 +959,17 @@ function QuestionDockForm({
 				{kind === "quiz" && (
 					<button
 						type="button"
-						onClick={() =>
-							setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }))
-						}
+						onClick={(e) => {
+							if (rippleEnabled) spawnRipple(e.currentTarget, e.clientX, e.clientY);
+							setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
+						}}
 						data-kbdrow={optionCount}
 						aria-pressed={sel.dontKnow}
 						className={cn(
 							// Option-row layout + radio circle (owner); the dashed
 							// outline stays — this is the deliberate non-answer.
 							QC_OPTION_ROW, "border-dashed",
+							rippleEnabled && "relative overflow-hidden",
 							sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
 							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
 						)}
@@ -1030,7 +1041,13 @@ function QuestionDockForm({
 	);
 
 	return (
-		<div ref={rootRef} data-testid="question-dock" data-question-layout={columns ? "columns" : "stacked"} className="relative">
+		<div
+			ref={rootRef}
+			data-testid="question-dock"
+			data-question-layout={columns ? "columns" : "stacked"}
+			onPointerMove={glowEnabled ? trackGlowPointer : undefined}
+			className={cn("relative", glowEnabled && "lh-fx-glow-edge")}
+		>
 			<CaseMaterial key={toolCallId} input={input} />
 			{/* ONE subtree for both arrangements (identity is what keeps focus,
 			    the Other caret, scroll positions and an active drag across a
@@ -1085,7 +1102,12 @@ function QuestionDockForm({
 				<div
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
 					data-dock-answer={dshCourse ? "" : undefined}
-					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+					onPointerMove={glowEnabled ? trackGlowPointer : undefined}
+					className={cn(
+						"rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50",
+						glowEnabled && "lh-fx-glow-edge",
+						glassEnabled && "lh-fx-glass",
+					)}
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						{dshCourse ? qd.mode === "text" ? uiText("你的回答") : uiText("你的思路") : qd.mode === "text" ? uiText("Your answer") : uiText("YOUR THINKING")}
@@ -1184,13 +1206,23 @@ function QuestionDockForm({
 						<span aria-hidden className={cn("pl-1.5 text-xs text-muted-foreground", classroomActions && "hidden @min-[500px]:inline")}>
 								{dshCourse ? compactionRunning ? uiText("整理上下文…") : uiText(requireModifier ? "Ctrl ↵ 提交 · ↵ 换行" : "↵ 提交 · ⇧↵ 换行") : compactionRunning ? uiText("compacting session…") : uiText("↵ submits · ⇧↵ newline")}
 						</span>
-						<Button
-							type="submit"
-							disabled={!canSubmit || compactionRunning || preparing}
-							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
-						>
-							{dshCourse ? uiText("提交答案") : uiText("Submit answer")}
-						</Button>
+						{liquidEnabled ? (
+							<LiquidButton
+								type="submit"
+								disabled={!canSubmit || compactionRunning || preparing}
+								className={cn("ml-auto h-9 !rounded-[6px] !px-3.5 !py-0 text-sm font-medium", textureEnabled && "lh-fx-texture-btn")}
+							>
+								{dshCourse ? uiText("提交答案") : uiText("Submit answer")}
+							</LiquidButton>
+						) : (
+							<Button
+								type="submit"
+								disabled={!canSubmit || compactionRunning || preparing}
+								className={cn("ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium", textureEnabled && "lh-fx-texture-btn")}
+							>
+								{dshCourse ? uiText("提交答案") : uiText("Submit answer")}
+							</Button>
+						)}
 					</div>
 				</div>
 			</form>

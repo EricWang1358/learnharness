@@ -34,7 +34,7 @@ import {
 	type ReactElement,
 	type ReactNode,
 } from "react";
-import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, type LucideIcon } from "lucide-react";
+import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, SparklesIcon, WaypointsIcon, type LucideIcon } from "lucide-react";
 import { LanguagePicker, useChangeLanguage } from "../ui-language";
 import { HostDialog } from "@/components/host-dialog";
 import { PluginIdentityIcon } from "@/components/plugin-icon";
@@ -79,6 +79,7 @@ import { SettingsNotice, VoiceActivityNotice, VoiceSettingsNotice, type Settings
 import { PreferenceDefaultsPanel } from "./preference-defaults";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
+import { UiEffectsSection } from "./ui-effects-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { PluginsSection } from "./plugins-section.tsx";
 import { PluginSettingsPage } from "./plugin-settings-page.tsx";
@@ -93,6 +94,7 @@ const SECTIONS = [
 	{ id: "keys", label: "Providers", icon: KeyIcon },
 	{ id: "agent", label: "Agent", icon: BotIcon },
 	{ id: "appearance", label: "Appearance", icon: PaletteIcon },
+	{ id: "ui-effects", label: "UI Effects", icon: SparklesIcon },
 	{ id: "graph", label: "Graph", icon: WaypointsIcon },
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
 	{ id: "general", label: "General", icon: SettingsIcon },
@@ -110,6 +112,7 @@ const dshSections = [
 	{ id: "teaching", label: "学习偏好", icon: GraduationCap },
 	{ id: "classroom", label: "阅读与作答", icon: BookOpenText },
 	{ id: "appearance", label: "外观", icon: PaletteIcon },
+	{ id: "ui-effects", label: "UI 特效", icon: SparklesIcon },
 	{ id: "graph", label: "知识图谱", icon: WaypointsIcon },
 	{ id: "keyboard", label: "快捷键", icon: KeyboardIcon },
 	{ id: "defaults", label: "恢复默认设置", icon: RotateCcw },
@@ -157,8 +160,16 @@ export function SettingsDialogProvider({
 			const pluginId: unknown = (event as CustomEvent<unknown>).detail;
 			if (typeof pluginId === "string") open(`plugin:${pluginId}`);
 		};
+		const onOpenSection = (event: Event) => {
+			const section: unknown = (event as CustomEvent<unknown>).detail;
+			if (typeof section === "string") open(section);
+		};
 		window.addEventListener("lh:open-plugin-settings", onPluginSettings);
-		return () => window.removeEventListener("lh:open-plugin-settings", onPluginSettings);
+		window.addEventListener("lh:open-settings", onOpenSection);
+		return () => {
+			window.removeEventListener("lh:open-plugin-settings", onPluginSettings);
+			window.removeEventListener("lh:open-settings", onOpenSection);
+		};
 	}, [open]);
 	return (
 		<ChatGPTUIProvider><NativeSubscriptionUIProvider><WriteOrderContext.Provider value={writeOrder}><DialogContext.Provider value={{ open }}>
@@ -693,6 +704,19 @@ export function SettingsDialogBody({
 										}
 									/>
 									<StartExpandedSwitches onToggle={toggleDisclosure} />
+								</SettingsSection>
+							)}
+							{active === "ui-effects" && (
+								<SettingsSection
+									title={dshWindows ? uiText("UI 特效") : uiText("UI Effects")}
+									testid="section-ui-effects"
+								>
+									<UiEffectsSection
+										appearance={record.appearance}
+										onSectionChange={(next: AppearanceSettings, field) =>
+											write("appearance", next, undefined, field)
+										}
+									/>
 								</SettingsSection>
 							)}
 							{active === "graph" && (

@@ -1,6 +1,10 @@
+"use client";
+
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { GlyphMark } from "@/components/ui/glyph-mark";
+import { useUiEffect } from "@/components/ui-effects/hooks";
+import { AnimatedCheck, spawnRipple } from "@/components/ui-effects/primitives";
 
 // Shared with the detached native layout stand-in; no selection or grading policy.
 export const QC_OPTION_LIST = "flex flex-col gap-[var(--lh-choice-spacing,0.5rem)] pb-2";
@@ -20,11 +24,16 @@ export function QuestionOptionMark({ multiple, selected, letter }: { multiple: b
 }
 
 /** One ordinary option; callers own keys, policy, focus and meaning. */
-export function QuestionOptionRow({ multiple, selected, highlighted, letter, children, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
+export function QuestionOptionRow({ multiple, selected, highlighted, letter, children, className, onClick, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
 	multiple: boolean; selected: boolean; highlighted?: boolean; letter?: string; children: ReactNode;
 }) {
+	const ripple = useUiEffect("au-ripple-choice");
 	return <button type="button" role={multiple ? "checkbox" : "radio"} aria-checked={selected} {...props}
-		className={cn(QC_OPTION_ROW, selected ? "border-primary bg-accent" : "hover:bg-accent/50",
+		onClick={(e) => {
+			if (ripple) spawnRipple(e.currentTarget, e.clientX, e.clientY);
+			onClick?.(e);
+		}}
+		className={cn(QC_OPTION_ROW, ripple && "relative overflow-hidden", selected ? "border-primary bg-accent" : "hover:bg-accent/50",
 			highlighted && !selected && "ring-1 ring-border bg-accent/40", className)}>
 		<QuestionOptionMark multiple={multiple} selected={selected} letter={letter} />
 		<span className={QC_OPTION_LABEL}>{children}</span>
@@ -35,6 +44,7 @@ export function QuestionOptionRow({ multiple, selected, highlighted, letter, chi
 export function AnsweredOptionRow({ selected, correct, letter, children, className, ...props }: HTMLAttributes<HTMLDivElement> & {
 	selected: boolean; correct?: boolean; letter?: string; children: ReactNode;
 }) {
+	const animatedCheck = useUiEffect("au-animated-check");
 	return <div {...props} className={cn("flex items-center gap-2 rounded-lg border px-3 py-1.5",
 		selected && correct === true && "border-success/60 bg-success/10",
 		selected && correct === false && "border-error/60 bg-error/10",
@@ -43,7 +53,8 @@ export function AnsweredOptionRow({ selected, correct, letter, children, classNa
 		{letter && <span data-option-letter={letter} className="w-3 shrink-0 text-center text-xs font-medium text-muted-foreground/70">{letter}</span>}
 		{correct !== undefined && <span aria-hidden data-mark={correct ? "check" : selected ? "x" : undefined}
 			className={cn("flex shrink-0 items-center", correct && "text-success", selected && !correct && "text-error")}>
-			{(correct || selected) && <GlyphMark kind={correct ? "check" : "x"} className="size-3.5" />}
+			{correct ? (animatedCheck ? <AnimatedCheck checked className="size-3.5" /> : <GlyphMark kind="check" className="size-3.5" />)
+				: selected && <GlyphMark kind="x" className="size-3.5" />}
 		</span>}
 		<span data-answered-option-label="" className={cn(QC_OPTION_LABEL, !selected && "text-muted-foreground")}>{children}</span>
 	</div>;

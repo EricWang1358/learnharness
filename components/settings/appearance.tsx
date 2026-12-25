@@ -40,15 +40,22 @@ import {
 	FACTORY_SETTINGS,
 	resolveExpandByDefault,
 	resolveTheme,
+	resolveUiEffects,
 	themeVars,
+	uiEffectRootAttrs,
 	type AppearanceSettings,
 	type RenderedMode,
 	type Theme,
 	type ThemeColors,
+	type UiEffectId,
+	type UiEffectsSettings,
 	type UserSettings,
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
 import { notifySettingsSaved } from "@/components/settings-signal";
+import { UiEffectsContext } from "@/components/ui-effects/hooks";
+import { AmbientPulseFrame } from "@/components/ui-effects/primitives";
+import { CoolUiPrompt } from "@/components/ui-effects/cool-ui-prompt";
 import { useUiText } from "../ui-language";
 import {
 	isConfirmedSettingsSection,
@@ -86,6 +93,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 			italicColor: delta?.mdRendering?.italicColor ?? f.mdRendering.italicColor,
 		},
 		expandByDefault: resolveExpandByDefault(delta?.expandByDefault),
+		uiEffects: resolveUiEffects(delta?.uiEffects),
 	};
 }
 
@@ -215,6 +223,7 @@ export function AppearanceProvider({
 	const uiText = useUiText();
 	const [delta, setDelta] = useState<AppearanceSettings | undefined>(initialAppearance);
 	const [previewProseSize, setPreviewProseSize] = useState<number | null>(null);
+	const [previewUiEffects, setPreviewUiEffects] = useState<UiEffectsSettings | null>(null);
 	const [zoomError, setZoomError] = useState<ZoomSaveError | null>(null);
 	const [themes, setThemes] = useState<Theme[]>(() =>
 		initialTheme.builtin ? [...BUILTIN_THEMES] : [...BUILTIN_THEMES, initialTheme],
@@ -227,11 +236,18 @@ export function AppearanceProvider({
 	const zoomInFlightRef = useRef(0);
 	const mountedRef = useRef(true);
 	const appliedRef = useRef<string>("");
-	const effectiveDelta = useMemo(
-		() => (previewProseSize === null ? delta : { ...delta, proseFontSize: previewProseSize }),
-		[delta, previewProseSize],
-	);
+	const effectiveDelta = useMemo(() => {
+		let next = delta;
+		if (previewProseSize !== null) next = { ...next, proseFontSize: previewProseSize };
+		if (previewUiEffects !== null) next = { ...next, uiEffects: previewUiEffects };
+		return next;
+	}, [delta, previewProseSize, previewUiEffects]);
 	const appearance = useMemo(() => resolveAppearance(effectiveDelta), [effectiveDelta]);
+	const resolvedUiEffects = appearance.uiEffects;
+	const enabledUiEffectSet = useMemo<ReadonlySet<UiEffectId>>(
+		() => new Set<UiEffectId>(resolvedUiEffects.enabledIds),
+		[resolvedUiEffects.enabledIds],
+	);
 	const activeTheme = useMemo(
 		() => resolveTheme(appearance.theme, themes.filter((t) => !t.builtin)),
 		[appearance.theme, themes],
@@ -279,6 +295,17 @@ export function AppearanceProvider({
 			appliedNamesRef.current.add(name);
 		}
 	}, [key, vars]);
+
+	// Sync Cool UI attributes and intensity var onto <html> immediately so
+	// CSS selectors and live slider previews react on the very next frame.
+	useInsertionEffect(() => {
+		const root = document.documentElement;
+		const attrs = uiEffectRootAttrs(resolvedUiEffects);
+		for (const [attr, value] of Object.entries(attrs)) {
+			root.setAttribute(attr, value);
+		}
+		root.style.setProperty("--fx-intensity", String(resolvedUiEffects.intensity));
+	}, [resolvedUiEffects]);
 
 	// A changed Start expanded switch becomes the state of every block of
 	// its kind, replacing any keyboard toggle of that kind.
@@ -447,8 +474,71 @@ export function AppearanceProvider({
 		// There is no startup settings GET to race this save: the layout
 		// seeds the record synchronously into the provider's initial state.
 		canonicalAppearanceRef.current = next;
+		setPreviewUiEffects(null);
 		setDelta(next);
 	}, []);
+
+	const saveUiEffects = useCallback(
+		async (updater: (current: UiEffectsSettings | undefined) => UiEffectsSettings): Promise<boolean> => {
+			const authority = writeOrder.current;
+			while (authority.promptDeletion) await authority.promptDeletion;
+			const previousTail = authority.dshSave;
+			const priorInFlight = [...authority.inFlight];
+			const done = settingsCompletion();
+			authority.dshSave = done.promise;
+			const ticket = ++authority.issued;
+			authority.pendingWrites++;
+			try {
+				if (previousTail) await previousTail;
+				if (priorInFlight.length) await Promise.allSettled(priorInFlight);
+				const base = authority.record ? authority.record.appearance : canonicalAppearanceRef.current;
+				const nextUiEffects = updater(base?.uiEffects);
+				const payload: AppearanceSettings = { ...base, uiEffects: nextUiEffects };
+				const res = await fetch("/api/settings/appearance", {
+					method: "PUT",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(payload),
+				});
+				if (!res.ok) return false;
+				const reply = (await res.json().catch(() => null)) as {
+					settings?: UserSettings;
+					fileAccessError?: string;
+				} | null;
+				if (!isConfirmedSettingsSection(reply, "appearance")) return false;
+				const stored = reply.settings;
+				if (ticket >= authority.acknowledged) {
+					authority.acknowledged = ticket;
+					authority.record = stored;
+					if (reply.fileAccessError !== undefined) authority.fileAccessError = reply.fileAccessError;
+					for (const apply of authority.listeners) apply(stored, authority.fileAccessError ?? null);
+					canonicalAppearanceRef.current = stored.appearance;
+					if (mountedRef.current) {
+						setPreviewUiEffects(null);
+						setDelta(stored.appearance);
+					}
+					if (typeof window !== "undefined") notifySettingsSaved("appearance");
+				}
+				return true;
+			} catch {
+				return false;
+			} finally {
+				authority.pendingWrites--;
+				if (authority.dshSave === done.promise) authority.dshSave = undefined;
+				done.resolve();
+			}
+		},
+		[],
+	);
+
+	const uiEffectsContextValue = useMemo(
+		() => ({
+			resolved: resolvedUiEffects,
+			enabledSet: enabledUiEffectSet,
+			setPreview: setPreviewUiEffects,
+			saveUiEffects,
+		}),
+		[resolvedUiEffects, enabledUiEffectSet, saveUiEffects],
+	);
 
 	const value = useMemo(
 		() => ({
@@ -470,31 +560,35 @@ export function AppearanceProvider({
 	return (
 		<SettingsWriteOrderContext.Provider value={writeOrder}>
 			<AppearanceContext.Provider value={value}>
-				{children}
-				{zoomError && zoomErrorText && (
-					<div
-						role="alert"
-						data-testid="appearance-zoom-error"
-						className="fixed right-4 bottom-4 z-50 flex w-[min(23rem,calc(100vw-2rem))] items-start gap-2.5 rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg"
-					>
-						<TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
-						<div className="min-w-0 flex-1 space-y-0.5">
-							<p className="font-medium leading-snug">{zoomErrorText}</p>
-							{zoomError.kind === "http" && (
-								<p className="text-muted-foreground">HTTP {zoomError.status}</p>
-							)}
-						</div>
-						<button
-							type="button"
-							aria-label={uiText("关闭提示")}
-							data-testid="appearance-zoom-error-dismiss"
-							onClick={() => setZoomError(null)}
-							className="shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				<UiEffectsContext.Provider value={uiEffectsContextValue}>
+					{children}
+					<AmbientPulseFrame />
+					{!skipCatalog && <CoolUiPrompt />}
+					{zoomError && zoomErrorText && (
+						<div
+							role="alert"
+							data-testid="appearance-zoom-error"
+							className="fixed right-4 bottom-4 z-50 flex w-[min(23rem,calc(100vw-2rem))] items-start gap-2.5 rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg"
 						>
-							<X aria-hidden="true" className="size-3.5" />
-						</button>
-					</div>
-				)}
+							<TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+							<div className="min-w-0 flex-1 space-y-0.5">
+								<p className="font-medium leading-snug">{zoomErrorText}</p>
+								{zoomError.kind === "http" && (
+									<p className="text-muted-foreground">HTTP {zoomError.status}</p>
+								)}
+							</div>
+							<button
+								type="button"
+								aria-label={uiText("关闭提示")}
+								data-testid="appearance-zoom-error-dismiss"
+								onClick={() => setZoomError(null)}
+								className="shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							>
+								<X aria-hidden="true" className="size-3.5" />
+							</button>
+						</div>
+					)}
+				</UiEffectsContext.Provider>
 			</AppearanceContext.Provider>
 		</SettingsWriteOrderContext.Provider>
 	);

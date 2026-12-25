@@ -23,6 +23,9 @@ import {
 	rootRem,
 } from "@/components/question-layout";
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
+import { cn } from "@/lib/utils";
+import { useUiEffect } from "@/components/ui-effects/hooks";
+import { ExpandablePanel, FlipCard, SlidingNumber, trackGlowPointer } from "@/components/ui-effects/primitives";
 
 /** The nearest scrolling ancestor (the transcript), for "near the screen". */
 function scrollParent(el: HTMLElement): HTMLElement | null {
@@ -42,11 +45,15 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * client — the card reveals his answer, the committed correct answer, and
  * the explanation, with NO verdict chips (owner ruling 2026-09-27).
  */
-export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanationKey }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; explanationKey?: string }) {
+export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanationKey, restored = false }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; explanationKey?: string; restored?: boolean }) {
 	const uiText = useUiText();
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
 	const [whyOpen, setWhyOpen] = useDisclosure("why"); // the tucked explanation (predictions, owner 2026-10-03)
+	const [flipOpen, setFlipOpen] = useState(false);
+	const glowEnabled = useUiEffect("ac-glow-card");
+	const rippleEnabled = useUiEffect("au-ripple-choice");
+	const flipCardEnabled = useUiEffect("au-flip-card");
 
 	// ADAPT QUESTION LAYOUT on the record (owner, session-appearance-layout):
 	// an answered question gets two columns exactly when its question card
@@ -166,10 +173,21 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanati
 		    the bottom rhythm when a row ends the card. */}
 		<div
 			ref={cardRef}
-			className="rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
+			onPointerMove={glowEnabled ? trackGlowPointer : undefined}
+			className={cn(
+				"rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0",
+				glowEnabled && "lh-fx-glow-edge",
+				rippleEnabled && isQuiz && !answer.dontKnow && !restored && "relative overflow-hidden",
+				rippleEnabled && isQuiz && !answer.dontKnow && !restored && !answer.correct && "lh-fx-wrong-shake",
+			)}
 			data-testid="answered-card"
 			data-question-layout={columns ? "columns" : "stacked"}
 		>
+			{rippleEnabled && isQuiz && !answer.dontKnow && !restored && answer.correct && (
+				<span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
+					<span className="lh-fx-correct-sweep block h-full w-1/3" style={{ background: "linear-gradient(90deg, transparent, color-mix(in oklab, var(--lh-success) 24%, transparent), transparent)" }} />
+				</span>
+			)}
 			<CaseMaterial input={input} history />
 			{/* Two columns (Adapt question layout): question left; options,
 			    confidence and the answer right, centered; everything else full
@@ -288,14 +306,14 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanati
 					>
 						{dsh ? whyOpen ? uiText("收起解析") : uiText("查看解析") : whyOpen ? uiText("Hide why") : uiText("Why")}
 					</button>
-					{whyOpen && (
+					<ExpandablePanel open={whyOpen}>
 						<div data-open-explanation={explanationKey} className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
 							<span className="font-medium text-muted-foreground">{dsh ? uiText("解析") : uiText("Why:")}{" "}</span>
 							{/* Keep the first paragraph beside the label, not every paragraph:
 							   later paragraphs must retain their recovered document structure. */}
 							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse>
 						</div>
-					)}
+					</ExpandablePanel>
 				</div>
 			)}
 
@@ -306,6 +324,58 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanati
 				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
 					<span className="font-medium text-foreground">{dsh ? uiText("参考答案") : uiText("The answer:")}{" "}</span>
 					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
+				</div>
+			)}
+
+			{flipCardEnabled && ((isQuiz && answer.explanation) || (isExplain && answer.committed)) && (
+				<div className="mt-2">
+					<button
+						type="button"
+						onClick={() => setFlipOpen((v) => !v)}
+						aria-expanded={flipOpen}
+						className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+					>
+						{flipOpen ? (dsh ? uiText("收起闪卡") : uiText("Hide flip card")) : (dsh ? uiText("闪卡复习") : uiText("Flip card"))}
+					</button>
+					{flipOpen && (
+						<FlipCard
+							className="mt-2"
+							frontLabel={dsh ? uiText("翻看解析") : uiText("Show explanation")}
+							backLabel={dsh ? uiText("翻回题目") : uiText("Show question")}
+							front={
+								<div className="space-y-2 text-sm">
+									<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+										<span className="font-medium uppercase tracking-wide">{label}</span>
+										{isQuiz && answer.confidence != null && (
+											<span className="tabular-nums">
+												<SlidingNumber value={`${answer.confidence}%`} />
+											</span>
+										)}
+									</div>
+									<ToolContentResponse className="lh-question-text font-medium">{answer.questionText}</ToolContentResponse>
+									{answer.answers.length > 0 && (
+										<div className="text-xs text-muted-foreground">
+											{dsh ? uiText("你的选择：") : uiText("Your answer: ")}
+											{answer.answers.map((a) => a.label).join(" / ")}
+										</div>
+									)}
+									{answer.text && (
+										<div className="text-xs text-muted-foreground">“<PathText text={answer.text} />”</div>
+									)}
+								</div>
+							}
+							back={
+								<div className="space-y-2 text-sm">
+									<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+										{isQuiz ? (answer.dontKnow ? uiText("未作答") : answer.correct ? uiText("正确") : uiText("错误")) : (dsh ? uiText("参考答案") : uiText("The answer:"))}
+									</div>
+									<ToolContentResponse className="lh-question-text text-foreground/85">
+										{(isQuiz ? answer.explanation : answer.committed) ?? ""}
+									</ToolContentResponse>
+								</div>
+							}
+						/>
+					)}
 				</div>
 			)}
 		</div>

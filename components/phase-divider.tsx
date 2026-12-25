@@ -1,5 +1,6 @@
 import { useUiLanguage, useUiText } from "./ui-language";
 import type { Phase3 } from "@/src/core";
+import { ShinyText, TextMorph } from "@/components/ui-effects/primitives";
 
 /**
  * The in-session phase presentation (owner, minimal-color round —
@@ -42,6 +43,7 @@ const CHIP_LABEL: Record<Phase3, string> = dsh ? { probe: "摸底", plan: "规�
  *  target. */
 export function PhaseChip({ phase }: { phase: Phase3 | "closed" }) {
 	const uiText = useUiText();
+	const label = phase === "closed" ? uiText("已结课") : uiText(CHIP_LABEL[phase]);
 	return (
 		<span
 			data-testid="phase-chip"
@@ -49,7 +51,7 @@ export function PhaseChip({ phase }: { phase: Phase3 | "closed" }) {
 			aria-hidden="true"
 			className="pointer-events-none flex shrink-0 select-none items-center text-xs font-medium uppercase tracking-wide text-muted-foreground"
 		>
-			{phase === "closed" ? uiText("已结课") : uiText(CHIP_LABEL[phase])}
+			<ShinyText><TextMorph text={label} morphKey={phase} /></ShinyText>
 		</span>
 	);
 }

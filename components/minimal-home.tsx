@@ -26,6 +26,16 @@ import { NotesImportControl, useNotesImport } from "@/components/notes-import.ts
 import { NotesImportFeedback } from "@/components/dsh/import-feedback";
 import { Hint } from "@/components/ui/hint";
 import type { ChatSummary, GraphCostSummary, GraphSnapshot } from "@/src/core";
+import { useUiText } from "./ui-language";
+import { useUiEffect } from "@/components/ui-effects/hooks";
+import {
+	BackgroundBeams,
+	MagneticPill,
+	ShiftCard,
+	TextPressure,
+	TiltCard,
+	trackGlowPointer,
+} from "@/components/ui-effects/primitives";
 
 /** The quiet centered summary — a pure body (props in, markup out) so
  * the render suite can pin it statically. Very quiet by owner ruling:
@@ -146,20 +156,106 @@ export function MinimalHome({
 	const notesImport = useNotesImport({ onFinish: readState });
 	const { importing, onImportFiles } = notesImport;
 
+	const uiText = useUiText();
+	const pressureEnabled = useUiEffect("rb-text-pressure");
+	const glowEnabled = useUiEffect("ac-glow-card");
+	const tiltEnabled = useUiEffect("ac-tilt-card");
+	const magneticEnabled = useUiEffect("mp-magnetic-pill");
+	const shiftCardEnabled = useUiEffect("cu-shift-card");
+	const glassEnabled = useUiEffect("ld-glass-refract");
+
 	const teachSessions = chats?.filter((c) => c.kind === "teach").length ?? null;
 	const practiceSessions = chats?.filter((c) => c.kind === "practice").length ?? null;
+	const propCount = snapshot?.propositions.length ?? 0;
+	const chainCount = snapshot?.chains.length ?? 0;
+	const noteCount = Object.keys(snapshot?.fileSources ?? {}).length;
+	const cardShell = tiltEnabled || glowEnabled || glassEnabled;
+
+	const summaryNode = (
+		<KnowledgeSummary
+			propositions={propCount}
+			chains={chainCount}
+			teachSessions={teachSessions}
+			practiceSessions={practiceSessions}
+			importedNotes={noteCount}
+		/>
+	);
 
 	return (
 		<div className="relative h-full">
+			<BackgroundBeams idPrefix="minimal-home" className="opacity-70" />
 			{/* The quiet summary — centered, biased up off the composer. */}
-			<div className="pointer-events-none flex h-full items-center justify-center pb-40">
-				<KnowledgeSummary
-					propositions={snapshot?.propositions.length ?? 0}
-					chains={snapshot?.chains.length ?? 0}
-					teachSessions={teachSessions}
-					practiceSessions={practiceSessions}
-					importedNotes={Object.keys(snapshot?.fileSources ?? {}).length}
-				/>
+			<div className="pointer-events-none flex h-full flex-col items-center justify-center pb-40">
+				{pressureEnabled && (
+					<TextPressure
+						text={uiText("LearnHarness")}
+						shiny
+						className="pointer-events-auto mb-5 justify-center font-title text-4xl tracking-tight text-foreground"
+					/>
+				)}
+				{cardShell ? (
+					<TiltCard
+						className={`pointer-events-auto rounded-2xl border border-border/60 bg-card/65 px-7 py-5${glowEnabled ? " lh-fx-glow-edge" : ""}${glassEnabled ? " lh-fx-glass" : ""}`}
+					>
+						{summaryNode}
+					</TiltCard>
+				) : (
+					summaryNode
+				)}
+				{magneticEnabled && (
+					<div className="pointer-events-auto mt-4 flex items-center gap-2">
+						<MagneticPill onClick={() => setChainsOpen(true)}>
+							<ListTreeIcon className="size-3" aria-hidden="true" />
+							{uiText("Chains")} · {chainCount}
+						</MagneticPill>
+					</div>
+				)}
+				{shiftCardEnabled && (
+					<div className="pointer-events-auto mt-4 grid w-full max-w-md grid-cols-2 gap-3 px-4">
+						<ShiftCard
+							onPointerMove={glowEnabled ? trackGlowPointer : undefined}
+							className={glowEnabled ? "lh-fx-glow-edge" : undefined}
+							actionHint={uiText("查看推理链")}
+							actions={
+								<button
+									type="button"
+									onClick={() => setChainsOpen(true)}
+									className="cursor-pointer rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+								>
+									{uiText("打开")}
+								</button>
+							}
+						>
+							<div className="px-3.5 py-2.5 text-left">
+								<div className="text-xs font-medium text-foreground">{uiText("Chains")}</div>
+								<div className="text-[11px] text-muted-foreground">
+									{propCount} · {chainCount}
+								</div>
+							</div>
+						</ShiftCard>
+						<ShiftCard
+							onPointerMove={glowEnabled ? trackGlowPointer : undefined}
+							className={glowEnabled ? "lh-fx-glow-edge" : undefined}
+							actionHint={uiText("浏览已导入")}
+							actions={
+								<button
+									type="button"
+									onClick={() => setChainsOpen(true)}
+									className="cursor-pointer rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+								>
+									{uiText("查看")}
+								</button>
+							}
+						>
+							<div className="px-3.5 py-2.5 text-left">
+								<div className="text-xs font-medium text-foreground">{uiText("Notes")}</div>
+								<div className="text-[11px] text-muted-foreground">
+									{noteCount}
+								</div>
+							</div>
+						</ShiftCard>
+					</div>
+				)}
 			</div>
 
 			{/* The chrome survivors in the graph view's own places (owner,
@@ -173,7 +269,10 @@ export function MinimalHome({
 			    entry law). */}
 			<div data-graph-right-chrome="" className="lh-no-drag lh-wco-floating absolute top-2 z-10 flex flex-col items-end gap-2">
 				<div className="flex min-w-0 items-start gap-2">
-					<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+					<div
+						onPointerMove={glowEnabled ? trackGlowPointer : undefined}
+						className={`graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur${glowEnabled ? " lh-fx-glow-edge" : ""}`}
+					>
 						<Hint label="Every reasoning chain" side="bottom">
 							<button
 								type="button"

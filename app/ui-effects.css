@@ -1,0 +1,370 @@
+/*
+ * COOL UI EFFECTS — pure token-based CSS layer.
+ *
+ * Uses ONLY LearnHarness semantic tokens (var(--lh-accent), var(--background),
+ * var(--card), var(--border), var(--foreground), var(--muted-foreground),
+ * var(--lh-success), var(--lh-error), var(--lh-warning)) so dark, light, and
+ * custom themes all render harmoniously with zero hardcoded dark-only hexes.
+ *
+ * Intensity is driven by --fx-intensity (0.4–1.8, default 1.0) on <html>.
+ * Every effect is individually gated by data-fx-<id>="on" on <html> and
+ * disabled cleanly under prefers-reduced-motion: reduce.
+ */
+
+@property --lh-fx-angle {
+	syntax: "<angle>";
+	initial-value: 0deg;
+	inherits: false;
+}
+
+@keyframes lh-fx-spin {
+	to {
+		--lh-fx-angle: 360deg;
+	}
+}
+
+@keyframes lh-fx-shiny {
+	0% {
+		background-position: 220% 50%;
+	}
+	100% {
+		background-position: -120% 50%;
+	}
+}
+
+@keyframes lh-fx-blur-reveal {
+	0% {
+		opacity: 0;
+		filter: blur(calc(8px * var(--fx-intensity, 1)));
+		transform: translateY(calc(5px * var(--fx-intensity, 1)));
+	}
+	100% {
+		opacity: 1;
+		filter: blur(0);
+		transform: translateY(0);
+	}
+}
+
+@keyframes lh-fx-beam {
+	0% {
+		stroke-dashoffset: 1100;
+		opacity: 0;
+	}
+	16% {
+		opacity: calc(min(0.85, 0.55 * var(--fx-intensity, 1)));
+	}
+	82% {
+		opacity: calc(min(0.75, 0.45 * var(--fx-intensity, 1)));
+	}
+	100% {
+		stroke-dashoffset: -140;
+		opacity: 0;
+	}
+}
+
+@keyframes lh-fx-ambient {
+	0%, 100% {
+		opacity: calc(min(0.55, 0.22 * var(--fx-intensity, 1)));
+	}
+	50% {
+		opacity: calc(min(0.95, 0.58 * var(--fx-intensity, 1)));
+	}
+}
+
+@keyframes lh-fx-sweep {
+	0% {
+		transform: translateX(-120%) skewX(-18deg);
+		opacity: 0;
+	}
+	25% {
+		opacity: calc(min(0.75, 0.48 * var(--fx-intensity, 1)));
+	}
+	100% {
+		transform: translateX(240%) skewX(-18deg);
+		opacity: 0;
+	}
+}
+
+@keyframes lh-fx-ripple {
+	0% {
+		transform: translate(-50%, -50%) scale(0);
+		opacity: calc(min(0.55, 0.38 * var(--fx-intensity, 1)));
+	}
+	100% {
+		transform: translate(-50%, -50%) scale(3.4);
+		opacity: 0;
+	}
+}
+
+@keyframes lh-fx-shake {
+	0%, 100% {
+		transform: translateX(0);
+	}
+	18% {
+		transform: translateX(calc(-7px * var(--fx-intensity, 1)));
+	}
+	42% {
+		transform: translateX(calc(6px * var(--fx-intensity, 1)));
+	}
+	66% {
+		transform: translateX(calc(-3.5px * var(--fx-intensity, 1)));
+	}
+	86% {
+		transform: translateX(calc(1.5px * var(--fx-intensity, 1)));
+	}
+}
+
+/* ===== 1. Shiny Text (rb-shiny) ===== */
+[data-fx-rb-shiny="on"] .lh-fx-shiny {
+	background-image: linear-gradient(
+		112deg,
+		var(--foreground) 24%,
+		var(--lh-accent) 44%,
+		var(--lh-success) 52%,
+		var(--foreground) 72%
+	);
+	background-size: 260% 100%;
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+	animation: lh-fx-shiny 2.7s linear infinite;
+}
+.light[data-fx-rb-shiny="on"] .lh-fx-shiny {
+	background-image: linear-gradient(
+		112deg,
+		var(--foreground) 24%,
+		color-mix(in oklab, var(--lh-accent) 45%, var(--foreground)) 44%,
+		color-mix(in oklab, var(--lh-success) 40%, var(--foreground)) 52%,
+		var(--foreground) 72%
+	);
+}
+
+/* ===== 2. Blur Reveal (rb-blur-reveal) ===== */
+[data-fx-rb-blur-reveal="on"] .lh-fx-blur-reveal {
+	animation: lh-fx-blur-reveal 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ===== 3. Background Beams (ac-beams) ===== */
+.lh-fx-beam {
+	fill: none;
+	stroke-width: 1.5;
+	stroke-dasharray: 180 960;
+	opacity: 0;
+}
+[data-fx-ac-beams="on"] .lh-fx-beam {
+	animation: lh-fx-beam 7.8s linear infinite;
+}
+[data-fx-ac-beams="on"] .lh-fx-beam-2 {
+	animation-delay: 2.6s;
+	animation-duration: 9.6s;
+}
+[data-fx-ac-beams="on"] .lh-fx-beam-3 {
+	animation-delay: 4.9s;
+	animation-duration: 8.4s;
+}
+
+/* ===== 4. Glowing Edge (ac-glow-card) ===== */
+@layer components {
+	:root {
+		--lh-fx-btn-fill: var(--lh-accent);
+		--lh-fx-btn-success-fill: var(--lh-success);
+	}
+	.light {
+		--lh-fx-btn-fill: color-mix(in oklab, var(--lh-accent) 52%, var(--foreground));
+		--lh-fx-btn-success-fill: color-mix(in oklab, var(--lh-success) 48%, var(--foreground));
+	}
+	.lh-fx-glow-edge,
+	.lh-fx-spotlight,
+	.lh-fx-border-trail {
+		position: relative;
+	}
+	.lh-fx-primary-btn {
+		background-color: var(--lh-fx-btn-fill);
+		border-color: var(--lh-fx-btn-fill);
+		color: var(--primary-foreground);
+	}
+}
+[data-fx-ac-glow-card="on"] .lh-fx-glow-edge::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	padding: 1px;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.26s ease;
+	background: radial-gradient(
+		240px circle at var(--mx, 50%) var(--my, 50%),
+		color-mix(in oklab, var(--lh-accent) calc(min(100%, 72% * var(--fx-intensity, 1))), transparent),
+		color-mix(in oklab, var(--lh-success) calc(min(100%, 48% * var(--fx-intensity, 1))), transparent) 46%,
+		transparent 74%
+	);
+	-webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+	-webkit-mask-composite: xor;
+	mask-composite: exclude;
+	z-index: 3;
+}
+[data-fx-ac-glow-card="on"] .lh-fx-glow-edge:hover::after,
+[data-fx-ac-glow-card="on"] .lh-fx-glow-edge:focus-within::after {
+	opacity: 1;
+}
+
+/* Spotlight surface (pairs with ac-glow-card / pointer tracking) */
+[data-fx-ac-glow-card="on"] .lh-fx-spotlight::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.24s ease;
+	background: radial-gradient(
+		280px circle at var(--mx, 50%) var(--my, 50%),
+		color-mix(in oklab, var(--lh-accent) calc(min(30%, 14% * var(--fx-intensity, 1))), transparent),
+		transparent 66%
+	);
+	z-index: 1;
+}
+[data-fx-ac-glow-card="on"] .lh-fx-spotlight:hover::before {
+	opacity: 1;
+}
+
+/* Rotating border trail (optional accent ring using semantic tokens) */
+[data-fx-ld-ambient-pulse="on"] .lh-fx-border-trail::before {
+	content: "";
+	position: absolute;
+	inset: -1px;
+	border-radius: inherit;
+	padding: 1px;
+	pointer-events: none;
+	background: conic-gradient(
+		from var(--lh-fx-angle),
+		transparent 0deg 255deg,
+		color-mix(in oklab, var(--lh-accent) calc(min(100%, 75% * var(--fx-intensity, 1))), transparent) 310deg,
+		color-mix(in oklab, var(--lh-success) calc(min(100%, 65% * var(--fx-intensity, 1))), transparent) 345deg,
+		transparent 360deg
+	);
+	-webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+	-webkit-mask-composite: xor;
+	mask-composite: exclude;
+	animation: lh-fx-spin 4.2s linear infinite;
+	z-index: 4;
+}
+
+/* ===== 5. Progressive Blur (mp-progressive-blur) ===== */
+@layer components {
+	.lh-fx-prog-top,
+	.lh-fx-prog-bot {
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity 0.2s ease;
+	}
+	[data-fx-mp-progressive-blur="on"] .lh-fx-prog-top {
+		opacity: 1;
+		background: linear-gradient(to bottom, var(--background), transparent);
+		backdrop-filter: blur(calc(8px * var(--fx-intensity, 1)));
+		-webkit-backdrop-filter: blur(calc(8px * var(--fx-intensity, 1)));
+		-webkit-mask-image: linear-gradient(to bottom, #000 38%, transparent);
+		mask-image: linear-gradient(to bottom, #000 38%, transparent);
+	}
+	[data-fx-mp-progressive-blur="on"] .lh-fx-prog-bot {
+		opacity: 1;
+		background: linear-gradient(to top, var(--background), transparent);
+		backdrop-filter: blur(calc(8px * var(--fx-intensity, 1)));
+		-webkit-backdrop-filter: blur(calc(8px * var(--fx-intensity, 1)));
+		-webkit-mask-image: linear-gradient(to top, #000 38%, transparent);
+		mask-image: linear-gradient(to top, #000 38%, transparent);
+	}
+}
+
+/* ===== 6. Texture Button (cu-texture-btn) ===== */
+[data-fx-cu-texture-btn="on"] .lh-fx-texture-btn {
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklab, var(--foreground) calc(min(30%, 16% * var(--fx-intensity, 1))), transparent),
+		inset 0 -1px 0 color-mix(in oklab, var(--background) 38%, transparent),
+		0 2px 8px -2px color-mix(in oklab, var(--foreground) 12%, transparent);
+	transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, border-color 140ms ease;
+}
+[data-fx-cu-texture-btn="on"] .lh-fx-texture-btn:hover:not(:disabled) {
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklab, var(--foreground) calc(min(38%, 22% * var(--fx-intensity, 1))), transparent),
+		inset 0 -1px 0 color-mix(in oklab, var(--background) 42%, transparent),
+		0 6px 16px -4px color-mix(in oklab, var(--lh-accent) calc(min(50%, 28% * var(--fx-intensity, 1))), transparent);
+}
+[data-fx-cu-texture-btn="on"] .lh-fx-texture-btn:active:not(:disabled) {
+	transform: translateY(1px) scale(0.98);
+}
+
+/* ===== 7. Ripple / Correct Sweep / Wrong Shake (au-ripple-choice) ===== */
+.lh-fx-ripple-dot {
+	position: absolute;
+	border-radius: 9999px;
+	pointer-events: none;
+	background: color-mix(in oklab, var(--lh-accent) calc(min(60%, 34% * var(--fx-intensity, 1))), transparent);
+	animation: lh-fx-ripple 0.56s ease-out forwards;
+}
+[data-fx-au-ripple-choice="on"] .lh-fx-correct-sweep {
+	animation: lh-fx-sweep 0.72s ease-out forwards;
+}
+[data-fx-au-ripple-choice="on"] .lh-fx-wrong-shake {
+	animation: lh-fx-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+/* ===== 8. Liquid Glass (ld-glass-refract) ===== */
+[data-fx-ld-glass-refract="on"] .lh-fx-glass {
+	background-color: color-mix(in oklab, var(--card) 78%, transparent);
+	backdrop-filter: blur(calc(18px * var(--fx-intensity, 1))) saturate(1.45);
+	-webkit-backdrop-filter: blur(calc(18px * var(--fx-intensity, 1))) saturate(1.45);
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklab, var(--foreground) 14%, transparent),
+		0 12px 32px -12px color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+
+/* ===== 9. Ambient Pulse (ld-ambient-pulse) ===== */
+.lh-fx-ambient-pulse {
+	opacity: 0;
+	pointer-events: none;
+}
+[data-fx-ld-ambient-pulse="on"] .lh-fx-ambient-pulse {
+	animation: lh-fx-ambient 3.6s ease-in-out infinite;
+	box-shadow:
+		inset 0 0 calc(26px * var(--fx-intensity, 1)) color-mix(in oklab, var(--lh-accent) 26%, transparent),
+		inset 0 0 calc(10px * var(--fx-intensity, 1)) color-mix(in oklab, var(--lh-success) 16%, transparent);
+}
+
+/* ===== Reduced Motion Guard ===== */
+@media (prefers-reduced-motion: reduce) {
+	.lh-fx-shiny,
+	.lh-fx-blur-reveal,
+	.lh-fx-beam,
+	.lh-fx-ambient-pulse,
+	.lh-fx-correct-sweep,
+	.lh-fx-wrong-shake,
+	.lh-fx-ripple-dot,
+	.lh-fx-border-trail::before {
+		animation: none !important;
+	}
+	[data-fx-rb-shiny="on"] .lh-fx-shiny,
+	.light[data-fx-rb-shiny="on"] .lh-fx-shiny {
+		color: inherit;
+		background-image: none;
+		-webkit-background-clip: border-box;
+		background-clip: border-box;
+	}
+	[data-fx-rb-blur-reveal="on"] .lh-fx-blur-reveal {
+		opacity: 1;
+		filter: none;
+		transform: none;
+	}
+	.lh-fx-beam,
+	.lh-fx-ambient-pulse,
+	.lh-fx-glow-edge::after,
+	.lh-fx-spotlight::before,
+	.lh-fx-border-trail::before {
+		opacity: 0 !important;
+	}
+	.lh-fx-texture-btn {
+		transition: none !important;
+		transform: none !important;
+	}
+}

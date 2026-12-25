@@ -40,6 +40,15 @@ import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, parseDi
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { parseTeachingFlavor, parseTeachingPreferences, type TeachingFlavor, type TeachingPreferences } from "./teaching-preferences.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
+import {
+	DEFAULT_UI_EFFECT_IDS,
+	sanitizeUiEffects,
+	UI_EFFECT_INTENSITY_DEFAULT,
+	type UiEffectId,
+	type UiEffectPresetKey,
+	type UiEffectPresetSlot,
+	type UiEffectsSettings,
+} from "./ui-effects.ts";
 import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
@@ -549,6 +558,8 @@ export interface AppearanceSettings {
 	/** Which DISCLOSURES kinds start expanded; an absent kind takes its
 	 *  factory value. */
 	expandByDefault?: Partial<Record<DisclosureKind, boolean>>;
+	/** Cool UI effects configuration (default: all 21 ON at 1.0x intensity). */
+	uiEffects?: UiEffectsSettings;
 }
 
 /** Transcript width bounds (rem). The minimum is the default composer
@@ -693,6 +704,12 @@ export interface FactorySettings {
 			italicColor: string | null;
 		};
 		expandByDefault: Record<DisclosureKind, boolean>;
+		uiEffects: {
+			enabledIds: UiEffectId[];
+			intensity: number;
+			presets: Partial<Record<UiEffectPresetKey, UiEffectPresetSlot>>;
+			promptVersion?: string;
+		};
 	};
 	graph: Required<GraphSettings>;
 	compaction: Required<CompactionSettings>;
@@ -718,6 +735,11 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		expandByDefault: Object.fromEntries(
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
+		uiEffects: {
+			enabledIds: [...DEFAULT_UI_EFFECT_IDS],
+			intensity: UI_EFFECT_INTENSITY_DEFAULT,
+			presets: {},
+		},
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, importConcurrency: 3 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
@@ -996,6 +1018,10 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 			if (open !== undefined) expandByDefault[kind] = open;
 		}
 		out.expandByDefault = expandByDefault;
+	}
+	if (raw.uiEffects !== undefined) {
+		const uiEffects = sanitizeUiEffects(raw.uiEffects);
+		if (uiEffects !== undefined) out.uiEffects = uiEffects;
 	}
 	return out;
 }

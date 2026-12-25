@@ -15,6 +15,7 @@ import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { isHexColor, type ChatSettings } from "../core";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type ColorOverrideKey } from "../core/themes.ts";
+import { parseUiEffects } from "../core/ui-effects.ts";
 import type {
 	AgentSettings,
 	AppearanceSettings,
@@ -381,6 +382,11 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 			expandByDefault[kind as DisclosureKind] = open;
 		}
 		settings.expandByDefault = expandByDefault;
+	}
+	if (raw.uiEffects !== undefined) {
+		const parsed = parseUiEffects(raw.uiEffects);
+		if (!parsed.ok) return { ok: false, error: parsed.error };
+		settings.uiEffects = parsed.value;
 	}
 	return { ok: true, settings };
 }

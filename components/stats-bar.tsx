@@ -12,6 +12,7 @@ import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useUiText } from "./ui-language";
 import { Hint } from "@/components/ui/hint";
+import { SlidingNumber } from "@/components/ui-effects/primitives";
 
 /** Only roll the leading measurement on panel mount. Never interpolate a model
  * limit, plan name, or unknown price, and never replace the accessible text. */
@@ -246,7 +247,7 @@ export function StatsBar({
 							{unpriced > 0 && (
 								<div className="flex justify-between gap-2">
 									<span>{uiText("Unpriced turns")}</span>
-									<span className="tabular-nums text-card-foreground">{unpriced}</span>
+									<span className="tabular-nums text-card-foreground"><SlidingNumber value={unpriced} /></span>
 								</div>
 							)}
 							{references.size > 0 && <p data-testid="stats-reference" className="mt-1 font-ui leading-relaxed">
@@ -267,7 +268,7 @@ export function StatsBar({
 													#{i + 1} · {prettyModel(turn.model, true)}
 												</span>
 												<span className="flex shrink-0 items-center gap-2 tabular-nums text-card-foreground">
-													<span className="text-muted-foreground">{turn.steps.length} {uiText(turn.steps.length === 1 ? "step" : "steps")}</span>
+													<span className="text-muted-foreground"><SlidingNumber value={turn.steps.length} /> {uiText(turn.steps.length === 1 ? "step" : "steps")}</span>
 													<span>{(turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) ? "CLI" : subscriptionLabel(turn.model) ?? (c === null ? (dsh ? uiText("Unpriced") : "—") : (references.has(turn.id) ? "≈" : "") + formatUsd(c))}</span>
 												</span>
 											</li>

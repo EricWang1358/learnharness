@@ -30,6 +30,8 @@ import { SessionStarter } from "@/components/start-session";
 import { useOpeningImages } from "./opening-images";
 import { LearnerImageStrip } from "./learner-image-clipboard";
 import type { TurnUsage } from "@/src/core";
+import { useUiEffect } from "@/components/ui-effects/hooks";
+import { BackgroundBeams, LiquidButton, trackGlowPointer } from "@/components/ui-effects/primitives";
 
 const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
 
@@ -77,6 +79,10 @@ export function Home({
 	const [setupOpen, setSetupOpen] = useState(false);
 	const topicInputRef = useRef<HTMLDivElement>(null);
 	const [busy, setBusy] = useState(false);
+	const glowEnabled = useUiEffect("ac-glow-card");
+	const textureEnabled = useUiEffect("cu-texture-btn");
+	const liquidEnabled = useUiEffect("au-liquid-button");
+	const glassEnabled = useUiEffect("ld-glass-refract");
 	const startingRef = useRef<AbortController | null>(null);
 	useLayoutEffect(() => () => startingRef.current?.abort(), []);
 	const { clipboard, notice, overlay, imageSlot } = useOpeningImages(catalog, busy);
@@ -260,6 +266,7 @@ export function Home({
 			    untouched, and the chain table stays behind its button. */}
 			<div ref={bodyRef} data-page-main-body="" className="absolute inset-0 flex">
 			<div className="relative min-w-0 flex-1">
+			{rendering && <BackgroundBeams idPrefix="home" className="opacity-50" />}
 			<main className="absolute inset-0">
 				<NotesImportPolicy initial={importConcurrency}>
 				<OpenImportTopics.Provider value={workspace ? setReviewFile : null}>
@@ -325,7 +332,8 @@ export function Home({
 					<form
 						data-attachment-composer=""
 						data-working={busy || undefined}
-						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
+						onPointerMove={glowEnabled ? trackGlowPointer : undefined}
+						className={`flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg${glowEnabled ? " lh-fx-glow-edge" : ""}${glassEnabled ? " lh-fx-glass" : ""}`}
 					onSubmit={(e) => {
 						e.preventDefault();
 						void start();
@@ -370,14 +378,25 @@ export function Home({
 					/>
 					{!busy && <AttachFilesButton editorRef={topicInputRef} />}
 					<Hint label={uiText("Start session")} binding="enter" side="top">
-						<button
-							type="submit"
-							aria-label={uiText("Start session")}
-							disabled={(!topic.trim() && !dictation.active && !clipboard?.images.length) || busy}
-							className="lh-composer-send flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
-						>
-							{workspace ? <ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
-						</button>
+						{liquidEnabled ? (
+							<LiquidButton
+								type="submit"
+								ariaLabel={uiText("Start session")}
+								disabled={(!topic.trim() && !dictation.active && !clipboard?.images.length) || busy}
+								className={`lh-composer-send size-10 shrink-0 !rounded-[10px] !p-0${textureEnabled ? " lh-fx-texture-btn" : ""}`}
+							>
+								{workspace ? <ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
+							</LiquidButton>
+						) : (
+							<button
+								type="submit"
+								aria-label={uiText("Start session")}
+								disabled={(!topic.trim() && !dictation.active && !clipboard?.images.length) || busy}
+								className={`lh-composer-send flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40${textureEnabled ? " lh-fx-texture-btn" : ""}`}
+							>
+								{workspace ? <ArrowUpIcon className="size-5" /> : <CornerDownLeftIcon className="size-5" />}
+							</button>
+						)}
 					</Hint>
 					</form>
 					{/* Same as the chat view's under-composer stats bar (owner) — no
