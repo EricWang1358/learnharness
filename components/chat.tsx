@@ -40,6 +40,7 @@ import {
 	ConversationContent,
 	ConversationEmptyState,
 	ConversationScrollButton,
+	useFollowingLatest,
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
@@ -116,7 +117,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { TranscriptHistory } from "@/components/transcript-history";
+import { pinTranscriptTail, TranscriptHistory } from "@/components/transcript-history";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
@@ -334,75 +335,54 @@ function transcriptScrollTarget(target: number) {
 	return Math.fround(Math.round(target * scale) / scale);
 }
 
-// While following the latest message, history prepends already restore
-// the bottom. Native anchoring takes over as soon as the learner scrolls up.
-function useTranscriptAnchoring(dockReserve: number) {
-	const { isAtBottom, escapedFromLock, scrollRef, contentRef, state, stopScroll } = useStickToBottomContext();
-	const opening = useRef(true);
+// "instant" in use-stick-to-bottom still waits for another frame. A
+// restored editor may resize several times after history has finished
+// loading. Correct the layout before paint while the learner is following.
+function useTranscriptAnchoring(dockReserve: number, column: RefObject<HTMLDivElement | null>) {
+	const { scrollRef, contentRef, state, stopScroll } = useStickToBottomContext();
+	const following = useFollowingLatest();
+	const reading = useRef(false);
 	useIsoLayoutEffect(() => {
 		const viewport = scrollRef.current;
-		if (!viewport || !isAtBottom || escapedFromLock) return;
+		reading.current = !following;
+		if (!viewport || reading.current) return;
 		viewport.style.setProperty("overflow-anchor", "none");
 		return () => { viewport.style.removeProperty("overflow-anchor"); };
-	}, [scrollRef, isAtBottom, escapedFromLock]);
+	}, [scrollRef, following]);
 
-	// Even "instant" starts in a later frame in use-stick-to-bottom. Place
-	// the tail before paint, including the opening dock's measured reserve.
-	// Once the first layout has landed, leave live turns to the usual spring.
-	const alignRef = useRef<(() => void) | null>(null);
-	useIsoLayoutEffect(() => {
-		const content = contentRef.current;
-		if (!opening.current || !content || !scrollRef.current) return;
-		const align = () => {
-			if (!opening.current || !state.isAtBottom || state.escapedFromLock || window.location.hash) return;
-			if (state.scrollDifference > 0) state.scrollTop = state.calculatedTargetScrollTop;
-		};
-		alignRef.current = align;
-		align();
-		let frame = 0;
-		const initialLayout = new ResizeObserver(() => {
-			align();
-			if (!frame) frame = requestAnimationFrame(() => {
-				opening.current = false;
-				initialLayout.disconnect();
-			});
-		});
-		initialLayout.observe(content);
-		return () => {
-			alignRef.current = null;
-			cancelAnimationFrame(frame);
-			initialLayout.disconnect();
-		};
-	}, [contentRef, scrollRef, state]);
-	useIsoLayoutEffect(() => {
-		if (opening.current) alignRef.current?.();
-	}, [dockReserve]);
+	const align = useCallback(() => {
+		// The library reattaches on shrink anywhere in its near-bottom
+		// zone. Check intent before writing scrollTop; afterwards there
+		// is no distance left to tell a small scroll from a clamp.
+		if (reading.current && state.resizeDifference < 0 && state.isAtBottom && state.scrollDifference > 1 &&
+			(!state.animation || state.animation.behavior === "instant")) {
+			stopScroll();
+			return;
+		}
+		pinTranscriptTail({ state, scrollRef, contentRef }, column.current);
+	}, [column, contentRef, scrollRef, state, stopScroll]);
 
 	useIsoLayoutEffect(() => {
 		const viewport = scrollRef.current;
 		const content = contentRef.current;
 		if (!viewport || !content) return;
-		// The library reattaches on a shrink anywhere in its near-bottom
-		// zone. Even a short upward gesture needs to survive row measurement.
-		const reader = new ResizeObserver(() => {
-			if (state.scrollDifference <= 1) reader.disconnect();
-			else if (state.resizeDifference < 0 && state.isAtBottom) stopScroll();
-		});
+		const layout = new ResizeObserver(align);
+		layout.observe(content);
+		layout.observe(viewport);
 		const onWheel = (event: WheelEvent) => {
-			if (event.deltaY > 0) reader.disconnect();
-			if (event.deltaY >= 0 || !state.escapedFromLock) return;
-			opening.current = false;
-			// Its live flag changes before React commits. Waiting for the
-			// next render can already clamp the viewport on this frame.
+			if (event.deltaY >= 0 || state.isAtBottom) return;
+			// The library's live flag changes before React commits. Restore
+			// native reading anchoring in this same input event.
+			reading.current = true;
 			viewport.style.removeProperty("overflow-anchor");
-			reader.observe(content);
 		};
 		viewport.addEventListener("wheel", onWheel, { passive: true });
 		return () => {
-			reader.disconnect();
+			layout.disconnect();
 			viewport.removeEventListener("wheel", onWheel);
 		};
-	}, [scrollRef, contentRef, state, stopScroll]);
+	}, [scrollRef, contentRef, state, align]);
+	useIsoLayoutEffect(align, [align, dockReserve]);
 }
 
 type ReserveDock = (height: number, exitFloor?: number, question?: string) => void;
@@ -421,7 +401,6 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 	// guess so the static paint has a sane tail. The first layout effect
 	// replaces it with the measured truth before paint.
 	const [dockReserve, setDockReserve] = useState(208);
-	useTranscriptAnchoring(dockReserve);
 	const [dockExitFloor, setDockExitFloor] = useState(0);
 	const previousDock = useRef<{ height: number; question?: string } | null>(null);
 	const dockGrowth = useRef(0);
@@ -458,6 +437,7 @@ function LessonTranscript({ children, reserve, transcriptColumnRef, scrollContex
 		}
 		if (from !== null && !dockExitFloor) return moveTranscript(column, transcriptElement, transcriptElement.scrollTop - from);
 	}, [dockReserve, dockExitFloor, transcriptElement, transcriptColumnRef, scrollContextRef]);
+	useTranscriptAnchoring(dockReserve, transcriptColumnRef);
 	useImperativeHandle(reserve, () => reportDockReserve, [reportDockReserve]);
 	// Release without moving the viewport as soon as growth, scrolling, or
 	// a resize makes it safe. At settle, only a learner actually at the

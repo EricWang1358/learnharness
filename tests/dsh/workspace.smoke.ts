@@ -622,6 +622,167 @@ test("packaged course switching · last click wins, history loads progressively 
 	finally { gate.resolve(); await browser.close(); }
 });
 
+test("packaged course switching · delayed code editors keep the last line in place and release it to readers", { timeout: 90000 }, async t => {
+	const fixture = await tutorFixture(t, () => "unused");
+	const profile = "LearnHarness DSH Main/data";
+	const dist = resolve(fixture.home, profile, "plugins/late-code/dist");
+	await mkdir(dist, { recursive: true });
+	await writeFile(resolve(fixture.home, profile, "plugins-state.json"),
+		JSON.stringify({ version: 1, communityEnabled: true, enabled: { "late-code": true } }));
+	await writeFile(resolve(dist, "manifest.json"), JSON.stringify({
+		apiVersion: 1, id: "late-code", name: "Delayed editor", version: "1.0.0", minAppVersion: "0.9.1", main: "main.js",
+	}));
+	// Simulate an editor with its own asynchronous root. The wrapper exists
+	// immediately, but its first layout and later remeasurements are independent.
+	await writeFile(resolve(dist, "main.js"), `export function activate(ctx) {
+		return ctx.registerCodeBlock({ language: "python", mount(host) {
+			const shell = document.createElement("div");
+			shell.className = "editor-shell";
+			shell.attachShadow({ mode: "open" });
+			host.append(shell);
+		} });
+	}`);
+	const { api, base, data, headers, select } = await desktopFixture(t, fixture, profile);
+	const folder = resolve(fixture.home, "Python");
+	await mkdir(folder);
+	const root = await realpath(folder);
+	await select(root);
+	const { revision } = await (await api("/api/dsh-providers")).json();
+	const provider = "classroom";
+	await api("/api/dsh-providers", { action: "add", provider, name: "本机课堂", baseURL: fixture.endpoint,
+		api: "openai-completions", revision, models: ["tutor"], vision: false, key: "local-fixture" });
+	await api("/api/settings/models", { strong: { model: { provider, id: "tutor" } } }, "PUT");
+	const { id } = await (await api("/api/chats", { title: "Python 代码课" })).json();
+	const { id: start } = await (await api("/api/chats", { title: "短课" })).json();
+	const path = resolve(data, "chats", id + ".json");
+	const course = JSON.parse(await readFile(path, "utf8"));
+	for (let i = 1; i <= 24; i++) {
+		const timestamp = Date.now() - (25 - i) * 2000;
+		const code = "~~~python\nprint(" + i + ")\n~~~";
+		const text = code + "\n\n" + "先预测输出，再运行示例。\n\n".repeat(28) +
+			(i === 24 ? "~~~python\nprint('last')\n~~~\n\n最后一行" : "第 " + i + " 组");
+		course.messages.push({ id: "u" + i, role: "user", content: "讲例题 " + i, timestamp, dshInput: true },
+			{ id: "a" + i, role: "assistant", timestamp: timestamp + 1, api: "dsh", provider, model: "tutor", stopReason: "stop",
+				content: [{ type: "text", text }], usage: { input: 1, output: 1, totalTokens: 2, cacheRead: 0, cacheWrite: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+	}
+	await writeFile(path, JSON.stringify(course));
+	const { default: puppeteer } = await import("puppeteer-core");
+	const browser = await puppeteer.launch({ headless: true, channel: "chrome", args: ["--force-device-scale-factor=1.5"],
+		defaultViewport: { width: 1280, height: 780, deviceScaleFactor: 1.5 } });
+	const page = await browser.newPage();
+	const errors: string[] = [];
+	page.on("pageerror", error => errors.push(String(error).slice(0, 120)));
+	page.setDefaultTimeout(15000);
+	try {
+		await page.setRequestInterception(true);
+		page.on("request", async req => {
+			if (new URL(req.url()).origin !== base) return void req.abort();
+			await req.continue({ headers: { ...req.headers(), ...headers } }).catch(() => {});
+		});
+		await page.goto(base + "/chat/" + start);
+		await waitForCourseSpace(page, root);
+		const open = async (session: string) => {
+			const row = '[data-session-id="' + session + '"]';
+			await page.waitForSelector(row);
+			await page.$eval(row, element => (element as HTMLElement).click());
+			await page.waitForSelector(row + '[aria-current="page"]');
+		};
+		await open(id);
+		const tail = "[data-session-find-root] > :last-child";
+		await page.waitForFunction(selector => document.querySelectorAll("[data-testid=user-message]").length === 24 &&
+			document.querySelectorAll(selector + " .editor-shell").length === 2, {}, tail);
+		const earlier = await page.$("[data-session-find-root] [data-older-transcript-row][data-restored-transcript-row]");
+		assert.ok(earlier);
+		assert.equal(await earlier.$(".editor-shell"), null, "Distant editors can wait for the reader");
+		const result = await page.$eval(tail, async lesson => {
+			const view = lesson.closest('[role="log"]')!.firstElementChild!;
+			const marker = Array.from(lesson.querySelectorAll("p")).find(node => node.textContent === "最后一行")!;
+			const shells = Array.from(lesson.querySelectorAll(".editor-shell"));
+			const preview = Array.from(lesson.querySelectorAll("pre")).some(pre => pre.offsetHeight && pre.textContent?.includes("print('last')"));
+			const original = marker.getBoundingClientRect().top;
+			const frames: { gap: number; drift: number; reader: boolean }[] = [];
+			let target = original;
+			for (const [index, height] of [176, 318, 224, 377, 147, 321, 201, 249, 140, 236].entries()) {
+				// Explicitly move up inside the near-bottom threshold. Remeasure
+				// the block above the viewport without moving the reading line.
+				const reader = index >= 7;
+				if (index === 7) {
+					view.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -50 }));
+					view.scrollTop -= 50;
+					target = marker.getBoundingClientRect().top;
+				}
+				await new Promise(resolve => setTimeout(resolve, 440));
+				const shell = shells[reader ? 0 : index % 2]!;
+				// Sample the actual resizing frame. Waiting until the next RAF
+				// would let an asynchronous catch-up hide a visible jump.
+				await new Promise<void>(resolve => {
+					const observer = new ResizeObserver(() => {
+						observer.disconnect();
+						frames.push({ reader, gap: view.scrollHeight - view.clientHeight - view.scrollTop,
+							drift: Math.abs(marker.getBoundingClientRect().top - target) });
+						resolve();
+					});
+					observer.observe(shell);
+					const editor = document.createElement("div");
+					editor.style.height = height + "px";
+					editor.textContent = "editor";
+					shell.shadowRoot!.replaceChildren(editor);
+				});
+			}
+			return { preview, frames, hidden: !Array.from(lesson.querySelectorAll("pre")).some(pre => pre.offsetHeight) };
+		});
+		t.diagnostic("Largest movement while following / reading (px): " + [false, true].map(reading =>
+			Math.max(...result.frames.filter(frame => frame.reader === reading).map(frame => frame.drift)).toFixed(2)).join(" / "));
+		for (const { reader, gap, drift } of result.frames) {
+			assert.ok(Math.abs(gap - (reader ? 50 : 0)) < 5, "Unexpected bottom gap of " + gap + "px");
+			assert.ok(drift < 2, "The reading line moved by " + drift + "px");
+		}
+		assert.ok(result.preview, "Saved code should be readable before the editor paints");
+		assert.ok(result.hidden, "The editor and source preview must not occupy two rows");
+		// Visiting an old row starts its editor once. Scrolling offscreen
+		// again must not throw away the learner's changes.
+		const viewport = '[role="log"] > div';
+		const readEarlier = async () => {
+			await page.$eval(viewport, el => {
+				el.dispatchEvent(new WheelEvent("wheel", { deltaY: -500, bubbles: true }));
+				el.scrollTop = 0;
+			});
+			await page.waitForFunction(selector => {
+				const view = document.querySelector(selector)!;
+				return view.scrollTop < 5 && getComputedStyle(view).overflowAnchor === "auto";
+			}, {}, viewport);
+		};
+		await readEarlier();
+		const editor = await earlier.waitForSelector(".editor-shell");
+		assert.ok(editor);
+		await editor.evaluate(el => {
+			const field = document.createElement("textarea");
+			field.value = "print(123)";
+			el.shadowRoot!.append(field);
+		});
+		await page.locator('button[aria-label="回到最新消息"], button[aria-label="Scroll to bottom"]').click();
+		await page.waitForFunction(selector => {
+			const view = document.querySelector(selector)!;
+			return view.scrollHeight - view.clientHeight - view.scrollTop < 5 && getComputedStyle(view).overflowAnchor === "none";
+		}, {}, viewport);
+		await readEarlier();
+		assert.equal(await earlier.$eval(".editor-shell", el => el.shadowRoot!.querySelector("textarea")?.value), "print(123)");
+		// A reading pause is local to the current visit. Reopening the
+		// course always starts at the latest message.
+		await open(start);
+		await page.waitForFunction(() => !document.querySelector("[data-testid=user-message]"));
+		await open(id);
+		await page.waitForFunction(selector => {
+			const view = document.querySelector(selector)!;
+			return view.querySelectorAll("[data-testid=user-message]").length === 24 &&
+				view.scrollHeight - view.clientHeight - view.scrollTop < 5;
+		}, {}, viewport);
+		assert.deepEqual(errors, []);
+		assert.equal(fixture.requests.length, 0);
+	} finally { await browser.close(); }
+});
+
 test("packaged classroom · a single rewrite and a visible low-evidence result after restart", { timeout: 100000 }, async t => {
 	const fixture = await tutorFixture(t, n => n <= 2 ? [{
 		...quiz, options: [{ value: "two", label: "斜率是 2" }, { value: "four", label: n === 1 ? "斜率是 4，因为导数为 2x" : "斜率是 4，因为代入后得到 4" },

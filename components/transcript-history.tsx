@@ -17,6 +17,34 @@ type Anchor = { row: Element; top: number } | null;
 const TAIL = 8;
 const BATCH = 6;
 
+/** Scroll heights are rounded to CSS pixels and scrollTop to device
+ * pixels. Align the bottom of the entire content, including the dock, to
+ * the library's one-pixel inset. A row's top isn't stable while its editor
+ * is growing. Opposing margins leave the scroll range and dock unmoved. */
+export function pinTranscriptTail(
+	{ state, scrollRef, contentRef }: Pick<StickToBottomContext, "state" | "scrollRef" | "contentRef">,
+	column: HTMLDivElement | null,
+) {
+	const viewport = scrollRef.current;
+	const content = contentRef.current;
+	// scrollToBottom explicitly relocks even when escapedFromLock is stale.
+	if (!viewport || !content || !column || !state.isAtBottom || window.location.hash) return;
+	if (state.animation && state.animation.behavior !== "instant") return;
+	const target = state.calculatedTargetScrollTop;
+	if (state.scrollTop !== target) state.scrollTop = target;
+	if (!target) {
+		column.style.removeProperty("margin-block");
+		return;
+	}
+	const delta = viewport.getBoundingClientRect().bottom + 1 - content.getBoundingClientRect().bottom;
+	if (Math.abs(delta) > 2) return;
+	// Chromium lays out in 1/64 screen pixels. Round away from zero by
+	// less than one such unit so CSS doesn't truncate the correction.
+	const units = window.devicePixelRatio * 64;
+	const offset = (Math.round(delta * units) + Math.sign(delta) * 0.25) / units;
+	column.style.marginBlock = `${offset}px ${-offset}px`;
+}
+
 /** Markdown, tools and disclosures are expensive to mount, even under
  * content-visibility. Mount the visible tail first. Keep the exact same
  * keyed elements in place as older rows arrive, without rerendering Chat.
@@ -28,9 +56,6 @@ export class TranscriptHistory extends Component<Props, State, Anchor> {
 	state = { start: this.props.children.length <= TAIL + BATCH
 		? 0 : Math.max(0, Math.min(this.props.historyEnd, this.props.children.length - TAIL)) };
 	private frame = 0;
-	private tail: Anchor = null;
-	private layout?: ResizeObserver;
-	private tailOffset = 0;
 
 	private fill = () => {
 		if (this.state.start <= 0 || this.frame) return;
@@ -52,79 +77,30 @@ export class TranscriptHistory extends Component<Props, State, Anchor> {
 		// Let the first paint and the initial stick-to-bottom measurement land.
 		this.frame = requestAnimationFrame(() => {
 			this.frame = 0;
-			// Offscreen Markdown can replace its estimated height between
-			// React commits. Keep the same visible row through those layouts.
-			const column = this.props.column.current;
-			const row = column?.lastElementChild;
-			const state = this.props.scroll.current?.state;
-			if (column && row && state?.isAtBottom && !state.escapedFromLock && state.scrollTop && !window.location.hash) {
-				this.tail = { row, top: row.getBoundingClientRect().top };
-				this.layout = new ResizeObserver(() => {
-					if (state.isAtBottom && !state.escapedFromLock && !window.location.hash && column.lastElementChild === row) {
-						this.pinTail();
-						if (this.state.start) return;
-					}
-					this.stopTracking();
-				});
-				this.layout.observe(column);
-			}
 			this.fill();
 		});
-	}
-
-	private stopTracking() {
-		this.layout?.disconnect();
-		this.layout = undefined;
-		this.tail = null;
 	}
 
 	getSnapshotBeforeUpdate(_: Props, previous: State): Anchor {
 		if (previous.start <= this.state.start) return null;
 		const state = this.props.scroll.current?.state;
-		if (state?.isAtBottom && !state.escapedFromLock) return null;
+		if (state?.isAtBottom) return null;
 		const row = this.props.column.current?.firstElementChild;
 		return row ? { row, top: row.getBoundingClientRect().top } : null;
 	}
 
-	// scrollHeight rounds to CSS pixels, scrollTop to screen pixels, but
-	// text can sit between them. At 150% scale a series of prepends can
-	// toggle the same line between two pixels even with a constant gap.
-	private pinTail() {
-		const state = this.props.scroll.current?.state;
-		if (!state) return;
-		state.scrollTop = state.calculatedTargetScrollTop;
-		const anchor = this.tail;
-		const column = this.props.column.current;
-		if (!anchor || !column || column.lastElementChild !== anchor.row) return;
-		const delta = anchor.top - anchor.row.getBoundingClientRect().top;
-		// Only correct rounding. Real changes to the dock or message still
-		// follow the normal bottom alignment.
-		if (!delta || Math.abs(delta) > 2 || Math.abs(this.tailOffset + delta) > 2) return;
-		// Chromium lays out in 1/64 screen pixels. Stay inside that unit
-		// when converting back to a CSS length to avoid rounding it down.
-		const units = window.devicePixelRatio * 64;
-		this.tailOffset = Math.round((this.tailOffset + delta) * units) / units;
-		const offset = this.tailOffset + Math.sign(this.tailOffset) * 0.25 / units;
-		// Opposite margins leave the scroll range and composer unchanged.
-		column.style.marginBlock = `${offset}px ${-offset}px`;
-	}
-
 	componentDidUpdate(_: Props, previous: State, anchor?: Anchor) {
 		if (previous.start === this.state.start) return;
-		const state = this.props.scroll.current?.state;
-		// Use the library's setter so a prepend never looks like a reader's
-		// scroll. Once they leave the bottom, keep the same row under the cursor.
-		if (state?.isAtBottom && !state.escapedFromLock && !window.location.hash) {
-			this.pinTail();
-		} else if (state && anchor && anchor.row.isConnected) {
-			this.stopTracking();
-			state.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top;
+		const context = this.props.scroll.current;
+		if (context && anchor?.row.isConnected) {
+			context.state.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top;
+		} else if (context) {
+			pinTranscriptTail(context, this.props.column.current);
 		}
 		this.fill();
 	}
 
 	componentWillUnmount() {
-		this.stopTracking();
 		if (this.frame) cancelAnimationFrame(this.frame);
 		this.frame = 0;
 		window.removeEventListener("hashchange", this.reveal, true);

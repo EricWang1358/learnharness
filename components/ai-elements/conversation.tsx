@@ -17,6 +17,11 @@ export type ConversationProps = ComponentProps<typeof StickToBottom>;
 // stays unchanged across a second short pause.
 const ConversationFollowLock = createContext<boolean | undefined>(undefined);
 
+export function useFollowingLatest() {
+  const { isAtBottom } = useStickToBottomContext();
+  return useContext(ConversationFollowLock) ?? isAtBottom;
+}
+
 export const Conversation = ({ className, children, ...props }: ConversationProps) => (
   <StickToBottom
     className={cn("relative flex-1 overflow-y-hidden", className)}
@@ -88,8 +93,8 @@ export const ConversationScrollButton = ({
   className,
   ...props
 }: ConversationScrollButtonProps) => {
-  const { isAtBottom, scrollToBottom } = useStickToBottomContext();
-  const followingLatest = useContext(ConversationFollowLock) ?? isAtBottom;
+  const { scrollToBottom } = useStickToBottomContext();
+  const followingLatest = useFollowingLatest();
   const uiText = useUiText();
 
   const handleScrollToBottom = useCallback(() => {

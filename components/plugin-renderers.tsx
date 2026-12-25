@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { QUESTION_TOOLS, type ArtifactPartProps, type LhViewPart, type PluginCodeBlockProps, type PluginToolRenderProps } from "@/src/core";
 import { usePlugins } from "@/components/plugins";
 import { type CodeBlockRegistration, type PluginSnapshot, type ToolRendererRegistration, type PluginMount } from "@/components/plugin-manager";
@@ -19,30 +19,70 @@ export function reservedToolRendererNames(): string[] {
 	return [...new Set([...Object.keys(artifactRenderers), ...QUESTION_TOOLS, "plan_init"])];
 }
 
-function RendererMount({ registration, mount, label, fallback, corner, markdown }: {
+function RendererMount({ registration, mount, label, fallback, corner, markdown, source }: {
 	registration: CodeBlockRegistration | ToolRendererRegistration;
 	mount: PluginMount;
 	label: string;
 	fallback: ReactNode;
 	corner?: ReactNode;
 	markdown?: string;
+	source?: string;
 }) {
 	const { manager } = usePlugins();
 	const container = useRef<HTMLDivElement>(null);
+	const preview = useRef<HTMLPreElement>(null);
 	const [failure, setFailure] = useState<{ mount: PluginMount; error: string }>();
 	const failed = failure?.mount === mount;
+	// A mounted plugin can still be an empty shell (e.g. a separate React
+	// root in shadow DOM). Keep the saved source visible in the same grid
+	// cell until the renderer actually takes up space.
+	useLayoutEffect(() => {
+		const host = container.current;
+		const code = preview.current;
+		if (!host || !code || !source || !host.closest("[data-restored-transcript-row]") || typeof ResizeObserver === "undefined") return;
+		code.hidden = false;
+		code.textContent = source;
+		const clear = () => {
+			observer.disconnect();
+			code.hidden = true;
+			code.textContent = "";
+		};
+		const observer = new ResizeObserver(([entry]) => {
+			if (entry && entry.contentRect.height > 0) clear();
+		});
+		observer.observe(host);
+		return clear;
+	}, [mount, source, failed]);
 	useEffect(() => {
-		if (!manager || !container.current) return;
-		return manager.mountRenderer(registration, mount, container.current, error => setFailure({ mount, error }));
-	}, [manager, registration, mount]);
+		const host = container.current;
+		if (!manager || !host) return;
+		const start = () => manager.mountRenderer(registration, mount, host, error => setFailure({ mount, error }));
+		// Keep distant editors from competing with the current turn. Once
+		// mounted, leave their DOM and any edits intact when scrolling away.
+		const code = preview.current;
+		if (!code || code.hidden || !host.closest("[data-older-transcript-row]") || typeof IntersectionObserver === "undefined") return start();
+		let dispose: (() => void) | undefined;
+		const observer = new IntersectionObserver(([entry]) => {
+			if (!entry?.isIntersecting || !host.isConnected || dispose) return;
+			observer.disconnect();
+			dispose = start();
+		}, { root: host.closest('[role="log"]')?.firstElementChild, rootMargin: "100% 0px" });
+		observer.observe(code);
+		return () => { observer.disconnect(); observer.takeRecords(); dispose?.(); };
+	}, [manager, registration, mount, failed]);
 	if (!manager || failed) return <>
 		{failed && <p role="alert" className="text-xs text-destructive">{label}: {failure.error}</p>}
 		{fallback}
 	</>;
-	const body = <div ref={container} data-plugin-renderer={label} data-selection-markdown={markdown} className="min-w-0" />;
+	const body = <div ref={container} data-plugin-renderer={label} data-selection-markdown={markdown}
+		className={source ? "col-start-1 row-start-1 min-w-0" : "min-w-0"} />;
+	const content = source ? <div className="grid min-w-0 items-start">
+		<pre ref={preview} hidden data-code-preview="" className="col-start-1 row-start-1 m-0 max-h-[42dvh] min-w-0 overflow-auto rounded-xl border bg-background px-4 py-3 font-mono text-sm leading-[1.6]" />
+		{body}
+	</div> : body;
 	// Use a host-owned column; a floating corner could cover the plugin's
 	// diagram or controls, and a failed renderer has its own fallback copy.
-	return corner ? <div className="group/md grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">{body}{corner}</div> : body;
+	return corner ? <div className="group/md grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">{content}{corner}</div> : content;
 }
 
 export function PluginCodeBlock({ language, source, meta, incomplete, fallback, corner, getMarkdown }: Omit<PluginCodeBlockProps, "signal"> & {
@@ -55,7 +95,7 @@ export function PluginCodeBlock({ language, source, meta, incomplete, fallback, 
 	const mount = useMemo<PluginMount>(() => (container, signal) => registration?.renderer.mount(container, { language, source, meta, incomplete, signal }),
 		[registration, language, source, meta, incomplete]);
 	if (!registration) return <>{fallback}</>;
-	return <RendererMount registration={registration} mount={mount} label={`Plugin code block (${language})`} fallback={fallback} corner={corner} markdown={getMarkdown?.()} />;
+	return <RendererMount registration={registration} mount={mount} label={`Plugin code block (${language})`} fallback={fallback} corner={corner} markdown={getMarkdown?.()} source={source} />;
 }
 
 /** Preserve native text (and an honest image attachment note) when no details
