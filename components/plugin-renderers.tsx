@@ -62,13 +62,27 @@ function RendererMount({ registration, mount, label, fallback, corner, markdown,
 		const code = preview.current;
 		if (!code || code.hidden || !host.closest("[data-older-transcript-row], [data-restored-transcript-row]") || typeof IntersectionObserver === "undefined") return start();
 		let dispose: (() => void) | undefined;
+		let frame = 0;
 		const observer = new IntersectionObserver(([entry]) => {
-			if (!entry?.isIntersecting || !host.isConnected || dispose) return;
+			if (!entry?.isIntersecting || !host.isConnected || dispose || frame) return;
 			observer.disconnect();
-			dispose = start();
+			if (typeof requestAnimationFrame === "function") {
+				frame = requestAnimationFrame(() => {
+					frame = 0;
+					if (host.isConnected && !dispose) dispose = start();
+				});
+			} else {
+				dispose = start();
+			}
 		}, { root: host.closest('[role="log"]')?.firstElementChild, rootMargin: "100% 0px" });
 		observer.observe(code);
-		return () => { observer.disconnect(); observer.takeRecords(); dispose?.(); };
+		return () => {
+			if (frame) cancelAnimationFrame(frame);
+			frame = 0;
+			observer.disconnect();
+			observer.takeRecords();
+			dispose?.();
+		};
 	}, [manager, registration, mount, failed]);
 	if (!manager || failed) return <>
 		{failed && <p role="alert" className="text-xs text-destructive">{label}: {failure.error}</p>}

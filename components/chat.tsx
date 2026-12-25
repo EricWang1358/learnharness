@@ -117,7 +117,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { pinTranscriptTail, TranscriptHistory } from "@/components/transcript-history";
+import { pinTranscriptTail, snapReasoningStart, TranscriptHistory, TranscriptPartWindow } from "@/components/transcript-history";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
@@ -637,6 +637,8 @@ interface TranscriptMessageRowProps {
 	onOpenSideThread: (args: SideThreadOpenArgs) => void;
 	onGetSideCopyText: (sourceMessageId: string) => string | undefined;
 	onRetryQuestion: (call: MalformedQuestionCall) => void;
+	scrollContextRef: RefObject<StickToBottomContext | null>;
+	transcriptColumnRef: RefObject<HTMLDivElement | null>;
 }
 
 function areTranscriptMessageRowPropsEqual(
@@ -669,6 +671,8 @@ function areTranscriptMessageRowPropsEqual(
 		prev.onOpenSideThread === next.onOpenSideThread &&
 		prev.onGetSideCopyText === next.onGetSideCopyText &&
 		prev.onRetryQuestion === next.onRetryQuestion &&
+		prev.scrollContextRef === next.scrollContextRef &&
+		prev.transcriptColumnRef === next.transcriptColumnRef &&
 		samePluginProblemSnapshots(prev.pluginProblemSnapshots, next.pluginProblemSnapshots) &&
 		sameSourceTextPartsForMessage(next.message, prev.sourceTextParts, next.sourceTextParts) &&
 		sameSideEntriesForRow(prev.sideEntryMap, prev.sideHistoryIds, next.sideEntryMap, next.sideHistoryIds) &&
@@ -762,8 +766,16 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
 	onOpenSideThread,
 	onGetSideCopyText,
 	onRetryQuestion,
+	scrollContextRef,
+	transcriptColumnRef,
 }: TranscriptMessageRowProps) {
 	const uiText = useUiText();
+	const traces = useMemo(
+		() => process.env.LH_RELEASE_PREFIX === "dsh-" ? reasoningGroups(m.parts, activeMarkdownPartId) : undefined,
+		[m.parts, activeMarkdownPartId],
+	);
+	const snapPartStart = useCallback((index: number) =>
+		snapReasoningStart(index, m.parts, traces), [m.parts, traces]);
 
 	const renderSideEntry = (sourceMessageId?: string) => {
 		if (managedDshBeta || !sourceMessageId) return null;
@@ -782,12 +794,12 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
 		</div>;
 	};
 
-	const renderAssistantParts = () => {
+	const renderAssistantParts = (partStart: number) => {
 		// A phase flip within the group replaces that step's plain hairline.
 		const teach = showTeachDivider ? teachStep : -1;
 		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible") => ({ node, display });
-		const traces = process.env.LH_RELEASE_PREFIX === "dsh-" ? reasoningGroups(m.parts, activeMarkdownPartId) : undefined;
-		const parts = m.parts.map((part, pi) => {
+		const parts = m.parts.slice(partStart).map((part, offset) => {
+			const pi = partStart + offset;
 			// Only the current exercise lives exclusively in the dock. Older
 			// DeepSeek sessions can reuse one call id across several problems.
 			if (dockedProblem && part.type === "tool-problem" && part.toolCallId === dockedProblem.toolCallId &&
@@ -876,13 +888,14 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
 			}
 		});
 		const dividers = transcriptStepDividers(parts.map(({ display }) => display), isLiveTail);
-		return parts.map(({ node }, pi) => {
+		return parts.map(({ node }, offset) => {
+			const pi = partStart + offset;
 			const part = m.parts[pi]!;
 			if (part.type !== "step-start") return node;
 			return <Fragment key={`step-${pi}`}>
 				{part.sourceMessageId && !sourceTextParts.has(part.sourceMessageId) && <span id={messageAnchorId(part.sourceMessageId)} />}
 				{renderSideEntry(sideEntryMap?.get(pi))}
-				{teach === pi ? <PhaseDivider phase="teach" /> : dividers.has(pi) ? <Separator className="my-3" /> : null}
+				{teach === pi ? <PhaseDivider phase="teach" /> : dividers.has(offset) ? <Separator className="my-3" /> : null}
 			</Fragment>;
 		});
 	};
@@ -968,7 +981,16 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
 					data-restored-transcript-row={isRestored ? "" : undefined}
 					data-older-transcript-row={isOlder ? "" : undefined}>
 					<MessageContent className={cn("w-full", blurRevealEnabled && !isRestored && !isOlder && "lh-fx-blur-reveal")}>
-						{renderAssistantParts()}
+						<TranscriptPartWindow
+							enabled={isRestored && m.parts.length > 14}
+							totalParts={m.parts.length}
+							snapStart={snapPartStart}
+							scroll={scrollContextRef}
+							column={transcriptColumnRef}
+							loadEarlierLabel={isWorkspace ? uiText("加载更早内容") : uiText("Load earlier")}
+						>
+							{(partStart) => renderAssistantParts(partStart)}
+						</TranscriptPartWindow>
 					</MessageContent>
 					{m.role === "assistant" && renderSideEntry(sideEntryMap?.get(m.parts.length))}
 				</Message>
@@ -1097,6 +1119,10 @@ export function Chat({
 	// The chat is keyed by course. Reopening a saved result or thought is
 	// not a new submission, even in the most recent learner turn.
 	const [restoredRows] = useState(() => new Set(messages.map((m, i) => m.id || `m-${i}`)));
+	const historyPartCounts = useMemo(
+		() => restoredRows.size > 0 ? messages.map((m) => m.parts.length) : undefined,
+		[restoredRows, messages],
+	);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
@@ -2740,7 +2766,9 @@ export function Chat({
 							)}
 
 							<TranscriptHistory column={transcriptColumnRef} scroll={scrollContextRef}
-								historyEnd={workspace && !managedDshBeta ? newestTurnFrom : 0}>
+								historyEnd={workspace && !managedDshBeta ? newestTurnFrom : 0}
+								partCounts={workspace && !managedDshBeta ? historyPartCounts : undefined}
+								loadEarlierLabel={workspace ? uiText("加载更早对话") : uiText("Load earlier")}>
 							{messages.map((m, mi) => {
 								const rawKey = m.id || `m-${mi}`;
 								const isMarkerRow = m.role === "user" && (
@@ -2815,6 +2843,8 @@ export function Chat({
 										onOpenSideThread={handleOpenSideThread}
 										onGetSideCopyText={handleGetSideCopyText}
 										onRetryQuestion={handleRetryQuestion}
+										scrollContextRef={scrollContextRef}
+										transcriptColumnRef={transcriptColumnRef}
 									/>
 								);
 							})}

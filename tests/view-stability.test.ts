@@ -11,8 +11,18 @@ import {
 	type LhMessage,
 	type LhViewMessage,
 } from "../src/core/index.ts";
+import { reasoningGroups } from "../components/dsh-lesson-display.ts";
 import { SessionModel } from "../components/session-core.ts";
-import { pinTranscriptTail } from "../components/transcript-history.tsx";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+	computeHistoryStart,
+	computePartWindowStart,
+	pinTranscriptTail,
+	snapReasoningStart,
+	TranscriptHistory,
+	TranscriptPartWindow,
+} from "../components/transcript-history.tsx";
 import { isPlainMarkdownText } from "../components/answered-card.tsx";
 
 function assistant(id: string, content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "stop"): LhMessage {
@@ -739,6 +749,173 @@ describe("isPlainMarkdownText fast path", () => {
 		];
 		for (const sample of samples) {
 			assert.equal(isPlainMarkdownText(sample), false, `expected false for ${JSON.stringify(sample)}`);
+		}
+	});
+});
+
+describe("tail-first TranscriptHistory and TranscriptPartWindow", () => {
+	it("defers earlier giant assistant groups on single-prompt courses (4 messages, 99 parts)", () => {
+		assert.equal(computeHistoryStart(4, 0, [1, 32, 1, 65]), 3);
+		assert.equal(computeHistoryStart(4, 0, [1, 2, 1, 2]), 0);
+		assert.equal(computeHistoryStart(20, 18, Array.from({ length: 20 }, () => 1)), 8);
+
+		const noopRef = { current: null };
+		const html = renderToStaticMarkup(
+			createElement(TranscriptHistory, {
+				column: noopRef,
+				scroll: noopRef,
+				historyEnd: 0,
+				partCounts: [1, 32, 1, 65],
+				children: [
+					createElement("div", { key: "m0" }, "MSG_ZERO"),
+					createElement("div", { key: "m1" }, "MSG_ONE"),
+					createElement("div", { key: "m2" }, "MSG_TWO"),
+					createElement("div", { key: "m3" }, "MSG_THREE"),
+				],
+			}),
+		);
+		assert.match(html, /transcript-history-sentinel/);
+		assert.doesNotMatch(html, /MSG_ZERO/);
+		assert.doesNotMatch(html, /MSG_ONE/);
+		assert.doesNotMatch(html, /MSG_TWO/);
+		assert.match(html, /MSG_THREE/);
+	});
+
+	it("windows oversized restored messages to tail ~10 parts without splitting reasoning groups", () => {
+		const snap = (idx: number) => (idx === 55 ? 52 : idx);
+		assert.equal(computePartWindowStart(65, 10, true, snap), 52);
+		assert.equal(computePartWindowStart(14, 10, true, snap), 0);
+		assert.equal(computePartWindowStart(65, 10, false, snap), 0);
+
+		const noopRef = { current: null };
+		let seenStart = -1;
+		const html = renderToStaticMarkup(
+			createElement(TranscriptPartWindow, {
+				enabled: true,
+				totalParts: 65,
+				initialTail: 10,
+				snapStart: snap,
+				column: noopRef,
+				scroll: noopRef,
+				children: (start: number) => {
+					seenStart = start;
+					return createElement("div", { "data-start": start }, `START_${start}`);
+				},
+			}),
+		);
+		assert.equal(seenStart, 52);
+		assert.match(html, /transcript-part-sentinel/);
+		assert.match(html, /START_52/);
+	});
+
+	it("snaps step markers and trace continuations back to the merged reasoning head", () => {
+		const parts = [{ type: "text", text: "intro" }, { type: "reasoning", text: "a" },
+			{ type: "step-start" }, { type: "reasoning", text: "b" }, { type: "step-start" },
+			{ type: "step-start" }, { type: "reasoning", text: "c" }, { type: "step-start" }];
+		const traces = reasoningGroups(parts);
+		for (const index of [1, 2, 3, 4, 5, 6]) assert.equal(snapReasoningStart(index, parts, traces), 1);
+		assert.equal(snapReasoningStart(7, parts, traces), 7);
+	});
+
+	it("defers the history button and observer until the leading part window finishes", () => {
+		const ref = { current: null };
+		const partProps = { column: ref, scroll: ref, enabled: true, totalParts: 65, children: () => null };
+		const history = new TranscriptHistory({ column: ref, scroll: ref, historyEnd: 0, partCounts: [1, 65],
+			children: [null, createElement(TranscriptPartWindow, partProps)] });
+		const part = new TranscriptPartWindow(partProps);
+		const provider = history.render().props;
+		part.context = provider.value;
+		const button = provider.children[0].props;
+		const sentinel = { hidden: false, nextElementSibling: {
+			hasAttribute: () => true,
+			querySelector: () => part.render().props.children[0] || null,
+		} };
+		button.ref(sentinel);
+		const prevRaf = globalThis.requestAnimationFrame;
+		let frames = 0;
+		globalThis.requestAnimationFrame = () => ++frames;
+		try {
+			provider.value.refresh();
+			assert.equal(sentinel.hidden, true);
+			button.children.props.onClick();
+			assert.equal(frames, 0, "outer load blocked even on stale clicks");
+			const previous = part.state;
+			part.state = { start: 0 };
+			part.componentDidUpdate(partProps, previous);
+			assert.equal(sentinel.hidden, false);
+			assert.equal(frames, 1, "outer observer rearmed on the next frame");
+		} finally {
+			globalThis.requestAnimationFrame = prevRaf;
+		}
+	});
+
+	it("reveals full history/parts immediately on find and hashchange listeners", () => {
+		const listeners = new Map<string, Set<EventListener>>();
+		const prevWindow = (globalThis as { window?: unknown }).window;
+		const prevRaf = globalThis.requestAnimationFrame;
+		const prevCancel = globalThis.cancelAnimationFrame;
+		(globalThis as { window?: unknown }).window = {
+			location: { hash: "" },
+			addEventListener: (type: string, fn: EventListener) => {
+				if (!listeners.has(type)) listeners.set(type, new Set());
+				listeners.get(type)!.add(fn);
+			},
+			removeEventListener: (type: string, fn: EventListener) => {
+				listeners.get(type)?.delete(fn);
+			},
+		};
+		globalThis.requestAnimationFrame = () => 1;
+		globalThis.cancelAnimationFrame = () => {};
+		try {
+			const noopRef = { current: null };
+			const history = new TranscriptHistory({
+				column: noopRef,
+				scroll: noopRef,
+				historyEnd: 0,
+				partCounts: [1, 32, 1, 65],
+				children: [
+					createElement("div", { key: "m0" }),
+					createElement("div", { key: "m1" }),
+					createElement("div", { key: "m2" }),
+					createElement("div", { key: "m3" }),
+				],
+			});
+			history.setState = ((update: { start: number } | ((prev: { start: number }) => { start: number })) => {
+				history.state = typeof update === "function" ? update(history.state) : update;
+			}) as typeof history.setState;
+			assert.equal(history.state.start, 3);
+			history.componentDidMount();
+			const findHandlers = [...listeners.entries()].find(([k]) => k !== "hashchange")?.[1];
+			assert.ok(findHandlers && findHandlers.size === 1, "must register find listener");
+			for (const fn of findHandlers) fn(new Event("find"));
+			assert.equal(history.state.start, 0, "find must flush TranscriptHistory start to 0");
+			history.componentWillUnmount();
+
+			listeners.clear();
+			const partWin = new TranscriptPartWindow({
+				enabled: true,
+				totalParts: 65,
+				initialTail: 10,
+				snapStart: (idx) => (idx === 55 ? 52 : idx),
+				column: noopRef,
+				scroll: noopRef,
+				children: () => null,
+			});
+			partWin.setState = ((update: { start: number } | ((prev: { start: number }) => { start: number })) => {
+				partWin.state = typeof update === "function" ? update(partWin.state) : update;
+			}) as typeof partWin.setState;
+			assert.equal(partWin.state.start, 52);
+			partWin.componentDidMount();
+			const hashHandlers = listeners.get("hashchange");
+			assert.ok(hashHandlers && hashHandlers.size === 1, "must register hashchange listener");
+			for (const fn of hashHandlers) fn(new Event("hashchange"));
+			assert.equal(partWin.state.start, 0, "hashchange must flush TranscriptPartWindow start to 0");
+			partWin.componentWillUnmount();
+		} finally {
+			if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+			else (globalThis as { window?: unknown }).window = prevWindow;
+			globalThis.requestAnimationFrame = prevRaf;
+			globalThis.cancelAnimationFrame = prevCancel;
 		}
 	});
 });
