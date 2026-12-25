@@ -94,7 +94,7 @@ npm.cmd run desktop:dsh:windows
 在已安装 Chrome 的 Windows 上可运行以下命令。测试使用临时资料目录和本地模型替身。官方 DeepSeek 适配器的测试使用本机模拟的 Messages 服务，覆盖加载、思考片段、正文和重连。
 
 ```powershell
-node --test tests/dsh-windows-installer.test.mjs tests/dsh-windows-staging.test.mjs tests/dsh-update-flow.test.cjs
+node --test tests/dsh-windows-installer.test.mjs tests/dsh-windows-staging.test.mjs tests/dsh-update-flow.test.cjs tests/dsh-quick.test.mjs
 node --import tsx --test tests/dsh-startup.test.ts tests/dsh/clarification.test.ts
 $app = Resolve-Path dist/dsh-windows/win-unpacked
 $env:LH_DSH_SMOKE_SERVER = Join-Path $app 'resources\server'
@@ -117,7 +117,9 @@ Main 和 Release 都要验证首轮加载。新课发送 `hi`，在首个片段�
 
 支持亮点的正式版在下载前的右下角提示和「设置 → 通用」里显示新版本亮点，保留完整发行说明链接。1.0.6 及更早的客户端在下载前只能看到原来的提示。升级到含亮点的版本后，首次打开会轻提示一次，也可在设置里回看。首次全新安装不弹提示。此功能不新增网络请求，不影响 Main。
 
-在 `dsh-windows.json` 中递增稳定版版本号，然后重新完整构建。构建命令不会发布。经审核后，在 EricWang1358/learnharness 的 `dsh-<version>` 稳定版 Release 上传 `dist/dsh-windows` 中的五个文件。核对同一构建产出的四项 SHA-256 后再设为 Latest。
+**每次稳定版发布前，先保留上一版的安装副本和清单。** 在 `dsh-windows.json` 中递增稳定版版本号，然后重新完整构建。构建命令不会发布。用旧客户端完成[Windows 快速更新验收](dsh-desktop-verification.md#windows-快速更新)，记录实际下载量、后台准备时间、快速重启等待和失败恢复结果。兼容版本意外退回常规安装时，先修复并复测。
+
+经审核后，在 EricWang1358/learnharness 的 `dsh-<version>` 稳定版 Release 上传 `dist/dsh-windows` 中的五个文件。核对同一构建产出的四项 SHA-256，确认快速更新验收记录完整后再设为 Latest。
 
 - `LearnHarness-DSH-<version>-x64-Setup.exe`
 - `LearnHarness-DSH-<version>-x64-Setup.exe.blockmap`
