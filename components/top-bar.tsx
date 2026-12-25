@@ -92,13 +92,23 @@ export function TopBar({
 		const Mutation = element.ownerDocument.defaultView?.MutationObserver;
 		const mutations = rail && Mutation ? new Mutation(() => { observeRailChildren(); measure(); }) : null;
 		if (rail) mutations?.observe(rail, { childList: true });
+		let scrollRaf = 0;
+		const onScroll = (event: Event) => {
+			if (!(event.target instanceof Node && (event.target === element || event.target.contains(element)))) return;
+			if (scrollRaf) return;
+			scrollRaf = requestAnimationFrame(() => {
+				scrollRaf = 0;
+				measure();
+			});
+		};
 		window.addEventListener("resize", measure);
-		window.addEventListener("scroll", measure, true);
+		window.addEventListener("scroll", onScroll, { capture: true, passive: true });
 		const offZoom = window.lh?.onZoom?.(measure);
 		return () => {
+			if (scrollRaf) cancelAnimationFrame(scrollRaf);
 			observer?.disconnect(); mutations?.disconnect(); offZoom?.();
 			window.removeEventListener("resize", measure);
-			window.removeEventListener("scroll", measure, true);
+			window.removeEventListener("scroll", onScroll, { capture: true });
 		};
 	}, [sidebarToggle, hasCompanionReveal]);
 	return (

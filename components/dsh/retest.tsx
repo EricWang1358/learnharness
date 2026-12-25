@@ -36,7 +36,7 @@ export function RetestDialog({ initialSpace, initialGoal, close }: { initialSpac
 		if (locked) return "blocked";
 		close();
 		return "closed";
-	}} frame={<div className="ds ds-retest" data-testid="dsh-retest-dialog" />} backdropProps={{ className: "ds-shade" }}>
+	}} frame={<div className="ds ds-retest settings-dialog-pop" data-testid="dsh-retest-dialog" />} backdropProps={{ className: "ds-shade" }}>
 		<header>
 			<ListChecks size={20} /><h2 ref={heading} tabIndex={-1}>{t("错题复测")}</h2>
 			{!offline && <button type="button" className="ds-button ds-retest-ask" data-testid="retest-ask" aria-expanded={asking}
@@ -182,7 +182,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 					setFrom(""); setTo(""); move(0, status, true);
 				}}>{t("清除日期")}</button>}
 			</div>}
-			<div className="ds-retest-list" key={status + offset}>
+			<div className="ds-retest-list lh-panel-enter" key={status + offset}>
 				{error ? <div className="ds-retest-notice"><p className="ds-error" role="alert">{t(error)}</p>
 					<button className="ds-button" onClick={() => { fail(""); refreshList(); }}>{t("重试")}</button></div>
 					: !page ? <p role="status">{t("读取中…")}</p> : !items.length ? <p>{t(filtered ? "没有匹配的题目。" : "这一栏暂时没有题目。")}</p>

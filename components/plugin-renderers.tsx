@@ -60,7 +60,7 @@ function RendererMount({ registration, mount, label, fallback, corner, markdown,
 		// Keep distant editors from competing with the current turn. Once
 		// mounted, leave their DOM and any edits intact when scrolling away.
 		const code = preview.current;
-		if (!code || code.hidden || !host.closest("[data-older-transcript-row]") || typeof IntersectionObserver === "undefined") return start();
+		if (!code || code.hidden || !host.closest("[data-older-transcript-row], [data-restored-transcript-row]") || typeof IntersectionObserver === "undefined") return start();
 		let dispose: (() => void) | undefined;
 		const observer = new IntersectionObserver(([entry]) => {
 			if (!entry?.isIntersecting || !host.isConnected || dispose) return;

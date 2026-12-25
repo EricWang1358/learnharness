@@ -135,7 +135,13 @@ function OpenHostDialog({
 		"aria-modal": undefined,
 	}, children);
 	const gestureKeys = Object.keys(backdropGesture) as (keyof typeof backdropGesture)[];
-	const composedBackdrop = { ...backdropProps };
+	const backdropClass = backdropProps.className ?? "";
+	const composedBackdrop = {
+		...backdropProps,
+		className: /\blh-backdrop-enter\b/.test(backdropClass)
+			? backdropClass
+			: backdropClass ? `${backdropClass} lh-backdrop-enter` : "lh-backdrop-enter",
+	};
 	for (const key of gestureKeys) {
 		const caller = backdropProps[key];
 		const shared = backdropGesture[key];

@@ -173,8 +173,9 @@ export function SettingsDialogProvider({
 			window.removeEventListener("lh:open-settings", onOpenSection);
 		};
 	}, [open]);
+	const dialogContextValue = useMemo(() => ({ open }), [open]);
 	return (
-		<ChatGPTUIProvider><NativeSubscriptionUIProvider><WriteOrderContext.Provider value={writeOrder}><DialogContext.Provider value={{ open }}>
+		<ChatGPTUIProvider><NativeSubscriptionUIProvider><WriteOrderContext.Provider value={writeOrder}><DialogContext.Provider value={dialogContextValue}>
 			{children}
 			{show && (
 				<SettingsDialog onClose={close} initialSection={landOn} initialRow={landOnRow} navigationRequest={navigationRequest} layerId={layerId} />

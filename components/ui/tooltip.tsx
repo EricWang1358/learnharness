@@ -168,10 +168,10 @@ function Tooltip({ children, open: openProp, defaultOpen, onOpenChange, delayDur
         if (node && event.target instanceof Node && event.target.contains(node)) cancelTimer()
       }
       const onPointerDown = () => { cancelTimer() }
-      window.addEventListener("scroll", onScroll, true)
+      window.addEventListener("scroll", onScroll, { capture: true, passive: true })
       document.addEventListener("pointerdown", onPointerDown, true)
       pendingCleanup.current = () => {
-        window.removeEventListener("scroll", onScroll, true)
+        window.removeEventListener("scroll", onScroll, { capture: true })
         document.removeEventListener("pointerdown", onPointerDown, true)
       }
     }
@@ -204,8 +204,11 @@ function Tooltip({ children, open: openProp, defaultOpen, onOpenChange, delayDur
     return () => document.removeEventListener("pointermove", track)
   }, [corridor, trigger, content, clearTransit, close])
   React.useEffect(() => () => { if (!disableHoverableContent) provider.inTransit.current = false }, [provider.inTransit, disableHoverableContent])
-  const value: TooltipState = { open, state: open ? delayedOpen.current ? "delayed-open" : "instant-open" : "closed", identity,
-    disableHoverableContent, trigger, setTrigger, setContent, contentId, setContentId, provider, enter, leave, contentLeave, clearTransit, immediate, close }
+  const state: TooltipState["state"] = open ? delayedOpen.current ? "delayed-open" : "instant-open" : "closed"
+  const value = React.useMemo<TooltipState>(() => ({
+    open, state, identity, disableHoverableContent, trigger, setTrigger, setContent,
+    contentId, setContentId, provider, enter, leave, contentLeave, clearTransit, immediate, close,
+  }), [open, state, identity, disableHoverableContent, trigger, contentId, setContentId, provider, enter, leave, contentLeave, clearTransit, immediate, close])
   return <Popper.Root><TooltipContext.Provider value={value}>{children}</TooltipContext.Provider></Popper.Root>
 }
 
@@ -306,8 +309,8 @@ const PositionedContent = React.forwardRef<HTMLDivElement, ContentProps>(functio
   React.useEffect(() => {
     if (!open || !trigger) return
     const scroll = (event: Event) => { if (event.target instanceof Node && event.target.contains(trigger)) latest.current.close() }
-    window.addEventListener("scroll", scroll, true)
-    return () => window.removeEventListener("scroll", scroll, true)
+    window.addEventListener("scroll", scroll, { capture: true, passive: true })
+    return () => window.removeEventListener("scroll", scroll, { capture: true })
   }, [open, trigger])
   React.useEffect(() => {
     if (!open) return

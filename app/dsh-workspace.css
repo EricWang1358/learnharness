@@ -528,6 +528,9 @@
 .ds-interlude summary { cursor: pointer; color: var(--ds-muted); }
 .ds-interlude details pre { color: var(--ds-muted); }
 .ds-shade { position: fixed; inset: 0; display: grid; place-items: center; background: #0006; z-index: 100; }
+@media (prefers-reduced-motion: no-preference) {
+	.ds-shade { animation: lh-backdrop-enter 140ms var(--lh-ease-apple); }
+}
 .ds-library { width: min(800px,92vw); height: min(740px,86vh); display: flex; flex-direction: column; background: var(--ds-surface); border-radius: 19px; box-shadow: var(--ds-shadow); border: 1px solid var(--ds-line); overflow: hidden; }
 .ds-library .ds-pad { padding: 16px 20px 0; }
 .ds-library .ds-search { position: relative; min-width: 0; flex: 2; }
@@ -563,6 +566,9 @@
 @media(max-width:1120px) {
 	.ds-panel { position: fixed; inset: 0 0 0 auto; z-index: 44; width: min(460px,95vw); max-width: 93vw; box-shadow: var(--ds-shadow); }
 	.ds-grip { display: none; }
+}
+@media(max-width:1120px) and (prefers-reduced-motion: no-preference) {
+	.ds-panel { animation: lh-drawer-in 160ms var(--lh-ease-apple); }
 }
 @media(max-height:790px) {
 	[data-dsh-desktop] aside:has(.ds-nav) { --nav-row-height: 30px; }

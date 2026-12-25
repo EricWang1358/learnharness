@@ -868,16 +868,18 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 @keyframes settings-pop {
 	from {
 		opacity: 0;
-		scale: 0.98;
+		transform: translate3d(0, 4px, 0) scale(0.98);
 	}
 	to {
 		opacity: 1;
-		scale: 1;
+		transform: translate3d(0, 0, 0) scale(1);
 	}
 }
 
-.settings-dialog-pop {
-	animation: settings-pop 150ms ease-out;
+@media (prefers-reduced-motion: no-preference) {
+	.settings-dialog-pop {
+		animation: settings-pop 150ms var(--lh-ease-apple);
+	}
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1216,6 +1218,59 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	}
 }
 
+@keyframes lh-backdrop-enter {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes lh-pop-down {
+	from {
+		opacity: 0;
+		transform: translate3d(0, -4px, 0) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+
+@keyframes lh-pop-up {
+	from {
+		opacity: 0;
+		transform: translate3d(0, 4px, 0) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+
+@keyframes lh-find-enter {
+	from {
+		opacity: 0;
+		transform: translate3d(0, -6px, 0);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+}
+
+@keyframes lh-drawer-in {
+	from {
+		opacity: 0;
+		transform: translate3d(12px, 0, 0);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+}
+
 @media (prefers-reduced-motion: no-preference) {
 	.lh-panel-enter {
 		animation: lh-panel-enter 140ms var(--lh-ease-apple);
@@ -1225,6 +1280,28 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	}
 	.lh-opening-pulse {
 		animation: lh-opening-pulse 1.1s ease-in-out infinite;
+	}
+	.lh-backdrop-enter {
+		animation: lh-backdrop-enter 140ms var(--lh-ease-apple);
+	}
+	.lh-menu-enter[data-side="down"] {
+		transform-origin: top center;
+		animation: lh-pop-down 120ms var(--lh-ease-apple);
+	}
+	.lh-menu-enter[data-side="up"] {
+		transform-origin: bottom center;
+		animation: lh-pop-up 120ms var(--lh-ease-apple);
+	}
+	[data-lh-popover][data-placed="true"][data-side="down"] {
+		transform-origin: top center;
+		animation: lh-pop-down 130ms var(--lh-ease-apple);
+	}
+	[data-lh-popover][data-placed="true"][data-side="up"] {
+		transform-origin: bottom center;
+		animation: lh-pop-up 130ms var(--lh-ease-apple);
+	}
+	.lh-find-enter {
+		animation: lh-find-enter 120ms var(--lh-ease-apple);
 	}
 }
 
@@ -1318,10 +1395,62 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 		transform: scale(1);
 	}
 }
+@keyframes lh-tooltip-in-top {
+	from {
+		opacity: 0;
+		transform: translate3d(0, 3px, 0) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+@keyframes lh-tooltip-in-bottom {
+	from {
+		opacity: 0;
+		transform: translate3d(0, -3px, 0) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+@keyframes lh-tooltip-in-left {
+	from {
+		opacity: 0;
+		transform: translate3d(3px, 0, 0) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+@keyframes lh-tooltip-in-right {
+	from {
+		opacity: 0;
+		transform: translate3d(-3px, 0, 0) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
 @media (prefers-reduced-motion: no-preference) {
 	.lh-tooltip-content[data-state="delayed-open"],
 	.lh-tooltip-content[data-state="instant-open"] {
-		animation: lh-tooltip-in 100ms ease-out;
+		animation: lh-tooltip-in 110ms var(--lh-ease-apple);
+	}
+	.lh-tooltip-content[data-side="top"]:is([data-state="delayed-open"], [data-state="instant-open"]) {
+		animation-name: lh-tooltip-in-top;
+	}
+	.lh-tooltip-content[data-side="bottom"]:is([data-state="delayed-open"], [data-state="instant-open"]) {
+		animation-name: lh-tooltip-in-bottom;
+	}
+	.lh-tooltip-content[data-side="left"]:is([data-state="delayed-open"], [data-state="instant-open"]) {
+		animation-name: lh-tooltip-in-left;
+	}
+	.lh-tooltip-content[data-side="right"]:is([data-state="delayed-open"], [data-state="instant-open"]) {
+		animation-name: lh-tooltip-in-right;
 	}
 }
 @media (prefers-reduced-motion: reduce) {

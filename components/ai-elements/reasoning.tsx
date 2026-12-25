@@ -26,7 +26,7 @@ import {
 } from "react";
 import { Streamdown } from "streamdown";
 
-import { prepareMarkdownMath } from "@/src/core";
+import { kbdEventForAction, prepareMarkdownMath } from "@/src/core";
 import { streamdownPlugins, streamdownRehypePlugins, streamdownRemend } from "./message";
 import { mdComponents } from "@/components/md-blocks";
 import { Shimmer } from "./shimmer";
@@ -200,7 +200,7 @@ export const ReasoningTrigger = memo(
             {getThinkingMessage ? getThinkingMessage(isStreaming) : defaultGetThinkingMessage(isStreaming, uiText)}
             <ChevronDownIcon
               className={cn(
-                "size-4 transition-transform motion-reduce:transition-none",
+                "size-4 transition-transform ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
                 isOpen ? "rotate-180" : "rotate-0"
               )}
             />
@@ -216,6 +216,8 @@ export type ReasoningContentProps = ComponentProps<
 > & {
   children: string;
   progressive?: boolean;
+  /** Defer off-screen Streamdown parsing for settled historical traces. */
+  deferOffscreen?: boolean;
 };
 
 // Shares message.tsx's Streamdown config (math delimiters, dark mermaid,
@@ -279,9 +281,46 @@ function useTraceReveal(text: string, enabled: boolean) {
 }
 
 export const ReasoningContent = memo(
-  ({ className, children, progressive = false, ...props }: ReasoningContentProps) => {
+  ({ className, children, progressive = false, deferOffscreen = false, ...props }: ReasoningContentProps) => {
     const { isOpen } = useReasoning();
     const shown = useTraceReveal(children, progressive && isOpen);
+    const [hydrated, setHydrated] = useState(!deferOffscreen);
+    const wrapperRef = useRef<HTMLDivElement>(null);
+    const hydrate = useCallback(() => setHydrated(true), []);
+    const shouldDefer = deferOffscreen && !progressive && !hydrated;
+
+    useEffect(() => {
+      if (!shouldDefer || !isOpen) return;
+      const el = wrapperRef.current;
+      if (!el || typeof IntersectionObserver !== "function") {
+        setHydrated(true);
+        return;
+      }
+      const root = el.closest('[role="log"]')?.firstElementChild ?? null;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            observer.disconnect();
+            setHydrated(true);
+          }
+        },
+        { root, rootMargin: "120% 0px" }
+      );
+      observer.observe(el);
+      const findEvent = kbdEventForAction("find");
+      const onFind = () => {
+        observer.disconnect();
+        setHydrated(true);
+      };
+      window.addEventListener(findEvent, onFind, true);
+      window.addEventListener("hashchange", onFind);
+      return () => {
+        observer.disconnect();
+        window.removeEventListener(findEvent, onFind, true);
+        window.removeEventListener("hashchange", onFind);
+      };
+    }, [shouldDefer, isOpen]);
+
     return (
       <CollapsibleContent
         className={cn(
@@ -291,7 +330,17 @@ export const ReasoningContent = memo(
         )}
         {...props}
       >
-        <ReasoningMarkdown revealing={shown !== children}>{shown}</ReasoningMarkdown>
+        <div
+          ref={wrapperRef}
+          onPointerDown={shouldDefer ? hydrate : undefined}
+          onFocus={shouldDefer ? hydrate : undefined}
+        >
+          {shouldDefer ? (
+            <div className="whitespace-pre-wrap break-words">{shown}</div>
+          ) : (
+            <ReasoningMarkdown revealing={shown !== children}>{shown}</ReasoningMarkdown>
+          )}
+        </div>
       </CollapsibleContent>
     );
   }

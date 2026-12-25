@@ -170,7 +170,7 @@ export function DeleteSessionDialog({
 				renderFrame={(frame) => <HostDialog open frame={frame} onClose={() => {
 					if (busy) return "blocked";
 					onClose(); return "closed";
-				}} backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}>{frame.props.children}</HostDialog>}
+				}} backdropProps={{ className: "lh-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}>{frame.props.children}</HostDialog>}
 			/>;
 }
 
@@ -213,7 +213,7 @@ export function DeleteSessionBody({
 			aria-label={copy.label}
 			data-testid={copy.testid}
 			onClick={(e) => e.stopPropagation()}
-			className="w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
+			className="settings-dialog-pop w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
 		>
 			<h2 className="text-sm font-semibold text-destructive">{copy.heading}</h2>
 			{/* The session name below the title in JetBrains Mono (owner,
@@ -373,6 +373,6 @@ export function DeleteFolderDialog({
 				renderFrame={(frame) => <HostDialog open frame={frame} onClose={() => {
 					if (busy) return "blocked";
 					onClose(); return "closed";
-				}} backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}>{frame.props.children}</HostDialog>}
+				}} backdropProps={{ className: "lh-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}>{frame.props.children}</HostDialog>}
 			/>;
 }

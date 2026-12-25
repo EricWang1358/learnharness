@@ -209,6 +209,7 @@ export function MenuShell({
 			data-testid={testid}
 			data-lh-menu=""
 			data-lh-menu-options={highlightOptions ? "" : undefined}
+			data-side={placed.side}
 			tabIndex={-1}
 			onKeyDown={onBodyKeyDown}
 			style={{ position: "fixed", zIndex: INTERACTION_LAYER_Z_BASE + layer.order, ...placed.style, maxHeight: placed.maxHeight, overflowY: "auto" }}
@@ -217,7 +218,7 @@ export function MenuShell({
 			// default blue ring around it must not draw (owner, polish
 			// round). Arrow cycling moves DOM focus to the buttons, which
 			// carry their own hover/highlight; the ring is pure noise.
-			className={`${menuClass} outline-none`}
+			className={`${menuClass} lh-menu-enter outline-none`}
 		>
 			{children}
 		</div></InteractionLayerOwner.Provider>,

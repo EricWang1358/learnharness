@@ -583,7 +583,7 @@ function TracingBeamCss({
 			ref={rootRef}
 			aria-hidden="true"
 			data-lh-decorative-fx=""
-			className={`pointer-events-none absolute inset-y-3 left-1.5 z-20 flex w-3 flex-col items-center ${className}`}
+			className={`pointer-events-none absolute inset-y-0 left-0.5 z-20 flex w-6 flex-col items-center overflow-hidden py-3 [contain:layout_paint] ${className}`}
 		>
 			<div
 				className="relative h-full w-[2px] rounded-full"
@@ -638,7 +638,7 @@ function TracingBeamJs({
 		<div
 			aria-hidden="true"
 			data-lh-decorative-fx=""
-			className={`pointer-events-none absolute inset-y-3 left-1.5 z-20 flex w-3 flex-col items-center ${className}`}
+			className={`pointer-events-none absolute inset-y-0 left-0.5 z-20 flex w-6 flex-col items-center overflow-hidden py-3 [contain:layout_paint] ${className}`}
 		>
 			<div
 				ref={trackRef}

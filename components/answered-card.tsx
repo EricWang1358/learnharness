@@ -27,6 +27,22 @@ import { cn } from "@/lib/utils";
 import { useUiEffect } from "@/components/ui-effects/hooks";
 import { ExpandablePanel, FlipCard, MarkerHighlighter, ReactionPop, SlidingNumber, trackGlowPointer } from "@/components/ui-effects/primitives";
 
+const MARKDOWN_TOKEN_RE = /[*_`~#[\]()<>\\$|=\r\n]|&(?:#\d+|#x[\da-fA-F]+|[a-zA-Z]+);|^\s*(?:[-+>]\s|-{3,}\s*$)|\d+\.\s|https?:\/\/|www\./;
+
+/** Conservative plain-text fast path for single-paragraph text with no
+ *  Markdown, math, code, HTML, link, or list tokens. Lets AnsweredCard skip
+ *  mounting full Streamdown instances for plain short labels and questions. */
+export function isPlainMarkdownText(text: string): boolean {
+	return !MARKDOWN_TOKEN_RE.test(text);
+}
+
+function CardMarkdown({ children, className }: { children: string; className?: string }) {
+	if (isPlainMarkdownText(children)) {
+		return <p className={cn("lh-prose m-0 whitespace-pre-wrap break-words", className)}>{children}</p>;
+	}
+	return <ToolContentResponse className={className}>{children}</ToolContentResponse>;
+}
+
 /** The nearest scrolling ancestor (the transcript), for "near the screen". */
 function scrollParent(el: HTMLElement): HTMLElement | null {
 	const fast = el.parentElement?.closest<HTMLElement>(".overflow-y-auto, .overflow-auto");
@@ -225,13 +241,13 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 					))}
 			</div>
 			<div ref={questionTextRef} className="mb-3 font-medium">
-				<ToolContentResponse className="lh-question-text">{answer.questionText}</ToolContentResponse>
+				<CardMarkdown className="lh-question-text">{answer.questionText}</CardMarkdown>
 			</div>
 			{parsedDetails && (
 				// The details line, same paint as the pending dock (owner,
 				// 2026-10-12): full markdown, LaTeX included.
 				<div ref={detailsRef} className="mb-3 text-sm text-muted-foreground">
-					<ToolContentResponse className="lh-question-text">{parsedDetails}</ToolContentResponse>
+					<CardMarkdown className="lh-question-text">{parsedDetails}</CardMarkdown>
 				</div>
 			)}
 			</div>
@@ -245,14 +261,14 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 						const letter = optionBadgeLetter(optionLetters.get(opt.index), opt.label);
 						return (
 							<AnsweredOptionRow key={opt.index} selected={sel} correct={isQuiz ? key : undefined} letter={letter}>
-								<ToolContentResponse className="lh-question-text">{opt.label}</ToolContentResponse>
+								<CardMarkdown className="lh-question-text">{opt.label}</CardMarkdown>
 								{descByIndex.get(opt.index) && (
 									// Ask-option subtext (owner, 2026-10-12): same markdown path
 									// as the pending dock — LaTeX included. Quiz options carry
 									// none (owner ruling 2026-09-26); the map stays empty for them.
-									<ToolContentResponse className="lh-question-text block text-muted-foreground">
-										{descByIndex.get(opt.index)}
-									</ToolContentResponse>
+									<CardMarkdown className="lh-question-text block text-muted-foreground">
+										{descByIndex.get(opt.index)!}
+									</CardMarkdown>
 								)}
 							</AnsweredOptionRow>
 						);
@@ -326,7 +342,7 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 							<span className="font-medium text-muted-foreground">{dsh ? uiText("解析") : uiText("Why:")}{" "}</span>
 							{/* Keep the first paragraph beside the label, not every paragraph:
 							   later paragraphs must retain their recovered document structure. */}
-							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse>
+							<CardMarkdown className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</CardMarkdown>
 						</div>
 					</ExpandablePanel>
 				</div>
@@ -338,7 +354,7 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 			{isExplain && answer.committed && (
 				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
 					<span className="font-medium text-foreground">{dsh ? uiText("参考答案") : uiText("The answer:")}{" "}</span>
-					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
+					<CardMarkdown className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</CardMarkdown>
 				</div>
 			)}
 
@@ -367,7 +383,7 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 											</span>
 										)}
 									</div>
-									<ToolContentResponse className="lh-question-text font-medium">{answer.questionText}</ToolContentResponse>
+									<CardMarkdown className="lh-question-text font-medium">{answer.questionText}</CardMarkdown>
 									{answer.answers.length > 0 && (
 										<div className="text-xs text-muted-foreground">
 											{dsh ? uiText("你的选择：") : uiText("Your answer: ")}
@@ -388,9 +404,9 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 											</MarkerHighlighter>
 										) : isQuiz ? (answer.dontKnow ? uiText("未作答") : answer.correct ? uiText("正确") : uiText("错误")) : (dsh ? uiText("参考答案") : uiText("The answer:"))}
 									</div>
-									<ToolContentResponse className="lh-question-text text-foreground/85">
+									<CardMarkdown className="lh-question-text text-foreground/85">
 										{(isQuiz ? answer.explanation : answer.committed) ?? ""}
-									</ToolContentResponse>
+									</CardMarkdown>
 								</div>
 							}
 						/>

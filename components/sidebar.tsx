@@ -240,7 +240,7 @@ export function SidebarProvider({ children, product = false }: { children: React
 	return (
 		<SidebarContext.Provider value={sidebarContextValue}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
-			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity] [&_.sidebar-motion]:ease-[var(--lh-ease-apple)]")}>{children}</div>
+			<div className={cn("flex h-dvh overflow-hidden", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity] [&_.sidebar-motion]:ease-[var(--lh-ease-apple)]")}>{children}</div>
 		</SidebarContext.Provider>
 	);
 }
@@ -1232,7 +1232,12 @@ function SessionsSidebar() {
 				    hatch on the right, mirroring the create-buttons above.
 				    Persisted client-side. */}
 				<div data-testid="session-kind-filter-band" className="pb-2">
-				<div className="mx-3 flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
+				<div className="relative mx-3 flex items-center rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
+					<span
+						aria-hidden="true"
+						className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-sm bg-accent transition-transform duration-150 ease-[var(--lh-ease-apple)] motion-reduce:transition-none"
+						style={{ transform: `translate3d(${(["teach", "practice", "all"] as const).indexOf(kindFilter) * 100}%, 0, 0)` }}
+					/>
 					{(["teach", "practice", "all"] as const).map((f) => (
 						<button
 							key={f}
@@ -1240,9 +1245,9 @@ function SessionsSidebar() {
 							data-testid={`kind-filter-${f}`}
 							onClick={() => setFilter(f)}
 							className={cn(
-								"flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-[color,background-color,transform] duration-100 active:scale-[0.98]",
+								"relative z-10 flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-[color,transform] duration-100 active:scale-[0.98]",
 								kindFilter === f
-									? "bg-accent text-foreground"
+									? "text-foreground"
 									: "text-muted-foreground hover:text-foreground",
 							)}
 						>

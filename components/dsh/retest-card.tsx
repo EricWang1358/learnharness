@@ -146,7 +146,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	const result = passed ? "独立答对，已通过" : detail.last?.outcome === "assisted" ? "借助提示或选项答对，保留在待复测" : "仍需复测";
 	const showAnswer = reading && !skipped;
 	const showDraft = !reading && detail.kind !== "plugin";
-	return <section className="ds-retest-main" aria-label={t("原题重做")}>
+	return <section className="ds-retest-main lh-panel-enter" aria-label={t("原题重做")}>
 		<header><span title={detail.title}>{detail.title}</span>
 			<button type="button" className="ds-link" data-testid="retest-source" disabled={locked} onClick={source}>{t("回到原题")} <ArrowUpRight size={14} /></button>
 		</header>

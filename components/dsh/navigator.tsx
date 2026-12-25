@@ -239,7 +239,7 @@ function Library({ selected }: { selected: string }) {
 		: err ? [uiText(err.action === "assign" ? "无法完成所选课程的归入，请重试。" : "无法预览这节旧课，请重试。"), uiText(err.detail)].filter(Boolean).join(" ")
 		: "";
 	return <HostDialog open aria-label={uiText("全局课程")} onClose={() => { close(); return busy ? "blocked" : "closed"; }}
-		backdropProps={{ className: "ds-shade" }} frame={<div className="ds ds-library" data-testid="dsh-library-dialog" />}>
+		backdropProps={{ className: "ds-shade" }} frame={<div className="ds ds-library settings-dialog-pop" data-testid="dsh-library-dialog" />}>
 		<header className="ds-head"><h2>{preview ? preview.title : uiText("全局课程")}</h2>
 			{preview && <button ref={backRef} className="ds-button" onClick={back}><ArrowLeft size={15} />{uiText("返回")}</button>}
 			<Hint label={uiText("关闭")} binding="escape" side="left">

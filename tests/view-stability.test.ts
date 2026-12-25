@@ -13,6 +13,7 @@ import {
 } from "../src/core/index.ts";
 import { SessionModel } from "../components/session-core.ts";
 import { pinTranscriptTail } from "../components/transcript-history.tsx";
+import { isPlainMarkdownText } from "../components/answered-card.tsx";
 
 function assistant(id: string, content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "stop"): LhMessage {
 	return {
@@ -697,6 +698,47 @@ describe("pinTranscriptTail margin write guard", () => {
 		} finally {
 			if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
 			else (globalThis as { window?: unknown }).window = prevWindow;
+		}
+	});
+});
+
+describe("isPlainMarkdownText fast path", () => {
+	it("accepts plain single-paragraph English and Chinese prose", () => {
+		assert.equal(isPlainMarkdownText("What is a closure in Python?"), true);
+		assert.equal(isPlainMarkdownText("什么是闭包？"), true);
+		assert.equal(isPlainMarkdownText("请用一句话解释变量作用域。"), true);
+	});
+
+	it("rejects markdown, math, code, HTML, link, list, and multiline syntax", () => {
+		const samples = [
+			"*bold*",
+			"**strong**",
+			"_italic_",
+			"`code`",
+			"~~strike~~",
+			"$x + 1$",
+			"[link](https://example.com)",
+			"# heading",
+			"- list item",
+			"+ plus item",
+			"> quote",
+			"1. numbered item",
+			"line1\nline2",
+			"line1\r\nline2",
+			"<tag>",
+			"a | b",
+			"x = 1",
+			"escape\\n",
+			"https://example.com",
+			"www.example.com",
+			"A &amp; B",
+			"&#39;",
+			"&#x27;",
+			"---",
+			"  ----  ",
+		];
+		for (const sample of samples) {
+			assert.equal(isPlainMarkdownText(sample), false, `expected false for ${JSON.stringify(sample)}`);
 		}
 	});
 });

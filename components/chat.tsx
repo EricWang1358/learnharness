@@ -610,6 +610,7 @@ interface TranscriptMessageRowProps {
 	isRestored: boolean;
 	isOlder: boolean;
 	isLiveTail: boolean;
+	isLastMessage: boolean;
 	busy: boolean;
 	showTeachDivider: boolean;
 	teachStep: number;
@@ -648,6 +649,7 @@ function areTranscriptMessageRowPropsEqual(
 		prev.isRestored === next.isRestored &&
 		prev.isOlder === next.isOlder &&
 		prev.isLiveTail === next.isLiveTail &&
+		prev.isLastMessage === next.isLastMessage &&
 		prev.busy === next.busy &&
 		prev.showTeachDivider === next.showTeachDivider &&
 		prev.teachStep === next.teachStep &&
@@ -673,6 +675,60 @@ function areTranscriptMessageRowPropsEqual(
 		(!next.hasNonBuiltinTool || (prev.pluginToolRenderers === next.pluginToolRenderers && prev.jobs === next.jobs));
 }
 
+/** Defer off-screen plain prose Streamdown parsing inside oversized restored
+ *  assistant groups while keeping exact text visible for height and Find. */
+function DeferredMessageResponse({ children, courseFiles }: { children: string; courseFiles?: CourseFiles }) {
+	const [hydrated, setHydrated] = useState(false);
+	const wrapperRef = useRef<HTMLDivElement>(null);
+	const hydrate = useCallback(() => setHydrated(true), []);
+
+	useEffect(() => {
+		if (hydrated) return;
+		const el = wrapperRef.current;
+		if (!el || typeof IntersectionObserver !== "function") {
+			setHydrated(true);
+			return;
+		}
+		const root = el.closest('[role="log"]')?.firstElementChild ?? null;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					observer.disconnect();
+					setHydrated(true);
+				}
+			},
+			{ root, rootMargin: "120% 0px" },
+		);
+		observer.observe(el);
+		const findEvent = kbdEventForChat("find");
+		const onFind = () => {
+			observer.disconnect();
+			setHydrated(true);
+		};
+		window.addEventListener(findEvent, onFind, true);
+		window.addEventListener("hashchange", onFind);
+		return () => {
+			observer.disconnect();
+			window.removeEventListener(findEvent, onFind, true);
+			window.removeEventListener("hashchange", onFind);
+		};
+	}, [hydrated]);
+
+	return (
+		<div
+			ref={wrapperRef}
+			onPointerDown={!hydrated ? hydrate : undefined}
+			onFocus={!hydrated ? hydrate : undefined}
+		>
+			{hydrated ? (
+				<MessageResponse streaming={false} courseFiles={courseFiles}>{children}</MessageResponse>
+			) : (
+				<div className="lh-prose size-full whitespace-pre-wrap break-words">{children}</div>
+			)}
+		</div>
+	);
+}
+
 const TranscriptMessageRow = memo(function TranscriptMessageRow({
 	message: m,
 	messageIndex: mi,
@@ -680,6 +736,7 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
 	isRestored,
 	isOlder,
 	isLiveTail,
+	isLastMessage,
 	busy,
 	showTeachDivider,
 	teachStep,
@@ -752,22 +809,37 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
 				case "text": {
 					const sourceId = textPartMessageId(part.id);
 					const jumpId = sourceTextJumpId(part, sourceTextParts);
+					const isBottomTailPart = isLastMessage && pi >= m.parts.length - 8;
+					const deferText = isRestored && !isLiveTail && !isBottomTailPart && m.parts.length > 16 &&
+						!!part.text && !/```|~~~/.test(part.text);
 					return rendered(
 						<div key={traces ? pi : part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-							<MessageResponse streaming={streamingMarkdown} courseFiles={courseFiles}>{part.text}</MessageResponse>
+							{deferText ? (
+								<DeferredMessageResponse courseFiles={courseFiles}>{part.text!}</DeferredMessageResponse>
+							) : (
+								<MessageResponse streaming={streamingMarkdown} courseFiles={courseFiles}>{part.text}</MessageResponse>
+							)}
 						</div>, part.text?.trim() ? "visible" : "plain-tool",
 					);
 				}
 				case "reasoning": {
 					const trace = traces?.get(pi);
 					if (trace === null) return rendered(null, "plain-tool");
+					let groupEnd = pi;
+					if (traces) {
+						for (let k = pi + 1; k < m.parts.length; k++) {
+							if (traces.get(k) === null) groupEnd = k;
+							else if (m.parts[k]!.type !== "step-start") break;
+						}
+					}
+					const isBottomTailPart = isLastMessage && groupEnd >= m.parts.length - 8;
 					const arriving = !!trace && (trace.streaming || (!!dshReplyId && !!part.id?.startsWith(dshReplyId + "-r")));
 					// The empty Thinking indicator should not split a plain tool run
 					// before the first tool arrives. Real thinking still breaks it.
 					return rendered(
 						<Reasoning key={pi} isStreaming={trace?.streaming ?? streamingMarkdown} arriving={arriving} holdOpen={process.env.LH_RELEASE_PREFIX === "dsh-" && busy} className="mb-2">
 							<ReasoningTrigger data-testid="agent-thinking" />
-							<ReasoningContent progressive={arriving}>{trace?.text ?? part.text ?? ""}</ReasoningContent>
+							<ReasoningContent progressive={arriving} deferOffscreen={isRestored && !isLiveTail && !arriving && !isBottomTailPart}>{trace?.text ?? part.text ?? ""}</ReasoningContent>
 						</Reasoning>, (trace?.text ?? part.text)?.trim() ? "visible" : "plain-tool",
 					);
 				}
@@ -2679,7 +2751,8 @@ export function Chat({
 								const rowKey = isMarkerRow ? rawKey : (dshRenderKeys?.get(m.id) ?? rawKey);
 								const isRestored = restoredRows.has(rawKey);
 								const isOlder = mi < newestTurnFrom;
-								const isLiveTail = status === "streaming" && mi === messages.length - 1;
+								const isLastMessage = mi === messages.length - 1;
+								const isLiveTail = status === "streaming" && isLastMessage;
 								const showTeachDivider = m.role === "assistant" && mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach";
 								const teachStep = showTeachDivider ? teachStepIndex(m.parts) : -1;
 								const rowActiveMarkdownPartId = activeMarkdownPartId && m.parts.some((p) => p.id === activeMarkdownPartId)
@@ -2715,6 +2788,7 @@ export function Chat({
 										isRestored={isRestored}
 										isOlder={isOlder}
 										isLiveTail={isLiveTail}
+										isLastMessage={isLastMessage}
 										busy={rowBusy}
 										showTeachDivider={showTeachDivider}
 										teachStep={teachStep}

@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { NATIVE_SUBSCRIPTIONS, type NativeSubscriptionProviderId, type NativeSubscriptionStatus } from "@/src/core";
 import { Button } from "@/components/ui/button";
 import { notifySettingsSaved } from "@/components/settings-signal";
@@ -50,12 +50,12 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 		// The root-lifetime subscriber reads current state through refs.
 	}, [bridge]);
 	useEffect(() => { setPromptValue(""); }, [prompt?.id]);
-	function open(providerId: NativeSubscriptionProviderId) {
+	const open = useCallback((providerId: NativeSubscriptionProviderId) => {
 		if (operation || statusesRef.current.some((s) => s.pending)) return;
 		generation.current++; setError(null); setConfirm(false); setBackgroundDirty(false);
 		const current = statusesRef.current.find((s) => s.providerId === providerId);
 		setBackground(current?.allowBackgroundUse ?? true); setView(current?.connectionId ? "manage" : "notice"); setDialog(providerId);
-	}
+	}, [operation]);
 	async function control(action: () => Promise<void>, close = false) {
 		if (busy) return;
 		const owner = ++generation.current; setOperation("control"); setError(null);
@@ -81,7 +81,9 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 		catch { if (mounted.current && generation.current === owner) setError("Sign-in did not complete. Try connecting again."); }
 		finally { if (mounted.current && generation.current === owner) setOperation(null); }
 	}
-	return <Context.Provider value={{ statuses, busy: !!operation, open }}>
+	const contextBusy = !!operation;
+	const contextValue = useMemo(() => ({ statuses, busy: contextBusy, open }), [statuses, contextBusy, open]);
+	return <Context.Provider value={contextValue}>
 		{children}
 		{dialog && descriptor && status && <ConnectionDialog key={`${dialog}:${view}:${confirm}`} label={`${descriptor.label} connection`} testid="subscription-connection-dialog" backdropTestid="subscription-dialog-backdrop" busy={busy} onClose={close}>
 			<h2 className="text-sm font-semibold text-foreground">{descriptor.label}</h2>

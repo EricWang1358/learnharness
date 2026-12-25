@@ -73,7 +73,7 @@ function SideInputMeter({ levelRef }: { levelRef?: { current: number } }) {
 	}, [levelRef]);
 	return <span data-testid="side-input-meter" role="meter" aria-label={uiText("Microphone input level")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)}
 		className="flex h-4 items-center gap-px text-error">
-		{[0.6, 1, 0.6].map((scale, index) => <span key={index} aria-hidden="true" className="w-0.5 rounded-full bg-current transition-[height] duration-75 motion-reduce:transition-none" style={{ height: 2 + 12 * scale * level }} />)}
+		{[0.6, 1, 0.6].map((scale, index) => <span key={index} aria-hidden="true" className="h-3.5 w-0.5 origin-bottom rounded-full bg-current transition-transform duration-75 motion-reduce:transition-none" style={{ transform: `scaleY(${(2 + 12 * scale * level) / 14})` }} />)}
 	</span>;
 }
 

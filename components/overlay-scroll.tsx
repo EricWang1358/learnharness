@@ -30,39 +30,60 @@ export function OverlayScrollArea({ scrollRef, areaClassName, edgeOnly = false, 
 	const linger = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const drag = useRef<{ pointerY: number; scrollTop: number } | null>(null);
 	const edge = useRef(0);
+	const measureRaf = useRef(0);
+
+	const updateEdge = useCallback(() => {
+		const el = ref.current;
+		if (el && edgeOnly) edge.current = el.getBoundingClientRect().right - 12;
+	}, [ref, edgeOnly]);
 
 	const measure = useCallback(() => {
 		const el = ref.current;
 		if (!el) return;
-		if (edgeOnly) edge.current = el.getBoundingClientRect().right - 12;
 		const { scrollHeight, clientHeight, scrollTop } = el;
 		if (scrollHeight <= clientHeight + 1) { setThumb(null); return; }
 		const height = Math.max(MIN_THUMB, (clientHeight * clientHeight) / scrollHeight);
 		const top = (scrollTop / (scrollHeight - clientHeight)) * (clientHeight - height);
 		setThumb((previous) => previous && previous.top === top && previous.height === height ? previous : { top, height });
-	}, [ref, edgeOnly]);
+	}, [ref]);
+
+	const scheduleMeasure = useCallback(() => {
+		if (measureRaf.current) return;
+		measureRaf.current = requestAnimationFrame(() => {
+			measureRaf.current = 0;
+			measure();
+		});
+	}, [measure]);
 
 	// Content and size changes (folders opening, rows arriving, window resize).
 	useEffect(() => {
 		const el = ref.current;
 		if (!el) return;
-		const resize = new ResizeObserver(measure);
+		const onResize = () => { updateEdge(); measure(); };
+		const resize = new ResizeObserver(onResize);
 		const observeChildren = () => {
 			resize.disconnect();
 			resize.observe(el);
 			for (const child of Array.from(el.children)) resize.observe(child);
 		};
 		observeChildren();
-		const mutations = new MutationObserver(() => { observeChildren(); measure(); });
+		const mutations = new MutationObserver(() => { observeChildren(); scheduleMeasure(); });
 		mutations.observe(el, { childList: true, subtree: true });
+		window.addEventListener("resize", updateEdge);
+		updateEdge();
 		measure();
-		return () => { resize.disconnect(); mutations.disconnect(); };
-	}, [ref, measure]);
+		return () => {
+			if (measureRaf.current) { cancelAnimationFrame(measureRaf.current); measureRaf.current = 0; }
+			window.removeEventListener("resize", updateEdge);
+			resize.disconnect();
+			mutations.disconnect();
+		};
+	}, [ref, measure, scheduleMeasure, updateEdge]);
 
 	useEffect(() => () => { if (linger.current) clearTimeout(linger.current); }, []);
 
 	const onScroll = () => {
-		measure();
+		scheduleMeasure();
 		setScrolling(true);
 		if (linger.current) clearTimeout(linger.current);
 		linger.current = setTimeout(() => setScrolling(false), LINGER_MS);
@@ -96,7 +117,7 @@ export function OverlayScrollArea({ scrollRef, areaClassName, edgeOnly = false, 
 	};
 	return (
 		<div className={cn("relative flex min-h-0 flex-1 flex-col", areaClassName)}
-			onPointerEnter={event => { measure(); trackPointer(event); }}
+			onPointerEnter={event => { updateEdge(); measure(); trackPointer(event); }}
 			onPointerMove={edgeOnly ? trackPointer : undefined} onPointerLeave={() => setHovered(false)}>
 			<div {...props} ref={ref} onScroll={onScroll} className={cn("lh-overlay-scroll min-h-0 flex-1 overflow-y-auto", className)}>
 				{children}
@@ -107,7 +128,7 @@ export function OverlayScrollArea({ scrollRef, areaClassName, edgeOnly = false, 
 					className={cn("absolute z-10 rounded-full transition-opacity motion-reduce:transition-none",
 						edgeOnly ? "ds-course-thumb" : "right-0.5 w-1.5 bg-border duration-300 hover:bg-muted-foreground",
 						dragging && !edgeOnly && "bg-muted-foreground", visible ? "opacity-100" : "pointer-events-none opacity-0")}
-					style={{ top: thumb.top, height: thumb.height }} />
+					style={{ top: 0, height: thumb.height, transform: `translate3d(0, ${thumb.top}px, 0)` }} />
 			)}
 		</div>
 	);

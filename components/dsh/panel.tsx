@@ -350,6 +350,7 @@ export function WorkspacePanel() {
 		</header>
 		{session && tab !== "question" && <nav>{(["tasks","files","tools","mastery"] as const).map(v => <button key={v} onClick={() => jump(v)} aria-pressed={tab === v}>{uiText(tabs[v].name)}</button>)}</nav>}
 		<div className="ds-scroll">
+			<div key={tab} className="lh-panel-enter min-h-full">
 			{tab === "tasks" && <Tasks course={course} />}
 			{tab === "mastery" && <Mastery />}
 			{course && tab === "files" && <Files key={course} course={course} />}
@@ -363,6 +364,7 @@ export function WorkspacePanel() {
 				<Traces traces={traces} />
 				<button className="ds-button" onClick={() => jump("create")}><Sparkles size={15} />{uiText("查看临时工作记录")}</button>
 			</>}
+			</div>
 		</div>
 	</aside>;
 }

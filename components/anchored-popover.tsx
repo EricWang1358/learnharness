@@ -194,7 +194,7 @@ export function AnchoredPopover({
 	const hidden = !placement || !trackedOriginAvailable || !originAvailable();
 	return createPortal(<InteractionLayerOwner.Provider value={layer.id}>
 		<div ref={root} role={role} aria-label={title} aria-hidden={hidden || undefined} inert={hidden}
-			data-testid={testid} data-lh-popover="" tabIndex={-1}
+			data-testid={testid} data-lh-popover="" data-side={placement?.side} data-placed={!hidden ? "true" : undefined} tabIndex={-1}
 			className={`lh-no-drag outline-none ${className}`}
 			style={{ position: "fixed", zIndex: INTERACTION_LAYER_Z_BASE + layer.order,
 				...(placement ? { ...placement.style, maxHeight: placement.maxHeight, overflow: "auto" } :

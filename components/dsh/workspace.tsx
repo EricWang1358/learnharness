@@ -1,6 +1,6 @@
 "use client";
 import { useUiText } from "../ui-language";
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
@@ -204,12 +204,12 @@ function Desktop({ children }: { children: ReactNode }) {
 		closeNative();
 		notice(uiText("无法打开 DSH 工作区，请检查所选文件夹和运行时。"), true);
 	}, [closeNative, notice]);
-	const reference = (course: string, path: string) => {
+	const reference = useCallback((course: string, path: string) => {
 		if (current !== course || composer.current?.owner !== course || !composer.current.append(path)) {
 			notice(uiText("当前是答题或追问状态，请在对话输入框可用时引用文件。"), true);
 		}
-	};
-	const permissionCommand = (text: string, course?: string) => {
+	}, [current, notice, uiText]);
+	const permissionCommand = useCallback((text: string, course?: string) => {
 		const match = /^\/permission(?:\s+(.+))?$/iu.exec(text.trim());
 		if (!match) return false;
 		const asked = match[1]?.trim();
@@ -218,20 +218,32 @@ function Desktop({ children }: { children: ReactNode }) {
 		else if (!state) notice(uiText("正在加载 DSH 权限，请稍后重试。"), true);
 		else setAccess({ course, requested });
 		return true;
-	};
-	const openNative = () => {
+	}, [notice, state, uiText]);
+	const openNative = useCallback(() => {
 		if (!window.lh?.openDshNative) { notice(uiText("请从桌面版打开 DSH 工作区。"), true); return; }
 		setNative({ space: state?.active });
-	};
-	return <Context.Provider value={{
-		state, space: state?.spaces.find(s => s.id === state.active), current,
+	}, [notice, state?.active, uiText]);
+	const openRetest = useCallback((space: string, goal?: string) => setRetest({ space, goal }), []);
+	const activeSpace = useMemo(() => state?.spaces.find(s => s.id === state.active), [state]);
+	// Do not paint the previous lesson's side conversation while the
+	// navigation effect is still closing its panel.
+	const visiblePanel = (panel?.tab === "question" || panel?.tab === "create") && panel.course !== current ? undefined : panel;
+	const nativeHandle = useMemo(
+		() => (native ? { space: native.space, close: closeNative, failed: nativeFailed } : undefined),
+		[native, closeNative, nativeFailed],
+	);
+	const contextValue = useMemo<Workspace>(() => ({
+		state, space: activeSpace, current,
 		reload, act, notice, pick, openFolder, openNative, show, closePanelIfCurrent, library, manage, draft, setDraft, graphSpace, setGraphSpace,
-		// Do not paint the previous lesson's side conversation while the
-		// navigation effect is still closing its panel.
-		panel: (panel?.tab === "question" || panel?.tab === "create") && panel.course !== current ? undefined : panel,
-		permissionCommand, attachReference, reference, openRetest: (space, goal) => setRetest({ space, goal }),
-		native: native && { space: native.space, close: closeNative, failed: nativeFailed },
-	}}>
+		panel: visiblePanel,
+		permissionCommand, attachReference, reference, openRetest,
+		native: nativeHandle,
+	}), [
+		state, activeSpace, current,
+		reload, act, notice, pick, openFolder, openNative, closePanelIfCurrent, library, draft, graphSpace,
+		visiblePanel, permissionCommand, attachReference, reference, openRetest, nativeHandle,
+	]);
+	return <Context.Provider value={contextValue}>
 		{children}
 		{retest !== undefined && state && <Suspense fallback={null}>
 			<RetestDialog initialSpace={retest.space} initialGoal={retest.goal} close={() => setRetest(undefined)} />
