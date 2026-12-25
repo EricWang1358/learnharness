@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
+import { COOL_UI_PROMPT_VERSION } from "../../src/core/ui-effects.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { tutorFixture } from "./upstream.ts";
 
@@ -15,7 +16,7 @@ const variants = [
 		count: 4, clicks: ["B"], text: "B" },
 	{ name: "multiple", statement: "多选题：哪些是质数？\n\n- **Ａ．** 2\n- **Ｂ．** 4\n- **Ｃ．** 7\n- **Ｄ．** 9\n\n请从 A、B、C、D 中选择。",
 		count: 4, clicks: ["C", "B", "B", "A"], text: "A、C" },
-	{ name: "judge", statement: "判断题：所有偶数都是合数。\nA、正确\nB、错误\n请给出判断。", count: 2, clicks: ["B"], text: "B" },
+	{ name: "judge", statement: "判断题：所有偶数都是合数。\nA、正确\nB、错误\n请给出判断。", count: 2, clicks: ["B"], text: "B、错误" },
 	{ name: "bank", statement: "填空：循环可使用 ___ 语句。\n备选词：for、if、switch\n\n每个词限用一次。", count: 3, clicks: ["for"], text: "for" },
 	{ name: "short", statement: "简答题：什么是幂等性？\n\n请举例说明。", count: 0, clicks: [], text: "Setting x to 1 twice has the same effect as once." },
 	{ name: "code", statement: "代码阅读：输出几行？\n\n```python\n# A. alpha\n# B. beta\nprint(42)\n```", count: 0, clicks: [], text: "1" },
@@ -103,7 +104,7 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 			verbalVerdict = false;
 			inputs.length = 0;
 			await api("/api/settings/general", { uiLanguage }, "PUT");
-			await api("/api/settings/appearance", { proseFontSize, questionFontSize }, "PUT");
+			await api("/api/settings/appearance", { uiEffects: { promptVersion: COOL_UI_PROMPT_VERSION }, proseFontSize, questionFontSize }, "PUT");
 			await page.goto(base + "/chat/new?mode=practice");
 			await page.waitForSelector('[data-testid="practice-props-chip"]', { visible: true });
 			await page.waitForSelector('[data-testid="dsh-access"]');
@@ -259,7 +260,7 @@ test("DSH new practice keeps the next keystroke, a single question and a clickab
 				"Reopening saved questions, thoughts and results should not replay the entrance animation");
 		}
 		await api("/api/settings/general", { uiLanguage: "zh" }, "PUT");
-		await api("/api/settings/appearance", { proseFontSize: 18, questionFontSize: 18 }, "PUT");
+		await api("/api/settings/appearance", { uiEffects: { promptVersion: COOL_UI_PROMPT_VERSION }, proseFontSize: 18, questionFontSize: 18 }, "PUT");
 		await page.goto(base + "/chat/new?mode=practice");
 		await page.waitForSelector('[data-testid="practice-props-chip"]', { visible: true });
 		for (const example of variants) {

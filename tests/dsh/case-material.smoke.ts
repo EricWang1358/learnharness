@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
+import { COOL_UI_PROMPT_VERSION } from "../../src/core/ui-effects.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { tutorFixture } from "./upstream.ts";
 
@@ -50,7 +51,7 @@ test("linked practice and lesson parts survive changing formats, a narrow viewpo
 		models: [id], baseURL: fixture.endpoint, key: "local-fixture" });
 	const slot = { model: { provider, id } };
 	await api("/api/settings/models", { strong: slot, cheap: slot }, "PUT");
-	await api("/api/settings/appearance", { proseFontSize: 18, questionFontSize: 22 }, "PUT");
+	await api("/api/settings/appearance", { uiEffects: { promptVersion: COOL_UI_PROMPT_VERSION }, proseFontSize: 18, questionFontSize: 22 }, "PUT");
 	const { default: puppeteer } = await import("puppeteer-core");
 	const browser = await puppeteer.launch({
 		channel: "chrome", headless: true, defaultViewport: { width: 1360, height: 920 },

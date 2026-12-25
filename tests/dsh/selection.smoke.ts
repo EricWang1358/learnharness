@@ -3,7 +3,8 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { desktopFixture } from "./desktop-fixture.ts";
+import { COOL_UI_PROMPT_VERSION } from "../../src/core/ui-effects.ts";
+import { desktopFixture, waitForCourseSpace } from "./desktop-fixture.ts";
 import { tutorFixture } from "./upstream.ts";
 
 test("packaged DSH · selection after side conversation drags, resizes and Escape", {
@@ -13,7 +14,8 @@ test("packaged DSH · selection after side conversation drags, resizes and Escap
 	const { base, data, headers, api, select } = await desktopFixture(t, fixture);
 	const folder = resolve(fixture.home, "试学资料");
 	await mkdir(folder);
-	const { id: space } = await select(await realpath(folder));
+	const root = await realpath(folder);
+	const { id: space } = await select(root);
 	const provider = "local-practice", model = "fixture-mixed";
 	const { revision } = await (await api("/api/dsh-providers")).json();
 	await api("/api/dsh-providers", { action: "add", provider, revision, name: "Local", api: "openai-completions",
@@ -21,6 +23,7 @@ test("packaged DSH · selection after side conversation drags, resizes and Escap
 	const slot = { model: { provider, id: model } };
 	await api("/api/settings/models", { strong: slot, cheap: slot }, "PUT");
 	await api("/api/settings/general", { uiLanguage: "zh" }, "PUT");
+	await api("/api/settings/appearance", { uiEffects: { promptVersion: COOL_UI_PROMPT_VERSION } }, "PUT");
 	const { id } = await (await api("/api/chats", { title: "重试次数与幂等键", kind: "teach", workspace: { space, mode: "learn" } })).json();
 	const path = resolve(data, "chats", id + ".json");
 	const table = "| 次数 | 概率 |\n| :--- | ---: |\n| $n=2$ | $p^2$ |";
@@ -45,6 +48,7 @@ test("packaged DSH · selection after side conversation drags, resizes and Escap
 	page.on("request", request => new URL(request.url()).origin === base
 		? request.continue({ headers: { ...request.headers(), ...headers } }) : request.abort());
 	await page.goto(base + "/chat/" + id);
+	await waitForCourseSpace(page, root);
 	const entry = '[data-testid="side-conversation-button"]';
 	const popover = '[data-testid="side-thread-popover"]';
 	const toolbar = '[data-testid="selection-toolbar"]';
@@ -76,7 +80,7 @@ test("packaged DSH · selection after side conversation drags, resizes and Escap
 	await drag('[data-testid="side-thread-header"]', mark.right - start.x - 24, mark.bottom - start.y - 25);
 	const moved = await rect(popover);
 	assert.ok(Math.abs(moved.x - mark.right + 24) < 2);
-	await drag('[data-side-resize="e"]', 32, 0);
+	await drag('[data-testid="side-thread-resize-e"]', 32, 0);
 	const resized = await rect(popover);
 	assert.ok(resized.width > moved.width + 28, JSON.stringify({ start, moved, resized, mark }));
 
