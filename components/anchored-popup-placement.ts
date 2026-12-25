@@ -76,7 +76,7 @@ export function useAnchoredPlacement({ root, content, anchorRef, anchorTestid, g
 		if (portal === null || suspended) return;
 		const doc = root.current?.ownerDocument ?? document;
 		const win = doc.defaultView ?? window;
-		let raf = 0;
+		let raf: number | undefined;
 		let stopped = false;
 		let dirty = false;
 		let previous: { rect: AnchorRect; width: number; height: number } | undefined;
@@ -97,35 +97,65 @@ export function useAnchoredPlacement({ root, content, anchorRef, anchorTestid, g
 			committedPlacement.current = p;
 			setPlaced(p);
 		};
-		const tick = () => {
-			place(dirty); dirty = false;
-			if (!stopped) raf = requestAnimationFrame(tick);
+		// Position-only transitions need samples between layout notifications.
+		// Track concurrent properties separately and bound missing end events.
+		const moving = new Map<Element, Set<string>>();
+		let deadline = 0;
+		const tick = (now: number) => {
+			raf = undefined;
+			if (stopped) return;
+			const force = dirty;
+			dirty = false;
+			place(force);
+			if (now >= deadline) moving.clear();
+			if (moving.size) schedule();
 		};
-		const rePlace = () => {
-			if (tracking) { dirty = true; return; }
-			cancelAnimationFrame(raf); raf = requestAnimationFrame(() => place(true));
+		const schedule = () => {
+			if (!stopped && raf === undefined) raf = requestAnimationFrame(tick);
 		};
+		const rePlace = () => { dirty = true; schedule(); };
 		place(true);
-		if (tracking) raf = requestAnimationFrame(tick);
-		const observer = content && typeof ResizeObserver !== "undefined" ? new ResizeObserver(rePlace) : undefined;
+		const observer = (content || tracking) && typeof ResizeObserver !== "undefined" ? new ResizeObserver(rePlace) : undefined;
 		if (content?.current) observer?.observe(content.current);
-		const anchorElement = anchorRef?.current;
-		if (observer && anchorElement) {
-			observer.observe(anchorElement);
-			// Companion reveal and page/chrome fitting can move a fixed-size
-			// anchor without resizing the viewport or the anchor itself.
-			const flow = anchorElement.closest("[data-top-bar-flow], [data-page-main-body], [data-right-panel]");
-			const header = anchorElement.closest("header");
-			if (flow && flow !== anchorElement) observer.observe(flow);
-			if (header && header !== anchorElement) observer.observe(header);
+		const anchor = anchorRef?.current;
+		const flow = anchor?.closest("[data-top-bar-flow], [data-page-main-body], [data-right-panel]");
+		const frame = anchor?.closest("[data-page-frame]");
+		for (const node of [anchor, flow, anchor?.closest("header")]) if (node) observer?.observe(node);
+		const mutations = tracking && typeof MutationObserver !== "undefined" ? new MutationObserver(rePlace) : undefined;
+		const transition = (event: TransitionEvent) => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			if (event.type === "transitionend" || event.type === "transitioncancel") {
+				const properties = moving.get(target);
+				if (!properties?.delete(event.propertyName)) return;
+				if (!properties.size) moving.delete(target);
+			} else {
+				if (!(anchor && target.contains(anchor)) && !target.matches("aside, [data-right-panel], .sidebar-motion")) return;
+				if (!moving.size) deadline = performance.now() + 450;
+				const properties = moving.get(target) ?? new Set<string>();
+				properties.add(event.propertyName);
+				moving.set(target, properties);
+			}
+			schedule();
+		};
+		const events = ["transitionrun", "transitionstart", "transitionend", "transitioncancel"] as const;
+		if (tracking) {
+			for (const node of [frame, doc.querySelector("aside"), doc.querySelector("[data-right-panel]")]) if (node) observer?.observe(node);
+			// Observe the anchor path, not the changing transcript subtree.
+			for (let node = anchor; node; node = node.parentElement) {
+				mutations?.observe(node, { attributes: true, attributeFilter: ["style", "class", "data-state", "aria-expanded", "hidden", "inert", "aria-hidden"] });
+			}
+			for (const type of events) doc.addEventListener(type, transition, true);
 		}
-		win.addEventListener("scroll", rePlace, true);
-		win.addEventListener("resize", rePlace);
+		win.addEventListener("scroll", rePlace, { capture: true, passive: true });
+		win.addEventListener("resize", rePlace, { passive: true });
 		return () => {
 			stopped = true;
 			observer?.disconnect();
-			cancelAnimationFrame(raf);
-			win.removeEventListener("scroll", rePlace, true);
+			mutations?.disconnect();
+			if (raf !== undefined) cancelAnimationFrame(raf);
+			if (tracking) for (const type of events) doc.removeEventListener(type, transition, true);
+			win.removeEventListener("scroll", rePlace, { capture: true });
 			win.removeEventListener("resize", rePlace);
 		};
 	}, [anchorRef, anchorTestid, preferredSide, align, root, content, gap, portal, tracking, suspended]);

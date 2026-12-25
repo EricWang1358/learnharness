@@ -874,7 +874,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 				{tree ? (
 					<>
 						<div
-							className="absolute top-0 left-0 origin-top-left"
+							className="absolute top-0 left-0 origin-top-left motion-reduce:transition-none!"
 							style={{
 								transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
 								// The first fit commits before paint. Only later zooms animate.
@@ -882,7 +882,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 								transition:
 									panning || !settled
 										? "none"
-										: "transform 180ms ease-out",
+										: "transform 180ms var(--lh-ease-apple)",
 							}}
 						>
 							<PopupDiagram

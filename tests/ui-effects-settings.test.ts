@@ -297,13 +297,6 @@ describe("ui-effects.css idle GPU & renderer animation guardrails", () => {
 					`resting .lh-fx-shiny must stay static: ${selector}`,
 				);
 			}
-			if (selector.includes(".lh-fx-border-trail")) {
-				assert.match(
-					selector,
-					/:hover|:focus-within/,
-					`resting .lh-fx-border-trail must stay static: ${selector}`,
-				);
-			}
 		}
 
 		// Top bar frosted glass must never trigger backdrop-filter readbacks.

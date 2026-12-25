@@ -1,8 +1,20 @@
 /** Private WAAPI owner for DockOverlay. Plugin animations are independent. */
 const DURATION = 120;
-const EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 const EPSILON = 1;
-const TRANSITION = { duration: 260, easing: "cubic-bezier(0.32, 0.72, 0, 1)" };
+
+// WAAPI timing options cannot resolve var() directly.
+function timing(el: HTMLElement, duration: number) {
+	const easing = el.ownerDocument?.defaultView?.getComputedStyle(el).getPropertyValue("--lh-ease-apple").trim();
+	return { duration, easing: easing || "cubic-bezier(0.32, 0.72, 0, 1)" };
+}
+
+// Compensate for the default center origin so the bottom edge stays pinned.
+function foldFrames(from: number, to: number) {
+	return [
+		{ transform: `translateY(${(to - from) / 2}px) scaleY(${from / to})` },
+		{ transform: "translateY(0px) scaleY(1)" },
+	];
+}
 
 /** Removing the preparation row can clamp the scroll offset before the
  * larger question spacer is measured in the same paint. Start at the last
@@ -21,7 +33,7 @@ export function moveTranscript(column: HTMLElement, scroll: HTMLElement, delta: 
 	if (Math.abs(delta) < EPSILON || reducedDockMotion() || !column.animate) return;
 	const move = column.animate([
 		{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" },
-	], TRANSITION);
+	], timing(column, 260));
 	const cancel = () => {
 		// On an intervening gesture, transfer the visible position to the
 		// scroll offset before handing control to the reader.
@@ -38,18 +50,18 @@ export function moveTranscript(column: HTMLElement, scroll: HTMLElement, delta: 
 	return () => { release(); move.cancel(); };
 }
 
-/** An important inline height overrides WAAPI without cancelling it. Measuring
+/** An important inline transform overrides WAAPI without cancelling it. Measuring
  * the actual shell preserves CSS max-height clamps, borders and all children.
  * Restore even when layout throws; no measurement style survives this call. */
 export function naturalDockHeight(shell: HTMLElement) {
-	const value = shell.style.getPropertyValue("height");
-	const priority = shell.style.getPropertyPriority("height");
+	const value = shell.style.getPropertyValue("transform");
+	const priority = shell.style.getPropertyPriority("transform");
 	try {
-		shell.style.setProperty("height", "auto", "important");
+		shell.style.setProperty("transform", "none", "important");
 		return shell.getBoundingClientRect().height;
 	} finally {
-		if (value) shell.style.setProperty("height", value, priority);
-		else shell.style.removeProperty("height");
+		if (value) shell.style.setProperty("transform", value, priority);
+		else shell.style.removeProperty("transform");
 	}
 }
 
@@ -88,11 +100,9 @@ export function createDockMorph() {
 				reveal = revealLayer.animate([
 					{ opacity: 0, transform: `translateY(${offset}px)` },
 					{ opacity: 1, transform: "translateY(0)" },
-				], TRANSITION);
-			} else if (previous?.shell === shell && !reducedDockMotion() && Math.abs(previous.height - height) > EPSILON) {
-				const animation = shell.animate([
-					{ height: `${previous.height}px` }, { height: `${height}px` },
-				], { duration: DURATION, easing: EASING });
+				], timing(revealLayer, 260));
+			} else if (previous?.shell === shell && !reducedDockMotion() && height > 0 && Math.abs(previous.height - height) > EPSILON) {
+				const animation = shell.animate(foldFrames(previous.height, height), timing(shell, DURATION));
 				owned = { shell, key, animation, opening, target: height, duration: DURATION };
 			}
 			previous = { shell, key, height, native: opening && !!revealLayer };
@@ -113,12 +123,14 @@ export function createDockMorph() {
 			const remaining = active.duration - (typeof currentTime === "number" ? currentTime : 0);
 			if (remaining <= 0) return;
 			const target = naturalDockHeight(active.shell);
-			if (Math.abs(target - active.target) <= EPSILON || !live(active.animation)) return;
+			if (target <= 0 || Math.abs(target - active.target) <= EPSILON || !live(active.animation)) return;
 			// Reset BEFORE shortening duration: otherwise a late retarget could
 			// transiently finish the effect at its old currentTime. All writes are
 			// synchronous, with the captured visible height as the new first frame.
 			active.animation.currentTime = 0;
-			effect.setKeyframes([{ height: `${visible}px` }, { height: `${target}px` }]);
+			// The browser has already applied the new content height under
+			// the old scale. Recover the pixels painted before this resize.
+			effect.setKeyframes(foldFrames(visible / target * active.target, target));
 			effect.updateTiming({ duration: remaining });
 			active.duration = remaining;
 			active.target = target;
@@ -133,35 +145,37 @@ export function createDockMorph() {
 	};
 }
 
-/** Private max-width WAAPI owner for DockOverlay's bottom region (adaptive
+/** Private horizontal FLIP owner for DockOverlay's bottom region (adaptive
  * question layout). Same duration/easing as the height morph, started in the
  * same layout pass after the height morph has measured its natural target.
  * Animates from the width last PAINTED: widths committed and replaced before
  * any paint (page load, a question's first measurement) never animate. */
 export function createDockWidthMorph() {
-	let painted: { el: HTMLElement; width: number } | null = null;
-	let pending: { el: HTMLElement; width: number } | null = null;
+	let painted: { el: HTMLElement; width: number; measured: number } | null = null;
+	let pending: { el: HTMLElement; width: number; measured: number } | null = null;
 	let frame = 0;
 	let running: Animation | null = null;
 	const live = () => !!running && running.playState !== "finished" && running.playState !== "idle";
 	return {
 		layout(el: HTMLElement, width: number, onFinish: () => void, instant = false) {
 			const changed = pending?.el !== el || Math.abs(pending.width - width) > EPSILON;
-			pending = { el, width };
+			const skip = instant || reducedDockMotion();
+			if (!changed && !skip) return;
+			const interrupted = !skip && live() && pending?.el === el;
+			const visible = interrupted ? el.getBoundingClientRect().width : 0;
+			running?.cancel();
+			running = null;
+			const target = el.getBoundingClientRect().width;
+			// Translate the interrupted scale back to the pre-layout width.
+			const from = interrupted && pending && target > 0
+				? pending.measured * visible / target
+				: painted?.el === el ? painted.measured : NaN;
+			pending = { el, width, measured: target };
 			if (!frame && typeof requestAnimationFrame === "function") {
 				frame = requestAnimationFrame(() => { frame = 0; painted = pending; });
 			}
-			if (instant || reducedDockMotion()) {
-				running?.cancel();
-				running = null;
-				return;
-			}
-			if (!changed) return;
-			const from = live() ? Number.parseFloat(getComputedStyle(el).maxWidth) : painted?.el === el ? painted.width : NaN;
-			running?.cancel();
-			running = null;
-			if (!Number.isFinite(from) || Math.abs(from - width) <= EPSILON) return;
-			const animation = el.animate([{ maxWidth: `${from}px` }, { maxWidth: `${width}px` }], { duration: DURATION, easing: EASING });
+			if (skip || !Number.isFinite(from) || from <= 0 || target <= 0 || Math.abs(from - target) <= EPSILON) return;
+			const animation = el.animate([{ transform: `scaleX(${from / target})` }, { transform: "scaleX(1)" }], timing(el, DURATION));
 			running = animation;
 			animation.finished.then(() => { if (running === animation) { running = null; onFinish(); } }, () => {});
 		},

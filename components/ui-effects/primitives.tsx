@@ -1422,13 +1422,37 @@ export function WordReel({
 	const on = (active ?? enabled) && !reduced && words.length > 1;
 	const [idx, setIdx] = useState(0);
 	const safeInterval = Math.max(400, intervalMs);
+	const reel = useRef<HTMLSpanElement>(null);
 
 	useEffect(() => {
-		if (!on) return;
-		const tid = window.setInterval(() => {
-			setIdx((prev) => (prev + 1) % words.length);
-		}, safeInterval);
-		return () => window.clearInterval(tid);
+		const node = reel.current;
+		if (!on || !node || typeof IntersectionObserver === "undefined") return;
+		let visible = false;
+		let timer: number | undefined;
+		let remaining = words.length;
+		const stop = () => {
+			observer.disconnect();
+			document.removeEventListener("visibilitychange", schedule);
+			window.clearTimeout(timer);
+			remaining = 0;
+		};
+		function schedule() {
+			window.clearTimeout(timer);
+			if (!remaining || !visible || document.hidden) return;
+			timer = window.setTimeout(() => {
+				if (!remaining || !visible || document.hidden) return;
+				setIdx((prev) => (prev + 1) % words.length);
+				if (--remaining) schedule();
+				else stop();
+			}, safeInterval);
+		}
+		const observer = new IntersectionObserver((entries) => {
+			visible = entries.at(-1)?.isIntersecting ?? false;
+			schedule();
+		});
+		observer.observe(node);
+		document.addEventListener("visibilitychange", schedule);
+		return stop;
 	}, [on, words.length, safeInterval]);
 
 	if (words.length === 0) return null;
@@ -1440,14 +1464,14 @@ export function WordReel({
 	}
 
 	return (
-		<span className={`relative inline-flex h-[1.4em] items-center overflow-hidden align-middle ${className}`}>
+		<span ref={reel} className={`relative inline-flex h-[1.4em] items-center overflow-hidden align-middle ${className}`}>
 			<AnimatePresence mode="wait" initial={false}>
 				<motion.span
 					key={`${safeIdx}-${current}`}
 					initial={{ y: "75%", opacity: 0 }}
 					animate={{ y: "0%", opacity: 1 }}
 					exit={{ y: "-75%", opacity: 0 }}
-					transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+					transition={{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
 					className="inline-block truncate"
 				>
 					{current}

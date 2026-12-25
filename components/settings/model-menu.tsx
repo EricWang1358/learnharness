@@ -154,7 +154,7 @@ export function ModelMenuList({
 								focusSearch();
 							}}
 							className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent focus-visible:bg-accent disabled:opacity-60">
-							<RefreshCw aria-hidden="true" className={`size-3 ${pending ? "animate-spin" : ""}`} />
+							<RefreshCw aria-hidden="true" className={`size-3 ${pending ? "animate-spin motion-reduce:animate-none" : ""}`} />
 							{dsh ? uiText("刷新") : uiText("Refresh")}
 						</button>
 					</Hint>

@@ -98,9 +98,9 @@ export function RetestLaunch({ space, items, order, arrange, clear, locked, setL
 			options={[{ value: "list", label: t("列表顺序") }, { value: "ai", label: t("AI 排序") }]}
 			onChange={value => { arrange(value === "ai" ? "ai" : "list"); fail(""); }} />
 		{starting && sorting ? <button type="button" className="ds-button" onClick={() => running.current?.abort()}>
-			<LoaderCircle className="animate-spin" size={15} />{t("取消排序")}
+			<LoaderCircle className="animate-spin motion-reduce:animate-none" size={15} />{t("取消排序")}
 		</button> :
 			<button type="button" className="ds-button primary" data-testid="retest-start" disabled={locked || !items.length || blocked}
-				onClick={() => void start()}>{t(confirm ? "确认并开练" : "开始练习")}{starting ? <LoaderCircle className="animate-spin" size={15} /> : <ArrowRight size={15} />}</button>}
+				onClick={() => void start()}>{t(confirm ? "确认并开练" : "开始练习")}{starting ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={15} /> : <ArrowRight size={15} />}</button>}
 	</footer>;
 }

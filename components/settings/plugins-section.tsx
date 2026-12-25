@@ -93,7 +93,7 @@ function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) 
 				<Hint label={uiText("Refresh plugins")}>
 					<Button variant="ghost" size="icon-sm" aria-label={uiText("Refresh plugins")} aria-busy={snapshot.refreshing}
 						disabled={!manager || snapshot.refreshing || snapshot.plugins.some(plugin => plugin.busy)} onClick={() => void manager?.refresh()}>
-						<RefreshCw aria-hidden="true" className={snapshot.refreshing ? "animate-spin" : undefined} />
+						<RefreshCw aria-hidden="true" className={snapshot.refreshing ? "animate-spin motion-reduce:animate-none" : undefined} />
 					</Button>
 				</Hint>
 				{openFolder && <Hint label={uiText("Open plugins folder")}><Button variant="ghost" size="icon-sm" aria-label={uiText("Open plugins folder")} onClick={() => {

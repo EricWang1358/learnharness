@@ -262,7 +262,7 @@ export function MermaidOverlay({
 				) : (svg || image) ? (
 					<>
 						<div
-							className="absolute top-0 left-0 origin-top-left"
+							className="absolute top-0 left-0 origin-top-left motion-reduce:transition-none!"
 							style={{
 								width: `${box.w}px`,
 								transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
@@ -275,7 +275,7 @@ export function MermaidOverlay({
 								transition:
 									panning || !settled
 										? "none"
-										: "transform 180ms ease-out, opacity 160ms ease-out",
+										: "transform 180ms var(--lh-ease-apple), opacity 160ms var(--lh-ease-apple)",
 							}}
 						>
 							{/* Figures share the card's image boundary and white backing.
@@ -339,7 +339,7 @@ export function MermaidOverlay({
 					</>
 				) : (
 					<div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-						<span className="inline-block size-4 animate-spin rounded-full border border-current border-b-2" />
+						<span className="inline-block size-4 animate-spin motion-reduce:animate-none rounded-full border border-current border-b-2" />
 						Rendering diagram…
 					</div>
 				)}

@@ -8,7 +8,7 @@ import { Package, Sparkles, XIcon } from "lucide-react";
 import { DshUpdateAction, ReleaseHighlights, UpdateProgress, offerHint, updateStatusText, useUpdateState, type UpdateHighlights } from "@/components/settings/update-settings.tsx";
 import { Hint } from "@/components/ui/hint";
 
-const panel = "fixed right-4 bottom-4 z-50 w-[min(23rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-lg";
+const panel = "lh-panel-enter fixed right-4 bottom-4 z-50 w-[min(23rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-lg";
 
 function InstalledNotice({ zh }: { zh: boolean }) {
 	const request = useRef<Promise<UpdateHighlights | null> | null>(null);
@@ -81,7 +81,7 @@ export default function UpdateBanner() {
 	return (
 		<div
 			data-testid="update-banner"
-			className="fixed right-4 bottom-4 z-50 flex items-center gap-3 rounded-lg border border-border bg-popover px-4 py-3 shadow-lg"
+			className="lh-panel-enter fixed right-4 bottom-4 z-50 flex items-center gap-3 rounded-lg border border-border bg-popover px-4 py-3 shadow-lg"
 		>
 			<div className="text-sm">
 				<span className="font-medium">LearnHarness {ready.version ?? uiText("update")} {uiText("is ready")}</span>

@@ -240,15 +240,15 @@ export function SidebarProvider({ children, product = false }: { children: React
 	return (
 		<SidebarContext.Provider value={sidebarContextValue}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
-			<div className={cn("flex h-dvh overflow-hidden", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity] [&_.sidebar-motion]:ease-[var(--lh-ease-apple)]")}>{children}</div>
+			<div className={cn("flex h-dvh overflow-hidden", mounted && "motion-safe:[&_.sidebar-motion]:transition-[transform,opacity] motion-reduce:[&_.sidebar-motion]:transition-none [&_.sidebar-motion]:ease-[var(--lh-ease-apple)]")}>{children}</div>
 		</SidebarContext.Provider>
 	);
 }
 
-const sidebarToggleFootprint = (open: boolean) => cn("sidebar-motion h-9 shrink-0 duration-200",
+const sidebarToggleFootprint = (open: boolean) => cn("h-9 shrink-0",
 	open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle");
 
-/** Reserve the toggle's animated width and native traffic-light gutter
+/** Reserve the toggle's width and native traffic-light gutter
  * in a separate paint layer without adding a second control or drag mask. */
 export function SidebarToggleSpacer() {
 	const { open } = useSidebar();
@@ -257,16 +257,9 @@ export function SidebarToggleSpacer() {
 
 /** Hamburger for page headers — only visible when the sidebar is closed.
  *
- *  Owner, round 6c: the toggle is ALWAYS MOUNTED, owning a slot whose
- *  width+margin animate in LOCKSTEP with the sidebar's own width
- *  transition (same duration-200, same easing, both gated on mount) —
- *  before, it mounted/unmounted in one frame, so its 48px footprint
- *  (button + gap) popped and dragged the title and chips sideways while
- *  the sidebar was still mid-slide. When open the slot is exactly zero
- *  (w-0 -mr-3: width 0, the negative margin cancels the header's gap-3),
- *  so resting layouts are pixel-identical to the old conditional render.
- *  The icon fades with the slot and is clipped by it as it collapses —
- *  no popping in either direction. */
+ *  Both layout slots change together once. Only the icon and fixed-width
+ *  drawer animate; the transcript never reflows per frame. The negative
+ *  margin still cancels the header gap when open. */
 export function SidebarToggle() {
 	const uiText = useUiText();
 	const { open, toggle } = useSidebar();
@@ -280,7 +273,7 @@ export function SidebarToggle() {
 				aria-hidden={open}
 				tabIndex={open ? -1 : 0}
 				onClick={toggle}
-				className={cn("sidebar-motion duration-200", open ? "pointer-events-none opacity-0" : "opacity-100")}
+				className={cn("sidebar-motion duration-200 motion-reduce:transition-none", open ? "pointer-events-none opacity-0" : "opacity-100")}
 			>
 				{/* Owner, round 6: size-4, SAME as the close glyph — the toggle
 				    must not grow when the sidebar is closed (it did: size-5 here).
@@ -559,6 +552,40 @@ function readSessionRows(body: unknown): ChatListItem[] {
 		ids.add(id);
 	}
 	return rows as ChatListItem[];
+}
+
+export function SessionKindFilterGroup({ kindFilter, setFilter, workspace }: {
+	kindFilter: SessionKindFilter;
+	setFilter: (filter: SessionKindFilter) => void;
+	workspace: boolean;
+}) {
+	const uiText = useUiText();
+	return (
+		<div className="relative mx-3 flex items-center rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter" role="group" aria-label={uiText("Filter sessions")}>
+			<span
+				aria-hidden="true"
+				className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-sm bg-accent transition-transform duration-150 ease-[var(--lh-ease-apple)] motion-reduce:transition-none"
+				style={{ transform: `translate3d(${(["teach", "practice", "all"] as const).indexOf(kindFilter) * 100}%, 0, 0)` }}
+			/>
+			{(["teach", "practice", "all"] as const).map((f) => (
+				<button
+					key={f}
+					type="button"
+					data-testid={`kind-filter-${f}`}
+					aria-pressed={kindFilter === f}
+					onClick={() => setFilter(f)}
+					className={cn(
+						"relative z-10 flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-[color,transform] duration-100 active:scale-[0.98] focus-visible:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none motion-reduce:active:scale-100",
+						kindFilter === f
+							? "text-foreground"
+							: "text-muted-foreground hover:text-foreground",
+					)}
+				>
+					{workspace ? f === "teach" ? uiText("教学") : f === "all" ? uiText("全部") : uiText("练习") : f === "teach" ? uiText("Teaching") : f === "all" ? uiText("All") : uiText("Practice")}
+				</button>
+			))}
+		</div>
+	);
 }
 
 function SessionsSidebar() {
@@ -1063,10 +1090,12 @@ function SessionsSidebar() {
 
 	return (
 		<aside
-			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200 ease-[var(--lh-ease-apple)]", open ? "w-72" : "w-0")}
+			className={cn("sidebar-motion relative shrink-0 duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none", open ? "w-72 opacity-100" : "pointer-events-none w-0 opacity-0")}
 			aria-hidden={!open}
+			inert={!open}
 		>
-			<div className="flex h-full w-72 flex-col border-r bg-background">
+			<div className="sidebar-motion flex h-full w-72 flex-col border-r bg-background duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none"
+				style={{ transform: open ? "none" : "translate3d(-100%, 0, 0)" }}>
 				{/* LH wordmark — the owner's header; close toggle sits at the edge.
 				    Merged chrome (2026-09-17): in Electron this band is the
 				    window's drag surface and starts after the traffic lights
@@ -1232,29 +1261,7 @@ function SessionsSidebar() {
 				    hatch on the right, mirroring the create-buttons above.
 				    Persisted client-side. */}
 				<div data-testid="session-kind-filter-band" className="pb-2">
-				<div className="relative mx-3 flex items-center rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
-					<span
-						aria-hidden="true"
-						className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-sm bg-accent transition-transform duration-150 ease-[var(--lh-ease-apple)] motion-reduce:transition-none"
-						style={{ transform: `translate3d(${(["teach", "practice", "all"] as const).indexOf(kindFilter) * 100}%, 0, 0)` }}
-					/>
-					{(["teach", "practice", "all"] as const).map((f) => (
-						<button
-							key={f}
-							type="button"
-							data-testid={`kind-filter-${f}`}
-							onClick={() => setFilter(f)}
-							className={cn(
-								"relative z-10 flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-[color,transform] duration-100 active:scale-[0.98]",
-								kindFilter === f
-									? "text-foreground"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{w ? f === "teach" ? uiText("教学") : f === "all" ? uiText("全部") : uiText("练习") : f === "teach" ? uiText("Teaching") : f === "all" ? uiText("All") : uiText("Practice")}
-						</button>
-					))}
-				</div>
+					<SessionKindFilterGroup kindFilter={kindFilter} setFilter={setFilter} workspace={!!w} />
 				</div>
 
 				{folderFailure && (
@@ -1518,9 +1525,10 @@ function ProductSidebar({ pathname }: { pathname: string }) {
 	return <>
 		{open && <button type="button" aria-label={uiText("Dismiss sidebar")} onClick={toggle}
 			className="fixed inset-0 z-30 bg-foreground/10 min-[928px]:hidden" />}
-		<aside className={cn("sidebar-motion shrink-0 overflow-hidden duration-200 ease-[var(--lh-ease-apple)] max-[928px]:fixed max-[928px]:inset-y-0 max-[928px]:z-40",
-			open ? "w-72" : "w-0")} aria-hidden={!open} inert={!open}>
-			<div className="flex h-full w-72 flex-col border-r bg-background">
+		<aside className={cn("sidebar-motion relative shrink-0 duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none max-[928px]:fixed max-[928px]:inset-y-0 max-[928px]:z-40",
+			open ? "w-72 opacity-100" : "pointer-events-none w-0 opacity-0")} aria-hidden={!open} inert={!open}>
+			<div className="sidebar-motion flex h-full w-72 flex-col border-r bg-background duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none"
+				style={{ transform: open ? "none" : "translate3d(-100%, 0, 0)" }}>
 				<div className="lh-drag lh-lights-gutter flex items-center justify-between px-4 py-3">
 					<span className="grid size-9 place-items-center"><LhMark className="size-6" /></span>
 					<Hint label={uiText("Close sidebar")} action="toggle-sidebar">

@@ -106,14 +106,14 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 			// The active dock variant can change without resizing its shell.
 			observer?.observe(dock, { childList: true });
 		}
-		if (followAnchor) win.addEventListener("scroll", rePlace, true);
+		if (followAnchor) win.addEventListener("scroll", rePlace, { capture: true, passive: true });
 		win.addEventListener("resize", rePlace);
 		const overlay = avoidWindowControls ? windowControlsOverlay(win) : undefined;
 		overlay?.addEventListener("geometrychange", rePlace);
 		return () => {
 			overlay?.removeEventListener("geometrychange", rePlace);
 			win.cancelAnimationFrame(raf); observer?.disconnect(); chromeObserver.disconnect(); layoutObserver?.disconnect();
-			if (followAnchor) win.removeEventListener("scroll", rePlace, true);
+			if (followAnchor) win.removeEventListener("scroll", rePlace, { capture: true });
 			win.removeEventListener("resize", rePlace);
 		};
 	}, [avoidWindowControls, boxRef, docked, followAnchor, measurePlacement, observeAnchor]);

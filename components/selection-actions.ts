@@ -136,7 +136,7 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 	document.addEventListener("keydown", keyDown, true);
 	document.addEventListener("focusin", focusIn, true);
 	element.addEventListener("contextmenu", contextMenu);
-	element.addEventListener("scroll", scroll, true);
+	element.addEventListener("scroll", scroll, { capture: true, passive: true });
 	view.addEventListener("pointercancel", cancel, true);
 	view.addEventListener("blur", cancel);
 	view.addEventListener("resize", cancel);
@@ -156,7 +156,7 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 			document.removeEventListener("keydown", keyDown, true);
 			document.removeEventListener("focusin", focusIn, true);
 			element.removeEventListener("contextmenu", contextMenu);
-			element.removeEventListener("scroll", scroll, true);
+			element.removeEventListener("scroll", scroll, { capture: true });
 			view.removeEventListener("pointercancel", cancel, true);
 			view.removeEventListener("blur", cancel);
 			view.removeEventListener("resize", cancel);

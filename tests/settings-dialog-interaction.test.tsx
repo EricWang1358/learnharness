@@ -113,7 +113,7 @@ for (const outcome of ["blocked", "handled-without-close", "pending"] as const) 
 		await f.open("agent");
 		assert.deepEqual(f.closeCalls, ["guarded"]);
 		assert.equal(byTest("settings-nav-appearance").getAttribute("aria-current"), "true");
-		assert.equal(byTest("settings-nav-agent").getAttribute("aria-current"), "false");
+		assert.equal(byTest("settings-nav-agent").getAttribute("aria-current"), null);
 		assert.ok(byTest("settings-dialog") === frame);
 		await f.disposeChildren();
 		assert.equal(byTest("settings-nav-appearance").getAttribute("aria-current"), "true", "later cancellation completion must not trigger queued navigation");

@@ -112,7 +112,7 @@ function ModelCatalogRefreshRow() {
 		<Hint label={uiText("Refresh model catalog")}>
 			<Button type="button" variant="outline" size="icon-sm" aria-label={uiText("Refresh model catalog")} aria-busy={pending}
 				disabled={pending} onClick={() => void refresh()}>
-				<RefreshCw aria-hidden="true" className={pending ? "animate-spin" : undefined} />
+				<RefreshCw aria-hidden="true" className={pending ? "animate-spin motion-reduce:animate-none" : undefined} />
 			</Button>
 		</Hint>
 	</SettingsRow>;

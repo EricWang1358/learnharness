@@ -948,7 +948,7 @@ function QuestionDockForm({
 					return (
 						<QuestionOptionRow key={opt.value} multiple={qd.mode === "multi-select"} selected={isSel}
 							highlighted={i === kbdIdx} letter={letter} data-kbdrow={i} onClick={() => toggle(i)}
-							className="transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]">
+							className="transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985] motion-reduce:transition-none motion-reduce:active:scale-100">
 								<HostMarkdown className="lh-question-text" text={opt.label} passiveLinks />
 								{kind !== "quiz" && opt.description && (
 									// Option subtext renders in Source Sans 3 (owner's mockup);
@@ -976,7 +976,7 @@ function QuestionDockForm({
 						className={cn(
 							// Option-row layout + radio circle (owner); the dashed
 							// outline stays — this is the deliberate non-answer.
-							QC_OPTION_ROW, "border-dashed transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985]",
+							QC_OPTION_ROW, "border-dashed transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985] motion-reduce:transition-none motion-reduce:active:scale-100",
 							rippleEnabled && "relative overflow-hidden",
 							sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
 							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",

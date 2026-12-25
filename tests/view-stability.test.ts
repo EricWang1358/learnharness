@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import type { AssistantMessage, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 import {
+	activeProblemOf, activeProblemOccurrenceOf, malformedQuestionsOf, pendingPluginQuestionOf, pendingQuestionOf,
+	kbdEventForAction,
 	newCompactionMarker,
 	newUserMessage,
 	projectView,
@@ -12,9 +14,13 @@ import {
 	type LhViewMessage,
 } from "../src/core/index.ts";
 import { reasoningGroups } from "../components/dsh-lesson-display.ts";
-import { SessionModel } from "../components/session-core.ts";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { nativeAnalysis, SessionModel, settledPrefix } from "../components/session-core.ts";
+import { parseHTML } from "linkedom";
+import { act, createElement, StrictMode, type ReactNode } from "react";
+import { hydrateRoot, type Root } from "react-dom/client";
+import type { StickToBottomContext } from "use-stick-to-bottom";
+import { TranscriptMessageRow, transcriptReader } from "../components/chat.tsx";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import {
 	computeHistoryStart,
 	computePartWindowStart,
@@ -353,6 +359,117 @@ describe("stabilizeViewMessages", () => {
 });
 
 describe("SessionModel projected view stability", () => {
+	it("reads no native prefix and requests no joined history on text updates; invalidates for tool semantics", () => {
+		for (const count of [100, 1000]) {
+			const model = new SessionModel({ chatId: "native-reader", initialMessages: Array.from({ length: count }, (_, i) => ({ ...newUserMessage("base"), id: `u${i}` })) });
+			const prose = (i: number) => assistant("live", [{ type: "thinking", thinking: `think${i}` }, { type: "text", text: String(i) }], "pending");
+			model.applyWireEvent({ type: "message_start", message: prose(0) });
+			const original = model.getState().nativeSegments.base;
+			let reads = 0, joins = 0;
+			const base = new Proxy(original, { get(target, key, receiver) {
+				if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+				return Reflect.get(target, key, receiver);
+			} });
+			function read() {
+				const { nativeSegments } = model.getState();
+				assert.equal(nativeSegments.base, original);
+				return nativeAnalysis({ base, tail: nativeSegments.tail, get rows() {
+					joins++;
+					return [...base, ...nativeSegments.tail];
+				} });
+			}
+			const warm = read();
+			assert.equal(reads, count);
+			reads = joins = 0;
+			for (let i = 1; i <= 20; i++) {
+				model.applyWireEvent({ type: "message_update", message: prose(i) });
+				assert.equal(read(), warm);
+			}
+			assert.equal(reads, 0);
+			assert.equal(joins, 0);
+			function update(message: LhMessage) {
+				const prior = joins;
+				model.applyWireEvent({ type: "message_end", message });
+				const result = read();
+				assert.equal(joins, prior + 1);
+				const rows = model.getState().nativeMessages;
+				assert.deepEqual(result.pending, pendingQuestionOf(rows));
+				assert.deepEqual(result.malformedQuestions, malformedQuestionsOf(rows));
+				assert.deepEqual(result.pendingPlugin, pendingPluginQuestionOf(rows));
+				assert.deepEqual(result.activeProblem, activeProblemOf(rows));
+				assert.deepEqual(result.activeProblemOccurrence, activeProblemOccurrenceOf(rows));
+				return result;
+			}
+			assert.equal(update(assistant("live", [toolCall("q", "quiz")], "toolUse")).malformedQuestions.length, 1);
+			const quiz = { question: "Q?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "ok" };
+			assert.equal(update(assistant("live", [toolCall("q", "quiz", quiz)], "toolUse")).pending?.toolCallId, "q");
+			assert.equal(update(toolResult("answer", "q", "quiz", {})).pending, null);
+			update(assistant("p", [toolCall("problem1", "problem", { statement: "First", mode: "recall", modelSolution: "s1" })], "toolUse"));
+			assert.equal(update(toolResult("posed", "problem1", "problem", null, "posed")).activeProblem?.toolCallId, "problem1");
+			update(toolResult("posed", "problem1", "problem", { ok: false }, "changed"));
+		}
+	});
+
+	it("consumes only changed tail rows after warming plan hits and misses at 100 and 1,000 rows", () => {
+		for (const count of [100, 1000]) for (const withPlan of [false, true]) {
+			const tree = { nodes: [{ id: "first" }], edges: [] };
+			const initialMessages: LhMessage[] = Array.from({ length: count }, (_, i) => ({ ...newUserMessage("base"), id: `u${i}` }));
+			if (withPlan) initialMessages.splice(0, 1,
+				assistant("plan", [toolCall("plan1", "plan_init", {})], "toolUse"),
+				toolResult("plan-result", "plan1", "plan_init", { tree }));
+			const model = new SessionModel({ chatId: "split-reader", initialMessages });
+			model.applyWireEvent({ type: "message_start", message: assistant("live", [{ type: "text", text: "old" }], "pending") });
+			const { base } = model.getState().viewSegments;
+			let reads = 0;
+			// Instrument numeric reads too: copying the prefix by spread, concat,
+			// slice or iteration must fail even without inspecting any row.parts.
+			const counted = new Proxy(base, { get(target, key, receiver) {
+				if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+				return Reflect.get(target, key, receiver);
+			} });
+			assert.deepEqual(transcriptReader({ base: counted, tail: [] }).plan, withPlan ? tree : null);
+			assert.equal(reads, count);
+			reads = 0;
+			for (let i = 0; i < 20; i++) {
+				model.applyWireEvent({ type: "message_update", message: assistant("live", [{ type: "text", text: String(i) }], "pending") });
+				const view = model.getState().viewSegments;
+				assert.equal(view.base, base);
+				const reader = transcriptReader({ base: counted, tail: view.tail });
+				assert.equal(reader.count, count + 1);
+				assert.equal(reader.rowAt(count), view.tail[0]);
+				assert.equal(reader.getPartCount(count), view.tail[0]!.parts.length);
+				assert.deepEqual(reader.plan, withPlan ? tree : null);
+			}
+			assert.equal(reads, 0);
+		}
+	});
+
+	it("reuses settled native and projected segments across 100- and 1,000-row token updates", () => {
+		for (const count of [100, 1000]) {
+			const initialMessages = Array.from({ length: count }, (_, i) => ({ ...newUserMessage("base"), id: `u${i}` }));
+			const model = new SessionModel({ chatId: "bounded", initialMessages });
+			model.applyWireEvent({ type: "message_start", message: assistant("live", [{ type: "text", text: "old" }], "pending") });
+			const first = model.getState();
+			const viewBase = settledPrefix(first.messages);
+			const nativeBase = settledPrefix(first.nativeMessages);
+			assert.equal(viewBase?.length, count);
+			assert.equal(nativeBase?.length, count);
+			for (let i = 0; i < 20; i++) {
+				model.applyWireEvent({ type: "message_update", message: assistant("live", [{ type: "text", text: String(i) }], "pending") });
+				const state = model.getState();
+				assert.equal(settledPrefix(state.messages), viewBase);
+				assert.equal(settledPrefix(state.nativeMessages), nativeBase);
+				assert.equal(state.messages.length - viewBase!.length, 1);
+				assert.equal(state.messages.at(-1)?.parts.at(-1)?.text, String(i));
+				assert.equal(state.messages, model.getState().messages);
+				assert.equal(state.nativeMessages, model.getState().nativeMessages);
+			}
+			assert.deepEqual(first.messages, projectView(first.nativeMessages));
+			const last = model.getState();
+			assert.deepEqual(last.messages, projectView(last.nativeMessages));
+		}
+	});
+
 	it("keeps settled message references intact across live streaming updates", () => {
 		const u1 = { ...newUserMessage("Teach me closures"), id: "u1" };
 		const a1 = assistant("a1", [{ type: "text", text: "A closure captures its lexical scope." }]);
@@ -832,106 +949,308 @@ describe("tail-first TranscriptHistory and TranscriptPartWindow", () => {
 		assert.doesNotMatch(html, /transcript-history-sentinel/);
 		assert.equal(html.match(/<button/g)?.length, 1);
 	});
+});
 
-	it("defers the history button and observer until the leading part window finishes", () => {
-		const ref = { current: null };
-		const partProps = { column: ref, scroll: ref, enabled: true, totalParts: 65, children: () => null };
-		const history = new TranscriptHistory({ column: ref, scroll: ref, historyEnd: 0, partCounts: [1, 65],
-			children: [null, createElement(TranscriptPartWindow, partProps)] });
-		const part = new TranscriptPartWindow(partProps);
-		const provider = history.render().props;
-		part.context = provider.value;
-		const button = provider.children[0].props;
-		const sentinel = { hidden: false, nextElementSibling: {
-			hasAttribute: () => true,
-			querySelector: () => part.render().props.children[0] || null,
-		} };
-		button.ref(sentinel);
-		const prevRaf = globalThis.requestAnimationFrame;
-		let frames = 0;
-		globalThis.requestAnimationFrame = () => ++frames;
+// Linkedom supplies real DOM mutation and event propagation, but no layout,
+// focus tracking or intersection scheduling. Model those boundaries only.
+function transcriptDom(t: TestContext, hash = "") {
+	const win = parseHTML("<html><body><div id='column'></div></body></html>");
+	const column = win.document.querySelector<HTMLDivElement>("#column")!;
+	const state = { isAtBottom: false, scrollTop: 200 };
+	const refs = {
+		column: { current: column },
+		scroll: { current: { state, scrollRef: { current: column }, contentRef: { current: column } } as unknown as StickToBottomContext },
+	};
+	const observed = new Map<Observer, Element>();
+	class Observer {
+		constructor(readonly fire: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
+		observe(target: Element) { observed.set(this, target); }
+		disconnect() { observed.delete(this); }
+	}
+	const frames = new Map<number, FrameRequestCallback>();
+	let id = 0;
+	let root: Root | undefined;
+	const errors: unknown[] = [];
+	const globals = {
+		window: win, document: win.document, location: { hash }, IntersectionObserver: Observer,
+		IS_REACT_ACT_ENVIRONMENT: true,
+		requestAnimationFrame: (cb: FrameRequestCallback) => { frames.set(++id, cb); return id; },
+		cancelAnimationFrame: (handle: number) => frames.delete(handle),
+	};
+	const restore = Object.keys(globals).map(key => {
+		const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
+		return () => descriptor ? Object.defineProperty(globalThis, key, descriptor) : Reflect.deleteProperty(globalThis, key);
+	});
+	t.after(async () => {
 		try {
-			provider.value.refresh();
-			assert.equal(sentinel.hidden, true);
-			button.children.props.onClick();
-			assert.equal(frames, 0, "outer load blocked even on stale clicks");
-			const previous = part.state;
-			part.state = { start: 0 };
-			part.componentDidUpdate(partProps, previous);
-			assert.equal(sentinel.hidden, false);
-			assert.equal(frames, 1, "outer observer rearmed on the next frame");
+			await act(() => root?.unmount());
+			assert.equal(observed.size, 0, "observer leaked after unmount");
+			assert.equal(frames.size, 0, "frame leaked after unmount");
+			assert.deepEqual(errors, [], "recoverable hydration errors");
 		} finally {
-			globalThis.requestAnimationFrame = prevRaf;
+			for (const undo of restore) undo();
 		}
 	});
-
-	it("reveals full history/parts immediately on find and hashchange listeners", () => {
-		const listeners = new Map<string, Set<EventListener>>();
-		const prevWindow = (globalThis as { window?: unknown }).window;
-		const prevRaf = globalThis.requestAnimationFrame;
-		const prevCancel = globalThis.cancelAnimationFrame;
-		(globalThis as { window?: unknown }).window = {
-			location: { hash: "" },
-			addEventListener: (type: string, fn: EventListener) => {
-				if (!listeners.has(type)) listeners.set(type, new Set());
-				listeners.get(type)!.add(fn);
-			},
-			removeEventListener: (type: string, fn: EventListener) => {
-				listeners.get(type)?.delete(fn);
-			},
-		};
-		globalThis.requestAnimationFrame = () => 1;
-		globalThis.cancelAnimationFrame = () => {};
-		try {
-			const noopRef = { current: null };
-			const history = new TranscriptHistory({
-				column: noopRef,
-				scroll: noopRef,
-				historyEnd: 0,
-				partCounts: [1, 32, 1, 65],
-				children: [
-					createElement("div", { key: "m0" }),
-					createElement("div", { key: "m1" }),
-					createElement("div", { key: "m2" }),
-					createElement("div", { key: "m3" }),
-				],
-			});
-			history.setState = ((update: { start: number } | ((prev: { start: number }) => { start: number })) => {
-				history.state = typeof update === "function" ? update(history.state) : update;
-			}) as typeof history.setState;
-			assert.equal(history.state.start, 3);
-			history.componentDidMount();
-			const findHandlers = [...listeners.entries()].find(([k]) => k !== "hashchange")?.[1];
-			assert.ok(findHandlers && findHandlers.size === 1, "must register find listener");
-			for (const fn of findHandlers) fn(new Event("find"));
-			assert.equal(history.state.start, 0, "find must flush TranscriptHistory start to 0");
-			history.componentWillUnmount();
-
-			listeners.clear();
-			const partWin = new TranscriptPartWindow({
-				enabled: true,
-				totalParts: 65,
-				initialTail: 10,
-				snapStart: (idx) => (idx === 55 ? 52 : idx),
-				column: noopRef,
-				scroll: noopRef,
-				children: () => null,
-			});
-			partWin.setState = ((update: { start: number } | ((prev: { start: number }) => { start: number })) => {
-				partWin.state = typeof update === "function" ? update(partWin.state) : update;
-			}) as typeof partWin.setState;
-			assert.equal(partWin.state.start, 52);
-			partWin.componentDidMount();
-			const hashHandlers = listeners.get("hashchange");
-			assert.ok(hashHandlers && hashHandlers.size === 1, "must register hashchange listener");
-			for (const fn of hashHandlers) fn(new Event("hashchange"));
-			assert.equal(partWin.state.start, 0, "hashchange must flush TranscriptPartWindow start to 0");
-			partWin.componentWillUnmount();
-		} finally {
-			if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
-			else (globalThis as { window?: unknown }).window = prevWindow;
-			globalThis.requestAnimationFrame = prevRaf;
-			globalThis.cancelAnimationFrame = prevCancel;
+	let active: HTMLElement | undefined;
+	Object.defineProperty(win.document, "activeElement", { get: () => active?.isConnected ? active : win.document.body });
+	t.mock.method(win.HTMLElement.prototype, "focus", function (this: HTMLElement, options?: FocusOptions) {
+		if (this.tagName !== "BUTTON") {
+			assert.ok(this.hasAttribute("tabindex"));
+			assert.equal(options?.preventScroll, true);
 		}
+		active = this;
+	});
+	// Each visible sentinel or keyed item consumes one line of vertical space.
+	t.mock.method(win.HTMLElement.prototype, "getBoundingClientRect", function (this: HTMLElement) {
+		const lines = [...column.querySelectorAll("[data-item], [data-testid$='-sentinel']:not([hidden])")];
+		const index = lines.findIndex(line => line === this || this.contains(line));
+		return { top: index * 24 - state.scrollTop };
+	});
+	async function flushFrames() {
+		for (let i = 0; frames.size; i++) {
+			assert.ok(i < 5, "idle frame loop");
+			await act(() => {
+				for (const [key, cb] of [...frames]) if (frames.delete(key)) cb(i * 16);
+			});
+		}
+	}
+	async function render(content: ReactNode) {
+		const tree = createElement(StrictMode, null, content);
+		if (!root) {
+			column.innerHTML = renderToString(tree);
+			Object.assign(globalThis, globals);
+			await act(() => { root = hydrateRoot(column, tree, { onRecoverableError: err => errors.push(err) }); });
+		} else {
+			await act(() => root!.render(tree));
+		}
+		await flushFrames();
+	}
+	function owner(kind?: "history" | "part") {
+		assert.equal(column.querySelectorAll("button").length, kind ? 1 : 0);
+		assert.equal(observed.size, kind ? 1 : 0);
+		for (const target of observed.values()) {
+			assert.ok(target.isConnected && !target.hasAttribute("hidden"));
+			assert.equal(target.getAttribute("data-testid"), `transcript-${kind}-sentinel`);
+			assert.equal(target.querySelector("button"), column.querySelector("button"));
+		}
+	}
+	function intersect() {
+		const [observer, target] = [...observed][0]!;
+		observer.fire([{ target, isIntersecting: true }]);
+		assert.equal(frames.size, 1);
+	}
+	async function activate() {
+		const button = column.querySelector("button")!;
+		button.focus();
+		await act(() => button.click());
+		await flushFrames();
+		assert.equal(win.document.activeElement, column.querySelector("[data-item]"));
+	}
+	return { win, column, refs, render, owner, intersect, activate, flushFrames };
+}
+
+describe("hydrated transcript windows", () => {
+	it("returns ownership to history when a keyed long row is replaced by a short row", async t => {
+		const { refs, render, owner } = transcriptDom(t);
+		const update = (key: string, totalParts: number) => render(createElement(TranscriptHistory, {
+			...refs, historyEnd: 0, partCounts: [1, totalParts], initialWindowedRow: () => totalParts > 14,
+			children: [item(0, 1), createElement("div", { key, "data-transcript-row": "" },
+				createElement(TranscriptPartWindow, {
+					...refs, enabled: totalParts > 14, totalParts, children: from => `START_${from}`,
+				}))],
+		}));
+		await update("a", 65);
+		owner("part");
+		await update("b", 3);
+		owner("history");
+	});
+
+	for (const [key, lines, top] of [["b", 10, 100], ["a", 10, 100], ["b", 1, 200]] as const) {
+		it(`preserves scroll across owner handoff to ${key} with ${lines} lines`, async t => {
+			const { refs, render, owner, column } = transcriptDom(t);
+			const state = refs.scroll.current.state;
+			state.scrollTop = top;
+			const update = (key: string, totalParts: number) => render([
+				createElement(TranscriptHistory, {
+					...refs, key: "history", historyEnd: 0, partCounts: [1, totalParts], initialWindowedRow: () => totalParts > 14,
+					children: [item(0, 1), createElement("div", { key, "data-transcript-row": "" },
+						createElement(TranscriptPartWindow, {
+							...refs, enabled: totalParts > 14, totalParts, children: () => Array.from({ length: lines }, (_, i) => item(i, lines)),
+						}))],
+				}),
+				lines === 10 ? item(99, 100) : null,
+			]);
+			await update("a", 65);
+			owner("part");
+			const sibling = column.querySelector('[data-item="99"]');
+			if (sibling) assert.equal(sibling.getBoundingClientRect().top, 164);
+			await update(key, 3);
+			owner("history");
+			assert.equal(state.scrollTop, top);
+			if (lines === 10) {
+				assert.ok(sibling?.isConnected);
+				assert.ok(Math.abs(sibling.getBoundingClientRect().top - 164) <= 1);
+			}
+		});
+	}
+
+	for (const trigger of ["hashchange", "find"]) {
+		it(`keeps a single-row ${trigger} reveal through shrink and regrowth`, async t => {
+			const { refs, render, owner, win, column } = transcriptDom(t);
+			const update = (totalParts: number) => render(createElement(TranscriptHistory, {
+				...refs, historyEnd: 0, partCounts: [totalParts],
+				children: [createElement(TranscriptPartWindow, {
+					...refs, key: "same", enabled: totalParts > 14, totalParts, children: from => `START_${from}`,
+				})],
+			}));
+			await update(21);
+			owner("part");
+			await act(() => { win.dispatchEvent(new win.Event(trigger === "find" ? kbdEventForAction("find") : trigger)); });
+			await update(3);
+			await update(21);
+			owner();
+			assert.equal(column.textContent, "START_0");
+		});
+	}
+	// Preserve the same final item across truncation, not merely a matching label.
+	function item(index: number, count: number) {
+		return createElement("div", { key: count - index, "data-item": index, "data-transcript-row": "" }, String(index));
+	}
+	function checkAnchor(column: Element) {
+		const last = [...column.querySelectorAll("[data-item]")].at(-1)!;
+		const top = last.getBoundingClientRect().top;
+		return (first: number) => {
+			assert.equal(column.querySelector("[data-item]")?.getAttribute("data-item"), String(first));
+			assert.ok(last.isConnected);
+			const drift = last.getBoundingClientRect().top - top;
+			assert.ok(Math.abs(drift) <= 1, `anchor drifted ${drift}px at start ${first}`);
+		};
+	}
+
+	it("hands off the single connected observer across 65 → 3 → 21 parts and focuses the first revealed part", async t => {
+		const { column, refs, render, owner, activate, intersect, flushFrames } = transcriptDom(t);
+		const update = (totalParts: number) => render(createElement(TranscriptHistory, {
+			...refs, historyEnd: 1, count: 2, initialWindowedRow: index => index === 1,
+			partCounts: [1, totalParts],
+			renderItem: index => index !== 1 ? null : createElement("div", { key: "row", "data-transcript-row": "" },
+				createElement(TranscriptPartWindow, {
+					...refs, totalParts, enabled: true,
+					children: from => Array.from({ length: totalParts - from }, (_, i) => item(i + from, totalParts)),
+				})),
+		}));
+		await update(65);
+		const check = checkAnchor(column);
+		check(55);
+		owner("part");
+		intersect();
+		await flushFrames();
+		check(43);
+		intersect(); // an old pending callback must not load into the new window
+		await update(3);
+		owner("history");
+		check(0);
+		await update(21);
+		owner("part");
+		check(11);
+		await activate();
+		owner("history");
+		check(0);
+	});
+
+	it("re-arms a same-keyed part window on re-enable and cancels pending work on unmount", async t => {
+		const { column, refs, render, owner, intersect } = transcriptDom(t);
+		const update = (enabled: boolean) => render(createElement(TranscriptPartWindow, {
+			...refs, enabled, totalParts: 21,
+			children: from => Array.from({ length: 21 - from }, (_, i) => item(i + from, 21)),
+		}));
+		await update(true);
+		const check = checkAnchor(column);
+		owner("part");
+		await update(false);
+		owner();
+		check(0);
+		await update(true);
+		owner("part");
+		check(11);
+		intersect(); // leave a real scheduled load for teardown
+	});
+
+	it("reconnects lazy history across 20 → 1 → 20 rows without jumping or constructing hidden rows", async t => {
+		const { column, refs, render, owner, activate, intersect, flushFrames } = transcriptDom(t);
+		const built = new Set<number>();
+		const update = (count: number) => render(createElement(TranscriptHistory, {
+			...refs, count, historyEnd: count, renderItem: index => { built.add(index); return item(index, count); },
+		}));
+		await update(20);
+		assert.deepEqual([...built], [12, 13, 14, 15, 16, 17, 18, 19]);
+		const check = checkAnchor(column);
+		owner("history");
+		await update(1);
+		owner();
+		check(0);
+		await update(20);
+		owner("history");
+		check(12);
+		intersect();
+		await flushFrames();
+		check(6);
+		await activate();
+		owner();
+		check(0);
+	});
+
+	for (const trigger of ["initial hash", "hashchange", "find"]) {
+		it(`reveals even unmounted nested windows on ${trigger}`, async t => {
+			const { win, column, refs, render, owner } = transcriptDom(t, trigger === "initial hash" ? "#part" : "");
+			const update = (partCounts: number[]) => render(createElement(TranscriptHistory, {
+				...refs, historyEnd: 1, partCounts, initialWindowedRow: () => true,
+				children: partCounts.map(totalParts => createElement("div", { key: totalParts, "data-transcript-row": "" },
+					createElement(TranscriptPartWindow, {
+						...refs, enabled: true, totalParts,
+						children: from => createElement("span", { "data-start": from }),
+					}))),
+			}));
+			await update([32, 65]);
+			if (trigger !== "initial hash") {
+				owner("part");
+				await act(() => { win.dispatchEvent(new win.Event(trigger === "find" ? kbdEventForAction("find") : trigger)); });
+			}
+			owner();
+			assert.equal(column.querySelectorAll('[data-start="0"]').length, 2);
+			// A late mount cannot rely on checking location.hash itself.
+			win.location.hash = "";
+			await update([32, 65, 21]);
+			assert.equal(column.querySelectorAll('[data-start="0"]').length, 3);
+			owner();
+		});
+	}
+
+	it("formats short Markdown before trailing markers on open and never downgrades it on append", async t => {
+		const { column, refs, render } = transcriptDom(t);
+		const message: LhViewMessage = {
+			id: "restored", role: "assistant",
+			parts: Array.from({ length: 21 }, (_, i) => i < 13
+				? { type: "text", text: `**line${i}**` } : { type: "step-start" }),
+		};
+		const row = (isLastMessage: boolean) => createElement(TranscriptMessageRow, {
+			key: message.id, message, messageIndex: 0, chatId: "test", isRestored: true, isOlder: !isLastMessage,
+			isLiveTail: false, busy: false, showTeachDivider: false, teachStep: -1,
+			activeMarkdownPartId: undefined, dshReplyId: undefined, dockedProblem: null, pendingPluginQuestionId: undefined,
+			malformedQuestions: [], hasPendingQuestion: false, compacting: false, blurRevealEnabled: false,
+			managedDshBeta: false, isWorkspace: true, courseOrigin: undefined, courseFiles: undefined,
+			sourceTextParts: new Map(), sideEntryMap: undefined, sideHistoryIds: new Set<string>(),
+			pluginProblemSnapshots: undefined, hasNonBuiltinTool: false, pluginToolRenderers: [], jobs: [],
+			onOpenPlan() {}, onOpenSideThread() {}, onGetSideCopyText: () => undefined, onRetryQuestion() {},
+			scrollContextRef: refs.scroll, transcriptColumnRef: refs.column,
+		});
+		const opening = [row(true)];
+		assert.doesNotMatch(renderToString(opening), /\*\*line/);
+		await render(opening);
+		const first = column.querySelector("strong");
+		assert.equal(first?.textContent, "line11");
+		await render([row(false), createElement("div", { key: "next" }, "new question")]);
+		assert.equal(column.querySelector("strong"), first);
+		assert.equal(column.querySelectorAll("strong").length, 2);
+		assert.doesNotMatch(column.textContent!, /\*\*line/);
 	});
 });

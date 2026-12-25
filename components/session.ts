@@ -139,9 +139,11 @@ export function useChatSession({ chatId, initialMessages, initialError, initialD
 	const resumeStream = useCallback(() => void model.resumeStream(), [model]);
 
 	return {
-		messages: state.messages,
+		get messages() { return state.messages; },
+		nativeSegments: state.nativeSegments,
+		viewSegments: state.viewSegments,
 		activeMarkdownPartId: state.activeMarkdownPartId,
-		nativeMessages: state.nativeMessages,
+		get nativeMessages() { return state.nativeMessages; },
 		canonicalMessages: state.canonicalMessages,
 		managedMarkdown: state.managedMarkdown,
 		reconciliation: state.reconciliation,

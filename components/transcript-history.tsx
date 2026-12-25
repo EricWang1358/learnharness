@@ -6,7 +6,9 @@ import type { StickToBottomContext } from "use-stick-to-bottom";
 import { kbdEventForAction } from "@/src/core";
 
 type Props = {
-	children: ReactNode[];
+	children?: ReactNode[];
+	count?: number;
+	renderItem?: (index: number) => ReactNode;
 	column: RefObject<HTMLDivElement | null>;
 	scroll: RefObject<StickToBottomContext | null>;
 	/** Never postpone a row from the current learner turn. */
@@ -14,11 +16,16 @@ type Props = {
 	/** Optional part counts per child message so oversized single-prompt
 	 *  courses defer earlier giant assistant groups on initial open. */
 	partCounts?: readonly number[];
+	getPartCount?: (index: number) => number;
 	initialWindowedRow?: (index: number) => boolean;
 	loadEarlierLabel?: string;
 };
-type State = { start: number };
-type Anchor = { row: Element; top: number } | null;
+type Anchor = {
+	positions: { row: Element; top: number }[];
+	focusParent?: HTMLElement;
+	before?: Element | null;
+} | null;
+
 const TAIL = 8;
 const BATCH = 6;
 const PART_TAIL = 12;
@@ -120,171 +127,234 @@ export function pinTranscriptTail(
 	lastPinMargin.set(column, nextMargin);
 }
 
-/** Markdown, tools and disclosures are expensive to mount, even under
- * content-visibility. Mount only the visible tail on open, and prepend
- * earlier rows on demand when scrolling up (or via Find / hash link).
- * A snapshot before React mutates the DOM protects scrollTop stability. */
-type HistoryState = State & { revealAll?: boolean; suppressButton?: boolean };
-export class TranscriptHistory extends Component<Props, HistoryState, Anchor> {
-	private initialStart = computeHistoryStart(this.props.children.length, this.props.historyEnd, this.props.partCounts);
-	state: HistoryState = {
-		start: this.initialStart,
-		suppressButton: this.initialStart > 0 && (this.props.partCounts?.[this.initialStart] ?? 0) > PART_WINDOW_THRESHOLD
-			&& !!this.props.initialWindowedRow?.(this.initialStart),
-	};
-	private frame = 0;
+/** A boundary owns at most one observation and one queued prepend. A ref
+ * change invalidates both, including IO callbacks already in the event queue. */
+class Boundary {
+	node: HTMLDivElement | null = null;
+	private observed: HTMLDivElement | null = null;
+	private parent: HTMLElement | null = null;
 	private observer: IntersectionObserver | null = null;
-	private sentinel: HTMLDivElement | null = null;
+	private frame = 0;
 	private listening = false;
+	private scroll?: Props["scroll"];
 
-	private setSentinel = (el: HTMLDivElement | null) => {
-		this.sentinel = el;
+	constructor(private reveal: () => void, private prepend: () => void) {}
+
+	ref = (node: HTMLDivElement | null) => {
+		this.stopObservation();
+		this.node = node;
+		if (node) {
+			this.parent = node.parentElement;
+			// StrictMode may replay the ref without another parent layout pass.
+			if (this.scroll) this.sync(this.scroll, false);
+		}
 	};
 
-	private disconnectObserver() {
-		this.observer?.disconnect();
-		this.observer = null;
-	}
-
-	// Only the leading row owns the prepend boundary. Refresh in the layout
-	// phase, before measuring the part window's post-prepend anchor.
-	private refresh = () => {
-		const sentinel = this.sentinel;
-		if (!sentinel) return;
-		let row = sentinel.nextElementSibling;
-		while (row && !row.hasAttribute("data-transcript-row")) {
-			if (row.querySelector('[data-testid="transcript-part-sentinel"]')) break;
-			row = row.nextElementSibling;
-		}
-		const pending = !!row?.querySelector('[data-testid="transcript-part-sentinel"]');
-		// The server emits only a hidden anchor while the first row owns the button.
-		// Reconcile with the real DOM (a snapped reasoning group may start at 0).
-		if (this.state.suppressButton && !pending) {
-			this.setState({ suppressButton: false });
-			return;
-		}
-		if (sentinel.hidden === pending) return;
-		sentinel.hidden = pending;
-		this.disconnectObserver();
+	private stopObservation() {
 		if (this.frame) cancelAnimationFrame(this.frame);
 		this.frame = 0;
-		if (!pending) this.scheduleObservation();
-	};
-
-	private coordinator = { refresh: this.refresh, revealAll: false };
-	private revealed = { refresh: this.refresh, revealAll: true };
-
-	private scheduleObservation() {
-		if (this.frame || this.sentinel?.hidden) return;
-		this.frame = requestAnimationFrame(() => {
-			this.frame = 0;
-			this.observeSentinel();
-		});
+		this.observer?.disconnect();
+		this.observer = null;
+		this.observed = null;
 	}
 
-	private observeSentinel() {
-		this.disconnectObserver();
-		if (this.state.start <= 0 || !this.sentinel || this.sentinel.hidden || typeof IntersectionObserver !== "function") return;
-		const root = this.props.scroll.current?.scrollRef.current ?? null;
-		const observer = new IntersectionObserver(
-			(entries) => {
-				if (entries.some((entry) => entry.isIntersecting)) this.loadMore();
-			},
-			{ root, rootMargin: "500px 0px 0px 0px" },
-		);
-		observer.observe(this.sentinel);
-		this.observer = observer;
-	}
-
-	private loadMore = () => {
-		if (this.state.start <= 0 || this.frame || this.sentinel?.hidden) return;
-		this.frame = requestAnimationFrame(() => {
-			this.frame = 0;
-			if (this.sentinel?.hidden) return;
-			startTransition(() => this.setState((prev) => ({ start: Math.max(0, prev.start - BATCH) })));
-		});
-	};
-
-	private reveal = () => {
-		if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0; }
-		this.disconnectObserver();
-		if (this.state.start > 0) flushSync(() => this.setState({ start: 0, revealAll: true }));
-	};
-
-	private removeListeners() {
+	dispose() {
+		this.scroll = undefined;
+		this.stopObservation();
 		if (!this.listening) return;
 		this.listening = false;
 		window.removeEventListener("hashchange", this.reveal, true);
 		window.removeEventListener(kbdEventForAction("find"), this.reveal, true);
 	}
 
+	sync(scroll: Props["scroll"], changed: boolean, listenWithoutNode = false) {
+		const node = this.node;
+		if (!node && !listenWithoutNode) return this.dispose();
+		this.scroll = scroll;
+		if (!this.listening) {
+			this.listening = true;
+			window.addEventListener("hashchange", this.reveal, true);
+			window.addEventListener(kbdEventForAction("find"), this.reveal, true);
+		}
+		if (!node || node.hidden) return this.stopObservation();
+		if (!changed && (this.observed === node || this.frame)) return;
+		this.stopObservation();
+		if (typeof IntersectionObserver !== "function") return;
+		// Let initial paint and the stick-to-bottom measurement land first.
+		this.frame = requestAnimationFrame(() => {
+			this.frame = 0;
+			if (node !== this.node || !node.isConnected || node.hidden) return;
+			const observer = new IntersectionObserver(entries => {
+				if (this.observer === observer && entries.some(entry => entry.isIntersecting)) this.load();
+			}, { root: scroll.current?.scrollRef.current ?? null, rootMargin: "500px 0px 0px 0px" });
+			this.observer = observer;
+			this.observed = node;
+			observer.observe(node);
+		});
+	}
+
+	load = () => {
+		const node = this.node;
+		if (!node || node.hidden) return;
+		this.stopObservation();
+		this.frame = requestAnimationFrame(() => {
+			this.frame = 0;
+			if (this.node === node && node.isConnected && !node.hidden) startTransition(this.prepend);
+		});
+	};
+
+	snapshot({ scroll, column }: Pick<Props, "scroll" | "column">): Anchor {
+		const node = this.node;
+		const parent = node?.parentElement ?? this.parent ?? column.current;
+		if (!parent) return null;
+		const anchor: NonNullable<Anchor> = { positions: [] };
+		if (node?.ownerDocument.activeElement && node.contains(node.ownerDocument.activeElement)) {
+			anchor.focusParent = parent;
+			anchor.before = node.previousElementSibling;
+		}
+		if (scroll.current && !scroll.current.state.isAtBottom) {
+			// A shrink may remove the leading row; keep a surviving tail fallback.
+			const first = node ? node.nextElementSibling : parent.firstElementChild;
+			for (const row of new Set([first, parent.lastElementChild])) {
+				if (row && row !== node) anchor.positions.push({ row, top: row.getBoundingClientRect().top });
+			}
+		}
+		return anchor;
+	}
+
+	restore({ scroll, column }: Pick<Props, "scroll" | "column">, anchor?: Anchor) {
+		const context = scroll.current;
+		const position = anchor?.positions.find(({ row }) => row.isConnected);
+		if (context && position) {
+			context.state.scrollTop += position.row.getBoundingClientRect().top - position.top;
+		} else if (context) {
+			pinTranscriptTail(context, column.current);
+		}
+		if (anchor?.focusParent && (!this.node || this.node.hidden)) {
+			const target = (this.node?.nextElementSibling ?? anchor.before?.nextElementSibling ?? anchor.focusParent.firstElementChild) as HTMLElement | null;
+			if (!target?.isConnected) return;
+			if (!target.hasAttribute("tabindex") && target.tabIndex < 0) target.tabIndex = -1;
+			target.focus({ preventScroll: true });
+		}
+	}
+}
+
+const buttonClass = "cursor-pointer rounded-full border border-border/70 px-3 py-1 font-ui text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none";
+const rowCount = (props: Props) => props.count ?? props.children?.length ?? 0;
+
+function openingHistory(props: Props) {
+	const count = rowCount(props);
+	// Only an opening or regrowth needs the whole distribution. Streaming
+	// renders read a single count without combining the two view segments.
+	const { getPartCount } = props;
+	const counts = props.partCounts ?? (getPartCount && Array.from({ length: count }, (_, i) => getPartCount(i)));
+	const start = computeHistoryStart(count, props.historyEnd, counts);
+	return {
+		count, start, revealAll: false,
+		suppressButton: start > 0 && (counts?.[start] ?? 0) > PART_WINDOW_THRESHOLD
+			&& !!props.initialWindowedRow?.(start),
+	};
+}
+
+type HistoryState = ReturnType<typeof openingHistory>;
+
+/** Keep the mounted prefix stable on append. Reopen a truncated window
+ * from its new size, but never undo a user's explicit Find/hash reveal. */
+export class TranscriptHistory extends Component<Props, HistoryState, Anchor> {
+	state = openingHistory(this.props);
+
+	static getDerivedStateFromProps(props: Props, state: HistoryState) {
+		const count = rowCount(props);
+		if (state.revealAll) return null;
+		if (state.count <= 1 && count > 1) return openingHistory(props);
+		const cap = props.getPartCount || props.partCounts?.length === count
+			? (props.historyEnd > 0 ? Math.min(props.historyEnd, count - 1) : count - 1)
+			: Math.min(props.historyEnd, count - TAIL);
+		const start = Math.max(0, Math.min(state.start, cap));
+		// Visibility is reconciled in the layout phase. Toggling the outer
+		// button in the same commit as an inner prepend would anchor it twice.
+		const suppressButton = state.suppressButton && start > 0;
+		if (count === state.count && start === state.start && suppressButton === state.suppressButton) return null;
+		return { count, start, suppressButton };
+	}
+
+	private reveal = () => {
+		flushSync(() => this.setState({ start: 0, revealAll: true }));
+	};
+	private boundary = new Boundary(this.reveal, () => {
+		this.setState(prev => ({ start: Math.max(0, prev.start - BATCH) }));
+	});
+
+	// Resolve the actual leading owner before paint. SSR predicts the owner,
+	// but a snapped reasoning block may already have revealed all its parts.
+	private refresh = () => {
+		const node = this.boundary.node;
+		if (!node) { this.leadingRow = null; return; }
+		const selector = '[data-testid="transcript-part-sentinel"]';
+		let row = node.nextElementSibling;
+		while (row && !row.hasAttribute("data-transcript-row") && !row.matches(selector) && !row.querySelector(selector)) {
+			row = row.nextElementSibling;
+		}
+		const pending = !!(row?.matches(selector) || row?.querySelector(selector));
+		const replaced = this.leadingRow !== row;
+		this.leadingRow = row;
+		if (replaced || node.hidden !== pending) {
+			node.hidden = pending;
+			this.boundary.sync(this.props.scroll, true);
+		}
+		if (pending !== this.state.suppressButton) this.setState({ suppressButton: pending });
+	};
+	private coordinator = { refresh: this.refresh, revealAll: false };
+	private leadingRow: Element | null = null;
+	private pendingHandoffAnchor: Anchor = null;
+	private revealed = { refresh: this.refresh, revealAll: true };
+
 	componentDidMount() {
-		if (this.state.start <= 0) return;
+		if (window.location.hash) { this.setState({ start: 0, revealAll: true }); return; }
 		this.refresh();
-		if (window.location.hash) { this.setState({ start: 0 }); return; }
-		this.listening = true;
-		window.addEventListener("hashchange", this.reveal, true);
-		window.addEventListener(kbdEventForAction("find"), this.reveal, true);
-		// Let the first paint and the initial stick-to-bottom measurement land.
-		this.scheduleObservation();
+		// Even a single-row transcript owns navigation: new rows may mount
+		// after Find/hash has already dispatched its event.
+		this.boundary.sync(this.props.scroll, false, true);
 	}
 
 	getSnapshotBeforeUpdate(_: Props, previous: HistoryState): Anchor {
-		if (previous.start <= this.state.start && previous.suppressButton === this.state.suppressButton) return null;
-		const state = this.props.scroll.current?.state;
-		if (state?.isAtBottom) return null;
-		const col = this.props.column.current;
-		const row = this.sentinel && this.sentinel.parentElement === col
-			? this.sentinel.nextElementSibling
-			: col?.firstElementChild;
-		return row ? { row, top: row.getBoundingClientRect().top } : null;
+		if (previous.suppressButton && !this.state.suppressButton && this.pendingHandoffAnchor) return this.pendingHandoffAnchor;
+		if (previous.start === this.state.start && previous.suppressButton === this.state.suppressButton &&
+			(!this.state.suppressButton || this.props.scroll.current?.state.isAtBottom)) return null;
+		return this.boundary.snapshot(this.props);
 	}
 
 	componentDidUpdate(_: Props, previous: HistoryState, anchor?: Anchor) {
-		if (this.state.suppressButton || previous.start !== this.state.start) this.refresh();
-		if (previous.start === this.state.start && previous.suppressButton === this.state.suppressButton) return;
-		const context = this.props.scroll.current;
-		if (context && anchor?.row.isConnected) {
-			context.state.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top;
-		} else if (context) {
-			pinTranscriptTail(context, this.props.column.current);
-		}
-		if (this.state.start <= 0) {
-			this.disconnectObserver();
-			this.removeListeners();
-		} else if (previous.suppressButton && !this.state.suppressButton) {
-			this.scheduleObservation();
-		} else {
-			this.observeSentinel();
-		}
+		const changed = previous.start !== this.state.start || previous.suppressButton !== this.state.suppressButton;
+		this.pendingHandoffAnchor = null;
+		// A replaced inner owner cannot compensate its own removal. Carry the
+		// pre-removal position through the synchronous outer-button commit.
+		// A surviving owner already adjusted scrollTop in its layout phase.
+		const replaced = !changed && this.state.suppressButton && anchor?.positions[0]?.row.isConnected === false;
+		if (this.state.start > 0) this.refresh();
+		else this.leadingRow = null;
+		if (replaced && this.boundary.node && !this.boundary.node.hidden) this.pendingHandoffAnchor = anchor ?? null;
+		this.boundary.sync(this.props.scroll, changed, !this.state.revealAll);
+		if (changed) this.boundary.restore(this.props, anchor);
 	}
 
-	componentWillUnmount() {
-		if (this.frame) cancelAnimationFrame(this.frame);
-		this.frame = 0;
-		this.disconnectObserver();
-		this.removeListeners();
-	}
+	componentWillUnmount() { this.leadingRow = null; this.pendingHandoffAnchor = null; this.boundary.dispose(); }
 
 	render() {
-		const { historyEnd, partCounts, children, loadEarlierLabel } = this.props;
-		const cap = partCounts?.length === children.length
-			? (historyEnd > 0 ? Math.min(historyEnd, children.length - 1) : children.length - 1)
-			: Math.min(historyEnd, children.length - TAIL);
-		const from = Math.max(0, Math.min(this.state.start, cap));
+		const { children, renderItem, loadEarlierLabel } = this.props;
+		const { start, revealAll, suppressButton } = this.state;
+		const rows = renderItem
+			? Array.from({ length: rowCount(this.props) - start }, (_, index) => renderItem(start + index))
+			: start ? children?.slice(start) : children;
 		return (
-			<TranscriptHistoryCoordinatorContext.Provider value={this.state.revealAll ? this.revealed : this.coordinator}>
-				{from > 0 && (this.state.suppressButton ? <div ref={this.setSentinel} hidden /> :
-				<div ref={this.setSentinel} data-testid="transcript-history-sentinel" className="py-1 text-center">
-					<button
-						type="button"
-						onClick={this.loadMore}
-						className="cursor-pointer rounded-full border border-border/70 px-3 py-1 font-ui text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground"
-					>
+			<TranscriptHistoryCoordinatorContext.Provider value={revealAll ? this.revealed : this.coordinator}>
+				{start > 0 && (suppressButton ? <div ref={this.boundary.ref} hidden /> :
+				<div ref={this.boundary.ref} data-testid="transcript-history-sentinel" className="py-1 text-center">
+					<button type="button" onClick={this.boundary.load} className={buttonClass}>
 						{loadEarlierLabel ?? "加载更早对话"}
 					</button>
 				</div>)}
-				{from > 0 ? children.slice(from) : children}
+				{rows}
 			</TranscriptHistoryCoordinatorContext.Provider>
 		);
 	}
@@ -300,138 +370,76 @@ type PartWindowProps = {
 	scroll: RefObject<StickToBottomContext | null>;
 	enabled: boolean;
 	loadEarlierLabel?: string;
-	children: (startIndex: number) => ReactNode;
+	children: (startIndex: number, initialPartStart: number) => ReactNode;
 };
 
-/** Tail-first progressive window inside oversized restored assistant groups.
- *  Mounts only the newest parts on open, then prepends older batches on
- *  scroll-up (or button click / Find / hash link) with scroll anchoring. */
-export class TranscriptPartWindow extends Component<PartWindowProps, State, Anchor> {
+function openingParts(props: PartWindowProps) {
+	const { totalParts, initialTail = DEFAULT_PART_TAIL, enabled, snapStart } = props;
+	const start = computePartWindowStart(totalParts, initialTail, enabled, snapStart);
+	return { start, initialPartStart: start, totalParts, enabled, initialTail, revealedByNavigation: false };
+}
+type PartState = ReturnType<typeof openingParts>;
+
+/** Tail-first progressive window inside oversized restored assistant groups. */
+export class TranscriptPartWindow extends Component<PartWindowProps, PartState, Anchor> {
 	static contextType = TranscriptHistoryCoordinatorContext;
 	declare context: ContextType<typeof TranscriptHistoryCoordinatorContext>;
-	state = {
-		start: computePartWindowStart(
-			this.props.totalParts,
-			this.props.initialTail ?? DEFAULT_PART_TAIL,
-			this.props.enabled,
-			this.props.snapStart,
-		),
-	};
-	private frame = 0;
-	private observer: IntersectionObserver | null = null;
-	private sentinel: HTMLDivElement | null = null;
-	private listening = false;
+	state = openingParts(this.props);
+	private committedStart = this.state.start;
 
-	private setSentinel = (el: HTMLDivElement | null) => {
-		this.sentinel = el;
-	};
-
-	private disconnectObserver() {
-		this.observer?.disconnect();
-		this.observer = null;
+	static getDerivedStateFromProps(props: PartWindowProps, state: PartState) {
+		if (state.revealedByNavigation) return null;
+		const { totalParts, enabled, initialTail = DEFAULT_PART_TAIL } = props;
+		if (enabled !== state.enabled || initialTail !== state.initialTail ||
+			(state.totalParts <= initialTail + 4 && totalParts > initialTail + 4)) return openingParts(props);
+		if (totalParts === state.totalParts) return null;
+		if (totalParts > state.totalParts) return { totalParts };
+		const opening = openingParts(props);
+		return { ...opening, start: Math.min(state.start, opening.start), initialPartStart: Math.min(state.initialPartStart, opening.start) };
 	}
 
-	private observeSentinel() {
-		this.disconnectObserver();
-		if (this.state.start <= 0 || !this.sentinel || typeof IntersectionObserver !== "function") return;
-		const root = this.props.scroll.current?.scrollRef.current ?? null;
-		const observer = new IntersectionObserver(
-			(entries) => {
-				if (entries.some((entry) => entry.isIntersecting)) this.loadMore();
-			},
-			{ root, rootMargin: "500px 0px 0px 0px" },
-		);
-		observer.observe(this.sentinel);
-		this.observer = observer;
-	}
-
-	private loadMore = () => {
-		if (this.state.start <= 0 || this.frame) return;
-		this.frame = requestAnimationFrame(() => {
-			this.frame = 0;
-			const step = this.props.batch ?? 12;
-			const snap = this.props.snapStart;
-			startTransition(() => this.setState((prev) => {
-				const raw = Math.max(0, prev.start - step);
-				const next = raw === 0 ? 0 : Math.max(0, Math.min(raw, snap ? snap(raw) : raw));
-				return { start: next >= prev.start ? Math.max(0, prev.start - 1) : next };
-			}));
+	private get from() { return this.context?.revealAll ? 0 : this.state.start; }
+	private reveal = () => { flushSync(() => this.setState({ start: 0, revealedByNavigation: true })); };
+	private boundary = new Boundary(this.reveal, () => {
+		this.setState((prev, props) => {
+			const raw = Math.max(0, prev.start - Math.max(1, props.batch ?? 12));
+			return { start: raw === 0 ? 0 : Math.max(0, Math.min(raw, props.snapStart?.(raw) ?? raw)) };
 		});
-	};
-
-	private reveal = () => {
-		if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0; }
-		this.disconnectObserver();
-		if (this.state.start > 0) flushSync(() => this.setState({ start: 0 }));
-	};
-
-	private removeListeners() {
-		if (!this.listening) return;
-		this.listening = false;
-		window.removeEventListener("hashchange", this.reveal, true);
-		window.removeEventListener(kbdEventForAction("find"), this.reveal, true);
-	}
+	});
 
 	componentDidMount() {
-		if (!this.props.enabled || this.state.start <= 0 || this.context?.revealAll) return;
+		this.committedStart = this.from;
+		if (window.location.hash) { this.setState({ start: 0, revealedByNavigation: true }); return; }
+		if (!this.from) return;
 		this.context?.refresh();
-		if (window.location.hash) { this.setState({ start: 0 }); return; }
-		this.listening = true;
-		window.addEventListener("hashchange", this.reveal, true);
-		window.addEventListener(kbdEventForAction("find"), this.reveal, true);
-		this.frame = requestAnimationFrame(() => {
-			this.frame = 0;
-			this.observeSentinel();
-		});
+		this.boundary.sync(this.props.scroll, false);
 	}
 
-	getSnapshotBeforeUpdate(_: PartWindowProps, previous: State): Anchor {
-		if (previous.start <= this.state.start) return null;
-		const state = this.props.scroll.current?.state;
-		if (state?.isAtBottom) return null;
-		const row = this.sentinel?.nextElementSibling ?? this.props.column.current?.firstElementChild;
-		return row ? { row, top: row.getBoundingClientRect().top } : null;
+	getSnapshotBeforeUpdate(): Anchor {
+		return this.committedStart !== this.from ? this.boundary.snapshot(this.props) : null;
 	}
 
-	componentDidUpdate(_: PartWindowProps, previous: State, anchor?: Anchor) {
-		if (previous.start === this.state.start) return;
-		if (this.state.start === 0) this.context?.refresh();
-		const context = this.props.scroll.current;
-		if (context && anchor?.row.isConnected) {
-			context.state.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top;
-		} else if (context) {
-			pinTranscriptTail(context, this.props.column.current);
-		}
-		if (this.state.start <= 0) {
-			this.disconnectObserver();
-			this.removeListeners();
-		} else {
-			this.observeSentinel();
-		}
+	componentDidUpdate(_: PartWindowProps, previous: PartState, anchor?: Anchor) {
+		const changed = this.committedStart !== this.from;
+		this.committedStart = this.from;
+		if (changed || previous.enabled !== this.state.enabled) this.context?.refresh();
+		this.boundary.sync(this.props.scroll, changed);
+		if (changed) this.boundary.restore(this.props, anchor);
 	}
 
-	componentWillUnmount() {
-		if (this.frame) cancelAnimationFrame(this.frame);
-		this.frame = 0;
-		this.disconnectObserver();
-		this.removeListeners();
-	}
+	componentWillUnmount() { this.boundary.dispose(); }
 
 	render() {
-		const { enabled, totalParts, initialTail = DEFAULT_PART_TAIL, children, loadEarlierLabel } = this.props;
-		const from = this.context?.revealAll || !enabled || totalParts <= initialTail + 4 ? 0 : Math.max(0, Math.min(this.state.start, totalParts - 1));
+		const { children, loadEarlierLabel } = this.props;
+		const from = this.from;
 		return (
 			<>
-				{from > 0 && <div ref={this.setSentinel} data-testid="transcript-part-sentinel" className="flex justify-center py-1">
-					<button
-						type="button"
-						onClick={this.loadMore}
-						className="cursor-pointer rounded-full border border-border/70 px-3 py-1 font-ui text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground"
-					>
+				{from > 0 && <div ref={this.boundary.ref} data-testid="transcript-part-sentinel" className="flex justify-center py-1">
+					<button type="button" onClick={this.boundary.load} className={buttonClass}>
 						{loadEarlierLabel ?? "加载更早内容"}
 					</button>
 				</div>}
-				{children(from)}
+				{children(from, this.state.initialPartStart)}
 			</>
 		);
 	}

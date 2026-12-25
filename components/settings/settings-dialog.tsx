@@ -578,8 +578,8 @@ export function SettingsDialogBody({
 							<button
 								type="button"
 								data-testid={`settings-nav-${s.id}`}
-								aria-current={selected === s.id}
-								className={`flex w-full items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-[color,background-color,transform] duration-100 active:scale-[0.98] ${
+								aria-current={selected === s.id ? "true" : undefined}
+								className={`flex w-full items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-[color,background-color,transform] duration-100 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ${
 									selected === s.id
 										? "bg-accent text-foreground"
 										: "text-muted-foreground hover:bg-accent hover:text-foreground"

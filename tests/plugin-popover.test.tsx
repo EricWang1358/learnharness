@@ -117,11 +117,14 @@ it("a live anchor tracks position only, skips unchanged popup measurements, and 
 		const popup = f.popup()!;
 		assert.equal(popup.style.left, "60px");
 		Object.defineProperty(popup, "scrollHeight", { get() { measures++; return 60; } });
-		await frame(); await frame(); assert.equal(measures, 0);
+		assert.equal(frames.size, 0, "stationary popovers do not poll");
+		f.event(f.anchor, "transitionrun", { propertyName: "transform" });
+		await frame(); assert.equal(measures, 0);
 		left += 50;
 		await frame(); assert.equal(measures, 1); assert.equal(popup.style.left, "110px");
-		await frame(); assert.equal(measures, 1);
-		f.anchor.hidden = true;
+		f.event(f.anchor, "transitionend", { propertyName: "transform" });
+		await frame(); assert.equal(measures, 1); assert.equal(frames.size, 0);
+		await act(async () => { f.anchor.hidden = true; });
 		await frame(); assert.equal(measures, 1); assert.equal(f.popup(), null); assert.equal(closed, 0); assert.equal(frames.size, 0);
 		f.anchor.hidden = false;
 		assert.equal(f.popup(), null); assert.equal(f.store.getSnapshot().length, 0);

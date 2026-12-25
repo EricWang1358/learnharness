@@ -136,7 +136,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 	const after = next ?? (!more ? items.find(item => item.id !== current?.id) : undefined);
 	const title = current?.title ?? items[index]?.title ?? t("推荐原题");
 	const empty = <div className="ds-retest-empty" role="status">
-		{!page && !error ? <LoaderCircle className="animate-spin" size={22} /> : <>
+		{!page && !error ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={22} /> : <>
 			<ListChecks size={32} /><h3>{t(error ? "题单暂时无法读取" : filtered ? "试试其他关键词或日期" : status === "pending" ? "暂时没有待复测的题" : "这一栏暂时没有题目。")}</h3>
 			{!filtered && status === "pending" && !error && <p>{t("答错、不会或借助提示完成的题会出现在这里。跳过的题单独存放。")}</p>}
 			{!offline && !error && <MobileExport space={space} items={[]} locked={locked} />}

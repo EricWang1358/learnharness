@@ -102,10 +102,6 @@
 	--lh-heading-weight: 900;
 	/* Apple-native motion tokens (critically damped deceleration, zero bounce). */
 	--lh-ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
-	--lh-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-	--lh-dur-fast: 120ms;
-	--lh-dur-med: 180ms;
-	--lh-dur-slow: 260ms;
 	/* Chat diagrams (Pele): bind to house tokens so dark, light, and custom
 	   themes cascade into SVGs without re-rendering. */
 	--pele-bg: var(--background);
@@ -274,7 +270,7 @@ body {
 
 	.lh-stats-detail {
 		transform-origin: bottom center;
-		transition: transform 120ms ease-out, opacity 120ms ease-out;
+		transition: transform 120ms var(--lh-ease-apple), opacity 120ms var(--lh-ease-apple);
 	}
 	@starting-style {
 		.lh-stats-detail {
@@ -422,12 +418,12 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 		background: var(--foreground);
 		opacity: 0.35;
 		pointer-events: none;
-		animation: lh-composer-sweep 1.6s ease-in-out 3;
+		animation: lh-composer-sweep 1.6s var(--lh-ease-apple) 3;
 	}
 	[data-attachment-composer] .lh-composer-send:enabled:not([aria-disabled="true"]) {
-		transition: background-color 120ms, color 120ms, opacity 120ms, transform 120ms ease-out;
+		transition: background-color 120ms, color 120ms, opacity 120ms, transform 120ms var(--lh-ease-apple);
 		&:active { transform: scale(0.95); }
-		& > svg { transition: transform 120ms ease-out; }
+		& > svg { transition: transform 120ms var(--lh-ease-apple); }
 		@media (hover: hover) {
 			&:hover > svg { transform: translateX(0.5px); }
 		}
@@ -903,7 +899,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 }
 
 .graph-chrome-fade-in {
-	animation: chrome-fade-in 200ms ease-out;
+	animation: chrome-fade-in 200ms var(--lh-ease-apple);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1174,7 +1170,7 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 }
 
 .lh-card-enter {
-	animation: lh-card-enter 120ms ease-out;
+	animation: lh-card-enter 120ms var(--lh-ease-apple);
 }
 
 [data-restored-transcript-row] .lh-card-enter {
@@ -1189,6 +1185,18 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 
 /* 120Hz Apple-native GPU-only entrances & loading pulse (gated to
    no-preference so reduced-motion renders instantly with zero keyframes). */
+@media (prefers-reduced-motion: reduce) {
+	.sidebar-motion { transition: none !important; }
+	.animate-spin, .animate-pulse, .animate-bounce, .animate-ping { animation: none !important; }
+	/* Tailwind v4 writes the individual scale property; preserve positioning transforms. */
+	.active\:scale-\[0\.98\]:active, .active\:scale-\[0\.985\]:active { scale: 1 !important; }
+}
+
+@keyframes lh-scroll-btn-enter {
+	from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.92); }
+	to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
 @keyframes lh-panel-enter {
 	from {
 		opacity: 0;
@@ -1272,6 +1280,9 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+	.lh-scroll-btn-enter {
+		animation: lh-scroll-btn-enter 130ms var(--lh-ease-apple);
+	}
 	.lh-panel-enter {
 		animation: lh-panel-enter 140ms var(--lh-ease-apple);
 	}

@@ -394,7 +394,11 @@
 .ds-mode-label > span::before { content: ""; display: inline-block; width: 6px; }
 .ds-segment[data-expanded=true] .ds-mode-label { grid-template-columns: 1fr; opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
-	.ds-mode-label { transition: grid-template-columns 180ms ease-out, opacity 140ms ease-out; }
+	.ds-mode-label {
+		transform: translate3d(-4px, 0, 0);
+		transition: transform 180ms var(--lh-ease-apple), opacity 140ms var(--lh-ease-apple);
+	}
+	.ds-segment[data-expanded=true] .ds-mode-label { transform: none; }
 	.ds-toolbar .ds-segment button { transition: background-color 150ms, color 150ms, transform 100ms var(--lh-ease-apple); }
 	.ds .ds-button, .ds-navitem, .ds-segment button { transition: transform 100ms var(--lh-ease-apple); }
 	.ds .ds-button:active:not(:disabled):not([aria-disabled="true"]),

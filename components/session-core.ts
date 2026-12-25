@@ -28,6 +28,11 @@ import {
 	activeProblemOf,
 	activeProblemOccurrenceOf,
 	pendingQuestionOf,
+	malformedQuestionsOf,
+	pluginProblemById,
+	nativeSubmissionDraftKey,
+	cliContextWindowOf,
+	scanSideSegments,
 	failedResponseAtEnd,
 	measuredContextTokens,
 	newAnswerResult,
@@ -289,7 +294,79 @@ function activeMarkdownPartId(message: LhMessage | undefined, view: readonly LhV
 	return undefined;
 }
 
+// Keep ordinary dense arrays for callers (including structuredClone). Only
+// materialize a joined array when a consumer actually requests the full list.
+const prefixes = new WeakMap<readonly unknown[], readonly unknown[]>();
+export function settledPrefix<T extends LhMessage | LhViewMessage>(rows: readonly T[]): readonly T[] | undefined {
+	return prefixes.get(rows) as readonly T[] | undefined;
+}
+
+function snapshot<T>(base: T[], tail: T[], joined?: T[], split = true) {
+	let rows = joined;
+	return {
+		base, tail,
+		get rows(): T[] {
+			if (!rows) rows = tail.length ? Object.freeze(base.concat(tail)) as T[] : base;
+			if (split) prefixes.set(rows, base);
+			return rows;
+		},
+	};
+}
+
+export interface ViewSegments {
+	readonly base: readonly LhViewMessage[];
+	readonly tail: readonly LhViewMessage[];
+	readonly rows: LhViewMessage[];
+}
+
+export interface NativeSegments {
+	readonly base: readonly LhMessage[];
+	readonly tail: readonly LhMessage[];
+	readonly rows: LhMessage[];
+}
+
+// Preserve block positions and all wire annotations. Only assistant prose and
+// reasoning strings are irrelevant to authority; user and result text is not.
+function authoritySignature(tail: readonly LhMessage[]) {
+	return JSON.stringify(tail.map(message => message.role !== "assistant" ? message : {
+		...message,
+		content: message.content.map(block => block.type === "text" ? { ...block, text: undefined }
+			: block.type === "thinking" ? { ...block, thinking: undefined } : block),
+	}));
+}
+
+function analyzeNative(rows: readonly LhMessage[]) {
+	const activeProblemOccurrence = activeProblemOccurrenceOf(rows);
+	const problems = new Map<string, ReturnType<typeof pluginProblemById>>();
+	return {
+		pluginProblem(id: string) {
+			if (!problems.has(id)) problems.set(id, pluginProblemById(rows, id));
+			return problems.get(id) ?? null;
+		},
+		pending: pendingQuestionOf(rows), malformedQuestions: malformedQuestionsOf(rows),
+		pendingPlugin: pendingPluginQuestionOf(rows), activeProblem: activeProblemOf(rows), activeProblemOccurrence,
+		practiceDraftKey: activeProblemOccurrence ? nativeSubmissionDraftKey(rows, activeProblemOccurrence) : undefined,
+		cliContextWindow: cliContextWindowOf(rows), side: scanSideSegments(rows),
+		ids: new Set(rows.map(m => m.id)),
+		retestPosition: rows.filter(m => m.role === "toolResult" && !m.isError && m.toolName === PRACTICE_PROBLEM_TOOL).length,
+		grading: !!activeProblemOccurrence && rows.some(m => m.role === "custom" && m.customType === "practice-thinking" && !m.dshInput &&
+			(m.details as { problemCallId?: string } | null)?.problemCallId === activeProblemOccurrence.toolCallId),
+	};
+}
+
+const nativeAnalyses = new WeakMap<NativeSegments["base"], { signature: string; value: ReturnType<typeof analyzeNative> }>();
+export function nativeAnalysis(native: NativeSegments) {
+	const signature = authoritySignature(native.tail);
+	const prior = nativeAnalyses.get(native.base);
+	if (prior?.signature === signature) return prior.value;
+	const value = analyzeNative(native.rows);
+	nativeAnalyses.set(native.base, { signature, value });
+	return value;
+}
+
 export interface SessionState {
+	readonly nativeSegments: NativeSegments;
+	readonly viewSegments: ViewSegments;
 	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhViewMessage[];
 	/** Client-only presentation: the active Markdown part, distinct from turn/tool liveness. */
@@ -375,7 +452,11 @@ export class SessionModel {
 	// optimistic appends and the streaming turn's messages). The tail dies
 	// at every full sync; the write-ahead absorbs the optimistic entries.
 	private base: LhMessage[];
-	private tail: LhMessage[] = [];
+	// All writes replace the array. Detach caller-owned partials at that
+	// boundary, including adoption paths that read history inside mutate().
+	private frozenTail: LhMessage[] = copyImmutableData([]);
+	private get tail() { return this.frozenTail; }
+	private set tail(next: LhMessage[]) { this.frozenTail = copyImmutableData(next); }
 	private managedMarkdown?: ManagedMarkdownSelection;
 	private questionDrafts = new Map<string, NativeQuestionDraft>();
 	private pluginQuestionDrafts = new Map<string, PluginQuestionDraft>();
@@ -443,14 +524,16 @@ export class SessionModel {
 		baseHasLegacyPractice: boolean;
 		baseHasAgyAssistant: boolean;
 		baseCompactionKeptId: string | null;
+		contextTokens: number | null;
+		agyContextTokens: number | null;
 	} | null = null;
 	private projectedBaseCache: {
 		frozenBase: readonly LhMessage[];
 		view: LhViewMessage[];
 	} | null = null;
 	private lastSplitBase: readonly LhMessage[] | null = null;
-	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
-	private projectedView: LhViewMessage[] = [];
+	private history?: ReturnType<typeof snapshot<LhMessage>>;
+	private projectedView = snapshot<LhViewMessage>([], []);
 
 	constructor(opts: SessionModelOptions) {
 		this.managedDshBeta = !!opts.managedDshBeta;
@@ -462,7 +545,6 @@ export class SessionModel {
 			const draft = pending && restoreDraft(this.chatId, pending.key);
 			if (pending && draft) this.questionDrafts.set(pending.key, draft);
 		}
-		this.tail = copyImmutableData(this.tail);
 		if (pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) { this.reconciliationValue = "syncing"; this.readyRef = false; }
 		this.errorValue = opts.initialError === undefined ? null : notice(opts.initialError, opts.initialDiagnostic);
 		this.automaticContinuationBlocked = opts.initialError !== undefined;
@@ -487,7 +569,8 @@ export class SessionModel {
 	 *  settled historical messages. */
 	private getFrozenBase() {
 		if (this.frozenBaseCache?.raw === this.base) return this.frozenBaseCache;
-		const frozen = copyImmutableData(this.base);
+		// Constructor, replaceMessages and appendMessages already detach base.
+		const frozen = this.base;
 		let hasConfirmed = false;
 		let baseHasConclude = false;
 		let baseHasAgyAssistant = false;
@@ -545,6 +628,8 @@ export class SessionModel {
 			baseHasLegacyPractice,
 			baseHasAgyAssistant,
 			baseCompactionKeptId,
+			contextTokens: measuredContextTokens(frozen),
+			agyContextTokens: measuredContextTokens(frozen, undefined, true),
 		};
 		return this.frozenBaseCache;
 	}
@@ -600,18 +685,15 @@ export class SessionModel {
 
 	/** Status/dock updates do not change native history. Immutable message
 	 * identities let all historical question readers share the same analysis. */
-	private nativeHistory(): LhMessage[] {
-		if (this.history?.base === this.base && this.history.tail === this.tail) return this.history.messages;
-		const baseMeta = this.getFrozenBase();
-		if (this.tail.length === 0) {
-			const messages = baseMeta.frozen as LhMessage[];
-			this.history = { base: this.base, tail: this.tail, messages };
-			return messages;
+	private nativeSnapshot() {
+		if (this.history?.base !== this.base || this.history.tail !== this.tail) {
+			this.history = snapshot(this.base, this.tail);
 		}
-		const frozenTail = copyImmutableData(this.tail);
-		const messages = Object.freeze([...baseMeta.frozen, ...frozenTail]) as LhMessage[];
-		this.history = { base: this.base, tail: this.tail, messages };
-		return messages;
+		return this.history;
+	}
+
+	private nativeHistory(): LhMessage[] {
+		return this.nativeSnapshot().rows;
 	}
 
 	getState(selectedModel?: string): SessionState {
@@ -620,8 +702,9 @@ export class SessionModel {
 				? { executions: this.executions, inFlight: true, streamingIds: this.streamingIds }
 				: undefined;
 		const baseMeta = this.getFrozenBase();
-		const messages = this.nativeHistory();
-		const latest = failedResponseAtEnd(messages);
+		const native = this.nativeSnapshot();
+		const { tail } = native;
+		const latest = failedResponseAtEnd(!tail.length ? native.base : tail.at(-1)?.role === "custom" ? native.rows : tail);
 		// Presentation/compaction markers do not resolve a failure. While
 		// trying again, hide the old banner from the first Thinking frame,
 		// but show a new completed failure from this consume immediately.
@@ -638,36 +721,45 @@ export class SessionModel {
 			this.lastSplitBase = null;
 		}
 		const baseView = this.projectedBaseCache.view;
-		let view: LhViewMessage[];
-		if (this.canSplitProject(baseMeta, baseView, this.tail, live)) {
-			const tailView = this.tail.length === 0
-				? []
-				: projectView(copyImmutableData(this.tail), live);
-			if (this.lastSplitBase === baseMeta.frozen && this.projectedView.length >= baseView.length) {
-				const prevTailLen = this.projectedView.length - baseView.length;
-				if (prevTailLen === 0 && tailView.length === 0) {
-					view = this.projectedView;
-				} else {
-					const prevTail = this.projectedView.slice(baseView.length);
-					const nextTail = stabilizeViewMessages(prevTail, tailView);
-					view = nextTail === prevTail ? this.projectedView : [...baseView, ...nextTail];
+		const previous = this.projectedView;
+		const split = this.canSplitProject(baseMeta, baseView, tail, live);
+		if (split) {
+			const tailView = tail.length ? projectView(tail, live) : [];
+			if (this.lastSplitBase === baseMeta.frozen) {
+				const next = stabilizeViewMessages(previous.tail, tailView);
+				if (next !== previous.tail && (next.length || previous.tail.length)) {
+					this.projectedView = snapshot(baseView, next);
 				}
 			} else {
-				const candidate = tailView.length === 0 ? baseView : [...baseView, ...tailView];
-				view = stabilizeViewMessages(this.projectedView, candidate);
-				if (baseView.length === 0 || view.length >= baseView.length) {
-					this.projectedBaseCache = {
-						frozenBase: baseMeta.frozen,
-						view: view.slice(0, baseView.length),
-					};
-				}
+				// Base replacement or fallback recovery: reconcile once across the
+				// boundary, then retain both segments for subsequent token updates.
+				const candidate = tailView.length ? baseView.concat(tailView) : baseView;
+				const stable = stabilizeViewMessages(previous.rows, candidate);
+				// A rebase can move the boundary without changing any row. Give
+				// each boundary a distinct key, even if older snapshots read later.
+				const rows = stable === previous.rows ? stable.slice() : stable;
+				const prefix = tailView.length ? rows.slice(0, baseView.length) : rows;
+				Object.freeze(prefix);
+				this.projectedBaseCache.view = prefix;
+				this.projectedView = snapshot(prefix, rows.slice(baseView.length), rows);
 				this.lastSplitBase = baseMeta.frozen;
 			}
 		} else {
 			this.lastSplitBase = null;
-			view = stabilizeViewMessages(this.projectedView, projectView(messages, live));
+			const stable = stabilizeViewMessages(previous.rows, projectView(native.rows, live));
+			const rows = prefixes.has(stable) ? stable.slice() : stable;
+			this.projectedView = snapshot(rows, [], rows, false);
 		}
-		this.projectedView = view;
+		const view = this.projectedView;
+		const agy = selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ?? false;
+		// A compaction cuts off prior usage; replay can also temporarily mask
+		// a completed message in the base. Preserve the full reader in that case.
+		const contextTokens = measuredContextTokens(tail, this.incompleteUsageIds, agy) ?? (
+			tail.some(m => m.role === "custom" && m.customType === "compaction") ? null :
+			Array.from(this.incompleteUsageIds).some(id => baseMeta.baseIds.has(id))
+				? measuredContextTokens(native.base, this.incompleteUsageIds, agy)
+				: agy ? baseMeta.agyContextTokens : baseMeta.contextTokens
+		);
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		const dsh = activeMessage?.role === "assistant" && activeMessage.api === "dsh" && activeMessage.stopReason === "pending"
@@ -675,18 +767,20 @@ export class SessionModel {
 		const activity = dsh?.dshLive?.activity;
 		const last = dsh?.content.at(-1);
 		return {
-			messages: view,
-			activeMarkdownPartId: activity ? undefined : activeMarkdownPartId(activeMessage, view),
+			nativeSegments: native,
+			viewSegments: view,
+			get messages() { return view.rows; },
+			activeMarkdownPartId: activity ? undefined : activeMarkdownPartId(activeMessage, split ? view.tail : view.rows),
 			dshActivity: activity,
 			dshProse: !activity && last?.type === "text" ? last.text : undefined,
 			dshReplyId: dsh?.id ?? this.justCommittedDshId,
 			dshRenderKeys: this.dshRenderKeys,
-			nativeMessages: messages,
+			get nativeMessages() { return native.rows; },
 			canonicalMessages: this.base,
 			managedMarkdown: this.managedMarkdown,
 			...(this.dshRetrying && { dshRetrying: true }),
 			hasConfirmedConversation: baseMeta.hasConfirmed,
-			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds, selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)),
+			contextTokens,
 			status: this.statusValue,
 			evaluating: this.statusValue === "submitted" && this.evaluationOwner !== null && this.evaluationOwner === this.consumeAbort,
 			reconciliation: this.reconciliationValue,
@@ -704,10 +798,6 @@ export class SessionModel {
 	/** Mutate model state + notify (the hook re-renders). */
 	private mutate(fn: () => void): void {
 		fn();
-		// Streaming SDK partials and POST inputs remain caller-owned. Detach only
-		// new data, retaining already immutable settled messages and contracts.
-		this.base = copyImmutableData(this.base);
-		this.tail = copyImmutableData(this.tail);
 		this.onChange?.();
 	}
 
@@ -1034,12 +1124,13 @@ export class SessionModel {
 					});
 				} else {
 					this.mutate(() => {
-						if (draftId) {
-							this.tail = this.tail.filter(m => m.id !== draftId);
-							if (this.base.some(m => m.id === id)) return;
+						const tail = draftId ? this.tail.filter(m => m.id !== draftId) : this.tail;
+						if (draftId && this.base.some(m => m.id === id)) {
+							this.tail = tail;
+							return;
 						}
-						const idx = this.tail.findIndex((m) => m.id === id);
-						this.tail = idx === -1 ? [...this.tail, withId] : this.tail.with(idx, withId);
+						const idx = tail.findIndex((m) => m.id === id);
+						this.tail = idx === -1 ? [...tail, withId] : tail.with(idx, withId);
 					});
 				}
 				return true; // a message event is view work, even empty content

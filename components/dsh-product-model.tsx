@@ -151,7 +151,7 @@ export function ProductDshModelNotice({ disabled, required, onSaved }: {
 						<div className="mt-1 flex justify-end gap-2 border-t pt-2">
 							<Button type="button" variant="ghost" size="sm" disabled={!!busy} onClick={close}>{uiText("Cancel")}</Button>
 							<Button type="button" size="sm" disabled={!!busy || disabled} onClick={() => void edit(choice)}>
-								{busy === "saving" ? <><LoaderCircle className="animate-spin" aria-hidden />{uiText("Saving…")}</> : uiText("Save model")}
+								{busy === "saving" ? <><LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />{uiText("Saving…")}</> : uiText("Save model")}
 							</Button>
 						</div>
 					</> : <>

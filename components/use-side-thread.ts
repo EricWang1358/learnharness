@@ -4,7 +4,8 @@
  * Closing detaches a view; messages are already saved, and returning can
  * subscribe to a still-running answer. No close-time commits or tutor notes. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { randomHex, serializeCitation, sideSegmentId, type LhMessage, type TextSelector, type SideChatMessage, type SideChatThread } from "@/src/core";
+import type { NativeSegments } from "./session-core";
+import { randomHex, serializeCitation, scanSideSegments, sideSegmentId, type LhMessage, type TextSelector, type SideChatMessage, type SideChatThread } from "@/src/core";
 import { useServerEvent, useServerResync } from "./server-events";
 import type { FloatingFrame } from "./floating-window-geometry";
 
@@ -138,7 +139,7 @@ export function createSideDraftStore(): SideDraftStore {
 	};
 }
 
-export function useSideThread(chatId: string, messages: readonly LhMessage[], getWorking?: () => string, restoreHistory?: SideThreadRestoreHistory, enabled = true) {
+export function useSideThread(chatId: string, messages: readonly LhMessage[] | { native: NativeSegments; side: ReturnType<typeof scanSideSegments> }, getWorking?: () => string, restoreHistory?: SideThreadRestoreHistory, enabled = true) {
 	const [state, setState] = useState<SideThreadState | null>(null);
 	const [threads, setThreads] = useState<SideChatThread[]>([]);
 	const stateRef = useRef(state);
@@ -150,7 +151,9 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 	}, []);
 	const getState = useCallback(() => stateRef.current, []);
 	const chatRef = useRef(chatId); chatRef.current = chatId;
-	const messagesRef = useRef(messages); messagesRef.current = messages;
+	const source = "native" in messages ? messages.native : { rows: messages };
+	const segments = "native" in messages ? messages.side : scanSideSegments(messages);
+	const messagesRef = useRef(source); messagesRef.current = source;
 	const historyRef = useRef(restoreHistory); historyRef.current = restoreHistory;
 	const threadsRef = useRef(threads);
 	const replaceThreads = useCallback((next: SideChatThread[]) => { threadsRef.current = next; setThreads(next); }, []);
@@ -292,8 +295,8 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 				// the exact saved segment head, never another thread for that segment.
 				if (threadId !== `side_${segmentId}` || payload.threads.some((entry) => entry.anchor.messageId === segmentId)) return "missing";
 				const history = historyRef.current;
-				if (sideSegmentId(history?.canonicalMessages ?? messagesRef.current, segmentId) !== segmentId) {
-					return history?.historyReady === false || sideSegmentId(messagesRef.current, segmentId) === segmentId ? "failed" : "missing";
+				if (sideSegmentId(history?.canonicalMessages ?? messagesRef.current.rows, segmentId) !== segmentId) {
+					return history?.historyReady === false || sideSegmentId(messagesRef.current.rows, segmentId) === segmentId ? "failed" : "missing";
 				}
 			}
 			refreshSerial.current++;
@@ -315,9 +318,9 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 	const restoreFloating = useCallback((identity: SideThreadIdentity, signal: AbortSignal, frame?: FloatingFrame) => restore(identity, signal, "popover", frame), [restore]);
 	const open = useCallback(({ anchor, passage, sourceMessageId, questionCallId }: SideThreadOpenArgs) => {
 		cancelRestore();
-		const source = sourceMessageId ?? passage?.sourceMessageId ?? (questionCallId ? messagesRef.current.find((message) => message.role === "assistant" &&
+		const source = sourceMessageId ?? passage?.sourceMessageId ?? (questionCallId ? messagesRef.current.rows.find((message) => message.role === "assistant" &&
 			message.content.some((block) => block.type === "toolCall" && block.id === questionCallId))?.id : undefined);
-		const segmentId = sideSegmentId(messagesRef.current, source);
+		const segmentId = sideSegmentId(messagesRef.current.rows, source);
 		if (!segmentId) return;
 		const thread = threadsRef.current.find((entry) => entry.anchor.messageId === segmentId);
 		dispatch({ type: "open", segmentId, anchor, passage, thread, mode: preferredSideThreadMode() });
@@ -360,7 +363,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		dispatch({ type: "start", threadId: current.threadId });
 		try {
 			const existing = threadsRef.current.some((thread) => thread.id === current.threadId);
-			const working = current.segmentId === sideSegmentId(messagesRef.current) ? workingRef.current?.() : undefined;
+			const working = current.segmentId === sideSegmentId(messagesRef.current.rows) ? workingRef.current?.() : undefined;
 			const response = await fetch(`/api/chats/${chatId}/side-chats`, {
 				method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
 				body: JSON.stringify({ ...(existing ? { threadId: current.threadId } : { anchor: {
@@ -390,10 +393,10 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 	}, [chatId]);
 	const expand = useCallback(() => changeMode("panel"), [changeMode]);
 	const float = useCallback(() => changeMode("popover"), [changeMode]);
-	return { state, getState, threads, open, close, restorePanel, restoreFloating, leave, ask, stop, draftFor, saveDraft, currentSegmentId: sideSegmentId(messages),
+	return { state, getState, threads, open, close, restorePanel, restoreFloating, leave, ask, stop, draftFor, saveDraft, currentSegmentId: segments.current,
 		expand, float,
 		hasHistory: (sourceMessageId: string) => {
-			const segmentId = sideSegmentId(messages, sourceMessageId);
+			const segmentId = sourceMessageId ? segments.byMessage.get(sourceMessageId) ?? null : segments.current;
 			return threads.some((thread) => thread.anchor.messageId === segmentId && thread.messages.length > 0);
 		},
 	};

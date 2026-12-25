@@ -98,27 +98,48 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 	const [open, setOpen] = useState(false);
 	const [notice, setNotice] = useState("");
 	const [placement, setPlacement] = useState<ReturnType<typeof attachmentPopupPlacement> | null>(null);
+	const committedPlacement = useRef<typeof placement>(null);
 	const positioned = placement !== null;
 	// Like MenuShell, portal to body with viewport-capped, reanchored placement.
 	// The production chat/new-session docks deliberately clip their children.
 	// Keep notice focus passive; only the choice menu takes keyboard focus.
 	useLayoutEffect(() => {
-		if (!open && !notice) { setPlacement(null); return; }
+		if (!open && !notice) {
+			if (committedPlacement.current) { committedPlacement.current = null; setPlacement(null); }
+			return;
+		}
 		const button = buttonRef.current;
 		const popup = popupRef.current;
 		if (!button || !popup) return;
 		const composer = button.closest<HTMLElement>("[data-attachment-composer]") ?? button;
+		let frame: number | undefined;
 		const place = () => {
-			setPlacement(attachmentPopupPlacement(button.getBoundingClientRect(), composer.getBoundingClientRect(),
-				popup.getBoundingClientRect().width, { width: window.innerWidth, height: window.innerHeight }));
+			frame = undefined;
+			const next = attachmentPopupPlacement(button.getBoundingClientRect(), composer.getBoundingClientRect(),
+				popup.getBoundingClientRect().width, { width: window.innerWidth, height: window.innerHeight });
+			const old = committedPlacement.current;
+			if (old && old.left === next.left && old.bottom === next.bottom &&
+				old.maxWidth === next.maxWidth && old.maxHeight === next.maxHeight) return;
+			committedPlacement.current = next;
+			setPlacement(next);
+		};
+		const schedulePlace = () => {
+			if (frame !== undefined) return;
+			if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(place);
+			else place();
 		};
 		place();
-		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedulePlace);
 		observer?.observe(composer);
 		observer?.observe(popup);
-		window.addEventListener("scroll", place, true);
-		window.addEventListener("resize", place);
-		return () => { observer?.disconnect(); window.removeEventListener("scroll", place, true); window.removeEventListener("resize", place); };
+		window.addEventListener("scroll", schedulePlace, { capture: true, passive: true });
+		window.addEventListener("resize", schedulePlace, { passive: true });
+		return () => {
+			observer?.disconnect();
+			if (frame !== undefined) cancelAnimationFrame(frame);
+			window.removeEventListener("scroll", schedulePlace, { capture: true });
+			window.removeEventListener("resize", schedulePlace);
+		};
 	}, [open, notice]);
 	useEffect(() => { if (open && positioned && isInteractionScopeEligible(popupRef.current, controller)) popupRef.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [open, positioned, controller]);
 	useEffect(() => {

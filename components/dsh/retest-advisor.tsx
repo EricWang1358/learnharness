@@ -81,7 +81,7 @@ export function RetestAdvisor({ filters, goal, setGoal, selectable, plan, sugges
 				: <>{model.id} · {t("仅发送复习要求和 {count} 道题的摘要、题型和日期，不含旧答案。").replace("{count}", String(selectable.length))}
 					{!!selection.size && " " + t("有匹配时替换当前勾选。")}</>}</small>
 			{busy ? <button type="button" className="ds-button" data-testid="retest-cancel-suggest" onClick={() => running.current?.abort()}>
-				<LoaderCircle className="animate-spin" size={15} />{t("取消选题")}</button> :
+				<LoaderCircle className="animate-spin motion-reduce:animate-none" size={15} />{t("取消选题")}</button> :
 				<button type="button" className="ds-button" data-testid="retest-suggest" disabled={locked || !ready}
 					onClick={() => void ask()}><WandSparkles size={15} />{t("AI 选题")}</button>}
 		</div>

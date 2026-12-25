@@ -1,12 +1,29 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createDockMorph, moveTranscript, naturalDockHeight, questionScrollOrigin } from "../components/dock-morph.ts";
+import { createDockMorph, createDockWidthMorph, moveTranscript, naturalDockHeight, questionScrollOrigin } from "../components/dock-morph.ts";
 
 // Deterministic CSS/WAAPI geometry seam; browser frame verification is separate.
+function scaleY(frame: Keyframe) {
+	return Number(String(frame.transform).match(/scaleY\(([^)]+)\)/)?.[1] ?? 1);
+}
+
+function assertFold(frames: Keyframe[], from: number, to: number) {
+	assert.equal(frames.length, 2);
+	for (const [index, expected] of [from, to].entries()) {
+		const frame = frames[index]!;
+		assert.deepEqual(Object.keys(frame), ["transform"]);
+		const translation = Number(String(frame.transform).match(/translateY\(([^)]+)px\)/)?.[1]);
+		const height = to * scaleY(frame);
+		assert.ok(Math.abs(height - expected) < 0.001);
+		assert.ok(Math.abs(translation + height / 2 - to / 2) < 0.001, "bottom stays pinned");
+	}
+}
+
 function fixture() {
 	let timeline = 0;
 	let natural = 44;
-	let visible = 44;
+	let visibleScale = 1;
+	let lastTarget = 44;
 	let cap = Infinity;
 	let failMeasurement = false;
 	const properties = new Map<string, { value: string; priority: string }>();
@@ -22,7 +39,7 @@ function fixture() {
 			frames, duration: options.duration, currentTime: 0 as number | null,
 			playState: "running", pending: false, cancelled: false, retargets: 0,
 			effect: {
-				setKeyframes(next: Keyframe[]) { animation.frames = next; animation.retargets++; },
+				setKeyframes(next: Keyframe[]) { animation.frames = next; animation.retargets++; lastTarget = Math.min(natural, cap); visibleScale = scaleY(next[0]!); },
 				updateTiming(timing: OptionalEffectTiming) {
 					animation.duration = timing.duration;
 					// Model the transient finish hazard of shrinking duration before
@@ -38,14 +55,15 @@ function fixture() {
 		style,
 		getBoundingClientRect() {
 			if (failMeasurement) throw new Error("layout failed");
-			const bypass = style.getPropertyValue("height") === "auto" && style.getPropertyPriority("height") === "important";
+			const bypass = style.getPropertyValue("transform") === "none" && style.getPropertyPriority("transform") === "important";
 			const active = animations.at(-1);
-			return { height: Math.min(bypass || !active || active.playState === "idle" || active.playState === "finished" ? natural : visible, cap) };
+			return { height: Math.min(natural, cap) * (bypass || !active || active.playState === "idle" || active.playState === "finished" ? 1 : visibleScale) };
 		},
 		animate(frames: Keyframe[], options: KeyframeAnimationOptions) {
 			const animation = makeAnimation(frames, options);
 			animations.push(animation);
-			visible = Number.parseFloat(String(frames[0]!.height));
+			lastTarget = Math.min(natural, cap);
+			visibleScale = scaleY(frames[0]!);
 			return animation;
 		},
 		// A height owner must not enumerate/cancel unrelated shell animations.
@@ -73,7 +91,7 @@ function fixture() {
 			}
 		},
 		set natural(value: number) { natural = value; },
-		set visible(value: number) { visible = value; },
+		set visible(value: number) { visibleScale = value / lastTarget; },
 		set cap(value: number) { cap = value; },
 		set failMeasurement(value: boolean) { failMeasurement = value; },
 	};
@@ -89,11 +107,11 @@ describe("dock opening height retargeting", () => {
 		f.natural = 357.56;
 		f.morph.retarget("question:true");
 		assert.equal(f.animations.length, 1);
-		assert.deepEqual(animation.frames, [{ height: "88px" }, { height: "357.56px" }]);
+		assertFold(animation.frames, 88, 357.56);
 		assert.equal(animation.duration, 110);
 		assert.equal(animation.currentTime, 0);
 		assert.equal(animation.cancelled, false);
-		assert.equal(f.style.getPropertyValue("height"), "");
+		assert.equal(f.style.getPropertyValue("transform"), "");
 	});
 	it("preserves the original fake-timeline completion across editor and 29.5px preparation status changes", () => {
 		const f = fixture();
@@ -106,7 +124,7 @@ describe("dock opening height retargeting", () => {
 		f.advance(30);
 		f.natural = 387.06; f.visible = 290;
 		f.morph.retarget("question:true");
-		assert.deepEqual(animation.frames, [{ height: "290px" }, { height: "387.06px" }]);
+		assertFold(animation.frames, 290, 387.06);
 		assert.equal(f.timeline + Number(animation.duration), originalEnd);
 		f.advance(15);
 		f.natural = 357.56; f.visible = 330;
@@ -129,7 +147,7 @@ describe("dock opening height retargeting", () => {
 		assert.equal(animation.currentTime, 0);
 		assert.equal(animation.playState, "running");
 		assert.equal(90 + Number(animation.duration), 120);
-		assert.deepEqual(animation.frames, [{ height: "205px" }, { height: "357.56px" }]);
+		assertFold(animation.frames, 205, 357.56);
 	});
 	it("does not reset easing/time on identical targets or subpixel observer noise", () => {
 		const f = fixture(); const animation = f.start();
@@ -193,7 +211,7 @@ describe("dock opening height retargeting", () => {
 		f.morph.retarget("question:false");
 		assert.equal(closing.retargets, 0);
 		assert.equal(closing.duration, 120);
-		assert.deepEqual(closing.frames, [{ height: "211.78px" }, { height: "44px" }]);
+		assertFold(closing.frames, 211.78, 44);
 	});
 	it("leaves initial appearance and ordinary typing growth unanimated", () => {
 		const f = fixture();
@@ -206,7 +224,7 @@ describe("dock opening height retargeting", () => {
 		assert.equal(f.reserves, 2);
 		f.natural = 44;
 		f.layout("question:false", false);
-		assert.equal(f.animations.at(-1)!.frames[0]!.height, "380px");
+		assertFold(f.animations.at(-1)!.frames, 380, 44);
 	});
 	it("does not reserve animated intermediate heights, but does reserve settled geometry", () => {
 		const f = fixture(); const animation = f.start();
@@ -223,11 +241,11 @@ describe("dock opening height retargeting", () => {
 		f.morph.retarget("question:true");
 		opening.playState = "finished";
 		f.natural = 44; f.layout("question:false", false);
-		assert.deepEqual(f.animations.at(-1)!.frames, [{ height: "358px" }, { height: "44px" }]);
+		assertFold(f.animations.at(-1)!.frames, 358, 44);
 		f.animations.at(-1)!.playState = "finished";
 		f.natural = 358; f.layout("question:true", true);
 		assert.equal(f.animations.at(-1)!.duration, 120);
-		assert.equal(f.animations.at(-1)!.frames[1]!.height, "358px");
+		assertFold(f.animations.at(-1)!.frames, 44, 358);
 	});
 	it("cancels only the owned height animation on replacement and rejects stale keys", () => {
 		const f = fixture(); const opening = f.start();
@@ -325,26 +343,71 @@ describe("native question reveal", () => {
 	});
 });
 
+describe("adaptive width FLIP", () => {
+	it("uses the actual constrained width and resumes an interrupted scale without changing layout", async () => {
+		const frameDescriptor = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+		let paint = () => {};
+		Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (fn: () => void) => {
+			paint = fn;
+			return 1;
+		} });
+		let width = 600;
+		let scale = 1;
+		let finishes = 0;
+		const animations: Keyframe[][] = [];
+		const el = {
+			getBoundingClientRect: () => ({ width: width * scale }),
+			animate(frames: Keyframe[]) {
+				animations.push(frames);
+				return { finished: Promise.resolve(), playState: "running", cancel() { scale = 1; } };
+			},
+		} as unknown as HTMLElement;
+		const morph = createDockWidthMorph();
+		const finish = () => { finishes++; };
+		try {
+			morph.layout(el, 736, finish);
+			paint();
+			assert.equal(animations.length, 0);
+			width = 500;
+			morph.layout(el, 500, finish);
+			assert.deepEqual(animations[0], [{ transform: "scaleX(1.2)" }, { transform: "scaleX(1)" }]);
+			paint();
+			scale = 1.125;
+			width = 400;
+			morph.layout(el, 400, finish);
+			paint();
+			assert.deepEqual(animations[1], [{ transform: "scaleX(1.40625)" }, { transform: "scaleX(1)" }]);
+			await Promise.resolve();
+			assert.equal(finishes, 1);
+			assert.equal(morph.animating(), false);
+		} finally {
+			morph.dispose();
+			if (frameDescriptor) Object.defineProperty(globalThis, "requestAnimationFrame", frameDescriptor);
+			else Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+		}
+	});
+});
+
 describe("natural shell measurement", () => {
-	for (const original of [null, { value: "52px", priority: "" }, { value: "auto", priority: "important" }]) {
-		it(`restores the exact inline height and priority: ${JSON.stringify(original)}`, () => {
+	for (const original of [null, { value: "scaleY(.8)", priority: "" }, { value: "none", priority: "important" }]) {
+		it(`restores the exact inline transform and priority: ${JSON.stringify(original)}`, () => {
 			const f = fixture(); f.start(); f.natural = 358; f.visible = 80;
-			if (original) f.style.setProperty("height", original.value, original.priority);
+			if (original) f.style.setProperty("transform", original.value, original.priority);
 			assert.equal(naturalDockHeight(f.shell), 358);
-			assert.equal(f.style.getPropertyValue("height"), original?.value ?? "");
-			assert.equal(f.style.getPropertyPriority("height"), original?.priority ?? "");
+			assert.equal(f.style.getPropertyValue("transform"), original?.value ?? "");
+			assert.equal(f.style.getPropertyPriority("transform"), original?.priority ?? "");
 		});
 	}
 	it("restores measurement styles in finally when layout fails", () => {
-		const f = fixture(); f.style.setProperty("height", "52px", "important"); f.failMeasurement = true;
+		const f = fixture(); f.style.setProperty("transform", "scaleY(.8)", "important"); f.failMeasurement = true;
 		assert.throws(() => naturalDockHeight(f.shell), /layout failed/);
-		assert.equal(f.style.getPropertyValue("height"), "52px");
-		assert.equal(f.style.getPropertyPriority("height"), "important");
+		assert.equal(f.style.getPropertyValue("transform"), "scaleY(.8)");
+		assert.equal(f.style.getPropertyPriority("transform"), "important");
 	});
 	it("targets the CSS-clamped shell instead of manually adding content, borders or status heights", () => {
 		const f = fixture(); const animation = f.start();
 		f.advance(10); f.visible = 90; f.natural = 600; f.cap = 300;
 		f.morph.retarget("question:true");
-		assert.deepEqual(animation.frames, [{ height: "90px" }, { height: "300px" }]);
+		assertFold(animation.frames, 90, 300);
 	});
 });

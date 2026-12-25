@@ -95,6 +95,7 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 	useEffect(() => {
 		const card = cardRef.current;
 		if (!adaptable || near || !card) return;
+		if (typeof IntersectionObserver !== "function") { setNear(true); return; }
 		const io = new IntersectionObserver((entries) => {
 			if (entries.some((e) => e.isIntersecting)) setNear(true);
 		}, { root: scrollParent(card), rootMargin: "100% 0px" });
@@ -111,6 +112,7 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 			setRem(rootRem(card.ownerDocument));
 		};
 		measure();
+		if (typeof ResizeObserver !== "function") return;
 		const ro = new ResizeObserver(measure);
 		ro.observe(card);
 		return () => ro.disconnect();
