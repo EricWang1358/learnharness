@@ -32,6 +32,7 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
+	stabilizeViewMessages,
 	randomHex,
 	sendToUserText,
 	currentLessonReply,
@@ -427,6 +428,7 @@ export class SessionModel {
 	readyRef = true;
 
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
+	private projectedView: LhViewMessage[] = [];
 
 	constructor(opts: SessionModelOptions) {
 		this.managedDshBeta = !!opts.managedDshBeta;
@@ -482,7 +484,8 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = projectView(messages, live);
+		const view = stabilizeViewMessages(this.projectedView, projectView(messages, live));
+		this.projectedView = view;
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		const dsh = activeMessage?.role === "assistant" && activeMessage.api === "dsh" && activeMessage.stopReason === "pending"

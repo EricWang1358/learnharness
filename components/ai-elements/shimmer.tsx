@@ -1,5 +1,6 @@
 "use client";
 
+import { useClientReducedMotion } from "@/components/ui-effects/primitives";
 import { cn } from "@/lib/utils";
 import type { MotionProps } from "motion/react";
 import { motion } from "motion/react";
@@ -38,13 +39,25 @@ const ShimmerComponent = ({
   duration = 2,
   spread = 2,
 }: TextShimmerProps) => {
-  const MotionComponent = getMotionComponent(
-    Component as keyof JSX.IntrinsicElements
-  );
+  const reduced = useClientReducedMotion();
 
   const dynamicSpread = useMemo(
     () => (children?.length ?? 0) * spread,
     [children, spread]
+  );
+
+  if (reduced) {
+    return (
+      <Component
+        className={cn("relative inline-block text-muted-foreground", className)}
+      >
+        {children}
+      </Component>
+    );
+  }
+
+  const MotionComponent = getMotionComponent(
+    Component as keyof JSX.IntrinsicElements
   );
 
   return (

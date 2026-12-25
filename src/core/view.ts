@@ -371,6 +371,120 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	return out;
 }
 
+function sameViewValue(
+	a: unknown,
+	b: unknown,
+	seenA: WeakSet<object> = new WeakSet(),
+	seenB: WeakSet<object> = new WeakSet(),
+): boolean {
+	if (Object.is(a, b)) return true;
+	if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+	if (seenA.has(a) || seenB.has(b)) return false;
+	seenA.add(a);
+	seenB.add(b);
+	try {
+		if (Array.isArray(a) || Array.isArray(b)) {
+			if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+			for (let i = 0; i < a.length; i++) {
+				const hasA = Object.hasOwn(a, i);
+				const hasB = Object.hasOwn(b, i);
+				if (hasA !== hasB) return false;
+				if (!hasA) continue;
+				const descA = Object.getOwnPropertyDescriptor(a, i);
+				const descB = Object.getOwnPropertyDescriptor(b, i);
+				if (!descA || !descB || descA.get || descA.set || descB.get || descB.set) return false;
+				if (!sameViewValue(descA.value, descB.value, seenA, seenB)) return false;
+			}
+			return true;
+		}
+		const protoA = Object.getPrototypeOf(a);
+		if (protoA !== Object.getPrototypeOf(b)) return false;
+		if (protoA !== Object.prototype && protoA !== null) {
+			if (a instanceof Map && b instanceof Map) {
+				if (a.size !== b.size) return false;
+				for (const [key, value] of a) {
+					if (!b.has(key) || !sameViewValue(value, b.get(key), seenA, seenB)) return false;
+				}
+				return true;
+			}
+			if (a instanceof Set && b instanceof Set) {
+				if (a.size !== b.size) return false;
+				for (const value of a) {
+					if (!b.has(value)) return false;
+				}
+				return true;
+			}
+			if (a instanceof Date && b instanceof Date) return Object.is(a.getTime(), b.getTime());
+			if (a instanceof RegExp && b instanceof RegExp) return a.source === b.source && a.flags === b.flags;
+			return false;
+		}
+		const recA = a as Record<string, unknown>;
+		const recB = b as Record<string, unknown>;
+		const keysA = Object.keys(recA);
+		const keysB = Object.keys(recB);
+		if (keysA.length !== keysB.length) return false;
+		for (const key of keysA) {
+			if (!Object.hasOwn(recB, key)) return false;
+			const descA = Object.getOwnPropertyDescriptor(recA, key);
+			const descB = Object.getOwnPropertyDescriptor(recB, key);
+			if (!descA || !descB || descA.get || descA.set || descB.get || descB.set) return false;
+			if (!sameViewValue(descA.value, descB.value, seenA, seenB)) return false;
+		}
+		return true;
+	} finally {
+		seenA.delete(a);
+		seenB.delete(b);
+	}
+}
+
+/** Structural equality over every observable field of a projected view message. */
+export function sameViewMessage(a: LhViewMessage, b: LhViewMessage): boolean {
+	return sameViewValue(a, b);
+}
+
+/** Reuse exact `previous` LhViewMessage references whenever every observable
+ *  field deeply matches. Returns `previous` itself when the whole list matches. */
+export function stabilizeViewMessages(previous: readonly LhViewMessage[], next: LhViewMessage[]): LhViewMessage[] {
+	if (previous.length === 0) return next;
+	let byId: Map<string, { message: LhViewMessage; index: number }> | undefined;
+	const lookupById = (id: string): { message: LhViewMessage; index: number } | undefined => {
+		if (!byId) {
+			byId = new Map<string, { message: LhViewMessage; index: number }>();
+			const duplicateIds = new Set<string>();
+			for (let index = 0; index < previous.length; index++) {
+				const message = previous[index]!;
+				if (!message.id) continue;
+				if (byId.has(message.id)) {
+					duplicateIds.add(message.id);
+					byId.delete(message.id);
+				} else if (!duplicateIds.has(message.id)) {
+					byId.set(message.id, { message, index });
+				}
+			}
+		}
+		return byId.get(id);
+	};
+	const usedPrevious = new Set<number>();
+	let changed = previous.length !== next.length;
+	const out: LhViewMessage[] = new Array(next.length);
+	for (let i = 0; i < next.length; i++) {
+		const msg = next[i]!;
+		const prevAtIndex = previous[i];
+		const candidate = prevAtIndex && prevAtIndex.id === msg.id && !usedPrevious.has(i)
+			? { message: prevAtIndex, index: i }
+			: msg.id ? lookupById(msg.id) : undefined;
+		if (candidate && !usedPrevious.has(candidate.index) && sameViewMessage(candidate.message, msg)) {
+			out[i] = candidate.message;
+			usedPrevious.add(candidate.index);
+		} else {
+			out[i] = msg;
+			changed = true;
+		}
+		if (!changed && out[i] !== prevAtIndex) changed = true;
+	}
+	return changed ? out : (previous as LhViewMessage[]);
+}
+
 /** The dock-owned tools: question tools (client-owned results — the dock
  *  mounts on the dangling call) and the practice pose (its ack is FINAL —
  *  details: null, never replaced — and the card + dock read the call's

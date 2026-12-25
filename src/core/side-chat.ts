@@ -150,6 +150,9 @@ export function sideSegmentAnchor(messages: readonly LhMessage[], sourceId: stri
 	};
 }
 
+const EMPTY_SIDE_ENTRIES: ReadonlyMap<string, ReadonlyMap<number, string>> = new Map();
+const EMPTY_PART_ENTRIES: ReadonlyMap<number, string> = new Map();
+
 /** Native answer results do not break the continuous assistant view group.
  * Put one quiet entry at each segment boundary within that group, not merely
  * one at the group's end. The final entry is keyed by parts.length. */
@@ -171,9 +174,13 @@ export function sideEntryPoints(messages: readonly LhMessage[], view: readonly L
 				(part.type.startsWith("tool-") && (QUESTION_TOOLS as readonly string[]).includes(part.type.slice(5)));
 		}
 		if (source && visible && !source.startsWith("c_")) entries.set(parts.length, source);
-		return entries;
+		return entries.size === 0 ? EMPTY_PART_ENTRIES : entries;
 	};
-	return new Map(view.filter((message) => message.role === "assistant").map((message) => [message.id, forParts(message.parts)]));
+	const out = new Map<string, ReadonlyMap<number, string>>();
+	for (const message of view) {
+		if (message.role === "assistant") out.set(message.id, forParts(message.parts));
+	}
+	return out.size === 0 ? EMPTY_SIDE_ENTRIES : out;
 }
 
 function replyState(message: SideChatMessage): string {

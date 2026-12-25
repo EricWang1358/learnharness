@@ -53,7 +53,7 @@ function getReducedMotionSnapshot(): boolean {
  *  pass so server and client DOM stay structurally identical, then syncs to the
  *  live media query immediately after mount (CSS already suppresses motion on
  *  first paint). */
-function useClientReducedMotion(): boolean {
+export function useClientReducedMotion(): boolean {
 	return useSyncExternalStore(subscribeReducedMotion, getReducedMotionSnapshot, () => false);
 }
 
@@ -355,7 +355,7 @@ export function BackgroundBeams({
 	const gid = `lh-fx-beam-${safeId}`;
 	if (!(active ?? enabled) || reduced) return null;
 	return (
-		<div aria-hidden="true" className={`pointer-events-none absolute inset-0 overflow-hidden [contain:strict] ${className}`}>
+		<div aria-hidden="true" data-lh-decorative-fx="" className={`pointer-events-none absolute inset-0 overflow-hidden [contain:strict] ${className}`}>
 			<svg viewBox="0 0 1000 700" preserveAspectRatio="none" className="h-full w-full">
 				<defs>
 					<linearGradient id={gid} x1="0%" y1="0%" x2="100%" y2="0%">
@@ -461,6 +461,7 @@ export function TracingBeam({
 	return (
 		<div
 			aria-hidden="true"
+			data-lh-decorative-fx=""
 			className={`pointer-events-none absolute inset-y-3 left-1.5 z-20 flex w-3 flex-col items-center ${className}`}
 		>
 			<div
@@ -543,6 +544,7 @@ export function ProgressiveBlurEdge({
 	return (
 		<div
 			aria-hidden="true"
+			data-lh-decorative-fx=""
 			className={`pointer-events-none absolute inset-x-0 z-10 h-7 ${edgeCls} ${className}`}
 			style={style}
 		/>
@@ -1128,6 +1130,7 @@ export function AmbientPulseFrame({
 	return (
 		<div
 			aria-hidden="true"
+			data-lh-decorative-fx=""
 			className={`lh-fx-ambient-pulse pointer-events-none fixed inset-0 z-[1] ${className}`}
 		/>
 	);
@@ -1175,6 +1178,7 @@ export function PerspectiveGridOverlay({
 	return (
 		<div
 			aria-hidden="true"
+			data-lh-decorative-fx=""
 			className={`pointer-events-none absolute inset-0 overflow-hidden [contain:strict] ${className}`}
 		>
 			<div className="lh-fx-perspective-floor" />
@@ -1266,7 +1270,7 @@ export function CornerBrackets({
 	const enabled = useUiEffect("b2-cu-corner-brackets");
 	if (!(active ?? enabled)) return null;
 	return (
-		<div aria-hidden="true" className={`pointer-events-none absolute inset-0 z-10 ${className}`}>
+		<div aria-hidden="true" data-lh-decorative-fx="" className={`pointer-events-none absolute inset-0 z-10 ${className}`}>
 			<span
 				className="lh-fx-corner-bracket top-1 left-1 rounded-tl-[4px]"
 				style={{ borderTopWidth: 2, borderTopStyle: "solid", borderLeftWidth: 2, borderLeftStyle: "solid" }}
@@ -1599,6 +1603,7 @@ export function ReactionPop({
 	return (
 		<div
 			aria-hidden="true"
+			data-lh-decorative-fx=""
 			className={`pointer-events-none absolute inset-0 z-40 overflow-visible ${className}`}
 		>
 			<AnimatePresence>
@@ -1639,6 +1644,7 @@ export function MeshGradientOverlay({
 	return (
 		<div
 			aria-hidden="true"
+			data-lh-decorative-fx=""
 			className={`lh-fx-mesh-layer pointer-events-none fixed inset-0 z-0 overflow-hidden ${className}`}
 		>
 			<div className="lh-fx-mesh-cloud lh-fx-mesh-a" />
@@ -1662,6 +1668,7 @@ export function BreathingVignetteOverlay({
 	return (
 		<div
 			aria-hidden="true"
+			data-lh-decorative-fx=""
 			className={`lh-fx-vignette pointer-events-none fixed inset-0 z-[1] ${className}`}
 		/>
 	);

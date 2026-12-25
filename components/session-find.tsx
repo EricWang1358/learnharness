@@ -17,6 +17,59 @@ import { useUiText } from "./ui-language";
 export const SESSION_FIND_HIGHLIGHT = "lh-session-find";
 export const SESSION_FIND_ACTIVE_HIGHLIGHT = "lh-session-find-active";
 
+const DECORATIVE_FX_ATTR = "data-lh-decorative-fx";
+const DECORATIVE_FX_SELECTOR = `[${DECORATIVE_FX_ATTR}]`;
+
+export const SESSION_FIND_OBSERVER_OPTIONS: MutationObserverInit = {
+	subtree: true,
+	childList: true,
+	characterData: true,
+	attributes: true,
+	attributeFilter: ["hidden", "style", "class", "data-state", "aria-expanded", DECORATIVE_FX_ATTR],
+};
+
+function isStrictlyInsideDecorativeScope(node: Node | null, scope: Node): boolean {
+	if (!node || node === scope) return false;
+	const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+	if (!el || typeof el.closest !== "function") return false;
+	const decorativeRoot = el.closest(DECORATIVE_FX_SELECTOR);
+	return Boolean(decorativeRoot && decorativeRoot !== scope && scope.contains(decorativeRoot));
+}
+
+function touchesElementOutsideDecorativeScope(nodes: Iterable<Node>, scope: Node): boolean {
+	for (const node of nodes) {
+		if (node.nodeType !== 1) continue;
+		const el = node as Element;
+		if (el.hasAttribute(DECORATIVE_FX_ATTR)) return true;
+		if (el.parentNode && !isStrictlyInsideDecorativeScope(el, scope)) return true;
+	}
+	return false;
+}
+
+/** Return false ONLY when every mutation record is safely confined inside an
+ *  already-mounted `[data-lh-decorative-fx]` subtree strictly within `scope`. */
+export function shouldRefreshSessionFind(records: readonly MutationRecord[], scope: Node): boolean {
+	return records.some((record) => {
+		if (record.target === scope) return true;
+		if (record.type === "attributes") {
+			if (record.attributeName === DECORATIVE_FX_ATTR) return true;
+			if (record.target.nodeType !== 1) return true;
+			return !isStrictlyInsideDecorativeScope(record.target, scope);
+		}
+		if (record.type === "characterData") {
+			return !isStrictlyInsideDecorativeScope(record.target, scope);
+		}
+		if (record.type === "childList") {
+			if (record.target.nodeType !== 1) return true;
+			if (!isStrictlyInsideDecorativeScope(record.target, scope)) return true;
+			if (touchesElementOutsideDecorativeScope(record.addedNodes, scope)) return true;
+			if (touchesElementOutsideDecorativeScope(record.removedNodes, scope)) return true;
+			return false;
+		}
+		return true;
+	});
+}
+
 /** ::highlight() rules live OUTSIDE globals.css on purpose: the PostCSS/
  *  Tailwind v4 pipeline rejects the Custom Highlight pseudo-element as a
  *  parse error, which downed the whole stylesheet. A tiny <style> element,
@@ -134,9 +187,10 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			if (frame !== null) return;
 			frame = window.requestAnimationFrame(() => { frame = null; refresh(false); });
 		};
-		const observer = new MutationObserver(schedule);
-		observer.observe(scope, { subtree: true, childList: true, characterData: true, attributes: true,
-			attributeFilter: ["hidden", "style", "class", "data-state", "aria-expanded"] });
+		const observer = new MutationObserver((records) => {
+			if (shouldRefreshSessionFind(records, scope)) schedule();
+		});
+		observer.observe(scope, SESSION_FIND_OBSERVER_OPTIONS);
 		window.addEventListener("resize", schedule);
 		return () => {
 			observer.disconnect();
