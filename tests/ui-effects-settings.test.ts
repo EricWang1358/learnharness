@@ -20,66 +20,90 @@ import {
 import { parseAppearanceSettingsBody } from "../src/server/settings-body.ts";
 import { resolveAppearance } from "../components/settings/appearance.tsx";
 
-const EXPECTED_21_IDS = [
-	// reactbits (3)
+const EXPECTED_B2_IDS = [
+	"b2-rb-highlighter",
+	"b2-ac-perspective-grid",
+	"b2-mp-word-reel",
+	"b2-mp-letter-spread",
+	"b2-cu-corner-brackets",
+	"b2-cu-hold-confirm",
+	"b2-au-reaction-pop",
+	"b2-ld-mesh-drift",
+	"b2-ld-vignette-breath",
+] as const;
+
+const EXPECTED_30_IDS = [
+	// reactbits (4)
 	"rb-shiny",
 	"rb-blur-reveal",
 	"rb-text-pressure",
-	// aceternity (4)
+	"b2-rb-highlighter",
+	// aceternity (5)
 	"ac-beams",
 	"ac-glow-card",
 	"ac-tilt-card",
 	"ac-tracing-beam",
-	// motion-primitives (4)
+	"b2-ac-perspective-grid",
+	// motion-primitives (6)
 	"mp-sliding-num",
 	"mp-progressive-blur",
 	"mp-text-morph",
 	"mp-magnetic-pill",
-	// cult-ui (3)
+	"b2-mp-word-reel",
+	"b2-mp-letter-spread",
+	// cult-ui (5)
 	"cu-texture-btn",
 	"cu-expandable-card",
 	"cu-shift-card",
-	// animate-ui (5)
+	"b2-cu-corner-brackets",
+	"b2-cu-hold-confirm",
+	// animate-ui (6)
 	"au-ripple-choice",
 	"au-spring-collapse",
 	"au-animated-check",
 	"au-flip-card",
 	"au-liquid-button",
-	// libraries-dev (2)
+	"b2-au-reaction-pop",
+	// libraries-dev (4)
 	"ld-glass-refract",
 	"ld-ambient-pulse",
+	"b2-ld-mesh-drift",
+	"b2-ld-vignette-breath",
 ] as const;
 
 describe("UI effects catalog & defaults", () => {
-	it("contains the exact 21 effect IDs across 6 groups with zero omissions or extras", () => {
+	it("contains the exact 30 effect IDs across 6 groups (21 Batch-1 + 9 Batch-2) with zero omissions or extras", () => {
 		assert.equal(UI_EFFECT_GROUPS.length, 6);
-		assert.equal(ALL_UI_EFFECT_IDS.length, 21);
-		assert.deepEqual([...ALL_UI_EFFECT_IDS], [...EXPECTED_21_IDS]);
-		assert.equal(new Set(ALL_UI_EFFECT_IDS).size, 21);
+		assert.equal(ALL_UI_EFFECT_IDS.length, 30);
+		assert.deepEqual([...ALL_UI_EFFECT_IDS], [...EXPECTED_30_IDS]);
+		assert.equal(new Set(ALL_UI_EFFECT_IDS).size, 30);
+		for (const id of EXPECTED_B2_IDS) {
+			assert.ok(ALL_UI_EFFECT_IDS.includes(id), `missing Batch-2 effect id: ${id}`);
+		}
 	});
 
-	it("defaults all 21 effects ON at 1.0x intensity before answering prompt", () => {
-		assert.deepEqual([...DEFAULT_UI_EFFECT_IDS], [...EXPECTED_21_IDS]);
+	it("defaults all 30 effects ON at 1.0x intensity before answering prompt", () => {
+		assert.deepEqual([...DEFAULT_UI_EFFECT_IDS], [...EXPECTED_30_IDS]);
 		assert.equal(UI_EFFECT_INTENSITY_DEFAULT, 1.0);
 		assert.equal(COOL_UI_PROMPT_VERSION, "cool-ui-v1");
 
 		const eff = resolveSettings(null);
-		assert.deepEqual(eff.appearance.uiEffects.enabledIds, [...EXPECTED_21_IDS]);
+		assert.deepEqual(eff.appearance.uiEffects.enabledIds, [...EXPECTED_30_IDS]);
 		assert.equal(eff.appearance.uiEffects.intensity, 1.0);
 		assert.deepEqual(eff.appearance.uiEffects.presets, {});
 		assert.equal(eff.appearance.uiEffects.promptVersion, undefined);
 
 		const app = resolveAppearance(undefined);
-		assert.deepEqual(app.uiEffects.enabledIds, [...EXPECTED_21_IDS]);
+		assert.deepEqual(app.uiEffects.enabledIds, [...EXPECTED_30_IDS]);
 		assert.equal(app.uiEffects.intensity, 1.0);
-		assert.deepEqual(FACTORY_SETTINGS.appearance.uiEffects.enabledIds, [...EXPECTED_21_IDS]);
+		assert.deepEqual(FACTORY_SETTINGS.appearance.uiEffects.enabledIds, [...EXPECTED_30_IDS]);
 	});
 
 	it("generates deterministic root attrs and CSS vars", () => {
 		const allOn = resolveUiEffects(undefined);
 		const onAttrs = uiEffectRootAttrs(allOn);
 		assert.equal(onAttrs["data-ui-effects"], "on");
-		for (const id of EXPECTED_21_IDS) {
+		for (const id of EXPECTED_30_IDS) {
 			assert.equal(onAttrs[`data-fx-${id}`], "on");
 		}
 		assert.deepEqual(uiEffectCssVars(allOn), { "--fx-intensity": "1" });
@@ -87,7 +111,7 @@ describe("UI effects catalog & defaults", () => {
 		const allOff = resolveUiEffects({ enabledIds: [], intensity: 0.6 });
 		const offAttrs = uiEffectRootAttrs(allOff);
 		assert.equal(offAttrs["data-ui-effects"], "off");
-		for (const id of EXPECTED_21_IDS) {
+		for (const id of EXPECTED_30_IDS) {
 			assert.equal(offAttrs[`data-fx-${id}`], "off");
 		}
 		assert.deepEqual(uiEffectCssVars(allOff), { "--fx-intensity": "0.6" });
@@ -160,7 +184,7 @@ describe("parseUiEffects & parseAppearanceSettingsBody (strict PUT write side)",
 			presets: {
 				"1": { enabledIds: ["rb-shiny"], intensity: 0.8 },
 				"2": { enabledIds: [], intensity: 0.4 },
-				"3": { enabledIds: [...EXPECTED_21_IDS], intensity: 1.8 },
+				"3": { enabledIds: [...EXPECTED_30_IDS], intensity: 1.8 },
 			},
 			promptVersion: COOL_UI_PROMPT_VERSION,
 		};

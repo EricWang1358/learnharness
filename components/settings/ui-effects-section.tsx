@@ -242,15 +242,27 @@ export function UiEffectsSection({
 				</div>
 			</SettingsGroup>
 
-			{/* 6 Library Groups (21 individual toggles) */}
+			{/* 6 Library Groups (30 individual toggles) */}
 			{UI_EFFECT_GROUPS.map((group) => (
 				<SettingsGroup key={group.id} label={isZh ? group.labelZh : group.label} testid={`group-fx-${group.id}`}>
 					{group.effects.map((fx) => {
 						const checked = enabledSet.has(fx.id);
+						const labelText = isZh ? `${fx.label} · ${fx.labelZh}` : fx.label;
+						const labelNode =
+							"batch" in fx && fx.batch === 2 ? (
+								<span className="inline-flex flex-wrap items-center gap-1.5">
+									<span>{labelText}</span>
+									<span className="rounded-sm border border-border bg-muted px-1 py-px font-ui text-[10px] leading-tight text-foreground/85">
+										{isZh ? "第二批" : "Batch 2"}
+									</span>
+								</span>
+							) : (
+								labelText
+							);
 						return (
 							<SettingsRow
 								key={fx.id}
-								label={isZh ? `${fx.label} · ${fx.labelZh}` : fx.label}
+								label={labelNode}
 								hint={isZh ? fx.descZh : fx.descEn}
 								testid={`row-fx-${fx.id}`}
 							>

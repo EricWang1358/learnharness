@@ -1,8 +1,24 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import type { ChatDeleteMode, ChatListItem, FolderDeletionScope } from "@/src/core";
+import { useUiEffect } from "@/components/ui-effects/hooks";
+import { HoldConfirmButton } from "@/components/ui-effects/primitives";
+
+const HOLD_ATTR = "data-fx-b2-cu-hold-confirm";
+function subscribeHoldAttr(cb: () => void) {
+	if (typeof document === "undefined" || typeof MutationObserver !== "function") return () => {};
+	const mo = new MutationObserver(cb);
+	mo.observe(document.documentElement, { attributes: true, attributeFilter: [HOLD_ATTR] });
+	return () => mo.disconnect();
+}
+function getHoldAttrSnapshot() {
+	return typeof document !== "undefined" && document.documentElement.getAttribute(HOLD_ATTR) === "on";
+}
+function getHoldAttrServerSnapshot() {
+	return false;
+}
 
 /** The graph-traces checkbox copy (owner, 2026-09-24 flow rework — was
  *  the delete-nodes option's body in the two-button design): the
@@ -187,6 +203,9 @@ export function DeleteSessionBody({
 	retainActionFocus?: boolean;
 }) {
 	const pending = busy && retainActionFocus;
+	const holdEffectEnabled = useUiEffect("b2-cu-hold-confirm");
+	const holdAttrOn = useSyncExternalStore(subscribeHoldAttr, getHoldAttrSnapshot, getHoldAttrServerSnapshot);
+	const useHoldConfirm = holdEffectEnabled && holdAttrOn;
 	const frame = (
 		<div
 			role="dialog"
@@ -259,17 +278,31 @@ export function DeleteSessionBody({
 				>
 					Cancel
 				</button>
-				<button
-					type="button"
-					data-testid="delete-confirm"
-					onClick={onRun}
-					disabled={busy && !retainActionFocus}
-					aria-disabled={pending || undefined}
-					aria-label={pending ? "Delete" : undefined}
-					className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40 aria-disabled:opacity-40"
-				>
-					{busy ? "Deleting…" : "Delete"}
-				</button>
+				{useHoldConfirm ? (
+					<HoldConfirmButton
+						variant="danger"
+						data-testid="delete-confirm"
+						onConfirm={onRun}
+						disabled={busy && !retainActionFocus}
+						aria-disabled={pending || undefined}
+						aria-label={pending ? "Delete" : undefined}
+						className="rounded-sm px-3 py-1.5 text-xs aria-disabled:opacity-40"
+					>
+						{busy ? "Deleting…" : "Hold to delete"}
+					</HoldConfirmButton>
+				) : (
+					<button
+						type="button"
+						data-testid="delete-confirm"
+						onClick={onRun}
+						disabled={busy && !retainActionFocus}
+						aria-disabled={pending || undefined}
+						aria-label={pending ? "Delete" : undefined}
+						className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40 aria-disabled:opacity-40"
+					>
+						{busy ? "Deleting…" : "Delete"}
+					</button>
+				)}
 			</div>
 		</div>
 	);

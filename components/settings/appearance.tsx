@@ -54,7 +54,11 @@ import {
 import { applyExpandByDefault } from "@/components/disclosure-store";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { UiEffectsContext } from "@/components/ui-effects/hooks";
-import { AmbientPulseFrame } from "@/components/ui-effects/primitives";
+import {
+	AmbientPulseFrame,
+	BreathingVignetteOverlay,
+	MeshGradientOverlay,
+} from "@/components/ui-effects/primitives";
 import { CoolUiPrompt } from "@/components/ui-effects/cool-ui-prompt";
 import { useUiText } from "../ui-language";
 import {
@@ -563,6 +567,8 @@ export function AppearanceProvider({
 				<UiEffectsContext.Provider value={uiEffectsContextValue}>
 					{children}
 					<AmbientPulseFrame />
+					{enabledUiEffectSet.has("b2-ld-mesh-drift") && <MeshGradientOverlay active />}
+					{enabledUiEffectSet.has("b2-ld-vignette-breath") && <BreathingVignetteOverlay active />}
 					{!skipCatalog && <CoolUiPrompt />}
 					{zoomError && zoomErrorText && (
 						<div

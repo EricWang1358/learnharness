@@ -1,9 +1,9 @@
 /**
  * COOL UI EFFECTS SCHEMA & CATALOG (pure, browser-safe).
  *
- * Defines the exact 21 curated micro-interaction and ambient effects grouped
- * across 6 UI libraries. All 21 default ON at 1.0x intensity until the user
- * opts out via the Cool UI prompt or Settings → UI 特效.
+ * Defines the exact 30 curated micro-interaction and ambient effects grouped
+ * across 6 UI libraries (21 Batch-1 + 9 Batch-2). All 30 default ON at 1.0x
+ * intensity until the user opts out via the Cool UI prompt or Settings → UI 特效.
  *
  * Stored inside `UserSettings.appearance.uiEffects` so existing
  * PUT /api/settings/appearance, SSR readThemeBoot(), write ordering, and
@@ -25,6 +25,7 @@ export interface UiEffectDefinition {
 	labelZh: string;
 	descZh: string;
 	descEn: string;
+	batch?: 2;
 }
 
 export interface UiEffectGroup {
@@ -61,6 +62,14 @@ export const UI_EFFECT_GROUPS = [
 				descZh: "标题文字随指针距离产生轻微缩放与上浮响应",
 				descEn: "Subtle pointer-proximity lift and scale on display titles",
 			},
+			{
+				id: "b2-rb-highlighter",
+				label: "Marker Highlighter",
+				labelZh: "荧光笔划线",
+				descZh: "关键词底部彩色荧光笔扫过强调",
+				descEn: "Skewed highlighter sweep emphasizing key phrases",
+				batch: 2,
+			},
 		],
 	},
 	{
@@ -95,6 +104,14 @@ export const UI_EFFECT_GROUPS = [
 				labelZh: "左侧光轨",
 				descZh: "会话与长列表滚动时左侧的渐变进度光轨",
 				descEn: "Vertical gradient scroll-progress beam along transcripts",
+			},
+			{
+				id: "b2-ac-perspective-grid",
+				label: "Perspective Grid",
+				labelZh: "透视地平网格",
+				descZh: "向地平线延展滚动的景深工作室网格",
+				descEn: "Scrolling perspective studio grid fading into the horizon",
+				batch: 2,
 			},
 		],
 	},
@@ -131,6 +148,22 @@ export const UI_EFFECT_GROUPS = [
 				descZh: "徽章与小标签跟随指针的磁吸微移与高光",
 				descEn: "Magnetic pointer pull with radial sheen on small pill badges",
 			},
+			{
+				id: "b2-mp-word-reel",
+				label: "Word Reel",
+				labelZh: "垂直滚轮词条",
+				descZh: "鼓励与学习状态词条垂直平滑滚换",
+				descEn: "Vertical rolling reel cycling concise status phrases",
+				batch: 2,
+			},
+			{
+				id: "b2-mp-letter-spread",
+				label: "Letter Spread",
+				labelZh: "字距弹性呼吸",
+				descZh: "悬停或聚焦标题时字距优雅舒展",
+				descEn: "Graceful letter-spacing expansion on hover or focus",
+				batch: 2,
+			},
 		],
 	},
 	{
@@ -158,6 +191,22 @@ export const UI_EFFECT_GROUPS = [
 				labelZh: "悬停操作卡",
 				descZh: "卡片悬停时轻微浮起并滑出快捷操作栏",
 				descEn: "Subtle lift revealing an inline action bar on hover or focus",
+			},
+			{
+				id: "b2-cu-corner-brackets",
+				label: "Corner Brackets",
+				labelZh: "取景器直角框",
+				descZh: "HUD 四角 L 型取景框锁定当前活跃卡片",
+				descEn: "Viewfinder L-shaped corner brackets framing active cards",
+				batch: 2,
+			},
+			{
+				id: "b2-cu-hold-confirm",
+				label: "Hold-to-Confirm",
+				labelZh: "长按蓄力确认",
+				descZh: "关键操作长按蓄力填充进度条后确认",
+				descEn: "Hold-to-fill progress confirmation for high-impact actions",
+				batch: 2,
 			},
 		],
 	},
@@ -201,6 +250,14 @@ export const UI_EFFECT_GROUPS = [
 				descZh: "悬停主按钮时从底部漫起的液态双层波浪填充",
 				descEn: "Rising dual-crest liquid wave fill on hover for key CTAs",
 			},
+			{
+				id: "b2-au-reaction-pop",
+				label: "Reaction Pop",
+				labelZh: "浮动反馈气泡",
+				descZh: "判对与判错时迸发轻盈浮起徽章反馈",
+				descEn: "Floating badge burst celebrating grading feedback moments",
+				batch: 2,
+			},
 		],
 	},
 	{
@@ -221,6 +278,22 @@ export const UI_EFFECT_GROUPS = [
 				labelZh: "呼吸状态光边",
 				descZh: "应用窗口边缘与运行态容器的柔和呼吸光边",
 				descEn: "Gentle breathing edge glow signaling active ambient status",
+			},
+			{
+				id: "b2-ld-mesh-drift",
+				label: "Mesh Gradient",
+				labelZh: "流体网格色斑",
+				descZh: "多层有机模糊色云慢速漂移融合",
+				descEn: "Slowly drifting organic color clouds for soft ambient depth",
+				batch: 2,
+			},
+			{
+				id: "b2-ld-vignette-breath",
+				label: "Breathing Vignette",
+				labelZh: "呼吸暗角框",
+				descZh: "电影感边缘暗角柔和呼吸聚焦视觉中心",
+				descEn: "Subtle breathing viewport vignette framing the active focus",
+				batch: 2,
 			},
 		],
 	},
@@ -246,7 +319,7 @@ export interface UiEffectPresetSlot {
 }
 
 export interface UiEffectsSettings {
-	/** Absent = all 21 DEFAULT_UI_EFFECT_IDS ON. Explicit [] = all OFF. */
+	/** Absent = all 30 DEFAULT_UI_EFFECT_IDS ON. Explicit [] = all OFF. */
 	enabledIds?: UiEffectId[];
 	/** 0.4–1.8, absent = 1.0. */
 	intensity?: number;
@@ -411,7 +484,7 @@ export function parseUiEffects(
 	return { ok: true, value: out };
 }
 
-/** Concrete resolved view: absent enabledIds → all 21 ON, absent intensity → 1.0. */
+/** Concrete resolved view: absent enabledIds → all 30 ON, absent intensity → 1.0. */
 export function resolveUiEffects(stored: UiEffectsSettings | undefined): ResolvedUiEffects {
 	const clean = stored ? sanitizeUiEffects(stored) : undefined;
 	return {

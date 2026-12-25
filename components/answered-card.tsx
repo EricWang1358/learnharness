@@ -25,7 +25,7 @@ import {
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
 import { cn } from "@/lib/utils";
 import { useUiEffect } from "@/components/ui-effects/hooks";
-import { ExpandablePanel, FlipCard, SlidingNumber, trackGlowPointer } from "@/components/ui-effects/primitives";
+import { ExpandablePanel, FlipCard, MarkerHighlighter, ReactionPop, SlidingNumber, trackGlowPointer } from "@/components/ui-effects/primitives";
 
 /** The nearest scrolling ancestor (the transcript), for "near the screen". */
 function scrollParent(el: HTMLElement): HTMLElement | null {
@@ -54,6 +54,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanati
 	const glowEnabled = useUiEffect("ac-glow-card");
 	const rippleEnabled = useUiEffect("au-ripple-choice");
 	const flipCardEnabled = useUiEffect("au-flip-card");
+	const reactionPopEnabled = useUiEffect("b2-au-reaction-pop");
 
 	// ADAPT QUESTION LAYOUT on the record (owner, session-appearance-layout):
 	// an answered question gets two columns exactly when its question card
@@ -177,12 +178,18 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanati
 			className={cn(
 				"rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0",
 				glowEnabled && "lh-fx-glow-edge",
-				rippleEnabled && isQuiz && !answer.dontKnow && !restored && "relative overflow-hidden",
+				(rippleEnabled || reactionPopEnabled) && isQuiz && !answer.dontKnow && !restored && "relative",
 				rippleEnabled && isQuiz && !answer.dontKnow && !restored && !answer.correct && "lh-fx-wrong-shake",
 			)}
 			data-testid="answered-card"
 			data-question-layout={columns ? "columns" : "stacked"}
 		>
+			{reactionPopEnabled && isQuiz && !answer.dontKnow && !restored && (
+				<ReactionPop
+					triggerKey={toolCallId ?? answer.questionText}
+					kind={answer.correct ? "correct" : "wrong"}
+				/>
+			)}
 			{rippleEnabled && isQuiz && !answer.dontKnow && !restored && answer.correct && (
 				<span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
 					<span className="lh-fx-correct-sweep block h-full w-1/3" style={{ background: "linear-gradient(90deg, transparent, color-mix(in oklab, var(--lh-success) 24%, transparent), transparent)" }} />
@@ -367,7 +374,11 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanati
 							back={
 								<div className="space-y-2 text-sm">
 									<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-										{isQuiz ? (answer.dontKnow ? uiText("未作答") : answer.correct ? uiText("正确") : uiText("错误")) : (dsh ? uiText("参考答案") : uiText("The answer:"))}
+										{!restored && isQuiz ? (
+											<MarkerHighlighter>
+												{answer.dontKnow ? uiText("未作答") : answer.correct ? uiText("正确") : uiText("错误")}
+											</MarkerHighlighter>
+										) : isQuiz ? (answer.dontKnow ? uiText("未作答") : answer.correct ? uiText("正确") : uiText("错误")) : (dsh ? uiText("参考答案") : uiText("The answer:"))}
 									</div>
 									<ToolContentResponse className="lh-question-text text-foreground/85">
 										{(isQuiz ? answer.explanation : answer.committed) ?? ""}

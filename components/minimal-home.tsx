@@ -26,14 +26,18 @@ import { NotesImportControl, useNotesImport } from "@/components/notes-import.ts
 import { NotesImportFeedback } from "@/components/dsh/import-feedback";
 import { Hint } from "@/components/ui/hint";
 import type { ChatSummary, GraphCostSummary, GraphSnapshot } from "@/src/core";
-import { useUiText } from "./ui-language";
+import { useUiLanguage, useUiText } from "./ui-language";
 import { useUiEffect } from "@/components/ui-effects/hooks";
 import {
 	BackgroundBeams,
+	LetterSpread,
 	MagneticPill,
+	MarkerHighlighter,
+	PerspectiveGridOverlay,
 	ShiftCard,
 	TextPressure,
 	TiltCard,
+	WordReel,
 	trackGlowPointer,
 } from "@/components/ui-effects/primitives";
 
@@ -157,12 +161,18 @@ export function MinimalHome({
 	const { importing, onImportFiles } = notesImport;
 
 	const uiText = useUiText();
+	const language = useUiLanguage();
 	const pressureEnabled = useUiEffect("rb-text-pressure");
+	const highlighterEnabled = useUiEffect("b2-rb-highlighter");
+	const wordReelEnabled = useUiEffect("b2-mp-word-reel");
 	const glowEnabled = useUiEffect("ac-glow-card");
 	const tiltEnabled = useUiEffect("ac-tilt-card");
 	const magneticEnabled = useUiEffect("mp-magnetic-pill");
 	const shiftCardEnabled = useUiEffect("cu-shift-card");
 	const glassEnabled = useUiEffect("ld-glass-refract");
+	const reelWords = (language ?? (process.env.LH_RELEASE_PREFIX === "dsh-" ? "zh" : "en")) === "zh"
+		? ["先测再学", "以问促思", "连接概念", "长久记忆"]
+		: ["Probe first", "Learn deeply", "Connect ideas", "Retain longer"];
 
 	const teachSessions = chats?.filter((c) => c.kind === "teach").length ?? null;
 	const practiceSessions = chats?.filter((c) => c.kind === "practice").length ?? null;
@@ -184,14 +194,30 @@ export function MinimalHome({
 	return (
 		<div className="relative h-full">
 			<BackgroundBeams idPrefix="minimal-home" className="opacity-70" />
+			<PerspectiveGridOverlay className="opacity-60" />
 			{/* The quiet summary — centered, biased up off the composer. */}
 			<div className="pointer-events-none flex h-full flex-col items-center justify-center pb-40">
 				{pressureEnabled && (
 					<TextPressure
 						text={uiText("LearnHarness")}
 						shiny
-						className="pointer-events-auto mb-5 justify-center font-title text-4xl tracking-tight text-foreground"
+						className="pointer-events-auto mb-3 justify-center font-title text-4xl tracking-tight text-foreground"
 					/>
+				)}
+				{(highlighterEnabled || wordReelEnabled) && (
+					<div className="mb-4 flex items-center gap-2 text-xs text-muted-foreground">
+						{highlighterEnabled && (
+							<MarkerHighlighter>
+								{uiText(language === "zh" || (!language && process.env.LH_RELEASE_PREFIX === "dsh-") ? "知识图谱" : "Knowledge base")}
+							</MarkerHighlighter>
+						)}
+						{wordReelEnabled && (
+							<>
+								{highlighterEnabled && <span aria-hidden="true">·</span>}
+								<WordReel words={reelWords} className="font-medium text-foreground/80" />
+							</>
+						)}
+					</div>
 				)}
 				{cardShell ? (
 					<TiltCard
@@ -227,7 +253,7 @@ export function MinimalHome({
 							}
 						>
 							<div className="px-3.5 py-2.5 text-left">
-								<div className="text-xs font-medium text-foreground">{uiText("Chains")}</div>
+								<div className="text-xs font-medium text-foreground"><LetterSpread>{uiText("Chains")}</LetterSpread></div>
 								<div className="text-[11px] text-muted-foreground">
 									{propCount} · {chainCount}
 								</div>
@@ -248,7 +274,7 @@ export function MinimalHome({
 							}
 						>
 							<div className="px-3.5 py-2.5 text-left">
-								<div className="text-xs font-medium text-foreground">{uiText("Notes")}</div>
+								<div className="text-xs font-medium text-foreground"><LetterSpread>{uiText("Notes")}</LetterSpread></div>
 								<div className="text-[11px] text-muted-foreground">
 									{noteCount}
 								</div>

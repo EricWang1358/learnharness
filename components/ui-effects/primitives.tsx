@@ -1094,3 +1094,505 @@ export function AmbientPulseFrame({
 		/>
 	);
 }
+
+/* ========================================================================
+   BATCH-2 PRIMITIVES (9 curated effects)
+   ======================================================================== */
+
+/* ===== 18. Marker Highlighter (b2-rb-highlighter) ===== */
+export function MarkerHighlighter({
+	active,
+	className = "",
+	children,
+}: {
+	active?: boolean;
+	className?: string;
+	children: ReactNode;
+}) {
+	const enabled = useUiEffect("b2-rb-highlighter");
+	const on = active ?? enabled;
+	if (!on) return <span className={className}>{children}</span>;
+	return (
+		<span className={`relative inline-block px-1 ${className}`}>
+			<span
+				aria-hidden="true"
+				className="lh-fx-highlight-bar pointer-events-none absolute inset-x-0 bottom-[1px] h-[0.68em] rounded-[3px]"
+			/>
+			<span className="relative z-10 font-semibold">{children}</span>
+		</span>
+	);
+}
+
+/* ===== 19. Perspective Grid Overlay (b2-ac-perspective-grid) ===== */
+export function PerspectiveGridOverlay({
+	active,
+	className = "",
+}: {
+	active?: boolean;
+	className?: string;
+}) {
+	const enabled = useUiEffect("b2-ac-perspective-grid");
+	const reduced = useClientReducedMotion();
+	if (!(active ?? enabled) || reduced) return null;
+	return (
+		<div
+			aria-hidden="true"
+			className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`}
+		>
+			<div className="lh-fx-perspective-floor" />
+			<div className="lh-fx-perspective-horizon absolute inset-x-0 bottom-[42%] h-px" />
+		</div>
+	);
+}
+
+/* ===== 20. Word Reel (b2-mp-word-reel) ===== */
+export function WordReel({
+	words,
+	active,
+	intervalMs = 2600,
+	className = "",
+}: {
+	words: readonly string[];
+	active?: boolean;
+	intervalMs?: number;
+	className?: string;
+}) {
+	const enabled = useUiEffect("b2-mp-word-reel");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced && words.length > 1;
+	const [idx, setIdx] = useState(0);
+	const safeInterval = Math.max(400, intervalMs);
+
+	useEffect(() => {
+		if (!on) return;
+		const tid = window.setInterval(() => {
+			setIdx((prev) => (prev + 1) % words.length);
+		}, safeInterval);
+		return () => window.clearInterval(tid);
+	}, [on, words.length, safeInterval]);
+
+	if (words.length === 0) return null;
+	const safeIdx = idx < words.length ? idx : 0;
+	const current = words[safeIdx] ?? words[0] ?? "";
+
+	if (!on) {
+		return <span className={className}>{words[0] ?? ""}</span>;
+	}
+
+	return (
+		<span className={`relative inline-flex h-[1.4em] items-center overflow-hidden align-middle ${className}`}>
+			<AnimatePresence mode="wait" initial={false}>
+				<motion.span
+					key={`${safeIdx}-${current}`}
+					initial={{ y: "75%", opacity: 0 }}
+					animate={{ y: "0%", opacity: 1 }}
+					exit={{ y: "-75%", opacity: 0 }}
+					transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+					className="inline-block truncate"
+				>
+					{current}
+				</motion.span>
+			</AnimatePresence>
+		</span>
+	);
+}
+
+/* ===== 21. Letter Spread (b2-mp-letter-spread) ===== */
+export function LetterSpread({
+	active,
+	className = "",
+	children,
+}: {
+	active?: boolean;
+	className?: string;
+	children: ReactNode;
+}) {
+	const enabled = useUiEffect("b2-mp-letter-spread");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	return (
+		<span className={`${on ? "lh-fx-letter-spread " : ""}${className}`}>
+			{children}
+		</span>
+	);
+}
+
+/* ===== 22. Corner Brackets (b2-cu-corner-brackets) ===== */
+export function CornerBrackets({
+	active,
+	className = "",
+}: {
+	active?: boolean;
+	className?: string;
+}) {
+	const enabled = useUiEffect("b2-cu-corner-brackets");
+	if (!(active ?? enabled)) return null;
+	return (
+		<div aria-hidden="true" className={`pointer-events-none absolute inset-0 z-10 ${className}`}>
+			<span
+				className="lh-fx-corner-bracket top-1 left-1 rounded-tl-[4px]"
+				style={{ borderTopWidth: 2, borderTopStyle: "solid", borderLeftWidth: 2, borderLeftStyle: "solid" }}
+			/>
+			<span
+				className="lh-fx-corner-bracket top-1 right-1 rounded-tr-[4px]"
+				style={{ borderTopWidth: 2, borderTopStyle: "solid", borderRightWidth: 2, borderRightStyle: "solid" }}
+			/>
+			<span
+				className="lh-fx-corner-bracket bottom-1 left-1 rounded-bl-[4px]"
+				style={{ borderBottomWidth: 2, borderBottomStyle: "solid", borderLeftWidth: 2, borderLeftStyle: "solid" }}
+			/>
+			<span
+				className="lh-fx-corner-bracket right-1 bottom-1 rounded-br-[4px]"
+				style={{ borderBottomWidth: 2, borderBottomStyle: "solid", borderRightWidth: 2, borderRightStyle: "solid" }}
+			/>
+		</div>
+	);
+}
+
+/* ===== 23. Hold-to-Confirm Button (b2-cu-hold-confirm) ===== */
+export type HoldConfirmButtonProps = Omit<
+	ButtonHTMLAttributes<HTMLButtonElement>,
+	"onClick" | "onDrag" | "onDragStart" | "onDragEnd" | "onAnimationStart" | "onAnimationEnd" | "onAnimationIteration"
+> & {
+	onConfirm: () => void;
+	holdMs?: number;
+	active?: boolean;
+	variant?: "danger" | "accent";
+};
+
+export const HoldConfirmButton = forwardRef<HTMLButtonElement, HoldConfirmButtonProps>(function HoldConfirmButton(
+	{
+		onConfirm,
+		holdMs = 750,
+		active,
+		variant = "accent",
+		type = "button",
+		disabled = false,
+		className = "",
+		style,
+		children,
+		onPointerDown,
+		onPointerUp,
+		onPointerLeave,
+		onPointerCancel,
+		onKeyDown,
+		onKeyUp,
+		onBlur,
+		...rest
+	},
+	ref,
+) {
+	const enabled = useUiEffect("b2-cu-hold-confirm");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+	const [progress, setProgress] = useState(0);
+	const [confirmed, setConfirmed] = useState(false);
+
+	const rafRef = useRef<number | null>(null);
+	const resetTimerRef = useRef<number | null>(null);
+	const startTimeRef = useRef<number | null>(null);
+	const firedRef = useRef(false);
+	const onConfirmRef = useRef(onConfirm);
+
+	useEffect(() => {
+		onConfirmRef.current = onConfirm;
+	}, [onConfirm]);
+
+	const stopLoop = useCallback(() => {
+		if (rafRef.current !== null) {
+			cancelAnimationFrame(rafRef.current);
+			rafRef.current = null;
+		}
+		startTimeRef.current = null;
+	}, []);
+
+	useEffect(() => {
+		return () => {
+			stopLoop();
+			if (resetTimerRef.current !== null) {
+				window.clearTimeout(resetTimerRef.current);
+				resetTimerRef.current = null;
+			}
+		};
+	}, [stopLoop]);
+
+	const safeHoldMs = Math.max(200, holdMs);
+	const blocked = disabled || rest["aria-disabled"] === true || rest["aria-disabled"] === "true";
+
+	const startHold = useCallback(() => {
+		if (blocked || !on) return;
+		stopLoop();
+		firedRef.current = false;
+		setConfirmed(false);
+		startTimeRef.current = performance.now();
+		const tick = (now: number) => {
+			const elapsed = now - (startTimeRef.current ?? now);
+			const next = clamp(elapsed / safeHoldMs, 0, 1);
+			setProgress(next);
+			if (next >= 1) {
+				stopLoop();
+				if (!firedRef.current) {
+					firedRef.current = true;
+					setConfirmed(true);
+					onConfirmRef.current();
+					if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+					resetTimerRef.current = window.setTimeout(() => {
+						setConfirmed(false);
+						setProgress(0);
+					}, 1200);
+				}
+				return;
+			}
+			rafRef.current = requestAnimationFrame(tick);
+		};
+		rafRef.current = requestAnimationFrame(tick);
+	}, [blocked, on, safeHoldMs, stopLoop]);
+
+	const cancelHold = useCallback(() => {
+		if (firedRef.current) return;
+		stopLoop();
+		setProgress(0);
+	}, [stopLoop]);
+
+	const toneVar = variant === "danger" ? "var(--lh-error)" : "var(--lh-accent)";
+	const doneVar = "var(--lh-success)";
+	const activeTone = confirmed ? doneVar : toneVar;
+
+	if (!on) {
+		return (
+			<button
+				{...rest}
+				ref={ref}
+				type={type}
+				disabled={disabled}
+				onClick={blocked ? undefined : () => onConfirmRef.current()}
+				onPointerDown={onPointerDown}
+				onPointerUp={onPointerUp}
+				onPointerLeave={onPointerLeave}
+				onPointerCancel={onPointerCancel}
+				onKeyDown={onKeyDown}
+				onKeyUp={onKeyUp}
+				onBlur={onBlur}
+				className={`inline-flex cursor-pointer select-none items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 ${className}`}
+				style={{
+					backgroundColor: `color-mix(in oklab, ${toneVar} 14%, transparent)`,
+					color: variant === "danger" ? `color-mix(in oklab, ${toneVar} 66%, var(--foreground))` : "var(--foreground)",
+					borderWidth: 1,
+					borderStyle: "solid",
+					borderColor: `color-mix(in oklab, ${toneVar} 46%, var(--border))`,
+					...style,
+				}}
+			>
+				{children}
+			</button>
+		);
+	}
+
+	return (
+		<button
+			{...rest}
+			ref={ref}
+			type={type}
+			disabled={disabled}
+			onPointerDown={(e) => {
+				if (e.button === 0 || e.pointerType !== "mouse") startHold();
+				onPointerDown?.(e);
+			}}
+			onPointerUp={(e) => {
+				cancelHold();
+				onPointerUp?.(e);
+			}}
+			onPointerLeave={(e) => {
+				cancelHold();
+				onPointerLeave?.(e);
+			}}
+			onPointerCancel={(e) => {
+				cancelHold();
+				onPointerCancel?.(e);
+			}}
+			onKeyDown={(e) => {
+				if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+					e.preventDefault();
+					startHold();
+				}
+				onKeyDown?.(e);
+			}}
+			onKeyUp={(e) => {
+				if (e.key === " " || e.key === "Enter") {
+					cancelHold();
+				}
+				onKeyUp?.(e);
+			}}
+			onBlur={(e) => {
+				cancelHold();
+				onBlur?.(e);
+			}}
+			className={`relative inline-flex cursor-pointer select-none items-center justify-center gap-1.5 overflow-hidden rounded-lg px-3 py-1.5 text-xs font-semibold transition-transform active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 ${className}`}
+			style={{
+				backgroundColor: `color-mix(in oklab, ${activeTone} 14%, transparent)`,
+				color: confirmed
+					? "color-mix(in oklab, var(--lh-success) 54%, var(--foreground))"
+					: variant === "danger"
+					? "color-mix(in oklab, var(--lh-error) 66%, var(--foreground))"
+					: "var(--foreground)",
+				borderWidth: 1,
+				borderStyle: "solid",
+				borderColor: `color-mix(in oklab, ${activeTone} 55%, var(--border))`,
+				...style,
+			}}
+		>
+			<span
+				aria-hidden="true"
+				className="pointer-events-none absolute inset-y-0 left-0"
+				style={{
+					width: `${progress * 100}%`,
+					backgroundColor: `color-mix(in oklab, ${activeTone} 28%, transparent)`,
+					transition: progress === 0 ? "width 0.18s ease" : "none",
+				}}
+			/>
+			<span className="relative z-10 inline-flex items-center gap-1.5">
+				{confirmed && <Check aria-hidden="true" className="size-3.5" />}
+				{children}
+			</span>
+		</button>
+	);
+});
+
+/* ===== 24. Reaction Pop (b2-au-reaction-pop) ===== */
+interface ReactionPopItem {
+	id: number;
+	text: string;
+	dx: number;
+	colorVar: string;
+}
+
+const REACTION_POP_OFFSETS = [-42, 0, 42, -20, 22] as const;
+
+export function ReactionPop({
+	triggerKey,
+	kind,
+	active,
+	className = "",
+}: {
+	triggerKey?: string | number | null;
+	kind: "correct" | "wrong";
+	active?: boolean;
+	className?: string;
+}) {
+	const enabled = useUiEffect("b2-au-reaction-pop");
+	const reduced = useClientReducedMotion();
+	const on = (active ?? enabled) && !reduced;
+
+	const [pops, setPops] = useState<ReactionPopItem[]>([]);
+	const lastTriggerRef = useRef<string | number | null | undefined>(undefined);
+	const seqRef = useRef(0);
+	const timersRef = useRef<Set<number>>(new Set());
+
+	useEffect(() => {
+		const timers = timersRef.current;
+		return () => {
+			for (const tid of timers) window.clearTimeout(tid);
+			timers.clear();
+		};
+	}, []);
+
+	useEffect(() => {
+		if (!on) {
+			lastTriggerRef.current = triggerKey;
+			return;
+		}
+		if (triggerKey === undefined || triggerKey === null || triggerKey === "" || triggerKey === 0) {
+			return;
+		}
+		if (triggerKey === lastTriggerRef.current) return;
+		lastTriggerRef.current = triggerKey;
+
+		const seq = ++seqRef.current;
+		const labels = kind === "correct" ? ["✓ 漂亮", "+1"] : ["再核对", "差一点"];
+		const colorVar = kind === "correct" ? "--lh-success" : "--lh-error";
+		const batch: ReactionPopItem[] = labels.map((text, idx) => ({
+			id: seq * 10 + idx,
+			text,
+			dx: REACTION_POP_OFFSETS[(seq + idx) % REACTION_POP_OFFSETS.length] ?? 0,
+			colorVar,
+		}));
+		setPops((prev) => [...prev.slice(-4), ...batch]);
+		const tid = window.setTimeout(() => {
+			setPops((prev) => prev.filter((item) => !batch.some((b) => b.id === item.id)));
+			timersRef.current.delete(tid);
+		}, 1250);
+		timersRef.current.add(tid);
+	}, [on, triggerKey, kind]);
+
+	if (!on || pops.length === 0) return null;
+
+	return (
+		<div
+			aria-hidden="true"
+			className={`pointer-events-none absolute inset-0 z-40 overflow-visible ${className}`}
+		>
+			<AnimatePresence>
+				{pops.map((item) => (
+					<motion.span
+						key={item.id}
+						initial={{ opacity: 0, y: 12, x: item.dx, scale: 0.72 }}
+						animate={{ opacity: 1, y: -48, x: item.dx, scale: 1.04 }}
+						exit={{ opacity: 0, y: -80, scale: 0.9 }}
+						transition={{ duration: 0.92, ease: [0.22, 1, 0.36, 1] }}
+						className="font-ui absolute bottom-[40%] left-1/2 -translate-x-1/2 rounded-full bg-card px-2.5 py-0.5 text-[11px] font-semibold shadow-md"
+						style={{
+							color: `color-mix(in oklab, var(${item.colorVar}) 54%, var(--foreground))`,
+							borderWidth: 1,
+							borderStyle: "solid",
+							borderColor: `color-mix(in oklab, var(${item.colorVar}) 55%, var(--border))`,
+						}}
+					>
+						{item.text}
+					</motion.span>
+				))}
+			</AnimatePresence>
+		</div>
+	);
+}
+
+/* ===== 25. Mesh Gradient Overlay (b2-ld-mesh-drift) ===== */
+export function MeshGradientOverlay({
+	active,
+	className = "",
+}: {
+	active?: boolean;
+	className?: string;
+}) {
+	const enabled = useUiEffect("b2-ld-mesh-drift");
+	const reduced = useClientReducedMotion();
+	if (!(active ?? enabled) || reduced) return null;
+	return (
+		<div
+			aria-hidden="true"
+			className={`lh-fx-mesh-layer pointer-events-none fixed inset-0 z-0 overflow-hidden ${className}`}
+		>
+			<div className="lh-fx-mesh-cloud lh-fx-mesh-a" />
+			<div className="lh-fx-mesh-cloud lh-fx-mesh-b" />
+			<div className="lh-fx-mesh-cloud lh-fx-mesh-c" />
+		</div>
+	);
+}
+
+/* ===== 26. Breathing Vignette Overlay (b2-ld-vignette-breath) ===== */
+export function BreathingVignetteOverlay({
+	active,
+	className = "",
+}: {
+	active?: boolean;
+	className?: string;
+}) {
+	const enabled = useUiEffect("b2-ld-vignette-breath");
+	const reduced = useClientReducedMotion();
+	if (!(active ?? enabled) || reduced) return null;
+	return (
+		<div
+			aria-hidden="true"
+			className={`lh-fx-vignette pointer-events-none fixed inset-0 z-[1] ${className}`}
+		/>
+	);
+}

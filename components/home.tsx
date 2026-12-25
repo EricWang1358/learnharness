@@ -31,7 +31,7 @@ import { useOpeningImages } from "./opening-images";
 import { LearnerImageStrip } from "./learner-image-clipboard";
 import type { TurnUsage } from "@/src/core";
 import { useUiEffect } from "@/components/ui-effects/hooks";
-import { BackgroundBeams, LiquidButton, trackGlowPointer } from "@/components/ui-effects/primitives";
+import { BackgroundBeams, LiquidButton, PerspectiveGridOverlay, trackGlowPointer } from "@/components/ui-effects/primitives";
 
 const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
 
@@ -266,7 +266,12 @@ export function Home({
 			    untouched, and the chain table stays behind its button. */}
 			<div ref={bodyRef} data-page-main-body="" className="absolute inset-0 flex">
 			<div className="relative min-w-0 flex-1">
-			{rendering && <BackgroundBeams idPrefix="home" className="opacity-50" />}
+			{rendering && (
+				<>
+					<BackgroundBeams idPrefix="home" className="opacity-50" />
+					<PerspectiveGridOverlay className="opacity-45" />
+				</>
+			)}
 			<main className="absolute inset-0">
 				<NotesImportPolicy initial={importConcurrency}>
 				<OpenImportTopics.Provider value={workspace ? setReviewFile : null}>

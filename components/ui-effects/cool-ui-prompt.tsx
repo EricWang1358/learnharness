@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Sparkles, X } from "lucide-react";
-import { COOL_UI_PROMPT_VERSION } from "@/src/core";
+import { ALL_UI_EFFECT_IDS, COOL_UI_PROMPT_VERSION } from "@/src/core";
 import { useUiLanguage } from "@/components/ui-language";
 import { useUiEffects } from "./hooks.ts";
 import { BlurReveal, ShinyText } from "./primitives.tsx";
@@ -92,9 +92,10 @@ export function CoolUiPrompt({ disabled = false }: { disabled?: boolean }) {
 	if (!visible) return null;
 
 	const title = isZh ? "✨ 体验 Cool UI 特效版" : "✨ Try Cool UI Effects";
+	const count = ALL_UI_EFFECT_IDS.length;
 	const body = isZh
-		? "已为你默认开启精选的 21 项微交互与氛围动效（支持强度调节与 3 套自定义配置）。随时可在「设置 → UI 特效」中单独选择或一键全部关闭。"
-		: "21 curated micro-interactions and ambient effects are enabled by default (with intensity control and 3 custom preset slots). Customize or turn them all off anytime in Settings → UI Effects.";
+		? `已为你默认开启精选的 ${count} 项微交互与氛围动效（支持强度调节与 3 套自定义配置）。随时可在「设置 → UI 特效」中单独选择或一键全部关闭。`
+		: `${count} curated micro-interactions and ambient effects are enabled by default (with intensity control and 3 custom preset slots). Customize or turn them all off anytime in Settings → UI Effects.`;
 	const keepLabel = isZh ? "继续体验 Cool UI" : "Keep Cool UI";
 	const offLabel = isZh ? "全部关闭（恢复素颜）" : "Turn all off";
 	const settingsLabel = isZh ? "去设置自定义" : "Customize in Settings";

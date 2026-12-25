@@ -67,7 +67,7 @@ import {
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
 import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, trackReadingPosition, visibleFocused } from "@/components/dock-switch";
 import { useUiEffect } from "@/components/ui-effects/hooks";
-import { BlurReveal, LiquidButton, spawnRipple, trackGlowPointer } from "@/components/ui-effects/primitives";
+import { BlurReveal, CornerBrackets, LiquidButton, spawnRipple, trackGlowPointer } from "@/components/ui-effects/primitives";
 
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
 
@@ -1048,6 +1048,7 @@ function QuestionDockForm({
 			onPointerMove={glowEnabled ? trackGlowPointer : undefined}
 			className={cn("relative", glowEnabled && "lh-fx-glow-edge")}
 		>
+			<CornerBrackets />
 			<CaseMaterial key={toolCallId} input={input} />
 			{/* ONE subtree for both arrangements (identity is what keeps focus,
 			    the Other caret, scroll positions and an active drag across a

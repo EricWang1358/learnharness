@@ -22,7 +22,7 @@ import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
 import { useUiEffect } from "@/components/ui-effects/hooks";
-import { BlurReveal, ExpandablePanel, MagneticPill, SlidingNumber, TextMorph, trackGlowPointer } from "@/components/ui-effects/primitives";
+import { BlurReveal, CornerBrackets, ExpandablePanel, MagneticPill, MarkerHighlighter, SlidingNumber, TextMorph, trackGlowPointer } from "@/components/ui-effects/primitives";
 
 /**
  * The practice dock (practice sessions, owner design 2026-10-04): an
@@ -227,8 +227,9 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 			data-testid="practice-dock"
 			data-problem={problemCallId}
 			onPointerMove={glowEnabled ? trackGlowPointer : undefined}
-			className={cn(glowEnabled && "lh-fx-glow-edge")}
+			className={cn("relative", glowEnabled && "lh-fx-glow-edge")}
 		>
+			<CornerBrackets />
 			{!expanded && bar}
 			<div hidden={!expanded}>
 			{!customInput && <CaseMaterial key={problemCallId} input={input} />}
@@ -247,11 +248,11 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 							) : label}
 						</MagneticPill>
 					) : (
-						<span>
+						<MarkerHighlighter>
 							{retestProgress ? (
 								<>{uiText("错题复测")} · <SlidingNumber value={retestProgress} /></>
 							) : label}
-						</span>
+						</MarkerHighlighter>
 					)}
 					{expandableEnabled && (
 						<button

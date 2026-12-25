@@ -49,6 +49,7 @@ import { BrailleSpinner } from "@/components/braille-spinner";
 import { ToolPartRenderer, transcriptToolDisplay } from "@/components/plugin-renderers";
 import { useUiEffect } from "@/components/ui-effects/hooks";
 import {
+	LetterSpread,
 	MagneticPill,
 	ProgressiveBlurEdge,
 	ShinyText,
@@ -2295,7 +2296,7 @@ export function Chat({
 							data-plugin-chrome-title
 							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
 						>
-							{titleText}
+							<LetterSpread>{titleText}</LetterSpread>
 							</button>
 						</Hint>
 							{/* flex-1 spacer: keeps the chips at the right edge AND stays a
