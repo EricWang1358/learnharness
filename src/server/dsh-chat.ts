@@ -45,13 +45,16 @@ import { answerFailure, recoveredAnswerFailure, turnDiagnosticFor } from "./dsh-
 import { privateDshBetaRequested } from "./desktop-access.ts";
 import { rememberTurnFailure, settledTurnResponse, turnDiagnostic, turnFailure } from "./turn-runs.ts";
 import { persistTurn } from "./turn-service.ts";
-import { classroomDesktop, CourseError, courses } from "./dsh-workspaces.ts";
+import { classroomDesktop, CourseError, courses, hashText } from "./dsh-workspaces.ts";
+import { classroomSync } from "./dsh-classroom-sync.ts";
+import { sharedTeacherContext } from "./dsh-sync-book.ts";
 import { recordRetestOutcome, retestTurn, type RetestTurn } from "./dsh-retest-practice.ts";
 import { assertPracticeImageInput, assertPrivatePracticeResult, createPracticeLane, isPracticeInput, isPracticeMarker, practicePrompt, practiceToolResults, validatePracticeInput } from "./dsh-practice.ts";
 
 type Classroom = ReturnType<typeof startClassroom>;
 type DesktopLesson = { workspace: NonNullable<LessonSpec["workspace"]>; tasks: AssistantQueue; imageInput?: PracticeImageInput };
 interface Binding {
+	sharedTag?: string;
 	desktop?: DesktopLesson;
 	classroom: Classroom;
 	model: LessonSpec["model"];
@@ -540,6 +543,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			text: input.text, images: input.images, graphContext: legacy?.context ?? initialGraphContext(record), inputId: merged.at(-1)?.id, sideUpdates,
 		} : input.type === "steers" ? { text: HANDOFF_TEXT, inputId: input.steers[0]!.id, sideUpdates } : { text: "", sideUpdates };
 		const reports = !retry && !save && input.type !== "steers" ? activeBinding.desktop?.tasks.pendingReports(chatId) : undefined;
+		let sharedTag: string | undefined;
 		if (!retry && !save && activeBinding.desktop && input.type !== "steers") {
 			let evidence = "";
 			try { if (!activeBinding.linkScope) evidence = evidenceForTeacher({ ...record, messages: merged }, prompt.text); }
@@ -550,7 +554,10 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 					? checkFollowup(merged.at(-1), pendingQuestionOf(record.messages)?.input)
 					: probeFollowup(merged.at(-1));
 			}
-			prompt.graphContext = [prompt.graphContext, evidence, reports?.text, followup, retest?.instructions].filter(Boolean).join("\n") || undefined;
+			const shared = activeBinding.linkScope ? "" : sharedTeacherContext(chatId);
+			sharedTag = shared ? hashText(shared) : undefined;
+			const update = sharedTag !== activeBinding.sharedTag ? shared : "";
+			prompt.graphContext = [prompt.graphContext, update, evidence, reports?.text, followup, retest?.instructions].filter(Boolean).join("\n") || undefined;
 		}
 		practice?.begin(merged, () => !cancelled && claim?.isCurrent() === true, retest);
 		// Never pass history to prompt on retry: a failed answer consumed
@@ -561,6 +568,7 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 			? await classroom.answer(chatId, merged, stream, prompt)
 			: await classroom.prompt(chatId, prompt, stream, record.messages);
 		if (!claim?.isCurrent() || (practice && cancelled)) return;
+		if (sharedTag) activeBinding.sharedTag = sharedTag;
 		stage = "sync";
 		if (retry && (!result.receipt || !("ownerId" in result.receipt) || result.receipt.answerIds.at(-1) !== retry.answerId ||
 			!matchesAnswerReceipt(merged, result.receipt))) throw new Error("DSH answer receipt changed");
@@ -807,5 +815,6 @@ function persistLesson(chatId: string, merged: LhMessage[], result: LessonResult
 	const response = replies.find(m => m.role === "assistant");
 	const usage = response && lessonUsage(result, response.id);
 	if (usage) stores.chatStore.appendTurnUsage(chatId, usage);
+	if (classroomDesktop()) classroomSync().publish(chatId);
 	return { replies, snapshots };
 }

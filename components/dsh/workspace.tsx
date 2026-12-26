@@ -29,6 +29,7 @@ type Feedback = { text: string; error: boolean; course?: string };
 type EntryRefusal = { course: string; space: string; text: string };
 type Workspace = {
 	state?: WorkspaceView; space?: LearningSpace; current?: string;
+	sharedVersions?: Record<string, string>;
 	draft: Birth; setDraft: (v: Birth) => void;
 	reload: () => Promise<void>; pick: () => Promise<string | undefined>;
 	openFolder: (space: string, at?: string) => void;
@@ -63,7 +64,8 @@ function Desktop({ children }: { children: ReactNode }) {
 	const uiText = useUiText();
 	const pathname = usePathname();
 	const current = /^\/chat\/(?!new$)([a-zA-Z0-9_-]+)$/u.exec(pathname)?.[1];
-	const [state, setState] = useState<WorkspaceView>();
+	const [state, setState] = useState<WorkspaceView & { classroomSync?: boolean }>();
+	const [sharedVersions, setSharedVersions] = useState<Record<string, string>>({});
 	const [panel, show] = useState<Panel>();
 	const closePanelIfCurrent = useCallback((expected: Panel) => {
 		show(current => current === expected ? undefined : current);
@@ -131,6 +133,39 @@ function Desktop({ children }: { children: ReactNode }) {
 	useServerEvent("turn-started", schedule);
 	useServerEvent("turn-settled", schedule);
 	useServerResync(schedule);
+	// Reconcile on opening a workspace, on return from DSH, and during
+	// side-by-side use. Never reset a selected course, prompt or draft.
+	const roots = state?.classroomSync && state.spaces.map(s => [s.id, s.root, s.output].join("\0")).join("\n");
+	useEffect(() => {
+		if (!roots) return;
+		const controller = new AbortController();
+		let pending = false;
+		async function sync() {
+			if (pending || document.hidden || controller.signal.aborted) return;
+			pending = true;
+			try {
+				const result = await workspaceRequest<{ versions: Record<string, string>; added: number; unavailable: number }>(
+					{ action: "sync-courses" }, controller.signal);
+				if (controller.signal.aborted || !result.versions) return;
+				setSharedVersions(old => {
+					const next = result.unavailable ? { ...old, ...result.versions } : result.versions;
+					return JSON.stringify(old) === JSON.stringify(next) ? old : next;
+				});
+				if (result.added) schedule();
+			} catch { /* Offline workspaces retry on the next focus. */ }
+			finally { pending = false; }
+		}
+		void sync();
+		const timer = window.setInterval(sync, 12000);
+		document.addEventListener("visibilitychange", sync);
+		window.addEventListener("focus", sync);
+		return () => {
+			controller.abort();
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", sync);
+			window.removeEventListener("focus", sync);
+		};
+	}, [roots, schedule]);
 	useEffect(() => {
 		void reload();
 		window.addEventListener("focus", schedule);
@@ -238,13 +273,13 @@ function Desktop({ children }: { children: ReactNode }) {
 		[native, closeNative, nativeFailed],
 	);
 	const contextValue = useMemo<Workspace>(() => ({
-		state, space: activeSpace, current,
+		state, space: activeSpace, current, sharedVersions,
 		reload, act, notice, pick, openFolder, openNative, show, closePanelIfCurrent, library, manage, draft, setDraft, graphSpace, setGraphSpace,
 		panel: visiblePanel,
 		permissionCommand, attachReference, reference, openRetest,
 		native: nativeHandle,
 	}), [
-		state, activeSpace, current,
+		state, activeSpace, current, sharedVersions,
 		reload, act, notice, pick, openFolder, openNative, closePanelIfCurrent, library, draft, graphSpace,
 		visiblePanel, permissionCommand, attachReference, reference, openRetest, nativeHandle,
 	]);

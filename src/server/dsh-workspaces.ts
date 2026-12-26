@@ -18,12 +18,14 @@ export const hashText = (value: string) => createHash("sha256").update(value, "u
 export const validId = (id: unknown): id is string => typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,160}$/u.test(id)
 	&& !Object.hasOwn(Object.prototype, id);
 
+/** Host-only binding. The client API does not need the private library key. */
+export type CourseEntry = CoursePrefs & { syncId?: string; syncDirectory?: string };
 export interface SpaceIndex {
 	version: 1;
 	active?: string;
 	spaces: LearningSpace[];
 	flavor: Flavor;
-	courses: Record<string, CoursePrefs>;
+	courses: Record<string, CourseEntry>;
 	/** Only explicit title edits made while the course was busy are retried. */
 	pendingTitles?: Record<string, string>;
 	/** Write-ahead record for a directory rename and its task references. */
@@ -111,7 +113,7 @@ export function availableCourseFolder(index: SpaceIndex, space: LearningSpace, t
 export class CourseDirectory {
 	private readonly location: string;
 	readonly folder: string;
-	constructor(data: string) {
+	constructor(data: string, readonly syncRoot?: string) {
 		this.folder = path.join(/* turbopackIgnore: true */ data, "dsh-learn");
 		this.location = path.join(/* turbopackIgnore: true */ this.folder, "courses.json");
 	}

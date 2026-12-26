@@ -7,7 +7,8 @@ import { projectSessionEvidence } from "../core/session-evidence.ts";
 import { stripModelValueDebris } from "../core/value-debris.ts";
 import { getGraph } from "../core/graph.ts";
 import { stores } from "./stores.ts";
-import { courses, spaceById } from "./dsh-workspaces.ts";
+import { courses, hashText, spaceById } from "./dsh-workspaces.ts";
+import { sharedHistory } from "./dsh-sync-book.ts";
 
 /** A short cue on the answer already going to the prober. Free responses
  * have no client-side grade. Use the recorded tool and server cue flag,
@@ -178,7 +179,27 @@ export function mastery(spaceId?: string) {
 	const nodes = catalog.map(n => ({ ...n, provenance: n.provenance.filter(p => allowed(p.chatId)) }));
 	const records = [...readRecords(stores.chatStore.listChats().map(c => c.id).filter(allowed))];
 	const topics = classroomTopics(records, catalog);
-	return collectEvidence([...nodes, ...topics], records, [...catalog, ...topics]);
+	const result = collectEvidence([...nodes, ...topics], records, [...catalog, ...topics]);
+	for (const record of records) {
+		const history = sharedHistory(courses, record.id, index);
+		if (!history) continue;
+		const entries = new Map<string, MasteryEntry>();
+		for (const m of history.mastery) {
+			// A narrative progress note is readable, but never a quiz grade.
+			if (m.correct === null && !m.dontKnow) continue;
+			const name = m.name || record.title;
+			const entry = entries.get(name) ?? { id: "shared/" + record.id + "/" + hashText(name), name,
+				sources: [record.id], attempts: [] as MasteryEntry["attempts"] };
+			entry.attempts.unshift({ course: record.id, time: m.time, correct: m.correct,
+				...(m.weak && { weakEvidence: true as const }), ...(m.confidence != null && { confidence: m.confidence + "%" }) });
+			entries.set(name, entry);
+		}
+		for (const entry of entries.values()) {
+			entry.attempts = entry.attempts.slice(0, 8);
+			result.push(entry);
+		}
+	}
+	return result.sort((a, b) => (b.attempts[0]?.time ?? 0) - (a.attempts[0]?.time ?? 0));
 }
 
 /** Prefer clean attempts for the teacher's three available slots. Keep the
