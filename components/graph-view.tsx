@@ -83,7 +83,7 @@ import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
-import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
+import { clearExitGhost, INTERACTION_LAYER_Z_BASE, playExitGhost } from "@/components/host-dialog";
 import { useActivity } from "@/components/activity-dock";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { MenuShell } from "@/components/menu-shell.tsx";
@@ -333,6 +333,12 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
 	const rootRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
 	const popupLayer = usePopoverDismiss(rootRef, open, () => setOpen(false), { layerRootRef: panelRef });
+	useLayoutEffect(() => {
+		if (!open) return;
+		clearExitGhost("graph-cost-panel");
+		const panel = panelRef.current;
+		return () => { playExitGhost(panel, "lh-menu-exit", 110, "graph-cost-panel"); };
+	}, [open]);
 	return (
 		<div ref={rootRef} className="relative">
 			<Hint
@@ -344,7 +350,7 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
 				type="button"
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
-				className={`rounded-lg px-2 py-1 text-xs tabular-nums transition-colors hover:bg-accent ${
+				className={`rounded-lg px-2 py-1 text-xs tabular-nums transition-colors duration-150 ease-[var(--lh-ease-apple)] hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
 					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
 				}`}
 			>
@@ -352,7 +358,7 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
 			</button>
 			</Hint>
 			{open && (
-				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 max-h-[60vh] overflow-y-auto">
+				<div ref={panelRef} data-side="down" style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="lh-menu-enter absolute right-0 top-full mt-2 max-h-[60vh] overflow-y-auto">
 					<GraphCostPanel costs={costs} />
 				</div>
 			)}
@@ -380,7 +386,7 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 	// the pill and this panel must agree).
 	const { unpricedRuns } = displayCostTotals(costs);
 	return (
-		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border bg-card/95 p-3 text-xs shadow-lg backdrop-blur">
+		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border bg-card p-3 text-xs shadow-lg">
 			<div className="mb-2 flex items-baseline justify-between">
 				<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
 					{uiText("Graph pipeline costs")}
@@ -450,6 +456,12 @@ function GraphSettingsControl({
 	const rootRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
 	const popupLayer = usePopoverDismiss(rootRef, open, () => setOpen(false), { layerRootRef: panelRef });
+	useLayoutEffect(() => {
+		if (!open) return;
+		clearExitGhost("graph-settings-panel");
+		const panel = panelRef.current;
+		return () => { playExitGhost(panel, "lh-menu-exit", 110, "graph-settings-panel"); };
+	}, [open]);
 	const regionTuning = settings.regions;
 	const physicsTuning = settings.physics;
 	return (
@@ -464,7 +476,7 @@ function GraphSettingsControl({
 				aria-label={uiText("Graph display settings")}
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
-				className={`flex size-9 items-center justify-center rounded-xl border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
+				className={`flex size-9 items-center justify-center rounded-xl border bg-card shadow-lg transition-colors duration-150 ease-[var(--lh-ease-apple)] hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
 					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
 				}`}
 			>
@@ -483,7 +495,7 @@ function GraphSettingsControl({
 				// (pr-2.5) -> scrollbar -> 10px (p-2.5) -> panel edge. The
 				// scrollbar itself does NOT move: it stays pinned at the same
 				// distance from the panel's right border.
-				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card/85 p-2.5 shadow-lg backdrop-blur">
+				<div ref={panelRef} data-side="down" style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="lh-menu-enter absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card p-2.5 shadow-lg">
 					<div className="flex flex-col gap-2 overflow-y-auto pr-2.5">
 							{/* Size/zoom/region sliders: LADDER-mapped 0-100, step 10 (11
 							    stops, every DEFAULT dead-center at 50, every value a nice
@@ -835,7 +847,7 @@ export function GraphChromeRow({
 	return (
 		<>
 			{!isEmpty && (
-				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card px-1 py-[3px] shadow-lg">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
 						label={isDsh ? uiText("搜索知识点") : uiText("Search nodes")}
@@ -862,13 +874,13 @@ export function GraphChromeRow({
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
 			    container (36px band), between the search and Import. */}
-			{showChains && <div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+			{showChains && <div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card px-1 py-[3px] shadow-lg">
 					<Hint label={isDsh ? uiText("查看全部推理链") : uiText("Every reasoning chain")} side="bottom">
 						<button
 							type="button"
 							onClick={onOpenChains}
 							data-testid="open-chain-table"
-							className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
+							className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors duration-150 ease-[var(--lh-ease-apple)] hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
 						>
 							<ListTreeIcon className="size-3" />
 							{isDsh ? uiText("推理链") : uiText("Chains")}
@@ -1596,7 +1608,12 @@ export function GraphView({
 		const card = cardRef.current;
 		const container = containerRef.current;
 		if (!selected || !card || !container) return;
-		return observeNodeCardPosition(card, container, selected.anchor);
+		clearExitGhost("graph-node-card");
+		const stop = observeNodeCardPosition(card, container, selected.anchor);
+		return () => {
+			playExitGhost(card, "lh-menu-exit", 110, "graph-node-card");
+			stop?.();
+		};
 	}, [selected, isEmpty]);
 
 	const folderFilter = folderFilterSlot && !isEmpty && organization ? createPortal(
@@ -1761,7 +1778,7 @@ export function GraphView({
 			{pipelineRuns.map((run) => (
 				<div
 					key={run.id}
-					className="flex items-center gap-2 rounded-full border bg-card/85 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur"
+					className="lh-card-enter flex items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-xs text-muted-foreground shadow-lg"
 				>
 					<Loader2Icon className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
 					<span className="capitalize">{run.phase}</span>
@@ -1780,7 +1797,7 @@ export function GraphView({
 					// lh-no-drag: the card is placed anywhere on the canvas —
 					// when it lands in the top strip it must stay interactive
 					// over home.tsx's drag surface (2026-09-17).
-					className="lh-no-drag absolute z-10 max-h-[calc(100%-1rem)] w-80 max-w-[calc(100%-1rem)] overflow-y-auto overscroll-contain rounded-xl border bg-card p-4 text-left shadow-lg"
+					className="lh-no-drag lh-panel-enter absolute z-10 max-h-[calc(100%-1rem)] w-80 max-w-[calc(100%-1rem)] overflow-y-auto overscroll-contain rounded-xl border bg-card p-4 text-left shadow-lg"
 				>
 					{selectedAttempts && <div className="mb-2 text-xs text-muted-foreground">{isCourseAnswer(selected.node.id)
 						? uiText("课堂作答") : <>{uiText("Lesson plan")} · {uiText("先修关系")}</>}</div>}

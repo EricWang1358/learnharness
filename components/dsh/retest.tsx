@@ -15,6 +15,7 @@ import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 import { Hint } from "@/components/ui/hint";
 
 const statuses = { pending: "待复测", passed: "已通过", skipped: "已跳过" } satisfies Record<RetestStatus, string>;
+const statusTabs = Object.keys(statuses) as RetestStatus[];
 const reasons = {
 	incorrect: "答错", dontKnow: "不会", surrendered: "看了解答", solvedWithHints: "借助提示",
 	retest: "建议复测", skipped: "已跳过", weakEvidence: "选项有提示",
@@ -145,7 +146,8 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 	return <div className="ds-retest-layout">
 		<aside>
 			<div className="ds-retest-tabs" role="group" aria-label={t("复测状态")}>
-				{(Object.keys(statuses) as RetestStatus[]).map(s => <button key={s} data-retest-status={s}
+				<span className="ds-tab-pill" aria-hidden="true" style={{ transform: `translate3d(${statusTabs.indexOf(status) * 100}%, 0, 0)` }} />
+				{statusTabs.map(s => <button key={s} data-retest-status={s}
 					disabled={locked} aria-pressed={status === s} onClick={() => { if (status !== s) move(0, s); }}>
 					{t(statuses[s])} <span>{page?.counts[s] ?? "–"}</span>
 				</button>)}
@@ -159,7 +161,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 						aria-expanded={dates} disabled={locked} data-active={!!(from || to)} onClick={() => setDates(!dates)}><CalendarDays size={17} /></button>
 				</Hint>
 			</div>
-			{dates && <div className="ds-retest-dates">
+			{dates && <div className="ds-retest-dates lh-panel-enter">
 				<label>{t("开始日期")}<input type="date" data-testid="retest-from" value={from} max={to || undefined} disabled={locked}
 					onChange={e => { setFrom(e.target.value); move(0, status, true); }} /></label>
 				<label>{t("结束日期")}<input type="date" data-testid="retest-to" value={to} min={from || undefined} disabled={locked}

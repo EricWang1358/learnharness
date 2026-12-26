@@ -192,7 +192,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 							{hint && !draft.hint && <button className="ds-button" disabled={locked} onClick={() => patch({ hint: true })}>
 								<Lightbulb size={15} />{t("看提示")}</button>}
 						</div>
-						{draft.hint && hint && stage !== "revise" && <p className="ds-retest-cue">{t(hint)}</p>}
+						{draft.hint && hint && stage !== "revise" && <p className="ds-retest-cue lh-panel-enter">{t(hint)}</p>}
 						<div className="ds-retest-entry">
 							<textarea ref={input} data-testid="retest-answer" id="retest-answer"
 								aria-describedby={answerTooLong ? lengthWarningId : undefined}
@@ -206,12 +206,12 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 							<DictationBar dictation={voice} disabled={locked && !voice.active} compact />
 						</div>
 						{answerTooLong && <p id={lengthWarningId} className="ds-error">{t("作答内容过长，请缩短后再核对。")}</p>}
-						{stage === "revise" && <div className="ds-retest-cue" ref={feedback} data-testid="retest-revise" role="status">
+						{stage === "revise" && <div className="ds-retest-cue lh-panel-enter" ref={feedback} data-testid="retest-revise" role="status">
 							{t(hint ?? (problem.multiple ? "再核对每个选项是否都满足条件，留意漏选或多选。" : "还差一步。再看题目问的是什么，检查所选答案是否满足全部条件。"))}
 						</div>}
 						<p>{t(assisted || thinkFirst ? "看过选项、提示或订正后答对，会留在待复测里。独立答对后移入已通过。" : "独立答对后移入已通过。原课的作答记录会保留。")}</p>
 					</>}
-				{reading && <div ref={feedback} className="ds-retest-comparison" data-testid="retest-compare">
+				{reading && <div ref={feedback} className="ds-retest-comparison lh-panel-enter" data-testid="retest-compare">
 					<h3 role="status" data-passed={passed}>{passed && <CheckCircle2 size={18} />}
 						{t(skipped ? "本次已跳过" : done ? result : "请对照原题，自评本次作答")}</h3>
 					{showAnswer && <Comparison detail={detail} problem={problem} response={done ? detail.last?.answer : response} previous={draft.previous} />}
@@ -276,7 +276,7 @@ function Variant({ text, edit, locked, send, detail }: {
 	const space = w.state?.courses[detail.course]?.spaceId;
 	const name = w.state?.spaces.find(s => s.id === space)?.name;
 	const blocked = !model || zeroKeys || selectedModelUnavailable(catalog, model.provider + ":" + model.id);
-	return <div className="ds-retest-variant">
+	return <div className="ds-retest-variant lh-panel-enter">
 		<h3>{t("换个条件")}</h3>
 		<p>{t("确认后会将下方内容发给主讲并新建练习，可能产生模型费用。原题记录不变。")}</p>
 		<small>{name ?? t("待归入工作区")}{model && " · " + model.provider + " · " + model.id}</small>

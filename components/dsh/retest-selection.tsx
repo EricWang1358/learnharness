@@ -19,7 +19,7 @@ export function RetestPreview({ detail, selected, toggle, locked }: {
 }) {
 	const t = useUiText();
 	const problem = retestProblem(detail);
-	return <div className="ds-retest-scroll" data-testid="retest-preview">
+	return <div className="ds-retest-scroll lh-panel-enter" data-testid="retest-preview">
 		<div className="ds-retest-mode">
 			<span>{t("原题预览")}</span>
 			{detail.kind === "plugin" ? <small>{t("插件题仅支持预览，无法加入练习。")}</small> :

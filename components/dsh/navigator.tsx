@@ -246,7 +246,7 @@ function Library({ selected }: { selected: string }) {
 				<button className="ds-icon" aria-label={uiText("关闭全局课程")} disabled={busy} onClick={close}><X size={18} /></button>
 			</Hint>
 		</header>
-		{preview ? <div className="ds-scroll"><p>{preview.source} {uiText("· 只读预览")}</p><pre>{preview.excerpt || uiText("这节课没有可预览的对话文字。")}</pre></div> : <>
+		{preview ? <div className="ds-scroll lh-panel-enter"><p>{preview.source} {uiText("· 只读预览")}</p><pre>{preview.excerpt || uiText("这节课没有可预览的对话文字。")}</pre></div> : <>
 			<div className="ds-row ds-pad">
 				<label className="ds-search"><Search size={16} /><input ref={searchRef} aria-label={uiText("搜索全部课程")} value={query} onChange={e => search(e.target.value)} placeholder={uiText("搜索课名或本地路径")} /></label>
 				<DshPicker value={filter} onChange={setFilter} label={uiText("筛选课程")} options={[
@@ -254,7 +254,7 @@ function Library({ selected }: { selected: string }) {
 					...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.name, hint: s.root })),
 				]} />
 			</div>
-			<div className="ds-scroll">
+			<div className="ds-scroll lh-panel-enter">
 				{loadState === "error" && <div className="ds-error">
 					<p role="alert">{uiText("无法读取课程。")}</p>
 					<button type="button" className="ds-button" onClick={e => {

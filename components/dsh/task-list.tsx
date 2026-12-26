@@ -2,7 +2,7 @@
 import { DshPicker } from "./picker";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUpRight, ArrowUp, Bot, ChevronDown, ChevronRight, FileText, ListChecks, RotateCw, Square, Wrench } from "lucide-react";
+import { ArrowDown, ArrowUpRight, ArrowUp, Bot, ChevronRight, FileText, ListChecks, RotateCw, Square, Wrench } from "lucide-react";
 import { Streamdown } from "streamdown";
 import { useRouter } from "next/navigation";
 import { ACCESS_NAMES, assistantGroups, assistantIntent, requestsHandout, sumAssistantUsage, type AssistantInfo, type AssistantKind, type AssistantModel, type WorkspaceFile, type WorkspaceTrace } from "@/src/core";
@@ -126,7 +126,7 @@ function Job({ task: t, showCourse, compact = false }: { task: AssistantInfo; sh
 	}) : t.title;
 	return <div className={compact ? "ds-note-update" : "ds-job"} data-status={t.status} data-testid={compact ? "dsh-note-update" : "dsh-task"}>
 		<button className="ds-job-head" title={title} aria-expanded={open} onClick={() => set(!open)}>
-			{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{title}</b><small>{approvals.length ? uiText("等待审批") : uiText(labels[t.status])}</small>
+			<ChevronRight size={15} className={`transition-transform duration-150 ease-[var(--lh-ease-apple)] motion-reduce:transition-none ${open ? "rotate-90" : ""}`} /><b>{title}</b><small>{approvals.length ? uiText("等待审批") : uiText(labels[t.status])}</small>
 		</button>
 		{showCourse && <CourseLink task={t} />}
 		{t.stage !== labels[t.status] && <p>{uiText(t.stage)}</p>}
@@ -138,7 +138,7 @@ function Job({ task: t, showCourse, compact = false }: { task: AssistantInfo; sh
 		</>}
 		{!compact && t.summary && (open || t.kind === "work") && <TaskMarkdown text={t.kind === "work" ? (open && details?.summary || t.summary) : uiText(t.summary)} />}
 		{approvals.map(a => <Approval key={a.requestId} approval={a} />)}
-		{open && <div className="ds-detail">
+		{open && <div className="ds-detail lh-panel-enter">
 			{message && <p className="ds-error">{message}</p>}
 			{details && <>{details.request !== t.title && <p>{details.request}</p>}<small>{uiText(ACCESS_NAMES[t.permission])}{details.model && " · " + details.model.model} · {new Date(t.updated).toLocaleString(lang === "en" ? "en" : "zh-CN")}</small>
 				{details.tools.length > 0 && <Traces traces={details.tools} />}
@@ -170,7 +170,7 @@ function NoteCard({ tasks, showCourse }: { tasks: AssistantInfo[]; showCourse: b
 		(t === head && t.status === "failed") || w.state?.approvals.some(a => a.task === t.id));
 	return <div className="ds-job ds-note" data-status={head.status} data-testid="dsh-task">
 		<button className="ds-job-head" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-			{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{uiText("课堂笔记")}</b><small>{uiText(labels[head.status])}</small>
+			<ChevronRight size={15} className={`transition-transform duration-150 ease-[var(--lh-ease-apple)] motion-reduce:transition-none ${open ? "rotate-90" : ""}`} /><b>{uiText("课堂笔记")}</b><small>{uiText(labels[head.status])}</small>
 		</button>
 		{showCourse && <CourseLink task={head} />}
 		{!open && saved && <>

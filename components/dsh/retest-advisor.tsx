@@ -53,7 +53,7 @@ export function RetestAdvisor({ filters, goal, setGoal, selectable, plan, sugges
 			setLocked(false);
 		}
 	}
-	if (plan?.items.length) return <div className="ds-retest-advisor">
+	if (plan?.items.length) return <div key="plan" className="ds-retest-advisor lh-panel-enter">
 		<div className="ds-retest-advice-title">
 			<strong><WandSparkles size={15} />{t("AI 建议 · {count} 题").replace("{count}", String(plan.items.length))}</strong>
 			<button type="button" className="ds-link" data-testid="retest-revise" disabled={locked}
@@ -70,7 +70,7 @@ export function RetestAdvisor({ filters, goal, setGoal, selectable, plan, sugges
 		</div>
 		<small>{t("点题目预览原题。可取消勾选或补选其他题，按最终勾选开练。")}</small>
 	</div>;
-	return <div className="ds-retest-advisor">
+	return <div key="form" className="ds-retest-advisor lh-panel-enter">
 		<label htmlFor="retest-goal">{t("这次想复习什么？")}</label>
 		<textarea id="retest-goal" data-testid="retest-goal" rows={2} value={goal} disabled={locked}
 			placeholder={t("最近一周，挑 5 道中等难度的 Agent 简答题，优先练工具调用。")}

@@ -64,6 +64,31 @@ function appendExitGhost(host: HTMLElement, ghost: HTMLElement, lifetime: number
 	const timer = win.setTimeout(remove, lifetime);
 }
 
+type ScrollSnapshot = { top: number; left: number; descendants: Array<[number, number, number]> };
+
+function captureScrolls(root: HTMLElement): ScrollSnapshot {
+	const descendants: Array<[number, number, number]> = [];
+	const nodes = root.querySelectorAll("*");
+	for (let i = 0; i < nodes.length; i++) {
+		const node = nodes[i]!;
+		if (node.scrollTop > 0 || node.scrollLeft > 0) descendants.push([i, node.scrollTop, node.scrollLeft]);
+	}
+	return { top: root.scrollTop, left: root.scrollLeft, descendants };
+}
+
+function restoreScrolls(root: HTMLElement, snap: ScrollSnapshot): void {
+	if (snap.top > 0) root.scrollTop = snap.top;
+	if (snap.left > 0) root.scrollLeft = snap.left;
+	if (!snap.descendants.length) return;
+	const nodes = root.querySelectorAll("*");
+	for (const [index, top, left] of snap.descendants) {
+		const target = nodes[index];
+		if (!target) continue;
+		if (top > 0) target.scrollTop = top;
+		if (left > 0) target.scrollLeft = left;
+	}
+}
+
 /** Play a GPU-only non-interactive exit clone on unmount so conditionally
  * rendered portals animate out while real focus/ARIA/layer cleanup stays frame-0. */
 export function playExitGhost(el: HTMLElement | null, exitClass: string, durationMs: number, ownerKey?: string): void {
@@ -71,19 +96,21 @@ export function playExitGhost(el: HTMLElement | null, exitClass: string, duratio
 	if (el.querySelector("iframe, video, audio, object, embed")) return;
 	const host = el.parentElement?.isConnected ? el.parentElement : el.ownerDocument.body;
 	if (!host) return;
+	const scrolls = captureScrolls(el);
 	const clone = el.cloneNode(true) as HTMLElement;
 	stripCloneSemantics(clone);
 	// The placed popover selector otherwise outranks the exit animation.
 	clone.removeAttribute("data-placed");
 	clone.classList.remove("lh-menu-enter", "lh-backdrop-enter", "settings-dialog-pop", "lh-find-enter");
 	clone.classList.add(exitClass);
-	clone.scrollTop = el.scrollTop;
 	appendExitGhost(host, clone, durationMs + 30, ownerKey);
+	restoreScrolls(clone, scrolls);
 }
 
 function playDialogExitGhost(backdrop: HTMLElement | null, zIndex: number, ownerKey: string): void {
 	if (!backdrop || !shouldAnimateExit() || !backdrop.isConnected) return;
 	if (backdrop.querySelector("iframe, video, audio, object, embed")) return;
+	const scrolls = captureScrolls(backdrop);
 	const doc = backdrop.ownerDocument;
 	const wrapper = doc.createElement("div");
 	wrapper.style.position = "fixed";
@@ -105,6 +132,7 @@ function playDialogExitGhost(backdrop: HTMLElement | null, zIndex: number, owner
 	}
 	wrapper.appendChild(clone);
 	appendExitGhost(doc.body, wrapper, 160, ownerKey);
+	restoreScrolls(clone, scrolls);
 }
 type FrameProps = HTMLAttributes<HTMLElement> & { ref?: Ref<HTMLElement> };
 export interface HostDialogProps {

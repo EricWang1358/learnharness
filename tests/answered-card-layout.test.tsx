@@ -147,3 +147,55 @@ test("the question card stand-in mirrors the pending card: options, I don't know
 	assert.ok(ask.options.firstElementChild!.firstElementChild!.lastElementChild!.classList.contains("min-w-0"), "ask option label shrinks like the pending row");
 	assert.equal(ask.confidence, null);
 });
+
+test("answered card: swapping toolCallId in same slot resets layout cleanly and preserves solved columns offscreen", async () => {
+	measurements = 0; near = [];
+	const answer = buildAnswer(quizQD(), { values: ["Zero"], confidence: 70, thinking: "Gravity keeps acting." });
+	const host = document.createElement("div"); document.body.append(host);
+	const root = createRoot(host);
+	const renderCard = (toolCallId: string) => act(async () => root.render(
+		<AppearanceProvider initialAppearance={{ adaptiveQuestions: true }} initialTheme={DEFAULT_THEME}>
+			<AnsweredCard answer={answer} input={quizInput} toolCallId={toolCallId} />
+		</AppearanceProvider>,
+	));
+	const fireAll = async (isIntersecting: boolean) => {
+		await act(async () => {
+			for (const cb of [...near]) cb([{ isIntersecting }]);
+			await new Promise((r) => setTimeout(r, 5));
+		});
+	};
+	const savedFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+	try {
+		await renderCard("swap_A");
+		await fireAll(true);
+		const cardA = host.querySelector<HTMLElement>('[data-testid="answered-card"]')!;
+		assert.equal(cardA.getAttribute("data-question-layout"), "columns");
+
+		// Swap A -> B with identical geometry in the same mounted slot.
+		near = [];
+		await renderCard("swap_B");
+		const cardB = host.querySelector<HTMLElement>('[data-testid="answered-card"]')!;
+		assert.notEqual(cardB, cardA, "keyed AnsweredCardBody remounts cleanly per toolCallId");
+		assert.equal(cardB.getAttribute("data-question-layout"), "stacked", "B must not inherit A's layout before its own IO");
+		await fireAll(true);
+		assert.equal(cardB.getAttribute("data-question-layout"), "columns", "B solves to columns");
+		await fireAll(false);
+		assert.equal(cardB.getAttribute("data-question-layout"), "columns", "B keeps its own solved columns when offscreen");
+
+		// Swap B -> C while fonts are still loading (uncached).
+		Object.defineProperty(document, "fonts", {
+			configurable: true,
+			value: { status: "loading", ready: new Promise(() => {}) },
+		});
+		near = [];
+		await renderCard("swap_C");
+		await fireAll(true);
+		const cardC = host.querySelector<HTMLElement>('[data-testid="answered-card"]')!;
+		assert.equal(cardC.getAttribute("data-question-layout"), "stacked", "C must not show stale B columns while fonts load");
+	} finally {
+		if (savedFonts) Object.defineProperty(document, "fonts", savedFonts);
+		else Reflect.deleteProperty(document, "fonts");
+		await act(async () => root.unmount());
+		host.remove();
+	}
+});

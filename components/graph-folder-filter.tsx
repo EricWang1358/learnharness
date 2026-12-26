@@ -6,6 +6,7 @@ import { FolderIcon, FunnelIcon } from "lucide-react";
 import { graphFolderCheck, toggleGraphFolder, type SourceFolder, type SourceOrganization } from "@/src/core";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { useInteractionLayers, type CloseReason } from "@/components/interaction-layers";
+import { clearExitGhost, playExitGhost } from "@/components/host-dialog";
 import { Hint } from "@/components/ui/hint";
 import { TreeCheckbox } from "@/components/tree-presentation";
 import { cn } from "@/lib/utils";
@@ -60,6 +61,12 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 		setOpen(false);
 	}, []);
 	usePopoverDismiss(rootRef, open, close, { layerRootRef: panelRef });
+	useLayoutEffect(() => {
+		if (!open) return;
+		clearExitGhost("graph-folder-filter");
+		const panel = panelRef.current;
+		return () => { playExitGhost(panel, "lh-menu-exit", 110, "graph-folder-filter"); };
+	}, [open]);
 	const controls = () => Array.from(panelRef.current?.querySelectorAll<HTMLElement>("[data-folder-filter-control]:not(:disabled)") ?? []);
 	useLayoutEffect(() => {
 		if (!open || !enterAt.current) return;
@@ -133,7 +140,7 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 					className={cn(
 						"flex h-9 items-center gap-1.5 rounded-xl transition-colors hover:bg-accent",
 						activeCount > 0
-							? "border border-primary/60 bg-card/85 px-2.5 text-foreground shadow-lg backdrop-blur"
+							? "border border-primary/60 bg-card px-2.5 text-foreground shadow-lg"
 							: cn("w-[38px] justify-center", open ? "text-foreground" : "text-muted-foreground hover:text-foreground"),
 					)}
 				>
@@ -146,8 +153,8 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 			{/* The panel, not its trigger, paints above the graph's z-10
 			    controls and node card. It stays below covers and floating windows. */}
 			{open && (
-				<div ref={panelRef} role="group" aria-label={uiText("Show folders")} tabIndex={-1} data-testid="graph-folder-filter-panel"
-					className="absolute left-0 top-full z-20 mt-2 flex max-h-[60vh] w-64 flex-col rounded-xl border bg-card/85 p-2 shadow-lg backdrop-blur">
+				<div ref={panelRef} data-side="down" role="group" aria-label={uiText("Show folders")} tabIndex={-1} data-testid="graph-folder-filter-panel"
+					className="lh-menu-enter absolute left-0 top-full z-20 mt-2 flex max-h-[60vh] w-64 flex-col rounded-xl border bg-card p-2 shadow-lg">
 					<div className="mb-1 flex items-center justify-between gap-2 px-2">
 						<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{uiText("Show folders")}</span>
 						{activeCount > 0 && (

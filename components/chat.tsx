@@ -298,7 +298,7 @@ function DshWorkIndicator({ activity, prose }: { activity?: DshActivity; prose?:
 	}, [activity, prose]);
 	if (!activity && (!prose || prose !== pausedAt)) return null;
 	const label = uiText(activity === "question" ? "Preparing a question…" : "Processing…");
-	return <span data-testid="dsh-working" className="flex items-center gap-2 font-ui text-xs font-medium tracking-wide text-muted-foreground">
+	return <span data-testid="dsh-working" className="lh-card-enter flex items-center gap-2 font-ui text-xs font-medium tracking-wide text-muted-foreground">
 		<BrailleSpinner label={label} /><span aria-hidden>{label}</span>
 	</span>;
 }
@@ -311,7 +311,7 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	const morphEnabled = useUiEffect("mp-text-morph");
 	const label = process.env.LH_RELEASE_PREFIX === "dsh-" ? evaluating ? uiText("批改中…") : uiText("思考中…") : evaluating ? uiText("EVALUATING…") : uiText("THINKING…");
 	return (
-		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+		<span className="lh-card-enter flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 			<BrailleSpinner label={evaluating ? uiText("Evaluating") : uiText("Thinking")} />
 			{shinyEnabled ? (
 				<ShinyText live>
@@ -1010,9 +1010,10 @@ export const TranscriptMessageRow = memo(function TranscriptMessageRow({
 				{teach === pi ? <PhaseDivider phase="teach" /> : dividers.has(offset) ? <Separator className="my-3" /> : null}
 			</Fragment>;
 		});
-		if (!(isRestored || isOlder) || isLiveTail || m.parts.length <= PART_WINDOW_THRESHOLD) return nodes;
-		// Never move the already mounted opening tail into a new React parent.
-		return groupSettledParts(nodes, partStart, initialPartStart || m.parts.length - 10);
+		// Only prepended history can acquire a group parent. Demoting a live
+		// row to older must never reparent (and discard) its mounted editors.
+		if (!isRestored || initialPartStart <= 0 || partStart >= initialPartStart) return nodes;
+		return groupSettledParts(nodes, partStart, initialPartStart);
 	};
 
 	if (m.role === "user" && isSubagentSteer(m)) {
@@ -3067,29 +3068,29 @@ export function Chat({
 						    the THINKING placeholder by construction (the gate sits
 						    BEFORE beginTurn; the settle kick runs after endTurn). */}
 							{compacting && (
-								<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+								<span className="lh-card-enter flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 									<BrailleSpinner label={uiText("Compacting context")} />
 									{shinyEnabled ? <ShinyText live>{uiText("COMPACTING CONTEXT…")}</ShinyText> : <Shimmer duration={1}>{uiText("COMPACTING CONTEXT…")}</Shimmer>}
 								</span>
 							)}
 							{process.env.LH_RELEASE_PREFIX === "dsh-" && busy && !compacting ? (
 								<DshQuestionSlot key={chatId} chatId={chatId}>
-									{dshRetrying ? <span role="status">{uiText("正在重试…")}</span> :
+									{dshRetrying ? <span role="status" className="lh-card-enter">{uiText("正在重试…")}</span> :
 										error || pending || pendingPlugin ? null :
 										dshActivity || dshProse ? <DshWorkIndicator activity={dshActivity} prose={dshProse} /> :
 										(status === "submitted" || turnInFlight || rowAt(count - 1)?.role === "user") && <PendingTurnIndicator evaluating={evaluating} />}
 								</DshQuestionSlot>
 							) : dshRetrying ? (
-								<span role="status" data-testid="dsh-retry" className="flex items-center gap-2 font-ui text-xs font-medium text-muted-foreground">
+								<span role="status" data-testid="dsh-retry" className="lh-card-enter flex items-center gap-2 font-ui text-xs font-medium text-muted-foreground">
 									<BrailleSpinner label={uiText("Retrying")} />
 									{shinyEnabled ? <ShinyText live>{uiText("DSH IS RETRYING…")}</ShinyText> : <Shimmer duration={1}>{uiText("DSH IS RETRYING…")}</Shimmer>}
 								</span>
 							) : (status === "submitted" || turnInFlight) && (
 								<PendingTurnIndicator evaluating={evaluating} />
 							)}
-							{openingError && <p role="alert" className="text-sm text-destructive">{uiText(openingError)}</p>}
+							{openingError && <p role="alert" className="lh-card-enter text-sm text-destructive">{uiText(openingError)}</p>}
 							{error && (
-								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+								<div className="lh-card-enter flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
 									{error.diagnostic ? <DshTurnError key={error.diagnostic.at} diagnostic={error.diagnostic}
 										retryError={answerRetry && !error.message.startsWith("Answer saved.") ? error.message : undefined}
 										onRetry={answerRetry ? () => {
@@ -3144,7 +3145,7 @@ export function Chat({
 					onPreparePluginQuestion={preparePluginQuestion}
 					preparing={submissionRunner.occupied}
 					preparationStatus={<>
-						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
+						{preparationError && <p role="alert" className="lh-card-enter px-4 py-2 text-sm text-destructive">{preparationError}</p>}
 					</>}
 					pluginQuestion={pendingPlugin}
 					pluginDraft={pendingPlugin ? pluginQuestionDraft(pendingPlugin) : undefined}

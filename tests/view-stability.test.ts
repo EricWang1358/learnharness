@@ -17,7 +17,7 @@ import { reasoningGroups } from "../components/dsh-lesson-display.ts";
 import { authoritySignature, nativeAnalysis, SessionModel, settledPrefix, visibleQueuedSteers, visibleQueuedSteersByIds } from "../components/session-core.ts";
 import { parseHTML } from "linkedom";
 import { act, createElement, StrictMode, type ReactNode } from "react";
-import { hydrateRoot, type Root } from "react-dom/client";
+import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import type { StickToBottomContext } from "use-stick-to-bottom";
 import { computeRowBusy, TranscriptMessageRow, transcriptReader } from "../components/chat.tsx";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
@@ -1247,15 +1247,9 @@ describe("hydrated transcript windows", () => {
 		assert.equal(column.querySelectorAll("[data-item]").length, 65);
 	});
 
-	it("formats short Markdown before trailing markers on open and never downgrades it on append", async t => {
-		const { column, refs, render } = transcriptDom(t);
-		const message: LhViewMessage = {
-			id: "restored", role: "assistant",
-			parts: Array.from({ length: 21 }, (_, i) => i < 13
-				? { type: "text", text: `**line${i}**` } : { type: "step-start" }),
-		};
-		const row = (isLastMessage: boolean) => createElement(TranscriptMessageRow, {
-			key: message.id, message, messageIndex: 0, chatId: "test", isRestored: true, isOlder: !isLastMessage,
+	function assistantRow(message: LhViewMessage, refs: ReturnType<typeof transcriptDom>["refs"], isRestored: boolean) {
+		return (isLastMessage: boolean) => createElement(TranscriptMessageRow, {
+			key: message.id, message, messageIndex: 0, chatId: "test", isRestored, isOlder: !isLastMessage,
 			isLiveTail: false, busy: false, showTeachDivider: false, teachStep: -1,
 			activeMarkdownPartId: undefined, dshReplyId: undefined, dockedProblem: null, pendingPluginQuestionId: undefined,
 			malformedQuestions: [], hasPendingQuestion: false, compacting: false, blurRevealEnabled: false,
@@ -1265,6 +1259,46 @@ describe("hydrated transcript windows", () => {
 			onOpenPlan() {}, onOpenSideThread() {}, onGetSideCopyText: () => undefined, onRetryQuestion() {},
 			scrollContextRef: refs.scroll, transcriptColumnRef: refs.column,
 		});
+	}
+
+	it("preserves all six leading passages and an edited nested input when a live row becomes older", async t => {
+		const { column, refs, render } = transcriptDom(t);
+		const row = assistantRow({
+			id: "live", role: "assistant",
+			parts: Array.from({ length: 16 }, (_, i) => ({ type: "text", text: `line${i}` })),
+		}, refs, false);
+		await render([row(true)]);
+		const passages = () => [...column.querySelectorAll(".lh-source-passage")];
+		const before = passages();
+		assert.equal(before.length, 16);
+		// Model a plugin's private React root: its uncontrolled input must
+		// remain attached to the visible row, not a discarded subtree.
+		const host = column.ownerDocument.createElement("div");
+		before[0]!.append(host);
+		const editor = createRoot(host);
+		try {
+			await act(() => editor.render(createElement("input", { key: "draft", defaultValue: "initial" })));
+			const input = host.querySelector("input")!;
+			input.value = "unsaved solution";
+			await render([row(false), createElement("div", { key: "next" }, "new question")]);
+			const after = passages();
+			for (let i = 0; i < 6; i++) assert.equal(before[i] === after[i], true, `part ${i} remounted`);
+			assert.equal(column.querySelector("input"), input);
+			assert.equal(input.value, "unsaved solution");
+			assert.equal(column.querySelector("[data-settled-part-group]"), null);
+		} finally {
+			await act(() => editor.unmount());
+		}
+	});
+
+	it("formats short Markdown before trailing markers on open and never downgrades it on append", async t => {
+		const { column, refs, render } = transcriptDom(t);
+		const message: LhViewMessage = {
+			id: "restored", role: "assistant",
+			parts: Array.from({ length: 21 }, (_, i) => i < 13
+				? { type: "text", text: `**line${i}**` } : { type: "step-start" }),
+		};
+		const row = assistantRow(message, refs, true);
 		const opening = [row(true)];
 		assert.doesNotMatch(renderToString(opening), /\*\*line/);
 		await render(opening);

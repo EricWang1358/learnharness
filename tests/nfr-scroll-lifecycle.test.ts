@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { observeCodePreview } from "../components/plugin-renderers.tsx";
 import { useAnchoredPlacement } from "../components/anchored-popup-placement.ts";
 import { attachmentPopupPlacement, attachmentPopupWidth } from "../components/attach-files-button.tsx";
+import { clearExitGhost, playExitGhost } from "../components/host-dialog.tsx";
 import { FloatingWindow } from "../components/floating-window.tsx";
 import { SessionKindFilterGroup, SidebarProvider } from "../components/sidebar.tsx";
 
@@ -456,5 +457,62 @@ test("FloatingWindow keeps stateful plugin children mounted across float -> dock
 		for (const [key, descriptor] of saved) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
 		}
+	}
+});
+
+test("playExitGhost restores root and descendant scroll offsets after appending to host", () => {
+	const { window, document } = parseHTML(`<html><body><div id="host"><div id="dialog"><div class="inner"></div></div></div></body></html>`);
+	Object.assign(window, { matchMedia: () => ({ matches: false }) });
+	const savedWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+	Object.defineProperty(globalThis, "window", { value: window, configurable: true });
+	try {
+		const host = document.querySelector<HTMLElement>("#host")!;
+		const dialog = document.querySelector<HTMLElement>("#dialog")!;
+		const inner = document.querySelector<HTMLElement>(".inner")!;
+		Object.defineProperty(dialog, "isConnected", { value: true, configurable: true });
+		Object.defineProperty(host, "isConnected", { value: true, configurable: true });
+		dialog.scrollTop = 120;
+		dialog.scrollLeft = 12;
+		inner.scrollTop = 340;
+
+		const events: string[] = [];
+		const origAppend = host.appendChild.bind(host);
+		host.appendChild = ((node: Node) => {
+			events.push("append");
+			const out = origAppend(node);
+			const ghost = node as HTMLElement;
+			// Track writes made AFTER append (connected DOM accepts scrollTop).
+			let cloneTop = 0;
+			let cloneLeft = 0;
+			Object.defineProperty(ghost, "scrollTop", {
+				configurable: true,
+				get: () => cloneTop,
+				set: (v: number) => { events.push(`rootTop:${v}`); cloneTop = v; },
+			});
+			Object.defineProperty(ghost, "scrollLeft", {
+				configurable: true,
+				get: () => cloneLeft,
+				set: (v: number) => { events.push(`rootLeft:${v}`); cloneLeft = v; },
+			});
+			const cloneInner = ghost.querySelector<HTMLElement>(".inner")!;
+			let innerTop = 0;
+			Object.defineProperty(cloneInner, "scrollTop", {
+				configurable: true,
+				get: () => innerTop,
+				set: (v: number) => { events.push(`innerTop:${v}`); innerTop = v; },
+			});
+			return out;
+		}) as typeof host.appendChild;
+
+		playExitGhost(dialog, "lh-menu-exit", 110, "scroll-ghost");
+		assert.deepEqual(events, ["append", "rootTop:120", "rootLeft:12", "innerTop:340"]);
+		const ghost = host.querySelector<HTMLElement>('[data-exit-owner="scroll-ghost"]')!;
+		assert.equal(ghost.scrollTop, 120);
+		assert.equal(ghost.scrollLeft, 12);
+		assert.equal(ghost.querySelector<HTMLElement>(".inner")!.scrollTop, 340);
+		clearExitGhost("scroll-ghost");
+		assert.equal(host.querySelector('[data-exit-owner="scroll-ghost"]'), null);
+	} finally {
+		if (savedWindow) Object.defineProperty(globalThis, "window", savedWindow); else Reflect.deleteProperty(globalThis, "window");
 	}
 });

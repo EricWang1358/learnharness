@@ -156,7 +156,7 @@ export function PluginTextarea({ label, value, onChange, report, disabled, readO
 export function PluginDisclosure({ label, expanded, disabled, onChange, content, report, renderContent }: PluginDisclosureProps & { report: Report; renderContent: RenderContent }) {
 	return <Collapsible open={expanded} onOpenChange={next => request(onChange, next, report)} disabled={disabled}>
 		<CollapsibleTrigger asChild><Button data-plugin-disclosure-trigger="" type="button" variant="ghost" size="sm" disabled={disabled}>
-			<ChevronRightIcon aria-hidden className={cn("transition-transform", expanded && "rotate-90")} />{label}
+			<ChevronRightIcon aria-hidden className={cn("transition-transform duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none", expanded && "rotate-90")} />{label}
 		</Button></CollapsibleTrigger>
 		{expanded && <CollapsibleContent>{renderContent(content)}</CollapsibleContent>}
 	</Collapsible>;

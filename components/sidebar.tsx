@@ -353,6 +353,7 @@ export const SessionRow = memo(function SessionRow({
 	onOpen,
 	onPrefetch,
 	now,
+	meta,
 	kbdSelected = false,
 	onContextMenu,
 	depth = 0,
@@ -365,8 +366,9 @@ export const SessionRow = memo(function SessionRow({
 	onOpen: () => void;
 	/** Prefetch session route on hover/focus (optional so pure render tests stay router-free). */
 	onPrefetch?: () => void;
-	/** Shared timestamp from the list owner to avoid per-row Date allocations. */
 	now?: Date;
+	/** The list passes the formatted label, not a new Date on every refresh. */
+	meta?: string;
 	/** Folder depth in the sidebar tree (0 = unfiled). */
 	depth?: number;
 	/** Keyboard-cycle highlight (shortcut wave A: Alt+↑/↓ + Alt+Enter) —
@@ -400,7 +402,7 @@ export const SessionRow = memo(function SessionRow({
 			<SessionStatus busy={(chat.busy && (compact || !chat.pendingQuestion)) || chat.compacting} />
 			<span className={cn("min-w-0 flex-1", opening && "lh-opening-pulse")}>
 				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
-				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat, uiText, chinese, now)}</span>}
+				{!compact && <span className="block text-xs text-muted-foreground">{meta ?? sessionMeta(chat, uiText, chinese, now)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with
@@ -421,7 +423,7 @@ const SidebarSessionRow = memo(function SidebarSessionRow({
 	active,
 	opening,
 	kbdSelected,
-	now,
+	meta,
 	onOpenChat,
 	onPrefetchChat,
 	onContextMenuChat,
@@ -432,7 +434,7 @@ const SidebarSessionRow = memo(function SidebarSessionRow({
 	active: boolean;
 	opening: boolean;
 	kbdSelected: boolean;
-	now: Date;
+	meta: string | undefined;
 	onOpenChat: (id: string) => void;
 	onPrefetchChat: (id: string) => void;
 	onContextMenuChat: (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => void;
@@ -451,7 +453,7 @@ const SidebarSessionRow = memo(function SidebarSessionRow({
 			active={active}
 			opening={opening}
 			kbdSelected={kbdSelected}
-			now={now}
+			meta={meta}
 			onOpen={onOpen}
 			onPrefetch={onPrefetch}
 			onContextMenu={onContextMenu}
@@ -590,8 +592,28 @@ export function SessionKindFilterGroup({ kindFilter, setFilter, workspace }: {
 	);
 }
 
+// The list also feeds dialogs, so keep nonvisual summary fields current.
+// JSON recreates even unchanged per-session settings/model objects.
+function reconcileSessionRows(previous: ChatListItem[] | null, rows: ChatListItem[]) {
+	if (!previous) return rows;
+	const byId = new Map(previous.map(row => [row.id, row]));
+	const next = rows.map(row => {
+		const old = byId.get(row.id);
+		if (!old || old.title !== row.title || old.updatedAt !== row.updatedAt || old.kind !== row.kind
+			|| old.busy !== row.busy || old.compacting !== row.compacting || old.pendingQuestion !== row.pendingQuestion
+			|| old.pendingProblem !== row.pendingProblem || old.messageCount !== row.messageCount || old.phase !== row.phase
+			|| old.createdAt !== row.createdAt || !!old.settings !== !!row.settings
+			|| old.settings?.thinkingLevel !== row.settings?.thinkingLevel
+			|| old.settings?.model?.provider !== row.settings?.model?.provider
+			|| old.settings?.model?.id !== row.settings?.model?.id) return row;
+		return old;
+	});
+	return previous.length === next.length && next.every((row, i) => row === previous[i]) ? previous : next;
+}
+
 function SessionsSidebar() {
 	const uiText = useUiText();
+	const chinese = (useUiLanguage() ?? (isDsh ? "zh" : "en")) === "zh";
 	const w = useWorkspace();
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
@@ -677,6 +699,11 @@ function SessionsSidebar() {
 	// The keyboard walk follows the visible session rows in tree order.
 	const shown = useMemo(() => rows?.flatMap((r) => r.type === "session" ? [r.session] : []) ?? null, [rows]);
 
+	const rowMeta = useMemo(() => {
+		if (!shown || compactSessionList) return null;
+		return new Map(shown.map(chat => [chat.id, sessionMeta(chat, uiText, chinese, now)]));
+	}, [shown, compactSessionList, uiText, chinese, now]);
+
 	const [listRead, setListRead] = useState<"loading" | "ready" | "failed" | "retrying" | "recovered">("loading");
 	const listReadId = useId();
 	const retryButton = useRef<HTMLButtonElement>(null);
@@ -696,7 +723,8 @@ function SessionsSidebar() {
 			const focused = retryButton.current;
 			if (focused && document.activeElement === focused) retryFocusFrom.current = focused;
 			setNow(new Date());
-			setChats(removedDuringRead.size ? rows.filter(row => !removedDuringRead.has(row.id)) : rows);
+			const fetched = removedDuringRead.size ? rows.filter(row => !removedDuringRead.has(row.id)) : rows;
+			setChats(previous => reconcileSessionRows(previous, fetched));
 			setListRead(previous => previous === "retrying" ? "recovered" : "ready");
 		} catch {
 			// A failure is not an empty list. Keep any last valid snapshot.
@@ -712,7 +740,7 @@ function SessionsSidebar() {
 	useEffect(() => {
 		const onRenamed = (e: Event) => {
 			const { id, title } = (e as CustomEvent<{ id: string; title: string }>).detail;
-			setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, title } : c)) : prev));
+			setChats((prev) => (prev ? prev.map((c) => (c.id === id && c.title !== title ? { ...c, title } : c)) : prev));
 		};
 		window.addEventListener("lh:chat-renamed", onRenamed);
 		return () => window.removeEventListener("lh:chat-renamed", onRenamed);
@@ -736,14 +764,14 @@ function SessionsSidebar() {
 			if (running) {
 				if (chatsRef.current?.some((c) => c.id === id)) {
 					setNow(new Date());
-					setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, busy: true } : c)) : prev));
+					setChats((prev) => (prev ? prev.map((c) => (c.id === id && !c.busy ? { ...c, busy: true } : c)) : prev));
 				} else {
 					void refresh(); // the brand-new session: it isn't in the snapshot yet
 				}
 				return;
 			}
 			setNow(new Date());
-			setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, busy: false } : c)) : prev));
+			setChats((prev) => (prev ? prev.map((c) => (c.id === id && c.busy ? { ...c, busy: false } : c)) : prev));
 			void refresh(); // settle: the server snapshot is now truthful — land it now
 		};
 		window.addEventListener("lh:turn-state", onTurnState);
@@ -801,10 +829,16 @@ function SessionsSidebar() {
 	// Mark a click immediately. Next owns cancellation and the real active
 	// course, so an interrupted transition cannot leave a stale selection.
 	const [opening, setOpening] = useOptimistic<string | null>(null);
+	// Keep row callbacks stable without exposing an abandoned render to clicks.
+	const navigation = useRef({ opening, pathname, router, setOpening });
+	useLayoutEffect(() => {
+		navigation.current = { opening, pathname, router, setOpening };
+	}, [opening, pathname, router, setOpening]);
 	const prefetchCourse = useCallback((id: string) => {
-		router?.prefetch?.(`/chat/${id}`);
-	}, [router]);
+		navigation.current.router?.prefetch?.(`/chat/${id}`);
+	}, []);
 	const openCourse = useCallback((id: string) => {
+		const { opening, pathname, router, setOpening } = navigation.current;
 		setKbdId(null);
 		const href = `/chat/${id}`;
 		if (opening === id || (!opening && pathname === href)) return;
@@ -812,7 +846,7 @@ function SessionsSidebar() {
 			setOpening(id);
 			router.push(href);
 		});
-	}, [opening, pathname, router, setOpening]);
+	}, []);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 
@@ -1044,7 +1078,7 @@ function SessionsSidebar() {
 							active={pathname === `/chat/${c.id}`}
 							opening={opening === c.id}
 							kbdSelected={kbdId === c.id}
-							now={now}
+							meta={rowMeta?.get(c.id)}
 							onOpenChat={openCourse}
 							onPrefetchChat={prefetchCourse}
 							onContextMenuChat={openContext}

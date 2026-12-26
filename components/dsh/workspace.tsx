@@ -286,7 +286,7 @@ function Permissions({ course, requested, state, close }: {
 		pending(false);
 	};
 	return <HostDialog open aria-label={uiText("本课权限")} onClose={close}
-		backdropProps={{ className: "ds-access-backdrop" }} frame={<div className="ds ds-permissions" data-testid="dsh-permissions" />}>
+		backdropProps={{ className: "ds-access-backdrop" }} frame={<div className="ds ds-permissions settings-dialog-pop" data-testid="dsh-permissions" />}>
 		<h2>{uiText("本课权限")}</h2>
 		<p>{uiText("只影响这节课接下来的操作。已派发的助教任务仍使用原权限。")}</p>
 		{choices.map(o => <label key={o.value} data-selected={level === o.value}>

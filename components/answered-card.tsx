@@ -63,7 +63,19 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * client — the card reveals his answer, the committed correct answer, and
  * the explanation, with NO verdict chips (owner ruling 2026-09-27).
  */
-export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, input, toolCallId, explanationKey, restored = false }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; explanationKey?: string; restored?: boolean }) {
+export interface AnsweredCardProps {
+	answer: QuestionAnswerData;
+	input?: unknown;
+	toolCallId?: string;
+	explanationKey?: string;
+	restored?: boolean;
+}
+
+export const AnsweredCard = memo(function AnsweredCard(props: AnsweredCardProps) {
+	return <AnsweredCardBody key={props.toolCallId ?? ""} {...props} />;
+});
+
+function AnsweredCardBody({ answer: savedAnswer, input, toolCallId, explanationKey, restored = false }: AnsweredCardProps) {
 	const uiText = useUiText();
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
@@ -95,14 +107,15 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 	const [rem, setRem] = useState(16);
 	useEffect(() => {
 		const card = cardRef.current;
-		if (!adaptable || near || !card) return;
+		if (!adaptable || !card) return;
 		if (typeof IntersectionObserver !== "function") { setNear(true); return; }
 		const io = new IntersectionObserver((entries) => {
-			if (entries.some((e) => e.isIntersecting)) setNear(true);
-		}, { root: scrollParent(card), rootMargin: "100% 0px" });
+			const entry = entries.at(-1);
+			if (entry) setNear(entry.isIntersecting);
+		}, { root: scrollParent(card), rootMargin: "150% 0px" });
 		io.observe(card);
 		return () => io.disconnect();
-	}, [adaptable, near]);
+	}, [adaptable]);
 	useEffect(() => {
 		const card = cardRef.current;
 		if (!adaptable || !near || !card) return;
@@ -151,7 +164,14 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 			return { root: live.root, ...standIn, media: { question: live.question, options: live.options } };
 		},
 	});
-	const columns = layout?.kind === "columns" ? layout : null;
+	const lastLayoutRef = useRef<typeof layout>(null);
+	if (!adaptable) {
+		lastLayoutRef.current = null;
+	} else if (near && layout !== null) {
+		lastLayoutRef.current = layout;
+	}
+	const activeLayout = adaptable ? (near ? layout : lastLayoutRef.current) : null;
+	const columns = activeLayout?.kind === "columns" ? activeLayout : null;
 	const columnStyle: CSSProperties | undefined = columns
 		? { gridTemplateColumns: `minmax(0, 1fr) calc(${columns.answer}px - ${ANSWER_COLUMN_INSET_CSS})`, columnGap: COLUMN_GAP_CSS }
 		: undefined;
@@ -421,4 +441,4 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 		</div>
 		</>
 	);
-});
+}

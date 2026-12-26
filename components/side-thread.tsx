@@ -153,7 +153,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				close={onClose} closeLabel={uiText("Close side conversation")} />}
 			<div ref={scrollRef} data-side-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose">
 				{state.messages.map((message) => (
-					<div key={message.id} data-testid={message.role === "user" ? "side-learner-message" : "side-helper-message"} className={message.role === "user" ? "ml-auto flex w-fit max-w-[70%] flex-col gap-1.5 rounded-xl bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]" : "flex flex-col gap-1.5 text-sm"}>
+					<div key={message.id} data-testid={message.role === "user" ? "side-learner-message" : "side-helper-message"} className={message.role === "user" ? "lh-card-enter ml-auto flex w-fit max-w-[70%] flex-col gap-1.5 rounded-xl bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]" : "lh-card-enter flex flex-col gap-1.5 text-sm"}>
 						{message.quotes?.map((quote, index) => <Passage key={index} text={quote} citation={collectCitations(message.quoteCitations?.[index] ?? "")[0]?.citation} />)}
 						{message.role === "user" ? <p className="whitespace-pre-wrap font-medium">{message.text}</p> : <MessageResponse>{message.text}</MessageResponse>}
 						{message.stopped && <span className="font-ui text-xs text-muted-foreground">{uiText("Stopped")}</span>}
@@ -165,7 +165,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				{state.answering && <div data-testid="side-streaming-answer" className="text-sm">
 					{state.streamText ? <MessageResponse streaming>{state.streamText}</MessageResponse> : <BrailleSpinner label={uiText("Answering")} />}
 				</div>}
-				{state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
+				{state.error && <p role="alert" className="lh-card-enter text-xs text-destructive">{state.error}</p>}
 				{!state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
 					<button type="button" className="self-start font-ui text-xs text-muted-foreground hover:text-foreground" onClick={() => void onAsk("", true)}>{uiText("Retry answer")}</button>
 				)}
@@ -195,7 +195,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 							<button type="button" data-testid="side-dictation-toggle"
 								aria-label={dictation.active ? uiText("Stop side dictation") : uiText("Start side dictation")} aria-pressed={dictation.active}
 								disabled={dictation.blocked || dictation.phase === "stopping"} onClick={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.toggle(); }}
-								className={`flex size-7 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
+								className={`flex size-7 items-center justify-center rounded-md transition-[color,background-color,transform] duration-150 ease-[var(--lh-ease-apple)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
 								{dictation.active && dictation.cancel ? <Square aria-hidden="true" className="size-3.5" /> : <Mic aria-hidden="true" className="size-3.5" />}
 							</button>
 						</Hint>
@@ -204,7 +204,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					<Hint label={state.answering ? uiText("Stop side answer") : uiText("Send side question")} binding={state.answering ? undefined : "enter"} side="top">
 						<button type="button" aria-label={state.answering ? uiText("Stop side answer") : uiText("Send side question")}
 							disabled={!state.answering && !question.trim() && !dictation?.active} onClick={state.answering ? onStop : () => void submit()}
-							className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>
+							className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-[color,background-color,transform] duration-150 ease-[var(--lh-ease-apple)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>
 							{state.answering ? <Square aria-hidden="true" className="size-4" /> : <CornerDownLeft aria-hidden="true" className="size-5" />}
 						</button>
 					</Hint>

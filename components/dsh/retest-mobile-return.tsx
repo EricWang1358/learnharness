@@ -102,7 +102,7 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 				<button type="button" className="ds-icon" aria-label={t("关闭")} onClick={close}><X size={17} /></button>
 			</Hint>
 		</header>
-		{preview ? <div className="ds-mobile-content" data-testid="mobile-preview">
+		{preview ? <div key="preview" className="ds-mobile-content lh-panel-enter" data-testid="mobile-preview">
 			<div role="status"><strong>{preview.title}</strong>
 				<small>{t("匹配到 {count} 道原题，已排除手机上通过的题。").replace("{count}", String(preview.matches.length))}</small>
 			</div>

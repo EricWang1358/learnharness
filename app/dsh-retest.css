@@ -38,10 +38,11 @@
 	display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0;
 	background: var(--ds-side); border-right: 1px solid var(--ds-line); padding: 16px 12px 0;
 }
-.ds-retest-tabs { display: flex; border: 1px solid var(--ds-line); padding: 3px; border-radius: 11px; }
-.ds .ds-retest-tabs > button { flex: 1; border-radius: 8px; font-size: 12px; color: var(--ds-muted); min-height: 30px; padding: 2px 3px; }
-.ds-retest-tabs > button[aria-pressed="true"] { color: var(--ds-ink); background: var(--ds-surface); box-shadow: 0 1px 3px #12121217; font-weight: 600; }
-.ds-retest-tabs span { font-variant-numeric: tabular-nums; margin-left: 1px; }
+.ds-retest-tabs { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--ds-line); padding: 3px; border-radius: 11px; }
+.ds .ds-retest-tabs > button { position: relative; border-radius: 8px; font-size: 12px; color: var(--ds-muted); min-height: 30px; padding: 2px 3px; }
+.ds-retest-tabs > .ds-tab-pill { position: absolute; pointer-events: none; inset: 3px auto 3px 3px; width: calc((100% - 6px) / 3); border-radius: 8px; background: var(--ds-surface); box-shadow: 0 1px 3px #12121217; }
+.ds .ds-retest-tabs > button[aria-pressed="true"] { color: var(--ds-ink); font-weight: 600; }
+.ds-retest-tabs button span { font-variant-numeric: tabular-nums; margin-left: 1px; }
 .ds-retest-filters, .ds-retest-bulk, .ds-retest-bulk label, .ds-retest-count { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ds-retest-filters .ds-icon:is([aria-expanded=true],[data-active=true]) { background: var(--ds-hover); color: var(--ds-ink); }
 .ds-retest-search { display: flex; position: relative; align-items: center; min-width: 0; flex: 1; }
@@ -297,9 +298,11 @@
 	.ds-retest-list { min-height: 62px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-	.ds-retest-tabs > button,
-	.ds-retest-row > button {
-		transition: transform 100ms var(--lh-ease-apple);
+	.ds-retest-tabs > .ds-tab-pill { transition: transform 200ms var(--lh-ease-apple); }
+	.ds-retest-tabs > button { transition: transform 100ms var(--lh-ease-apple); }
+	.ds-mobile-help summary svg { transition: transform 150ms var(--lh-ease-apple); }
+	.ds-retest-options label, .ds-retest-row > button {
+		transition: background-color 140ms var(--lh-ease-apple), border-color 140ms var(--lh-ease-apple), transform 100ms var(--lh-ease-apple);
 	}
 	.ds-retest-tabs > button:active:not(:disabled):not([aria-disabled="true"]),
 	.ds-retest-row > button:active:not(:disabled):not([aria-disabled="true"]) {
