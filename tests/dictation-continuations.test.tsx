@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Home } from "../components/home.tsx";
 import { DraftShell } from "../components/new-session.tsx";
 import { Chat } from "../components/chat.tsx";
-import { appendToPrimaryInput, joinDictation } from "../components/dictation.tsx";
+import { appendToPrimaryInput, joinDictation, METER_TICK_MS } from "../components/dictation.tsx";
 import { readPathInput } from "../components/path-input-dom.ts";
 import { PluginStandardComposer } from "../components/plugin-composer.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
@@ -234,6 +234,50 @@ test("a speech-only separator never joins a dropped file path onto an existing a
 		await act(async () => { assert.ok(appendToPrimaryInput("`/synthetic/notes.pdf`")); });
 		assert.equal(readPathInput(field(answer)), "第一句。 `/synthetic/notes.pdf`");
 		assert.equal(f.uploads(), 1);
+	} finally { await f.close(); }
+});
+
+test("reading mic shows recent input levels only during its own recording", async t => {
+	const prefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	t.after(() => {
+		if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = prefix;
+	});
+	const messages = teachingCheck();
+	const f = await fixture("/chat/one", <Chat chatId="one" title="Synthetic lesson" initialMessages={messages} />, messages);
+	try {
+		t.mock.timers.enable({ apis: ["setInterval"] });
+		const mic = () => document.querySelector<HTMLButtonElement>('[data-testid="reading-dictation-toggle"]')!;
+		const heights = () => Array.from(mic().querySelectorAll<HTMLElement>('span[aria-hidden="true"] > span'), bar => parseInt(bar.style.height));
+		const sample = async (rms?: number, ticks = 1) => act(async () => {
+			if (rms !== undefined) Worklet.current.port.onmessage({ data: { type: "level", rms } });
+			t.mock.timers.tick(METER_TICK_MS * ticks);
+		});
+		assert.deepEqual(heights(), []);
+		await f.click(mic());
+		const silence = heights();
+		assert.ok(silence.length > 0 && silence.every(height => height === 2));
+		// The desktop clock flag is read at module load, before this fixture sets the prefix.
+		assert.equal(!!document.querySelector('[data-testid="reading-thinking-field"] [role="timer"]'), prefix === "dsh-");
+		await sample(0.01);
+		await sample(0.2);
+		const [quiet, loud] = heights().slice(-2);
+		assert.ok(quiet !== undefined && loud !== undefined && quiet > 2 && loud > quiet && loud <= 16);
+		await sample(0, silence.length);
+		assert.deepEqual(heights(), silence);
+		await sample(0.2);
+		await f.click(document.querySelector<HTMLButtonElement>('[data-testid="reading-dictation-cancel"]')!);
+		assert.deepEqual(heights(), []);
+		assert.equal(f.uploads(), 0);
+		await f.click(mic());
+		await sample();
+		assert.deepEqual(heights(), silence, "do not reuse the last recording's level");
+		await f.click(mic());
+		assert.ok(mic().disabled);
+		assert.deepEqual(heights(), []);
+		await f.settle(Response.json({ text: "spoken note" }));
+		assert.equal(field('[data-testid="reading-thinking-field"] [data-file-path-input]').textContent, "spoken note");
 	} finally { await f.close(); }
 });
 

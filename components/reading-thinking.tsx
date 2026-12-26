@@ -2,13 +2,29 @@
 
 import { useUiText } from "./ui-language";
 import { Hint } from "@/components/ui/hint";
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
-import { DictationStatus, joinDictation, useDictationTarget, type Dictation, type DraftAppender } from "@/components/dictation";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { Loader2Icon, MicIcon } from "lucide-react";
+import { DictationStatus, joinDictation, METER_TICK_MS, rmsToMeter, useDictationTarget, type Dictation, type DraftAppender } from "@/components/dictation";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput } from "@/components/path-input";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+
+// Keep meter ticks local: the editable draft shouldn't render at audio cadence.
+function ReadingMeter({ levelRef }: Pick<Dictation, "levelRef">) {
+	const [levels, setLevels] = useState(() => Array<number>(9).fill(0));
+	useEffect(() => {
+		const timer = setInterval(() => {
+			const level = rmsToMeter(levelRef.current);
+			setLevels(previous => [...previous.slice(1), level]);
+		}, METER_TICK_MS);
+		return () => clearInterval(timer);
+	}, [levelRef]);
+	return <span aria-hidden="true" className="flex h-4 items-center gap-[3px]">
+		{levels.map((level, i) => <span key={i} className="w-0.5 rounded-full bg-current transition-[height] duration-75 motion-reduce:transition-none"
+			style={{ height: 2 + Math.round(level * 14), opacity: level === 0 ? 0.65 : 1 }} />)}
+	</span>;
+}
 
 /**
  * The reading-thinking field (owner design 2026-10-03, "two questions per
@@ -72,6 +88,7 @@ export function ReadingThinkingField({
 	useDictationTarget(append, claim);
 	const owns = dictation?.destinationId === "reading";
 	const active = owns && dictation.active;
+	const recording = active && dictation.phase === "recording";
 	const stopping = active && dictation.phase === "stopping";
 	const label = stopping ? uiText("转写中") : active ? uiText("停止录音并填入阅读思路") : uiText("语音输入阅读思路");
 	return (
@@ -132,16 +149,18 @@ export function ReadingThinkingField({
 					}
 				}}
 				placeholder={uiText("Whatever comes to mind as you read.")}
-				className={`field-sizing-content lh-input max-h-40 w-full resize-none bg-transparent py-0.5 outline-none placeholder:text-muted-foreground/70${dictation ? " pr-8" : ""}`}
+				className={`field-sizing-content lh-input max-h-40 w-full resize-none bg-transparent py-0.5 outline-none placeholder:text-muted-foreground/70${recording ? " pr-14" : dictation ? " pr-8" : ""}`}
 			/>
 			{dictation && <Hint label={label} side="top">
 				<button type="button" data-testid="reading-dictation-toggle"
 					aria-label={label} aria-pressed={active}
 					disabled={stopping || (dictation.active && !owns)}
 					onClick={() => dictation.toggleFor({ id: "reading", append })}
-					className="absolute right-2 bottom-1.5 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-destructive/10 aria-pressed:text-destructive disabled:opacity-50">
-					{stopping ? <Loader2Icon className="size-4 animate-spin" /> : active
-						? <SquareIcon className="size-3.5 fill-current" /> : <MicIcon className="size-4" />}
+					className={`absolute right-2 bottom-1.5 inline-flex h-7 items-center justify-center rounded-md transition-colors disabled:opacity-50 ${recording ? "w-14 cursor-pointer active:bg-destructive/30" : "w-7"} ${active
+						? "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:bg-destructive/20"
+						: "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
+					{recording ? <ReadingMeter levelRef={dictation.levelRef} /> : active
+						? <Loader2Icon className="size-4 animate-spin" /> : <MicIcon className="size-4" />}
 				</button>
 			</Hint>}
 			{owns && dictation.error && <div role="alert" className="mt-1 pr-8 text-xs text-destructive">{dictation.error}</div>}

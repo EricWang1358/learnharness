@@ -212,6 +212,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		captureFailureRef.current = undefined;
 		stopMic();
 		workletRef.current?.disconnect(); workletRef.current = null;
+		levelRef.current = 0;
 		let appended: unknown;
 		let deliveryFailure = appendPendingRef.current;
 		if (deliveryFailure) failure = { error: new DOMException("Dictation transcript delivery canceled", "AbortError") };
