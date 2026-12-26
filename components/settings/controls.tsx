@@ -116,12 +116,37 @@ export function SettingsSegmentedControl<T extends string>({ label, options, val
 	testidPrefix?: string;
 	onChange: (value: T) => void;
 }) {
-	return <div role="radiogroup" aria-label={label} className="flex rounded-lg border border-border/60 bg-muted/30 p-0.5">
-		{options.map(option => <button key={option.value} type="button" role="radio" aria-checked={option.value === value}
+	const groupRef = useRef<HTMLDivElement>(null);
+	const buttonRefs = useRef(new Map<T, HTMLButtonElement>());
+	const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
+	const optionsKey = options.map(option => option.value).join("|");
+	useLayoutEffect(() => {
+		const group = groupRef.current;
+		const active = buttonRefs.current.get(value);
+		if (!group || !active) { setPill(null); return; }
+		const measure = () => {
+			const width = active.offsetWidth;
+			if (width <= 0) return;
+			const left = active.offsetLeft;
+			setPill(prev => prev && prev.left === left && prev.width === width ? prev : { left, width });
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(group);
+		for (const el of buttonRefs.current.values()) observer.observe(el);
+		return () => observer.disconnect();
+	}, [value, optionsKey]);
+	return <div ref={groupRef} role="radiogroup" aria-label={label} className="relative flex rounded-lg border border-border/60 bg-muted/30 p-0.5">
+		{pill && <span aria-hidden="true" data-segment-pill=""
+			className="pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-md bg-background shadow-sm transition-[transform,width] duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none"
+			style={{ width: pill.width, transform: `translate3d(${pill.left}px, 0, 0)` }} />}
+		{options.map(option => <button key={option.value} ref={node => { if (node) buttonRefs.current.set(option.value, node); else buttonRefs.current.delete(option.value); }}
+			type="button" role="radio" aria-checked={option.value === value}
 			data-testid={testidPrefix ? `${testidPrefix}-${option.value}` : undefined} data-option-value={option.value}
 			disabled={disabled || option.disabled} onClick={() => onChange(option.value)}
-			className={cn("h-8 rounded-md px-3 text-sm font-medium transition-colors",
-				option.value === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+			className={cn("relative z-10 h-8 rounded-md px-3 text-sm font-medium transition-colors duration-150 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+				option.value === value ? cn("text-foreground", !pill && "bg-background shadow-sm") : "text-muted-foreground hover:text-foreground")}>
 			{option.label}
 		</button>)}
 	</div>;
@@ -171,7 +196,7 @@ export function Toggle({
 				if (!event.defaultPrevented && !pending && !disabled) onChange(!checked);
 			}}
 			className={cn(
-				"relative h-4.5 w-8 shrink-0 rounded-full border border-border transition-colors",
+				"group/toggle relative h-4.5 w-8 shrink-0 rounded-full border border-border transition-colors duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
 				// Owner (2026-09-20): on is a gray track with a WHITE disc (a full-white
 				// track was too loud); off stays the muted track. Theme wave: the on
 				// track is the theme accent (Default's accent IS that gray).
@@ -186,8 +211,8 @@ export function Toggle({
 				// only the knob's face changes (the invert affordance).
 				<span
 					className={cn(
-						"absolute left-0 top-0.5 flex size-3 items-center justify-center rounded-full transition-transform",
-						checked ? "translate-x-4 text-foreground" : "translate-x-0.5 text-muted-foreground",
+						"absolute left-0 top-0.5 flex size-3 items-center justify-center rounded-full transition-transform duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+						checked ? "origin-right translate-x-4 text-foreground group-active/toggle:scale-x-110 motion-reduce:group-active/toggle:scale-x-100" : "origin-left translate-x-0.5 text-muted-foreground group-active/toggle:scale-x-110 motion-reduce:group-active/toggle:scale-x-100",
 					)}
 				>
 					{discIcon}
@@ -195,10 +220,10 @@ export function Toggle({
 			) : (
 				<span
 					className={cn(
-						"absolute left-0 top-0.5 size-3 rounded-full transition-transform",
+						"absolute left-0 top-0.5 size-3 rounded-full transition-[transform,background-color] duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
 						// 2px inset from each inner edge, both states (owner round: the on
 						// disc used to touch the pill's right edge).
-						checked ? "translate-x-4 bg-foreground" : "translate-x-0.5 bg-muted-foreground",
+						checked ? "origin-right translate-x-4 bg-foreground group-active/toggle:scale-x-110 motion-reduce:group-active/toggle:scale-x-100" : "origin-left translate-x-0.5 bg-muted-foreground group-active/toggle:scale-x-110 motion-reduce:group-active/toggle:scale-x-100",
 					)}
 				/>
 			)}

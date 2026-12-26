@@ -1,4 +1,5 @@
 "use client";
+import { playExitGhost } from "../host-dialog";
 import { DshPicker } from "./picker";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { useOptionalInteractionLayers } from "../interaction-layers";
@@ -311,19 +312,62 @@ function Mastery() {
 	</>;
 }
 
+const panelTabs = ["tasks", "files", "tools", "mastery"] as const;
+
 export function WorkspacePanel() {
 	const uiText = useUiText();
 	const w = useWorkspace();
 	const layers = useOptionalInteractionLayers();
 	const [width, resize] = useState(420);
 	const stops = useInterludeStops();
-	if (!w?.panel) return null;
-	const { course, tab } = w.panel;
+	// Only the slot survives a close. Unmount editors, shortcuts, portal owners
+	// and file readers immediately; never keep a live panel on the old route.
+	const slot = useRef<HTMLDivElement>(null);
+	const current = w?.current;
+	const capturePanel = useCallback((node: HTMLElement | null) => {
+		if (!node) return;
+		const host = node.parentElement;
+		return () => {
+			if (!host || !node.isConnected) return;
+			const scroll = node.querySelector(".ds-scroll");
+			playExitGhost(node, "ds-panel-exit", 150);
+			const ghost = host.querySelector(".ds-panel-exit");
+			ghost?.removeAttribute("data-right-panel");
+			const copy = ghost?.querySelector(".ds-scroll");
+			if (copy && scroll) copy.scrollTop = scroll.scrollTop;
+		};
+	}, []);
+	const visible = Boolean(w?.panel);
+	const previousCourse = useRef(current);
+	useLayoutEffect(() => {
+		// StrictMode ref replay, rapid reopen or route switch: don't leave a
+		// duplicate paint layer sitting behind the new course.
+		if (visible || previousCourse.current !== current) slot.current?.querySelector(".ds-panel-exit")?.remove();
+		previousCourse.current = current;
+	}, [visible, current]);
+	if (!w) return null;
+	return <div ref={slot} className="ds-panel-slot" data-open={visible} inert={!visible} aria-hidden={!visible}
+		style={{ "--ds-panel-width": `${width}px` } as React.CSSProperties}>
+		{w.panel && <PanelBody w={w} panel={w.panel} capturePanel={capturePanel} resize={resize} stops={stops} uiText={uiText} layers={layers} />}
+	</div>;
+}
+
+function PanelBody({ w, panel, capturePanel, resize, stops, uiText, layers }: {
+	w: NonNullable<ReturnType<typeof useWorkspace>>;
+	panel: Panel;
+	capturePanel: React.RefCallback<HTMLElement>;
+	resize: (width: number) => void;
+	stops: ReturnType<typeof useInterludeStops>;
+	uiText: ReturnType<typeof useUiText>;
+	layers: ReturnType<typeof useOptionalInteractionLayers>;
+}) {
+	const { course, tab } = panel;
+	const selected = panelTabs.findIndex(value => value === tab);
 	const Icon = tabs[tab].icon;
 	const session = course || w.current;
 	const traces = session && w.state?.traces[session] || [];
 	const jump = (v: Exclude<Panel["tab"], "question">) => w.show({ tab: v, course: session });
-	return <aside aria-label={uiText(tabs[tab].name)} className="ds ds-panel" style={{ width }} data-testid="dsh-panel"
+	return <aside ref={capturePanel} aria-label={uiText(tabs[tab].name)} className="ds ds-panel" data-testid="dsh-panel"
 		data-right-panel={tab === "question" ? "" : undefined} onKeyDown={event => {
 			if (tab !== "question" || event.key !== "Escape" || event.defaultPrevented ||
 				event.nativeEvent.isComposing || layers?.isEscapeOwned(event)) return;
@@ -348,14 +392,17 @@ export function WorkspacePanel() {
 				}} aria-label={uiText("关闭右栏")} data-testid="dsh-close-panel"><X size={18} /></button>
 			</Hint>
 		</header>
-		{session && tab !== "question" && <nav>{(["tasks","files","tools","mastery"] as const).map(v => <button key={v} onClick={() => jump(v)} aria-pressed={tab === v}>{uiText(tabs[v].name)}</button>)}</nav>}
+		{session && tab !== "question" && <nav>
+			{selected >= 0 && <span className="ds-tab-pill" aria-hidden="true" style={{ transform: `translate3d(${selected * 100}%, 0, 0)` }} />}
+			{panelTabs.map(v => <button key={v} onClick={() => jump(v)} aria-pressed={tab === v}>{uiText(tabs[v].name)}</button>)}
+		</nav>}
 		<div className="ds-scroll">
 			<div key={tab} className="lh-panel-enter min-h-full">
 			{tab === "tasks" && <Tasks course={course} />}
 			{tab === "mastery" && <Mastery />}
 			{course && tab === "files" && <Files key={course} course={course} />}
 			{course && tab === "create" && <Creator key={course} course={course} stops={stops} />}
-			{w.panel.tab === "question" && <Creator key={JSON.stringify([course, w.panel.question])} course={w.panel.course} question={w.panel.question} stops={stops} />}
+			{panel.tab === "question" && <Creator key={JSON.stringify([course, panel.question])} course={panel.course} question={panel.question} stops={stops} />}
 			{course && tab === "tools" && <>
 				<div className="ds-row"><strong>{uiText("当前会话")}</strong><AccessControl course={course} /></div>
 				<button className="ds-button" onClick={() => w.permissionCommand("/permission", course)}>{uiText("查看沙箱和审批规则 · /permission")}</button>

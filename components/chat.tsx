@@ -117,7 +117,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { PART_WINDOW_THRESHOLD, pinTranscriptTail, snapReasoningStart, TranscriptHistory, TranscriptPartWindow } from "@/components/transcript-history";
+import { groupSettledParts, PART_WINDOW_THRESHOLD, pinTranscriptTail, snapReasoningStart, TranscriptHistory, TranscriptPartWindow } from "@/components/transcript-history";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
@@ -1000,7 +1000,7 @@ export const TranscriptMessageRow = memo(function TranscriptMessageRow({
 			}
 		});
 		const dividers = transcriptStepDividers(parts.map(({ display }) => display), isLiveTail);
-		return parts.map(({ node }, offset) => {
+		const nodes = parts.map(({ node }, offset) => {
 			const pi = partStart + offset;
 			const part = m.parts[pi]!;
 			if (part.type !== "step-start") return node;
@@ -1010,6 +1010,9 @@ export const TranscriptMessageRow = memo(function TranscriptMessageRow({
 				{teach === pi ? <PhaseDivider phase="teach" /> : dividers.has(offset) ? <Separator className="my-3" /> : null}
 			</Fragment>;
 		});
+		if (!(isRestored || isOlder) || isLiveTail || m.parts.length <= PART_WINDOW_THRESHOLD) return nodes;
+		// Never move the already mounted opening tail into a new React parent.
+		return groupSettledParts(nodes, partStart, initialPartStart || m.parts.length - 10);
 	};
 
 	if (m.role === "user" && isSubagentSteer(m)) {

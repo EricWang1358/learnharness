@@ -11,6 +11,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "./plugin-input-focus";
 import { composingQuestionKey } from "./plugin-question-keys";
 import { rightPanelOrigin } from "./right-panel-state";
+import { shouldAnimateExit } from "./host-dialog";
 import { Hint } from "@/components/ui/hint";
 import { useUiText } from "./ui-language";
 
@@ -120,6 +121,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 	const uiText = useUiText();
 	const controller = useOptionalInteractionLayers();
 	const [open, setOpen] = useState(false);
+	const [closing, setClosing] = useState(false);
 	const [query, setQuery] = useState("");
 	const [result, setResult] = useState({ index: -1, count: 0 });
 	useEffect(injectFindStyles, []);
@@ -129,27 +131,45 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 	const indexRef = useRef(-1);
 	const identityRef = useRef<SessionRangeIdentity | null>(null);
 	const lastQueryRef = useRef<string | null>(null);
+	const closeTimerRef = useRef<number | undefined>(undefined);
+
+	useEffect(() => () => { window.clearTimeout(closeTimerRef.current); }, []);
 
 	const close = useCallback(() => {
 		clearSessionFindHighlights();
-		setOpen(false);
+		window.clearTimeout(closeTimerRef.current);
+		if (shouldAnimateExit()) {
+			setClosing(true);
+			closeTimerRef.current = window.setTimeout(() => {
+				closeTimerRef.current = undefined;
+				setClosing(false);
+				setOpen(false);
+			}, 115);
+		} else {
+			setClosing(false);
+			setOpen(false);
+		}
 		if (isInteractionScopeEligible(previousFocus.current, controller)) previousFocus.current!.focus({ preventScroll: true });
 	}, [controller]);
 
 	useEffect(() => {
 		const onFind = () => {
 			if (!isInteractionScopeEligible(scopeRef.current, controller)) return;
-			if (!open) previousFocus.current = document.activeElement as HTMLElement | null;
+			window.clearTimeout(closeTimerRef.current);
+			closeTimerRef.current = undefined;
+			const wasActive = open && !closing;
+			if (!wasActive) previousFocus.current = document.activeElement as HTMLElement | null;
+			setClosing(false);
 			setOpen(true);
 			// A second Mod+F focuses/selects the retained query, not a second bar.
-			if (open) { inputRef.current?.focus({ preventScroll: true }); inputRef.current?.select(); }
+			if (wasActive) { inputRef.current?.focus({ preventScroll: true }); inputRef.current?.select(); }
 		};
 		window.addEventListener(kbdEventForAction("find"), onFind);
 		return () => window.removeEventListener(kbdEventForAction("find"), onFind);
-	}, [open, controller, scopeRef]);
+	}, [open, closing, controller, scopeRef]);
 
 	useEffect(() => {
-		if (!open || !isInteractionScopeEligible(scopeRef.current, controller)) return;
+		if (!open || closing || !isInteractionScopeEligible(scopeRef.current, controller)) return;
 		inputRef.current?.focus({ preventScroll: true });
 		inputRef.current?.select();
 		const onEscape = (event: KeyboardEvent) => {
@@ -161,10 +181,10 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 		};
 		document.addEventListener("keydown", onEscape);
 		return () => document.removeEventListener("keydown", onEscape);
-	}, [open, close, controller, scopeRef]);
+	}, [open, closing, close, controller, scopeRef]);
 
 	useEffect(() => {
-		if (!open || !scopeRef.current) return;
+		if (!open || closing || !scopeRef.current) return;
 		const scope = scopeRef.current;
 		let frame: number | null = null;
 		const refresh = (selectFirst: boolean) => {
@@ -198,7 +218,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			if (frame !== null) window.cancelAnimationFrame(frame);
 			clearSessionFindHighlights();
 		};
-	}, [open, query, scopeRef, scrollContextRef]);
+	}, [open, closing, query, scopeRef, scrollContextRef]);
 
 	// Also clear on a session switch when Find was already closed.
 	useEffect(() => clearSessionFindHighlights, []);
@@ -217,10 +237,15 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 	const buttonClass = "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40";
 	return (
 		<div
-			role="search"
-			aria-label="Session Find"
+			role={closing ? undefined : "search"}
+			aria-label={closing ? undefined : "Session Find"}
+			aria-hidden={closing || undefined}
+			inert={closing || undefined}
+			data-closing={closing ? "" : undefined}
 			data-testid="session-find"
-			className="lh-no-drag lh-find-enter flex h-10 shrink-0 items-center gap-2 border-b border-border px-6 font-ui text-sm"
+			className={closing
+				? "lh-no-drag lh-find-exit pointer-events-none flex h-10 shrink-0 items-center gap-2 border-b border-border px-6 font-ui text-sm"
+				: "lh-no-drag lh-find-enter flex h-10 shrink-0 items-center gap-2 border-b border-border px-6 font-ui text-sm"}
 			onKeyDown={(event) => {
 				if (event.key === "Enter") {
 					event.stopPropagation(); // NEVER reach question/global Enter submits.

@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useAnchoredPlacement, type PopupAlign, type PopupSide } from "./anchored-popup-placement";
-import { INTERACTION_LAYER_Z_BASE } from "./host-dialog";
+import { INTERACTION_LAYER_Z_BASE, playExitGhost } from "./host-dialog";
 import {
 	InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, useInteractionLayers,
 	type CloseOutcome, type CloseReason, type InteractionLayer, type InteractionLayersController,
@@ -120,6 +120,11 @@ export function AnchoredPopover({
 	};
 	const placement = useAnchoredPlacement({ root, content: legacyPlacement ? undefined : content,
 		anchorRef, getAnchorRect, preferredSide, align, gap, portal, trackAnchor: followAnchor ? track : undefined, suspended: hasCover() });
+	const wasVisibleRef = useRef(false);
+	wasVisibleRef.current = !!placement && trackedOriginAvailable && originAvailable();
+	useLayoutEffect(() => () => {
+		if (wasVisibleRef.current) playExitGhost(root.current, "lh-menu-exit", 110);
+	}, []);
 
 	useLayoutEffect(() => {
 		const element = root.current;

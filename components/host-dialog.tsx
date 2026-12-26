@@ -16,6 +16,76 @@ import {
 
 /** Shared declarative paint ranks, never per-dialog foreground constants. */
 export const INTERACTION_LAYER_Z_BASE = 100;
+
+/** Exit transitions only run in live browsers with motion enabled (instant under
+ * reduced-motion and non-browser unit-test DOMs). */
+export function shouldAnimateExit(): boolean {
+	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+	return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function stripCloneSemantics(root: HTMLElement): void {
+	root.setAttribute("data-closing", "");
+	root.setAttribute("aria-hidden", "true");
+	root.setAttribute("inert", "");
+	root.style.pointerEvents = "none";
+	for (const attr of ["id", "role", "aria-modal", "aria-label", "aria-labelledby", "aria-describedby", "data-testid", "tabindex", "name"]) {
+		root.removeAttribute(attr);
+	}
+	for (const node of root.querySelectorAll("[id], [role], [aria-modal], [data-testid], [tabindex], [name]")) {
+		node.removeAttribute("id");
+		node.removeAttribute("role");
+		node.removeAttribute("aria-modal");
+		node.removeAttribute("data-testid");
+		node.removeAttribute("tabindex");
+		node.removeAttribute("name");
+	}
+}
+
+/** Play a GPU-only non-interactive exit clone on unmount so conditionally
+ * rendered portals animate out while real focus/ARIA/layer cleanup stays frame-0. */
+export function playExitGhost(el: HTMLElement | null, exitClass: string, durationMs: number): void {
+	if (!el || !shouldAnimateExit() || !el.isConnected || el.style.visibility === "hidden") return;
+	if (el.querySelector("iframe, video, audio, object, embed")) return;
+	const host = el.parentElement?.isConnected ? el.parentElement : el.ownerDocument.body;
+	if (!host) return;
+	const clone = el.cloneNode(true) as HTMLElement;
+	stripCloneSemantics(clone);
+	clone.classList.remove("lh-menu-enter", "lh-backdrop-enter", "settings-dialog-pop", "lh-find-enter");
+	clone.classList.add(exitClass);
+	clone.scrollTop = el.scrollTop;
+	host.appendChild(clone);
+	const win = el.ownerDocument.defaultView ?? window;
+	win.setTimeout(() => clone.remove(), durationMs + 30);
+}
+
+function playDialogExitGhost(backdrop: HTMLElement | null, zIndex: number): void {
+	if (!backdrop || !shouldAnimateExit() || !backdrop.isConnected) return;
+	if (backdrop.querySelector("iframe, video, audio, object, embed")) return;
+	const doc = backdrop.ownerDocument;
+	const win = doc.defaultView ?? window;
+	const wrapper = doc.createElement("div");
+	wrapper.style.position = "fixed";
+	wrapper.style.inset = "0";
+	wrapper.style.zIndex = String(zIndex);
+	wrapper.style.pointerEvents = "none";
+	wrapper.style.isolation = "isolate";
+	wrapper.setAttribute("data-closing", "");
+	wrapper.setAttribute("aria-hidden", "true");
+	wrapper.setAttribute("inert", "");
+	const clone = backdrop.cloneNode(true) as HTMLElement;
+	stripCloneSemantics(clone);
+	clone.classList.remove("lh-backdrop-enter");
+	clone.classList.add("lh-backdrop-exit");
+	const frame = clone.firstElementChild;
+	if (frame instanceof HTMLElement) {
+		frame.classList.remove("settings-dialog-pop");
+		frame.classList.add("lh-dialog-exit");
+	}
+	wrapper.appendChild(clone);
+	doc.body.appendChild(wrapper);
+	win.setTimeout(() => wrapper.remove(), 160);
+}
 type FrameProps = HTMLAttributes<HTMLElement> & { ref?: Ref<HTMLElement> };
 export interface HostDialogProps {
 	open: boolean;
@@ -52,8 +122,10 @@ function OpenHostDialog({
 }: HostDialogProps) {
 	const controller = useInteractionLayers();
 	const boundaryRef = useRef<HTMLDivElement>(null);
+	const backdropRef = useRef<HTMLDivElement>(null);
 	const popupRef = useRef<HTMLDivElement>(null);
 	const visualRef = useRef<HTMLElement | null>(null);
+	const zIndexRef = useRef(INTERACTION_LAYER_Z_BASE);
 	const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 	const openerRef = useRef<HTMLElement | null>(null);
 	const focusedRef = useRef(false);
@@ -109,8 +181,10 @@ function OpenHostDialog({
 
 	useLayoutEffect(() => {
 		focusAuthorityRef.current = { active: layer.active, order: layer.order };
+		zIndexRef.current = INTERACTION_LAYER_Z_BASE + layer.order;
 	});
 	useLayoutEffect(() => () => {
+		playDialogExitGhost(backdropRef.current, zIndexRef.current);
 		// The registration cleanup runs first. Deposed parents never acquire
 		// return authority; a newer modal also revokes an old closing ticket.
 		const authority = focusAuthorityRef.current;
@@ -164,7 +238,7 @@ function OpenHostDialog({
 						{/* Local stacking contexts keep caller backdrop/frame z-index
 						    classes from covering their owned popup host. Isolation does
 						    not transform, clip or establish a fixed-position container. */}
-						<div style={{ isolation: "isolate" }}><div {...composedBackdrop}>{visual}</div></div>
+						<div style={{ isolation: "isolate" }}><div ref={backdropRef} {...composedBackdrop}>{visual}</div></div>
 						<div ref={popupRef} data-interaction-popup-host={layer.id} style={{ isolation: "isolate" }} />
 					</div>
 				</FocusScope>

@@ -200,7 +200,7 @@ export const ReasoningTrigger = memo(
             {getThinkingMessage ? getThinkingMessage(isStreaming) : defaultGetThinkingMessage(isStreaming, uiText)}
             <ChevronDownIcon
               className={cn(
-                "size-4 transition-transform ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+                "size-4 transition-transform duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
                 isOpen ? "rotate-180" : "rotate-0"
               )}
             />
@@ -324,8 +324,7 @@ export const ReasoningContent = memo(
     return (
       <CollapsibleContent
         className={cn(
-          "mt-4 text-sm",
-          "lh-reasoning-enter text-muted-foreground outline-none",
+          "mt-4 text-sm text-muted-foreground outline-none",
           className
         )}
         {...props}

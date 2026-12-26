@@ -19,6 +19,87 @@ export function reservedToolRendererNames(): string[] {
 	return [...new Set([...Object.keys(artifactRenderers), ...QUESTION_TOOLS, "plan_init"])];
 }
 
+const PREVIEW_ROWS = "[data-older-transcript-row], [data-restored-transcript-row]";
+const MAX_MOUNTS_PER_FRAME = 2;
+const pendingMounts = new Set<() => void>();
+let mountFrame: number | undefined;
+function flushMounts() {
+	mountFrame = undefined;
+	for (let i = 0; i < MAX_MOUNTS_PER_FRAME && pendingMounts.size; i++) {
+		const next = pendingMounts.values().next().value!;
+		pendingMounts.delete(next);
+		next();
+	}
+	if (pendingMounts.size && mountFrame === undefined) mountFrame = requestAnimationFrame(flushMounts);
+}
+
+function cancelMount(mount: () => void) {
+	pendingMounts.delete(mount);
+	if (pendingMounts.size || mountFrame === undefined) return;
+	cancelAnimationFrame(mountFrame);
+	mountFrame = undefined;
+}
+
+function clearPreview(code: HTMLPreElement) {
+	code.hidden = true;
+	code.textContent = "";
+	code.style.minHeight = "";
+}
+
+/** Observe the persistent grid, not the preview (hidden once ready) or
+ * the empty plugin host (zero height before mounting). */
+export function observeCodePreview(host: HTMLElement, code: HTMLPreElement, source: string, start: () => () => void) {
+	let dispose: (() => void) | undefined;
+	let sizing: ResizeObserver | undefined;
+	let interacted = false, alive = true;
+	const pin = () => { interacted = true; };
+	const events = ["pointerdown", "keydown", "beforeinput", "input", "click", "paste", "cut"];
+	for (const event of events) host.addEventListener(event, pin, true);
+	const mount = () => {
+		if (!alive || !host.isConnected || dispose) return;
+		dispose = start();
+		const resize = new ResizeObserver(entries => {
+			if (sizing !== resize || !entries.some(entry => entry.contentRect.height > 0)) return;
+			resize.disconnect();
+			sizing = undefined;
+			clearPreview(code);
+		});
+		sizing = resize;
+		resize.observe(host);
+	};
+	const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
+		if (!alive || !host.isConnected || !entries.length) return;
+		if (entries.at(-1)!.isIntersecting) {
+			if (dispose) return;
+			if (typeof requestAnimationFrame !== "function") return mount();
+			pendingMounts.add(mount);
+			mountFrame ??= requestAnimationFrame(flushMounts);
+			return;
+		}
+		cancelMount(mount);
+		if (!dispose || interacted || host.contains(host.ownerDocument.activeElement) || host.shadowRoot?.activeElement) return;
+		sizing?.disconnect();
+		sizing = undefined;
+		const height = host.getBoundingClientRect().height;
+		if (height > 0) code.style.minHeight = `${Math.round(height)}px`;
+		code.textContent = source;
+		code.hidden = false;
+		dispose();
+		dispose = undefined;
+	}, { root: host.closest('[role="log"]')?.firstElementChild, rootMargin: "80% 0px" });
+	if (observer) observer.observe(code.parentElement!);
+	else mount();
+	return () => {
+		alive = false;
+		cancelMount(mount);
+		observer?.disconnect();
+		sizing?.disconnect();
+		sizing = undefined;
+		for (const event of events) host.removeEventListener(event, pin, true);
+		dispose?.();
+	};
+}
+
 function RendererMount({ registration, mount, label, fallback, corner, markdown, source }: {
 	registration: CodeBlockRegistration | ToolRendererRegistration;
 	mount: PluginMount;
@@ -39,51 +120,19 @@ function RendererMount({ registration, mount, label, fallback, corner, markdown,
 	useLayoutEffect(() => {
 		const host = container.current;
 		const code = preview.current;
-		if (!host || !code || !source || !host.closest("[data-restored-transcript-row]") || typeof ResizeObserver === "undefined") return;
+		if (!host || !code || !source || !host.closest(PREVIEW_ROWS) || typeof ResizeObserver === "undefined") return;
 		code.hidden = false;
 		code.textContent = source;
-		const clear = () => {
-			observer.disconnect();
-			code.hidden = true;
-			code.textContent = "";
-		};
-		const observer = new ResizeObserver(([entry]) => {
-			if (entry && entry.contentRect.height > 0) clear();
-		});
-		observer.observe(host);
-		return clear;
-	}, [mount, source, failed]);
+		return () => clearPreview(code);
+	}, [mount, source, failed, manager]);
 	useEffect(() => {
 		const host = container.current;
 		if (!manager || !host) return;
 		const start = () => manager.mountRenderer(registration, mount, host, error => setFailure({ mount, error }));
-		// Keep distant editors from competing with the current turn. Once
-		// mounted, leave their DOM and any edits intact when scrolling away.
 		const code = preview.current;
-		if (!code || code.hidden || !host.closest("[data-older-transcript-row], [data-restored-transcript-row]") || typeof IntersectionObserver === "undefined") return start();
-		let dispose: (() => void) | undefined;
-		let frame = 0;
-		const observer = new IntersectionObserver(([entry]) => {
-			if (!entry?.isIntersecting || !host.isConnected || dispose || frame) return;
-			observer.disconnect();
-			if (typeof requestAnimationFrame === "function") {
-				frame = requestAnimationFrame(() => {
-					frame = 0;
-					if (host.isConnected && !dispose) dispose = start();
-				});
-			} else {
-				dispose = start();
-			}
-		}, { root: host.closest('[role="log"]')?.firstElementChild, rootMargin: "100% 0px" });
-		observer.observe(code);
-		return () => {
-			if (frame) cancelAnimationFrame(frame);
-			frame = 0;
-			observer.disconnect();
-			observer.takeRecords();
-			dispose?.();
-		};
-	}, [manager, registration, mount, failed]);
+		if (!code || code.hidden || !source || !host.closest(PREVIEW_ROWS)) return start();
+		return observeCodePreview(host, code, source, start);
+	}, [manager, registration, mount, failed, source]);
 	if (!manager || failed) return <>
 		{failed && <p role="alert" className="text-xs text-destructive">{label}: {failure.error}</p>}
 		{fallback}

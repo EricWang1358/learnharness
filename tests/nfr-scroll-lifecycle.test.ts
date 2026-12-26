@@ -4,10 +4,97 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import React, { act, createElement, StrictMode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { observeCodePreview } from "../components/plugin-renderers.tsx";
 import { useAnchoredPlacement } from "../components/anchored-popup-placement.ts";
 import { attachmentPopupPlacement, attachmentPopupWidth } from "../components/attach-files-button.tsx";
 import { FloatingWindow } from "../components/floating-window.tsx";
 import { SessionKindFilterGroup, SidebarProvider } from "../components/sidebar.tsx";
+
+test("historical editors mount two per frame, evict to measured previews, and pin interaction or focus", t => {
+	const { document, window } = parseHTML("<html><body></body></html>");
+	const frames = new Map<number, FrameRequestCallback>();
+	const visibility = new Map<Element, (visible: boolean) => void>();
+	const sizes = new Map<Element, (height: number) => void>();
+	let serial = 0, mounts = 0, disposed = 0;
+	let active: Element | null = null;
+	Object.defineProperty(document, "activeElement", { get: () => active });
+	const values = {
+		requestAnimationFrame(callback: FrameRequestCallback) { frames.set(++serial, callback); return serial; },
+		cancelAnimationFrame(id: number) { frames.delete(id); },
+		IntersectionObserver: class {
+			target!: Element;
+			constructor(readonly callback: (entries: { isIntersecting: boolean }[]) => void, opts: IntersectionObserverInit) {
+				assert.equal(opts.rootMargin, "80% 0px");
+			}
+			observe(target: Element) { this.target = target; visibility.set(target, isIntersecting => this.callback([{ isIntersecting }])); }
+			disconnect() { visibility.delete(this.target); }
+		},
+		ResizeObserver: class {
+			target!: Element;
+			constructor(readonly callback: (entries: { contentRect: { height: number } }[]) => void) {}
+			observe(target: Element) { this.target = target; sizes.set(target, height => this.callback([{ contentRect: { height } }])); }
+			disconnect() { sizes.delete(this.target); }
+		},
+	};
+	const saved = new Map(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, values);
+	t.after(() => {
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	});
+	const blocks = Array.from({ length: 6 }, () => {
+		const grid = document.createElement("div"), host = document.createElement("div"), code = document.createElement("pre");
+		code.dataset.codePreview = "";
+		code.textContent = "source";
+		grid.append(code, host);
+		document.body.append(grid);
+		host.getBoundingClientRect = () => ({ height: 215.8 }) as DOMRect;
+		const close = observeCodePreview(host, code, "source", () => {
+			mounts++;
+			host.textContent = "editor";
+			return () => { disposed++; host.textContent = ""; };
+		});
+		return { host, code, close, show: visibility.get(grid)! };
+	});
+	function frame() {
+		assert.equal(frames.size, 1);
+		for (const [id, run] of [...frames]) if (frames.delete(id)) run(0);
+	}
+	for (const block of blocks) block.show(true);
+	blocks[5]!.show(false);
+	for (const count of [2, 4, 5]) { frame(); assert.equal(mounts, count); }
+	assert.equal(frames.size, 0);
+	for (const resize of sizes.values()) resize(216);
+	const block = blocks[0]!;
+	assert.equal(block.code.hidden, true);
+	block.show(false);
+	assert.equal(disposed, 1);
+	assert.equal(block.host.textContent, "");
+	assert.equal(block.code.textContent, "source");
+	assert.equal(block.code.hidden, false);
+	assert.equal(block.code.style.minHeight, "216px");
+	block.show(true);
+	frame();
+	assert.equal(mounts, 6);
+	sizes.get(block.host)!(0);
+	assert.equal(block.code.hidden, false);
+	sizes.get(block.host)!(216);
+	assert.equal(block.code.hidden, true);
+	assert.equal(block.code.textContent, "");
+	assert.equal(block.code.style.minHeight, "");
+	block.host.dispatchEvent(new window.Event("input", { bubbles: true }));
+	block.host.textContent = "unsaved";
+	block.show(false);
+	assert.equal(block.host.textContent, "unsaved");
+	active = blocks[1]!.host;
+	blocks[1]!.show(false);
+	assert.equal(disposed, 1);
+	blocks[5]!.show(true);
+	for (const b of blocks) b.close();
+	assert.equal(disposed, mounts);
+	assert.equal(frames.size + sizes.size + visibility.size, 0);
+});
 
 test("tracked popup rests between invalidations, bounds motion and releases listeners", async () => {
 	const { window, document } = parseHTML(`<html><body><aside></aside><div data-page-frame><header data-top-bar-flow><button></button></header></div><div id="popup"></div><div id="root"></div></body></html>`);

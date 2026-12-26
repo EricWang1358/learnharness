@@ -1,5 +1,5 @@
 /** Private WAAPI owner for DockOverlay. Plugin animations are independent. */
-const DURATION = 120;
+const DURATION = 210;
 const EPSILON = 1;
 
 // WAAPI timing options cannot resolve var() directly.

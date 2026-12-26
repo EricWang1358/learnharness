@@ -864,7 +864,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 @keyframes settings-pop {
 	from {
 		opacity: 0;
-		transform: translate3d(0, 4px, 0) scale(0.98);
+		transform: translate3d(0, 8px, 0) scale(0.96);
 	}
 	to {
 		opacity: 1;
@@ -874,7 +874,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 
 @media (prefers-reduced-motion: no-preference) {
 	.settings-dialog-pop {
-		animation: settings-pop 150ms var(--lh-ease-apple);
+		animation: settings-pop 220ms var(--lh-ease-apple);
 	}
 }
 
@@ -1161,16 +1161,16 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 @keyframes lh-card-enter {
 	from {
 		opacity: 0;
-		transform: translateY(4px);
+		transform: translate3d(0, 6px, 0);
 	}
 	to {
 		opacity: 1;
-		transform: translateY(0);
+		transform: translate3d(0, 0, 0);
 	}
 }
 
 .lh-card-enter {
-	animation: lh-card-enter 120ms var(--lh-ease-apple);
+	animation: lh-card-enter 190ms var(--lh-ease-apple);
 }
 
 [data-restored-transcript-row] .lh-card-enter {
@@ -1200,7 +1200,7 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 @keyframes lh-panel-enter {
 	from {
 		opacity: 0;
-		transform: translate3d(0, 4px, 0);
+		transform: translate3d(0, 6px, 0);
 	}
 	to {
 		opacity: 1;
@@ -1210,10 +1210,12 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 
 @keyframes lh-session-arrive {
 	from {
-		opacity: 0.78;
+		opacity: 0;
+		transform: translate3d(0, 6px, 0);
 	}
 	to {
 		opacity: 1;
+		transform: translate3d(0, 0, 0);
 	}
 }
 
@@ -1238,7 +1240,7 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 @keyframes lh-pop-down {
 	from {
 		opacity: 0;
-		transform: translate3d(0, -4px, 0) scale(0.97);
+		transform: translate3d(0, -6px, 0) scale(0.95);
 	}
 	to {
 		opacity: 1;
@@ -1249,11 +1251,53 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 @keyframes lh-pop-up {
 	from {
 		opacity: 0;
-		transform: translate3d(0, 4px, 0) scale(0.97);
+		transform: translate3d(0, 6px, 0) scale(0.95);
 	}
 	to {
 		opacity: 1;
 		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+
+@keyframes lh-menu-enter {
+	from {
+		opacity: 0;
+		transform: translate3d(0, var(--lh-menu-y, -6px), 0) scale(0.95);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+
+@keyframes lh-menu-exit {
+	from {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+	to {
+		opacity: 0;
+		transform: translate3d(0, var(--lh-menu-y, -4px), 0) scale(0.96);
+	}
+}
+
+@keyframes lh-dialog-exit {
+	from {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+	to {
+		opacity: 0;
+		transform: translate3d(0, 6px, 0) scale(0.96);
+	}
+}
+
+@keyframes lh-backdrop-exit {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0;
 	}
 }
 
@@ -1265,6 +1309,55 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	to {
 		opacity: 1;
 		transform: translate3d(0, 0, 0);
+	}
+}
+
+@keyframes lh-find-exit {
+	from {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+	to {
+		opacity: 0;
+		transform: translate3d(0, -6px, 0);
+	}
+}
+
+@keyframes lh-collapsible-open {
+	from {
+		height: 0;
+		opacity: 0;
+		overflow: hidden;
+	}
+	to {
+		height: var(--radix-collapsible-content-height);
+		opacity: 1;
+		overflow: hidden;
+	}
+}
+
+@keyframes lh-collapsible-close {
+	from {
+		height: var(--radix-collapsible-content-height);
+		opacity: 1;
+		overflow: hidden;
+	}
+	to {
+		height: 0;
+		opacity: 0;
+		overflow: hidden;
+	}
+}
+
+@keyframes lh-route-progress {
+	0% {
+		transform: translate3d(-45%, 0, 0) scaleX(0.28);
+	}
+	55% {
+		transform: translate3d(25%, 0, 0) scaleX(0.55);
+	}
+	100% {
+		transform: translate3d(105%, 0, 0) scaleX(0.25);
 	}
 }
 
@@ -1292,42 +1385,116 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 
 @media (prefers-reduced-motion: no-preference) {
 	.lh-scroll-btn-enter {
-		animation: lh-scroll-btn-enter 130ms var(--lh-ease-apple);
+		animation: lh-scroll-btn-enter 170ms var(--lh-ease-apple);
 	}
 	.lh-reasoning-enter {
-		animation: lh-reasoning-enter 140ms var(--lh-ease-apple);
+		animation: lh-reasoning-enter 200ms var(--lh-ease-apple);
 	}
 	.lh-panel-enter {
-		animation: lh-panel-enter 140ms var(--lh-ease-apple);
+		animation: lh-panel-enter 190ms var(--lh-ease-apple);
 	}
 	.lh-session-arrive {
-		animation: lh-session-arrive 110ms var(--lh-ease-apple);
+		animation: lh-session-arrive 190ms var(--lh-ease-apple);
 	}
 	.lh-opening-pulse {
 		animation: lh-opening-pulse 1.1s ease-in-out infinite;
 	}
 	.lh-backdrop-enter {
-		animation: lh-backdrop-enter 140ms var(--lh-ease-apple);
+		animation: lh-backdrop-enter 180ms var(--lh-ease-apple);
+	}
+	.lh-backdrop-exit {
+		animation: lh-backdrop-exit 130ms var(--lh-ease-apple) forwards;
+		pointer-events: none;
+	}
+	.lh-dialog-exit {
+		animation: lh-dialog-exit 130ms var(--lh-ease-apple) forwards;
+		pointer-events: none;
+	}
+	.lh-menu-enter {
+		animation: lh-menu-enter 170ms var(--lh-ease-apple);
 	}
 	.lh-menu-enter[data-side="down"] {
+		--lh-menu-y: -6px;
 		transform-origin: top center;
-		animation: lh-pop-down 120ms var(--lh-ease-apple);
+		animation: lh-pop-down 170ms var(--lh-ease-apple);
 	}
 	.lh-menu-enter[data-side="up"] {
+		--lh-menu-y: 6px;
 		transform-origin: bottom center;
-		animation: lh-pop-up 120ms var(--lh-ease-apple);
+		animation: lh-pop-up 170ms var(--lh-ease-apple);
+	}
+	.lh-menu-exit {
+		--lh-menu-y: -4px;
+		transform-origin: top center;
+		animation: lh-menu-exit 110ms var(--lh-ease-apple) forwards;
+		pointer-events: none;
+	}
+	.lh-menu-exit[data-side="up"] {
+		--lh-menu-y: 4px;
+		transform-origin: bottom center;
 	}
 	[data-lh-popover][data-placed="true"][data-side="down"] {
 		transform-origin: top center;
-		animation: lh-pop-down 130ms var(--lh-ease-apple);
+		animation: lh-pop-down 170ms var(--lh-ease-apple);
 	}
 	[data-lh-popover][data-placed="true"][data-side="up"] {
 		transform-origin: bottom center;
-		animation: lh-pop-up 130ms var(--lh-ease-apple);
+		animation: lh-pop-up 170ms var(--lh-ease-apple);
 	}
 	.lh-find-enter {
-		animation: lh-find-enter 120ms var(--lh-ease-apple);
+		animation: lh-find-enter 180ms var(--lh-ease-apple);
 	}
+	.lh-find-exit {
+		animation: lh-find-exit 115ms var(--lh-ease-apple) forwards;
+		pointer-events: none;
+	}
+	[data-slot="collapsible-content"][data-state="open"] {
+		animation: lh-collapsible-open 200ms var(--lh-ease-apple);
+	}
+	[data-slot="collapsible-content"][data-state="closed"] {
+		animation: lh-collapsible-close 150ms var(--lh-ease-apple) forwards;
+	}
+	.lh-route-progress::after {
+		animation: lh-route-progress 950ms var(--lh-ease-apple) infinite;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-menu-exit,
+	.lh-dialog-exit,
+	.lh-backdrop-exit,
+	.lh-find-exit,
+	[data-slot="collapsible-content"] {
+		animation: none;
+	}
+}
+
+/* Settled part-group virtualization for oversized restored/older assistant rows. */
+[data-settled-part-group] {
+	content-visibility: auto;
+	contain-intrinsic-block-size: auto 420px;
+}
+
+/* Top-edge 2px GPU-only route transition bar (frame-1 course-switch feedback). */
+.lh-route-progress {
+	position: fixed;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: 2px;
+	z-index: 60;
+	pointer-events: none;
+	overflow: hidden;
+	background: color-mix(in oklab, var(--lh-accent) 22%, transparent);
+}
+.lh-route-progress::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	transform-origin: left center;
+	background: var(--foreground);
+	opacity: 0.72;
+	transform: scaleX(0.35);
 }
 
 /* Let Chromium remember a row's measured height before it becomes older.
@@ -1460,10 +1627,23 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 		transform: translate3d(0, 0, 0) scale(1);
 	}
 }
+@keyframes lh-tooltip-exit {
+	from {
+		opacity: 1;
+		transform: scale(1);
+	}
+	to {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+}
 @media (prefers-reduced-motion: no-preference) {
 	.lh-tooltip-content[data-state="delayed-open"],
 	.lh-tooltip-content[data-state="instant-open"] {
-		animation: lh-tooltip-in 110ms var(--lh-ease-apple);
+		animation: lh-tooltip-in 150ms var(--lh-ease-apple);
+	}
+	.lh-tooltip-content[data-state="closed"] {
+		animation: lh-tooltip-exit 100ms var(--lh-ease-apple) forwards;
 	}
 	.lh-tooltip-content[data-side="top"]:is([data-state="delayed-open"], [data-state="instant-open"]) {
 		animation-name: lh-tooltip-in-top;

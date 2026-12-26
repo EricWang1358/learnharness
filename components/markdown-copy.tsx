@@ -116,7 +116,12 @@ export function MarkdownCopy({
 						});
 					}}
 				>
-					{feedback === "copied" ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+					<span className="relative flex size-3.5 shrink-0 items-center justify-center">
+						<CheckIcon aria-hidden="true" className={cn("absolute size-3.5 transition-[transform,opacity] duration-[160ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+							feedback === "copied" ? "scale-100 opacity-100" : "scale-75 opacity-0")} />
+						<CopyIcon aria-hidden="true" className={cn("size-3.5 transition-[transform,opacity] duration-[160ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+							feedback === "copied" ? "scale-75 opacity-0" : "scale-100 opacity-100")} />
+					</span>
 					{toolbar && <span>{uiText(feedback === "failed" ? "Copy failed. Try again." : label)}</span>}
 				</button>
 			</Hint>

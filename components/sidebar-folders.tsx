@@ -104,6 +104,29 @@ export function useSidebarDrop(organization: SourceOrganization | undefined, cha
 	return { dropTarget, dropProps, containerProps };
 }
 
+/** Render children lazily. A collapsed folder only keeps its rows alive for
+ * the grid exit, never in the keyboard walk or the accessibility tree. */
+export function SidebarFolderContents({ open, children }: { open: boolean; children: () => React.ReactNode }) {
+	const [present, setPresent] = useState(open);
+	if (open && !present) setPresent(true);
+	useEffect(() => {
+		if (open || !present) return;
+		if (!window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) { setPresent(false); return; }
+		const timeout = window.setTimeout(() => setPresent(false), 200);
+		return () => window.clearTimeout(timeout);
+	}, [open, present]);
+	if (!present && !open) return null;
+	return <div inert={!open} aria-hidden={!open} className={cn(
+		"grid transition-[grid-template-rows,opacity] duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+		open ? "grid-rows-[1fr] opacity-100 motion-safe:starting:grid-rows-[0fr] motion-safe:starting:opacity-0" : "grid-rows-[0fr] opacity-0",
+	)}>
+		<div className="min-h-0 overflow-hidden">
+			<div className={cn("transition-transform duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+				open ? "motion-safe:starting:-translate-y-1" : "motion-safe:-translate-y-1")}>{children()}</div>
+		</div>
+	</div>;
+}
+
 export function SidebarFolderRow({ folder, depth, open, dropActive, renaming, onToggle, onContextMenu, onRename, onRenameDone, draggable, compact = false }: {
 	folder: SourceFolder; depth: number; open: boolean; dropActive: boolean; renaming: boolean; draggable: boolean; compact?: boolean;
 	onToggle: () => void;
@@ -115,7 +138,7 @@ export function SidebarFolderRow({ folder, depth, open, dropActive, renaming, on
 	return (
 		<SourceDragRow kind="folder" id={folder.id} name={folder.name} enabled={draggable && !renaming}
 			data-testid={`sidebar-folder-row-${folder.id}`} data-drop-active={dropActive}
-			style={{ marginLeft: sidebarRowBox(depth).marginLeft }} className={cn("relative transition-colors", dropActive && "bg-accent/50")}>
+			style={{ marginLeft: sidebarRowBox(depth).marginLeft }} className={cn("relative transition-colors duration-150 ease-[var(--lh-ease-apple)] motion-reduce:transition-none", dropActive && "bg-accent/50")}>
 			{renaming ? (
 				<div className={cn("flex w-full items-center gap-1 pr-3", compact ? SIDEBAR_COMPACT_ROW : "py-1.5")} style={{ paddingLeft: sidebarFolderBox(depth).paddingLeft }}>
 					<ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150 ease-[var(--lh-ease-apple)] motion-reduce:transition-none", open && "rotate-90")} />
@@ -127,7 +150,7 @@ export function SidebarFolderRow({ folder, depth, open, dropActive, renaming, on
 				<button type="button" data-testid={`sidebar-folder-${folder.id}`} aria-expanded={open}
 					aria-label={`${open ? "Collapse" : "Expand"} folder ${folder.name}`}
 					onClick={onToggle} onContextMenu={onContextMenu}
-					className={cn("flex w-full items-center gap-1 pr-3 text-left hover:bg-accent", compact ? SIDEBAR_COMPACT_ROW : "py-1.5")}
+					className={cn("flex w-full items-center gap-1 pr-3 text-left hover:bg-accent active:scale-[0.99] motion-reduce:active:scale-100 motion-reduce:transition-none", compact ? SIDEBAR_COMPACT_ROW : "py-1.5 transition-colors duration-150 ease-[var(--lh-ease-apple)]")}
 					style={{ paddingLeft: sidebarFolderBox(depth).paddingLeft }}>
 					<ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150 ease-[var(--lh-ease-apple)] motion-reduce:transition-none", open && "rotate-90")} />
 					<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />

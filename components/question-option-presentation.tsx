@@ -8,7 +8,7 @@ import { AnimatedCheck, spawnRipple } from "@/components/ui-effects/primitives";
 
 // Shared with the detached native layout stand-in; no selection or grading policy.
 export const QC_OPTION_LIST = "flex flex-col gap-[var(--lh-choice-spacing,0.5rem)] pb-2";
-export const QC_OPTION_ROW = "flex items-center gap-3 rounded-lg border px-3 py-[var(--lh-choice-spacing,0.5rem)] text-left text-sm outline-none transition-colors";
+export const QC_OPTION_ROW = "flex items-center gap-3 rounded-lg border px-3 py-[var(--lh-choice-spacing,0.5rem)] text-left text-sm outline-none transition-[color,background-color,border-color,transform] duration-150 ease-[var(--lh-ease-apple)] active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100";
 export const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
 // Let markdown wrap or scroll locally rather than widening the row.
 export const QC_OPTION_LABEL = "min-w-0";

@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, createContext, startTransition, type ContextType, type ReactNode, type RefObject } from "react";
+import { Component, createContext, memo, startTransition, type ContextType, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import type { StickToBottomContext } from "use-stick-to-bottom";
 import { kbdEventForAction } from "@/src/core";
@@ -33,6 +33,25 @@ const PART_TAIL = 12;
 const PART_THRESHOLD = 16;
 export const PART_WINDOW_THRESHOLD = 14;
 const DEFAULT_PART_TAIL = PART_WINDOW_THRESHOLD - 4;
+const PART_GROUP_SIZE = 6;
+
+const SettledPartGroup = memo(function SettledPartGroup({ children }: { children: ReactNode }) {
+	return <div data-settled-part-group="" className="flex min-w-0 flex-col gap-2 empty:hidden">{children}</div>;
+});
+
+/** Absolute ranges keep existing parts under the same React parent across
+ * prepends, including a partial group at a snapped reasoning boundary. */
+export function groupSettledParts(nodes: ReactNode[], start: number, tailStart: number) {
+	const result: ReactNode[] = [];
+	let offset = 0;
+	while (start + offset < tailStart && offset < nodes.length) {
+		const group = Math.floor((start + offset) / PART_GROUP_SIZE);
+		const end = Math.min(tailStart, (group + 1) * PART_GROUP_SIZE) - start;
+		result.push(<SettledPartGroup key={`group-${group}`}>{nodes.slice(offset, end)}</SettledPartGroup>);
+		offset = end;
+	}
+	return result.concat(nodes.slice(offset));
+}
 const lastPinMargin = new WeakMap<HTMLDivElement, string>();
 
 /** Pure initial window calculation shared by TranscriptHistory and tests. */
@@ -217,7 +236,10 @@ class Boundary {
 		if (scroll.current && !scroll.current.state.isAtBottom) {
 			// A shrink may remove the leading row; keep a surviving tail fallback.
 			const first = node ? node.nextElementSibling : parent.firstElementChild;
-			for (const row of new Set([first, parent.lastElementChild])) {
+			// A partial group may grow at its head. Its old first child, not
+			// the wrapper's moving edge, identifies the surviving passage.
+			const passage = first?.hasAttribute("data-settled-part-group") ? first.firstElementChild : first;
+			for (const row of new Set([passage, parent.lastElementChild])) {
 				if (row && row !== node) anchor.positions.push({ row, top: row.getBoundingClientRect().top });
 			}
 		}

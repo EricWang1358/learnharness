@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { computePopupPlacement, popupAnchorRect, useAnchoredPlacement, type PopupAlign, type PopupPlacement, type PopupSide } from "./anchored-popup-placement";
 import { createPortal } from "react-dom";
-import { INTERACTION_LAYER_Z_BASE } from "./host-dialog";
+import { INTERACTION_LAYER_Z_BASE, playExitGhost } from "./host-dialog";
 import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, type CloseOutcome, type CloseReason } from "./interaction-layers";
 
 /**
@@ -120,6 +120,11 @@ export function MenuShell({
 	const portal = controller.getPortalContainer(anchor(), ownerId ?? originOwner?.id);
 
 	// Announce open↔close for lockable surfaces (see MENU_OPEN_EVENT).
+	const placedRef = useRef(false);
+	placedRef.current = placed !== null;
+	useLayoutEffect(() => () => {
+		if (placedRef.current) playExitGhost(menuRef.current, "lh-menu-exit", 110);
+	}, []);
 	useEffect(() => {
 		window.dispatchEvent(new CustomEvent(MENU_OPEN_EVENT));
 		return () => {

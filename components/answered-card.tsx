@@ -203,6 +203,7 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 			onPointerMove={glowEnabled ? trackGlowPointer : undefined}
 			className={cn(
 				"rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0",
+				!restored && "lh-card-enter",
 				glowEnabled && "lh-fx-glow-edge",
 				(rippleEnabled || reactionPopEnabled) && isQuiz && !answer.dontKnow && !restored && "relative",
 				rippleEnabled && isQuiz && !answer.dontKnow && !restored && !answer.correct && "lh-fx-wrong-shake",

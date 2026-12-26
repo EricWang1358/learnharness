@@ -23,6 +23,7 @@ import { computeRowBusy, TranscriptMessageRow, transcriptReader } from "../compo
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import {
 	computeHistoryStart,
+	groupSettledParts,
 	computePartWindowStart,
 	pinTranscriptTail,
 	snapReasoningStart,
@@ -1224,6 +1225,27 @@ describe("hydrated transcript windows", () => {
 			owner();
 		});
 	}
+
+	it("keeps old passages and coordinates through partially grouped prepends and Find", async t => {
+		const { refs, render, column, intersect, flushFrames, win } = transcriptDom(t);
+		await render(createElement(TranscriptPartWindow, {
+			...refs, enabled: true, totalParts: 65,
+			children: (from, tailStart) => groupSettledParts(Array.from({ length: 65 - from }, (_, i) => item(i + from, 65)), from, tailStart),
+		}));
+		const check = checkAnchor(column);
+		for (const start of [43, 31]) {
+			intersect();
+			await flushFrames();
+			check(start);
+		}
+		const first = column.querySelector('[data-item="31"]')!;
+		assert.ok(first.closest("[data-settled-part-group]"));
+		assert.equal(column.querySelector('[data-item="55"]')!.closest("[data-settled-part-group]"), null);
+		await act(() => { win.dispatchEvent(new win.Event(kbdEventForAction("find"))); });
+		check(0);
+		assert.equal(column.querySelector('[data-item="31"]'), first);
+		assert.equal(column.querySelectorAll("[data-item]").length, 65);
+	});
 
 	it("formats short Markdown before trailing markers on open and never downgrades it on append", async t => {
 		const { column, refs, render } = transcriptDom(t);

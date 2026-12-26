@@ -101,14 +101,14 @@ describe("dock opening height retargeting", () => {
 	it("retargets late CodeMirror geometry from the visible height on the SAME animation", () => {
 		const f = fixture();
 		const animation = f.start();
-		assert.equal(animation.duration, 120);
+		assert.equal(animation.duration, 210);
 		f.advance(10);
 		f.visible = 88;
 		f.natural = 357.56;
 		f.morph.retarget("question:true");
 		assert.equal(f.animations.length, 1);
 		assertFold(animation.frames, 88, 357.56);
-		assert.equal(animation.duration, 110);
+		assert.equal(animation.duration, 200);
 		assert.equal(animation.currentTime, 0);
 		assert.equal(animation.cancelled, false);
 		assert.equal(f.style.getPropertyValue("transform"), "");
@@ -120,7 +120,7 @@ describe("dock opening height retargeting", () => {
 		f.advance(15);
 		f.natural = 357.56; f.visible = 120;
 		f.morph.retarget("question:true");
-		assert.equal(animation.duration, 105);
+		assert.equal(animation.duration, 195);
 		f.advance(30);
 		f.natural = 387.06; f.visible = 290;
 		f.morph.retarget("question:true");
@@ -129,24 +129,24 @@ describe("dock opening height retargeting", () => {
 		f.advance(15);
 		f.natural = 357.56; f.visible = 330;
 		f.morph.retarget("question:true");
-		assert.equal(animation.duration, 60);
+		assert.equal(animation.duration, 150);
 		assert.equal(f.timeline + Number(animation.duration), originalEnd);
 		assert.equal(f.animations.at(-1), animation);
 		assert.equal(f.animations.length, 1);
-		f.advance(59);
+		f.advance(149);
 		assert.equal(animation.playState, "running");
 		f.advance(1);
 		assert.equal(animation.playState, "finished");
 		assert.equal(f.timeline, originalEnd);
 	});
-	it("resets time before shortening a late 90/120ms opening and stays running until the original deadline", () => {
+	it("resets time before shortening a late 90/210ms opening and stays running until the original deadline", () => {
 		const f = fixture(); const animation = f.start();
 		f.advance(90); f.natural = 357.56; f.visible = 205;
 		f.morph.retarget("question:true");
-		assert.equal(animation.duration, 30);
+		assert.equal(animation.duration, 120);
 		assert.equal(animation.currentTime, 0);
 		assert.equal(animation.playState, "running");
-		assert.equal(90 + Number(animation.duration), 120);
+		assert.equal(90 + Number(animation.duration), 210);
 		assertFold(animation.frames, 205, 357.56);
 	});
 	it("does not reset easing/time on identical targets or subpixel observer noise", () => {
@@ -157,7 +157,7 @@ describe("dock opening height retargeting", () => {
 			f.morph.retarget("question:true");
 		}
 		assert.equal(animation.retargets, 0);
-		assert.equal(animation.duration, 120);
+		assert.equal(animation.duration, 210);
 		assert.equal(animation.currentTime, 20);
 	});
 	it("keeps a pending start's full duration and the same animation without cancel/play", () => {
@@ -165,18 +165,18 @@ describe("dock opening height retargeting", () => {
 		animation.currentTime = null; animation.pending = true;
 		f.advance(25); f.natural = 358;
 		f.morph.retarget("question:true");
-		assert.equal(animation.duration, 120);
+		assert.equal(animation.duration, 210);
 		assert.equal(animation.currentTime, 0);
 		assert.equal(animation.pending, true);
 		assert.equal(animation.cancelled, false);
 		assert.equal(f.animations.at(-1), animation);
 		animation.pending = false;
 		const startedAt = f.timeline;
-		f.advance(119);
+		f.advance(209);
 		assert.equal(animation.playState, "running");
 		f.advance(1);
 		assert.equal(animation.playState, "finished");
-		assert.equal(f.timeline - startedAt, 120);
+		assert.equal(f.timeline - startedAt, 210);
 	});
 	it("retargets a still-live animation when wall time advances but document animation time does not", t => {
 		const f = fixture(); const animation = f.start();
@@ -184,8 +184,8 @@ describe("dock opening height retargeting", () => {
 		t.mock.method(performance, "now", () => 100_000);
 		f.natural = 358;
 		f.morph.retarget("question:true");
-		assert.equal(animation.duration, 90);
-		assert.equal(f.timeline + Number(animation.duration), 120);
+		assert.equal(animation.duration, 180);
+		assert.equal(f.timeline + Number(animation.duration), 210);
 		assert.equal(f.animations.at(-1), animation);
 		assert.equal(animation.cancelled, false);
 	});
@@ -193,14 +193,14 @@ describe("dock opening height retargeting", () => {
 		it(`never starts a second animation after ${ending}`, () => {
 			const f = fixture(); const animation = f.start();
 			f.natural = 358;
-			if (ending === "elapsed-currentTime") animation.currentTime = 120;
+			if (ending === "elapsed-currentTime") animation.currentTime = 210;
 			else animation.playState = ending;
 			f.morph.retarget("question:true");
 			assert.equal(animation.retargets, 0);
 			assert.equal(f.animations.length, 1);
 		});
 	}
-	it("keeps closing at 120ms and does not retarget it", () => {
+	it("keeps closing at 210ms and does not retarget it", () => {
 		const f = fixture(); const opening = f.start();
 		opening.playState = "finished";
 		f.layout("question:true", true);
@@ -210,7 +210,7 @@ describe("dock opening height retargeting", () => {
 		f.natural = 90; f.advance(10);
 		f.morph.retarget("question:false");
 		assert.equal(closing.retargets, 0);
-		assert.equal(closing.duration, 120);
+		assert.equal(closing.duration, 210);
 		assertFold(closing.frames, 211.78, 44);
 	});
 	it("leaves initial appearance and ordinary typing growth unanimated", () => {
@@ -244,7 +244,7 @@ describe("dock opening height retargeting", () => {
 		assertFold(f.animations.at(-1)!.frames, 358, 44);
 		f.animations.at(-1)!.playState = "finished";
 		f.natural = 358; f.layout("question:true", true);
-		assert.equal(f.animations.at(-1)!.duration, 120);
+		assert.equal(f.animations.at(-1)!.duration, 210);
 		assertFold(f.animations.at(-1)!.frames, 44, 358);
 	});
 	it("cancels only the owned height animation on replacement and rejects stale keys", () => {

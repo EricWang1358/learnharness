@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { buildSessionTree, flattenSessionTree, folderDeletionScope, placementOf, type FolderDeletionScope, type SessionTreeNode } from "@/src/core";
 import { useSourceDirectory } from "@/components/source-directory";
 import { SessionDestinationDialog } from "@/components/session-destination-dialog";
-import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRail, sidebarRowBox, useOpenFolders, useSidebarDrop } from "@/components/sidebar-folders";
+import { NewFolderRow, SidebarFolderContents, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRail, sidebarRowBox, useOpenFolders, useSidebarDrop } from "@/components/sidebar-folders";
 import { useAppearance } from "@/components/settings/appearance";
 import { SourceDragRow } from "@/components/source-folder-tree";
 import { OverlayScrollArea } from "@/components/overlay-scroll";
@@ -241,13 +241,13 @@ export function SidebarProvider({ children, product = false }: { children: React
 		<SidebarContext.Provider value={sidebarContextValue}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
 			<div className={cn("flex h-dvh overflow-hidden", mounted
-				? "motion-safe:[&_.sidebar-motion]:transition-[transform,opacity] motion-reduce:[&_.sidebar-motion]:transition-none [&_.sidebar-motion]:ease-[var(--lh-ease-apple)]"
+				? "motion-safe:[&_.sidebar-slide]:transition-[transform,opacity] motion-reduce:[&_.sidebar-motion]:transition-none [&_.sidebar-motion]:ease-[var(--lh-ease-apple)]"
 				: "[&_.sidebar-motion]:transition-none")}>{children}</div>
 		</SidebarContext.Provider>
 	);
 }
 
-const sidebarToggleFootprint = (open: boolean) => cn("h-9 shrink-0",
+const sidebarToggleFootprint = (open: boolean) => cn("sidebar-motion h-9 shrink-0 transition-[width,margin] duration-[240ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
 	open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle");
 
 /** Reserve the toggle's width and native traffic-light gutter
@@ -259,8 +259,8 @@ export function SidebarToggleSpacer() {
 
 /** Hamburger for page headers — only visible when the sidebar is closed.
  *
- *  Both layout slots change together once. Only the icon and fixed-width
- *  drawer animate; the transcript never reflows per frame. The negative
+ *  Keep both toggle footprints in sync with the sidebar width, including
+ *  the macOS traffic-light gutter. The negative
  *  margin still cancels the header gap when open. */
 export function SidebarToggle() {
 	const uiText = useUiText();
@@ -275,7 +275,7 @@ export function SidebarToggle() {
 				aria-hidden={open}
 				tabIndex={open ? -1 : 0}
 				onClick={toggle}
-				className={cn("sidebar-motion duration-200 motion-reduce:transition-none", open ? "pointer-events-none opacity-0" : "opacity-100")}
+				className={cn("sidebar-motion sidebar-slide duration-[240ms] motion-reduce:transition-none", open ? "pointer-events-none opacity-0" : "opacity-100")}
 			>
 				{/* Owner, round 6: size-4, SAME as the close glyph — the toggle
 				    must not grow when the sidebar is closed (it did: size-5 here).
@@ -1080,24 +1080,27 @@ function SessionsSidebar() {
 					onRename={(name) => changeFolders({ action: "rename-folder", id: folder.id, name })}
 					onRenameDone={() => setRenamingFolderId(null)}
 				/>
-				{folderOpen && creatingHere && (
-					<NewFolderRow depth={depth + 1} compact={compactSessionList} onDone={finishFolderCreation}
-						onDraftChange={editFolderDraft} onCreate={createFolder} />
-				)}
-				{folderOpen && renderTree(node.children, depth + 1)}
+				<SidebarFolderContents open={contentsShown}>{() => <>
+					{folderOpen && creatingHere && (
+						<NewFolderRow depth={depth + 1} compact={compactSessionList} onDone={finishFolderCreation}
+							onDraftChange={editFolderDraft} onCreate={createFolder} />
+					)}
+					{renderTree(node.children, depth + 1)}
+				</>}</SidebarFolderContents>
 				<SidebarFolderRule depth={depth} edge="bottom" />
 			</div>
 		);
 	});
 
-	return (
+	return <>
+		{opening !== null && <div aria-hidden="true" data-testid="route-progress" className="lh-route-progress" />}
 		<aside
-			className={cn("sidebar-motion relative shrink-0 overflow-visible duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+			className={cn("sidebar-motion relative shrink-0 overflow-hidden transition-[width] duration-[240ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
 				open ? "w-72 bg-background" : "pointer-events-none z-20 w-0")}
 			aria-hidden={!open}
 			inert={!open}
 		>
-			<div className={cn("sidebar-motion flex h-full w-72 flex-col border-r bg-background duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+			<div className={cn("sidebar-motion sidebar-slide flex h-full w-72 shrink-0 flex-col border-r bg-background duration-[240ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
 				open ? "opacity-100" : "pointer-events-none opacity-0")}
 				style={{ transform: open ? "none" : "translate3d(-100%, 0, 0)" }}>
 				{/* LH wordmark — the owner's header; close toggle sits at the edge.
@@ -1494,8 +1497,8 @@ function SessionsSidebar() {
 					}}
 					onDeleted={onFolderDeleted}
 				/>
-			</aside>
-	);
+		</aside>
+	</>;
 }
 
 /** The app frame: sidebar inline + content. Rendered once in the root layout. */
@@ -1529,9 +1532,9 @@ function ProductSidebar({ pathname }: { pathname: string }) {
 	return <>
 		{open && <button type="button" aria-label={uiText("Dismiss sidebar")} onClick={toggle}
 			className="fixed inset-0 z-30 bg-foreground/10 min-[928px]:hidden" />}
-		<aside className={cn("sidebar-motion relative shrink-0 overflow-visible duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none max-[928px]:fixed max-[928px]:inset-y-0 max-[928px]:z-40",
+		<aside className={cn("sidebar-motion relative shrink-0 overflow-hidden transition-[width] duration-[240ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none max-[928px]:fixed max-[928px]:inset-y-0 max-[928px]:z-40",
 			open ? "w-72 bg-background" : "pointer-events-none z-20 w-0")} aria-hidden={!open} inert={!open}>
-			<div className={cn("sidebar-motion flex h-full w-72 flex-col border-r bg-background duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+			<div className={cn("sidebar-motion sidebar-slide flex h-full w-72 shrink-0 flex-col border-r bg-background duration-[240ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
 				open ? "opacity-100" : "pointer-events-none opacity-0")}
 				style={{ transform: open ? "none" : "translate3d(-100%, 0, 0)" }}>
 				<div className="lh-drag lh-lights-gutter flex items-center justify-between px-4 py-3">
