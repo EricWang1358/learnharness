@@ -1,0 +1,201 @@
+import path from 'node:path'
+import {randomUUID} from 'node:crypto'
+import {courseFromText, initialRequest, messages} from '../src/lesson.js'
+import {validBinding,validRoot} from '../src/course-files.js'
+import {digest,withBook,scanNotes,workspaceKey} from './store.mjs'
+import {lessonProjection,pluginSource} from './plugin.mjs'
+import {teacherContext} from './context.mjs'
+
+const endpoint='learnharness/sync'
+const requireValue=value=>{if(!value)throw new Error('当前工作区不可用。')}
+const isId=value=>typeof value==='string' && value.length>0 && value.length<=160
+const own=(registry,ws,id)=>ws.sessionIds.includes(id) && !registry.archivedSessionIds.includes(id)
+const location=(registry,ws)=>ws.path || registry.environments.mainDirectory(ws.defaultEnvironmentId)
+const same=(a,b)=>typeof b==='string' && path.isAbsolute(b) && !path.relative(a,b)
+const userMessage=text=>{
+  const name='learnharness-sync'
+  const sections=Object.freeze([Object.freeze({name,text})])
+  const content=Object.freeze([Object.freeze({type:'text',text})])
+  return Object.freeze({role:'user',id:randomUUID(),content,source:Object.freeze({kind:name,form:'snapshot',sections})})
+}
+
+function rootOf(registry,payload) {
+  requireValue(isId(payload.workspaceId))
+  const ws=registry.get(payload.workspaceId)
+  requireValue(ws && ws.id===payload.workspaceId)
+  const root=location(registry,ws)
+  requireValue(same(root,payload.workspacePath))
+  workspaceKey(root)
+  return {ws,root}
+}
+
+function member(registry,session) {
+  const h=session?.header
+  if(!h || h.isSeeded || h.parentSession || h.origin || !h.cwd)return
+  const ws=registry.list().find(w=>own(registry,w,h.id) && same(location(registry,w),h.cwd))
+  if(ws)return location(registry,ws)
+}
+
+async function firstRequest(session,signal) {
+  // Look only at the start of a previously unseen session. No need to
+  // materialize a long unrelated conversation just to reject its first turn.
+  const end=session.seq
+  if(!Number.isSafeInteger(end))return initialRequest(await session.readEvents())
+  for(let i=0;i<end;i+=32){
+    signal.throwIfAborted()
+    const first=initialRequest(await session.readEvents(i,Math.min(end,i+32)))
+    if(first)return first
+  }
+}
+
+export function createSync(ctx,base) {
+  const registry=ctx.workspaceRegistry
+  const bound=new WeakMap()
+  const delivered=new WeakMap()
+  const read=(root,fn)=>withBook(root,fn,base)
+
+  async function fromSession(ws,root,id) {
+    if(!isId(id)||!own(registry,ws,id))return
+    const live=ctx.get('sessions')?.get(id)
+    const handle=live || await ctx.get('sessionPersistence')?.open(id,'read')
+    if(!handle)return
+    try {
+      if(handle.header?.id!==id || member(registry,handle)!==root)return
+      const events=live?await live.readEvents():(await handle.read()).events
+      if(member(registry,handle)!==root)return
+      const snap=lessonProjection(id,events)
+      if(live)bound.set(live,snap?.directory || false)
+      return snap
+    } finally { if(!live)await handle.close() }
+  }
+
+  async function request(payload) {
+    const {root,ws}=rootOf(registry,payload)
+    const {action,output='DSHLearn',sessionIds=[],directory,sessionId}=payload
+    if(action==='list'){
+      requireValue(typeof output==='string' && validRoot(output) && Array.isArray(sessionIds) && sessionIds.length<=250)
+      const snapshots=[]
+      for(const id of new Set(sessionIds)){
+        try {
+          const snap=await fromSession(ws,root,id)
+          if(snap)snapshots.push(snap)
+        } catch { /* An unavailable native journal cannot block other courses. */ }
+      }
+      requireValue(rootOf(registry,payload).root===root)
+      let notes=[]
+      try{notes=scanNotes(root,output)}catch{ /* unsafe output, still list private courses */ }
+      return read(root,book=>{
+        for(const snap of [...snapshots,...notes]) {
+          try {book.publish(snap)}catch{ /* a single bad source is isolated */ }
+        }
+        return book.list().filter(c=>output==='DSHLearn' || c.directory.startsWith(output+'/'))
+      })
+    }
+    requireValue(action==='view' && typeof directory==='string' &&
+      validBinding({course:directory.split('/').at(-1),topic:'',directory}))
+    const snap=sessionId ? await fromSession(ws,root,sessionId) : undefined
+    requireValue(!sessionId || snap?.directory===directory)
+    requireValue(rootOf(registry,payload).root===root)
+    return read(root,book=>{
+      const id=snap ? book.publish(snap) : book.byPath(directory)
+      if(!id)return null
+      if(payload.version && book.version(id)===payload.version)return {unchanged:true}
+      const history=book.view(id,snap?.source)
+      if(!history)return null
+      // Return native question sequence numbers only to the verified owner.
+      const passed=[]
+      if(snap)for(const item of snap.rows) {
+        if(item.tag!=='question')continue
+        const seq=snap.sequence.get(item.id)
+        if(history.reviews[digest(snap.source+'/q/'+seq)]?.outcome==='independent')passed.push(seq)
+      }
+      return {...history,passed}
+    })
+  }
+
+  async function publish(session) {
+    const root=member(registry,session)
+    if(!root || bound.get(session)===false)return
+    const snap=lessonProjection(session.header.id,await session.readEvents())
+    if(!snap || member(registry,session)!==root)return
+    bound.set(session,snap.directory)
+    read(root,book=>book.publish(snap))
+  }
+
+  function observe(session,event) {
+    if(!['user/message','assistant/message','turn/end'].includes(event.type))return
+    if(event.type==='user/message'){
+      if(event.data.source?.kind!=='user')return
+      const start=courseFromText(messages([{event}]).rows[0]?.text||'')
+      if(!validBinding(start) && !bound.get(session))return
+    }else if(!bound.get(session))return
+    void publish(session).catch(()=>{}) // Never reject, retry or interrupt a native turn.
+  }
+
+  async function before({agent,signal},next) {
+    const decision=await next()
+    if(decision.kind==='reject'||signal.aborted || !decision.messages.some(m=>m.source.kind==='user'))return decision
+    try {
+      const session=agent.session
+      const root=member(registry,session)
+      if(!root || bound.get(session)===false)return decision
+      let directory=bound.get(session)
+      if(!directory){
+        const first=await firstRequest(session,signal)
+        const initial=decision.messages.find(m=>m.source.kind==='user')
+        const meta=first ? first.meta : initialRequest([{type:'user/message',seq:0,data:initial}])?.meta
+        if(!validBinding(meta)){ if(first)bound.set(session,false);return decision }
+        directory=meta.directory
+        if(first)bound.set(session,directory)
+      }
+      if(signal.aborted || member(registry,session)!==root)return decision
+      const input=decision.messages.findLast(m=>m.source.kind==='user')
+      const prompt=messages([{event:{type:'user/message',seq:0,data:input}}]).rows[0]?.text||''
+      const selected=/^【跨端复测 #([a-f0-9]{64})】/u.exec(courseFromText(prompt)?.topic || prompt)?.[1]
+      const history=read(root,book=>{
+        const id=book.byPath(directory)
+        return id ? book.view(id,pluginSource(session.header.id)) : undefined
+      })
+      const context=teacherContext(history)
+      if(!context)return decision
+      // The conversation already carries the last reminder. Only a real
+      // foreign change, a new session or an explicit retest needs another.
+      const version=digest(context)
+      const same=delivered.get(session)===version
+      if(same && !selected)return decision
+      const text=selected?teacherContext(history,selected,same):context
+      if(text){
+        delivered.set(session,version)
+        return {...decision,messages:[...decision.messages,userMessage(text)]}
+      }
+    } catch { /* A missing book must not prevent teaching. */ }
+    return decision
+  }
+  return {request,observe,before}
+}
+
+export function installSync(ctx) {
+  const api=createSync(ctx)
+  ctx.connection.fetch.register({
+    path:'/api/'+endpoint,methods:['POST'],requestBody:'buffered',
+    async fetch(request) {
+      // DSH exact routes are owner-only; keep method & payload validation
+      // local as well. Never return host paths or exception messages.
+      let rpcId=''
+      try {
+        const raw=await request.text()
+        requireValue(raw.length<=65536)
+        const body=JSON.parse(raw)
+        requireValue(body.type==='client-request' && body.method===endpoint && isId(body.rpcId))
+        rpcId=body.rpcId
+        const value=await api.request(body.payload)
+        return Response.json({type:'server-response',rpcId,result:{ok:true,value}})
+      } catch {
+        return Response.json({type:'server-response',rpcId,result:{ok:false,
+          error:{code:'gateway/internal',message:'本机课程同步暂不可用，请核对所选工作区。',details:{}}}})
+      }
+    },
+  })
+  ctx.on('session/event',api.observe)
+  ctx.on('agent/pre-step',api.before,{prepend:true})
+}

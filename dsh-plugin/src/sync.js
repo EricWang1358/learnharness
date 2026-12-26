@@ -1,0 +1,17 @@
+// Only the owner's local DSH connection can use the private library. No
+// host paths, message bodies or model credentials are persisted in the UI.
+export const hasSync=ctx=>ctx.connection?.isLoopback===true && typeof ctx.connection.rpc?.call==='function'
+
+export async function localCourses(ctx,ws,params,signal){
+  if(!hasSync(ctx))throw Error('请在本机 DSH 打开课堂。')
+  const result=await ctx.connection.rpc.call('/api','learnharness/sync',
+    {...params,workspaceId:ws.workspaceId,workspacePath:ws.path},signal)
+  signal.throwIfAborted()
+  if(!result.ok)throw Error('暂时无法读取本机课程记录。')
+  return result.value
+}
+
+export function sharedQuestion(id) {
+  return '【跨端复测 #'+id+'】请针对所选错题换一个情境，使用「### 复测题 · 简答」等题头。先不要透露答案。'
+}
+export const needsReview=q=>['incorrect','unknown','weak','assisted'].includes(q.grade) && q.review?.outcome!=='independent'

@@ -1,0 +1,256 @@
+import {validBinding} from './course-files.js'
+import {courseFromText, initialRequest, lessonTitle, titlePrefix} from './lesson.js'
+
+const key = (ws, name) => JSON.stringify(['learnharness-v1', ws.workspaceId, ws.path, name])
+export function readCache(storageKey, fallback) {
+  try { return JSON.parse(window.localStorage.getItem(storageKey)) ?? fallback } catch { return fallback }
+}
+export function writeCache(storageKey, value) {
+  try {
+    if (value === undefined) window.localStorage.removeItem(storageKey)
+    else window.localStorage.setItem(storageKey, JSON.stringify(value))
+    return true
+  } catch { return false }
+}
+
+export function remember(ws, course, sessionId) {
+  writeCache(key(ws,sessionId),{course:course.course,directory:course.directory})
+}
+export function desktopSurface(host=globalThis.window) {
+  // DSH Desktop denies window.open('about:blank'). Do not send a second
+  // navigation to the OS or touch any of Desktop's privileged bridge methods.
+  return !!host?.dshDesktopBoot || /\bElectron\/\d/i.test(host?.navigator?.userAgent || '')
+}
+
+export function markUnverified(ctx, workspace, sessionId) {
+  const item = ctx.sessions.list?.getSnapshot()?.byId?.[sessionId]
+  if (item && stillOwned(ctx, workspace, sessionId)) {
+    writeCache(key(workspace,sessionId),{unverifiedAt:item.updatedAt || 0})
+  }
+}
+
+// In a cold Desktop client the catalog can have ids before it has the titles.
+// Refresh only public summary projections. Never open unrelated conversations
+// or use message search to discover a course. Bound fan-out even on big profiles.
+const projectionRequests = new WeakMap()
+export async function refreshLessonTitles(ctx, workspaces, signal) {
+  const sessions = ctx.sessions
+  if (typeof sessions.refreshProjections !== 'function' || signal.aborted) return
+  const byId = sessions.list.getSnapshot()?.byId
+  if (!byId) return
+  const candidates = workspaces.flatMap(ws => (ws.sessionIds || []).flatMap(id => {
+    const item = byId[id]
+    if (!item || item.blank || item.parentId || item.title || item.running || item.id !== id) return []
+    return [{ws,id,time:item.updatedAt || 0}]
+  })).sort((a,b) => b.time - a.time)
+  const selected = []
+  for (const item of candidates) {
+    if (stillOwned(ctx,item.ws,item.id)) selected.push(item)
+    if (selected.length === 12) break
+  }
+  let inflight = projectionRequests.get(sessions)
+  if (!inflight) projectionRequests.set(sessions,inflight=new Map())
+  async function worker() {
+    while (!signal.aborted && selected.length) {
+      const {ws,id} = selected.shift()
+      if (!stillOwned(ctx,ws,id)) continue
+      if (!inflight.has(id)) {
+        const request = Promise.resolve().then(() => sessions.refreshProjections(id))
+          .catch(() => {}).finally(() => inflight.delete(id))
+        inflight.set(id,request)
+      }
+      await inflight.get(id)
+    }
+  }
+  await Promise.all([worker(),worker()])
+}
+export function recent(ctx, ws, archived=[]) {
+  const sessions = ctx.sessions.list?.getSnapshot()?.byId
+  if (!sessions) return []
+  const hidden = new Set(archived)
+  const counts = new Map()
+  const rows = (ws.sessionIds || []).flatMap(id => {
+    if (hidden.has(id)) return []
+    const item = sessions[id]
+    if (!item || item.parentId || item.blank || item.id !== id) return []
+    const local = readCache(key(ws,id))
+    if (local?.unverifiedAt === (item.updatedAt || 0)) return []
+    const name = typeof local?.course === 'string' ? local.course : item.title?.startsWith(titlePrefix) ? item.title.slice(titlePrefix.length) : ''
+    if (!name) return []
+    counts.set(name,(counts.get(name)||0)+1)
+    const lastPrompt = item.projectionValues?.sessionListMetadata?.lastPromptAt
+    return [{sessionId:id,course:name,directory:local?.directory,
+      time:Number.isFinite(lastPrompt) && lastPrompt>0 ? lastPrompt : item.updatedAt || 0}]
+  }).sort((a,b)=>b.time-a.time)
+  // A failed start and a completed lesson can have exactly the same title.
+  // Use only public summary fields. Do not read either journal to label a row.
+  const seen = new Map()
+  for (const row of rows) {
+    if (counts.get(row.course)<2) continue
+    const date = new Date(row.time)
+    const pad = n => String(n).padStart(2,'0')
+    const stamp = row.time>0 && Number.isFinite(date.getTime())
+      ? [date.getMonth()+1,date.getDate()].map(pad).join('/')+' '+[date.getHours(),date.getMinutes()].map(pad).join(':') : ''
+    const choice = sessions[row.sessionId].projectionValues?.modelSelection?.lastUsed?.model
+    const model = typeof choice==='string' && /^[\w./:-]{1,100}$/.test(choice) ? choice.split('/').at(-1) : ''
+    const label = [stamp,model].filter(Boolean).join(' · ') || '同名会话'
+    const key = JSON.stringify([row.course,label])
+    const n = (seen.get(key)||0)+1
+    seen.set(key,n)
+    row.detail = n>1 || !stamp ? label+' #'+n : label
+  }
+  return rows
+}
+
+export function stillOwned(ctx, workspace, sessionId) {
+  const snapshot = ctx.workspaces.list.getSnapshot()
+  const actual = snapshot.items?.find(row=>row.workspaceId === workspace.workspaceId)
+  return snapshot.phase === 'ready' && snapshot.state === 'idle' && actual?.path === workspace.path &&
+    actual.sessionIds?.includes(sessionId) && !snapshot.archivedSessionIds?.includes(sessionId) &&
+    !ctx.sessions.subagentAddress?.(sessionId)
+}
+
+// Titles and browser hints are advisory. Confirm the original user request before opening
+// a prior class. Older pages are taken from the native journal, never the private log files.
+export async function originalLesson(binding, signal) {
+  let window = binding.eventSource.getSnapshot()
+  while (window.hasMore) {
+    signal.throwIfAborted()
+    const previous = window.entries[0]?.event?.seq
+    await binding.session.loadOlder()
+    window = binding.eventSource.getSnapshot()
+    if (window.hasMore && previous === window.entries[0]?.event?.seq) throw Error('DSH 暂时没有返回较早的课堂记录，请重新打开。')
+  }
+  const meta = initialRequest(window.entries.map(e=>e.event))?.meta
+  return validBinding(meta) ? meta : undefined
+}
+
+// An older launcher or a user rename may have left no recognisable title.
+// Only probe the particular conversation the learner has already opened.
+export async function identifyActiveLesson(ctx, workspace, sessionId, signal) {
+  if (!stillOwned(ctx,workspace,sessionId)) return
+  const item=ctx.sessions.list?.getSnapshot()?.byId?.[sessionId]
+  if (!item || item.blank || item.parentId) return
+  const meta=await ctx.sessions.using(sessionId,{source:'learnharness',signal},ref=>originalLesson(ref.binding,signal))
+  signal.throwIfAborted()
+  if(!meta || !stillOwned(ctx,workspace,sessionId)) return
+  remember(workspace,meta,sessionId)
+  return {sessionId,course:meta.course,directory:meta.directory,time:item.updatedAt||0}
+}
+
+export async function findLesson(ctx, workspace, target, signal, specified) {
+  const list = recent(ctx, workspace, ctx.workspaces.list.getSnapshot().archivedSessionIds)
+  const choices = specified ? [{sessionId:specified}] :
+    list.filter(row=>row.course === target.course && (!row.directory || row.directory === target.directory))
+  for (const {sessionId} of choices) {
+    if (!stillOwned(ctx,workspace,sessionId)) continue
+    const meta = await ctx.sessions.using(sessionId,{source:'learnharness',signal},ref=>originalLesson(ref.binding,signal))
+    signal.throwIfAborted()
+    if (!meta) markUnverified(ctx,workspace,sessionId)
+    if (meta && meta.course === target.course && (specified || meta.directory === target.directory)) {
+      return {sessionId,meta}
+    }
+  }
+  if (specified) {
+    const error = Error('这条会话没有可核对的开课记录。请先在 DSH 查看排队消息或重试。')
+    if (stillOwned(ctx,workspace,specified)) error.originalSessionId=specified
+    throw error
+  }
+}
+
+// A DSH catalog refresh temporarily sets routable to null, even if the native
+// picker already shows the saved selection. Wait for this directory only.
+export async function waitForModel(directory, signal, timeout=10000) {
+  signal.throwIfAborted()
+  const {store} = directory
+  const unresolved = () => {
+    const state = store.getSnapshot()
+    return state.routable == null && state.status!=='error' && !state.pending && state.status!=='selecting'
+  }
+  if (!unresolved()) return
+  let unsubscribe, timer, abort
+  try {
+    await new Promise((resolve,reject)=>{
+      const observe = () => { if(!unresolved()) resolve() }
+      abort = () => reject(signal.reason)
+      signal.addEventListener('abort',abort,{once:true})
+      timer=setTimeout(()=>reject(Error('DSH 仍在同步模型，草稿已保留，请稍后再提交。')),timeout)
+      unsubscribe=store.subscribe(observe)
+      void directory.load().then(observe,()=>reject(Error('DSH 模型目录加载失败，请刷新模型。')))
+      observe()
+    })
+    signal.throwIfAborted()
+  } finally {
+    clearTimeout(timer)
+    unsubscribe?.()
+    signal.removeEventListener('abort',abort)
+  }
+}
+
+export function checkModel(state, expected) {
+  if (state.routable===false) throw Error('当前模型不可用，请在 DSH 选择模型。')
+  if (state.status==='error') throw Error('DSH 模型目录加载失败，请刷新模型。')
+  if (state.routable!==true || state.pending || state.status==='selecting' || !state.current ||
+      ['provider','model','reasoningEffort'].some(k=>state.current[k]!==expected?.[k])) {
+    throw Error('DSH 的模型或思考档位有变化，草稿已保留，请确认后再提交。')
+  }
+}
+
+export async function checkSkill(ctx, sessionId, signal, description) {
+  const catalog = await ctx.remote.skills.list({ sessionId }, signal)
+  signal.throwIfAborted()
+  if (!catalog.ok) throw Error('无法读取此会话的技能列表，请检查连接和权限后重试。')
+  const matches = catalog.value.skills.filter(skill => skill.name === 'learnharness')
+  if (matches.length !== 1 || matches[0].path !== undefined || matches[0].description !== description || !matches[0].modelInvocable) {
+    throw Error('未找到匹配的 LearnHarness 技能。请启用插件并检查有无同名技能，未发送课堂请求。')
+  }
+}
+
+export async function startClass(ctx, windowManager, workspace, text, signal, onAccepted, options) {
+  const {checkWorkspace, description, sessionId: specified, inline} = options
+  checkWorkspace(ctx,workspace)
+  const target = courseFromText(text)
+  if (!validBinding(target)) throw Error('无法识别课堂信息。')
+  const view = windowManager.reserve(target.course, inline)
+  try {
+    if (!specified) await refreshLessonTitles(ctx,[workspace],signal)
+    signal.throwIfAborted()
+    checkWorkspace(ctx,workspace)
+    const old = await findLesson(ctx,workspace,target,signal,specified)
+    if (old && target.intent === '开课' && !specified) throw Error('已有同名课堂，请选择「续学」，或更换课程名。')
+    const meta = old?.meta || target
+    if (!validBinding(meta)) throw Error('课程记录不完整，请从 DSH 核对原会话。')
+    signal.throwIfAborted()
+    checkWorkspace(ctx,workspace)
+    const sessionId = old?.sessionId || await ctx.sessions.create({workspaceId:workspace.workspaceId,agentPreset:'standard'})
+    signal.throwIfAborted()
+    await ctx.sessions.using(sessionId,{source:'skillCatalog',signal},async ref=>{
+      const {session} = ref.binding
+      if (session.getSnapshot().openState !== 'open') throw Error('会话未能就绪，请检查 DSH 连接。')
+      await checkSkill(ctx,sessionId,signal,description)
+      const models = ctx.modelDirectories.directoryFor(sessionId)
+      if (models.store.getSnapshot().routable == null) await models.load().catch(()=>{})
+      signal.throwIfAborted()
+      checkWorkspace(ctx,workspace)
+      if (old && !stillOwned(ctx,workspace,sessionId)) throw Error('原课堂已归档或移动，请刷新。')
+      if (view.closed()) throw Error('课堂已关闭，未发出新请求。')
+      // Opening an existing class is free. A specific activity is selected inside the class.
+      const initial = old ? '' : text
+      const pendingSetup = models.store.getSnapshot().routable !== true || !!options.synced
+      const info = {ctx, workspace, sessionId, meta, description, initial: pendingSetup ? initial : '',
+        action: old || options.synced ? target.intent : null, topic:old ? target.topic : '', models}
+      if (!old && !pendingSetup) {
+        const sent = await session.prompt([{type:'text',text}], 'queue', signal)
+        if (!sent.ok || sent.value?.accepted !== true) throw Error('未收到 DSH 的接收确认，请先查看新会话，避免重复发送。')
+        if (session.rename) void session.rename(lessonTitle(meta.course)).catch(()=>{})
+      }
+      if(old || !pendingSetup) remember(workspace,meta,sessionId)
+      if (signal.aborted) return
+      view.show(info)
+      onAccepted(sessionId,view)
+    })
+  } catch (error) {
+    view.discard()
+    throw error
+  }
+}

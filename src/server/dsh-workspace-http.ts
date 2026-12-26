@@ -7,6 +7,8 @@ import { classroomDesktop, courses, CourseError, relativeName, requireCourse, re
 import { browseWorkspace, workspaceFile, workspaceFolder, workspacePreview, writeNote } from "./dsh-files.ts";
 import { activity, changed } from "./dsh-activity.ts";
 import { mastery } from "./dsh-evidence.ts";
+import { classroomSync } from "./dsh-classroom-sync.ts";
+import { sharedHistory } from "./dsh-sync-book.ts";
 import { coursePhoneRequest, exportRetestQuestions, retestCandidates, retestRequest } from "./dsh-retest.ts";
 import { suggestRetest } from "./dsh-retest-order.ts";
 import { creatorHistory, creatorRevisions, interludesRunning } from "./dsh-interlude.ts";
@@ -39,7 +41,7 @@ export async function dshWorkspaceGet(req: Request) {
 		const state: WorkspaceView = {
 			active, spaces, flavor, tasks: queue.list(),
 			// Keep the queue on the server. All the dock needs is its length.
-			courses: Object.fromEntries(Object.entries(prefs).map(([id, { retestBatch, ...course }]) =>
+			courses: Object.fromEntries(Object.entries(prefs).map(([id, { retestBatch, syncId: _key, syncDirectory: _path, ...course }]) =>
 				[id, retestBatch ? { ...course, retestTotal: retestBatch.items.length } : course])),
 			creator: creatorRevisions(),
 			interludeRunning: interludesRunning(),
@@ -49,7 +51,7 @@ export async function dshWorkspaceGet(req: Request) {
 			approvals: Array.from(activity.approvals.values(), a => ({ ...a, task: queue.taskForSession(a.sessionId) })),
 			traces: Object.fromEntries([...activity.traces].filter(([id]) => prefs[id])),
 		};
-		return respond(state);
+		return respond({ ...state, classroomSync: true });
 	} catch (e) { return failure(e); }
 }
 
@@ -82,6 +84,18 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		return respond({ idle: !busy && reserveIdleRestart() });
 	}
 	requireCourse(!restartPending(), "应用即将重启，请稍后再试。", 409);
+	if (action === "sync-courses") {
+		const result = classroomSync().refresh();
+		if (result.added) changed();
+		return respond(result);
+	}
+	if (action === "sync-history") {
+		const id = courseId(course);
+		const index = courses.read();
+		const space = spaceForCourse(index, id);
+		requireCourse(space.id === b.space, "工作区已更改，请刷新。", 409);
+		return respond(sharedHistory(courses, id, index) ?? null);
+	}
 	if (action === "register" || action === "folder") {
 		requireCourse(process.env.LH_DESKTOP_API_SECRET && req.headers.get("x-lh-picker") === process.env.LH_DESKTOP_API_SECRET, "请使用系统文件夹选择器。", 403);
 		if (action === "register") return ok({ space: courses.register(checkedString(b.root, 2048)) });

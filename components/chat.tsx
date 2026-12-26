@@ -5,6 +5,7 @@ import type { DshActivity, DshTurnDiagnostic } from "@/src/core";
 import { CourseToolbar, CourseActions } from "./dsh/course-controls";
 import { LegacyCourseArchive } from "./dsh/legacy-course-archive";
 import { useWorkspace } from "./dsh/workspace";
+import { SyncedHistory } from "./dsh/synced-history";
 import type { CourseFiles } from "./md-file-links";
 import { composerText, parkComposer } from "./dsh/drafts";
 
@@ -2925,7 +2926,11 @@ export function Chat({
 					<LessonTranscript reserve={dockReporter} transcriptColumnRef={transcriptColumnRef}
 						scrollContextRef={scrollContextRef} transcriptElement={transcriptElement}
 						reclaimDockExit={(!localStream && !turnInFlight) || status === "error"}>
-							{count === 0 && !busy && (
+							{spaceId && workspace?.sharedVersions?.[chatId] && (
+								<SyncedHistory key={chatId} course={chatId} space={spaceId}
+									version={workspace.sharedVersions[chatId]} initial={count === 0} />
+							)}
+							{count === 0 && !busy && !workspace?.sharedVersions?.[chatId] && (
 								<ConversationEmptyState
 									title={workspace ? uiText("新会话") : uiText("New session")}
 									description={workspace ? uiText("输入问题或任务即可开始。") : uiText("The teacher will open by probing what you already know.")}

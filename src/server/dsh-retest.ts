@@ -9,6 +9,8 @@ import { isCorrect, normalizeOptions, resolveCorrect } from "../core/question-co
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
 import { parseExplainInput, parseQuizInput } from "../core/tool-parts.ts";
 import { readRetests, saveRetest, validRetestId } from "./dsh-retest-store.ts";
+import { sharedAttempts } from "./dsh-sync-book.ts";
+import type { Attempt } from "../../dsh-plugin/sync/schema.mjs";
 import { CourseError, hashText, requireCourse, spaceById, validId, type CourseDirectory } from "./dsh-workspaces.ts";
 
 type Sources = { listChats(): { id: string }[]; getChat(id: string): ChatRecord | null };
@@ -21,6 +23,7 @@ type Occurrence = {
 	pose: SessionEvidenceEvent;
 	result: SessionEvidenceEvent;
 	previousWork?: string;
+	shared?: Attempt;
 };
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
@@ -61,9 +64,9 @@ function splitStatement(original: string) {
 /** Pair physical tool occurrences rather than node IDs or reusable call IDs.
  * The evidence projection already excludes failed calls, draft prompts and
  * the synthetic replay of an explicit skip. */
-function* closedQuestions(record: ChatRecord, includeCorrect = false): Generator<Omit<Occurrence, "reason"> & { reason?: RetestReason }> {
+export function* closedQuestions(record: ChatRecord, includeCorrect = false,
+	events = projectSessionEvidence(record)?.events ?? []): Generator<Omit<Occurrence, "reason"> & { reason?: RetestReason }> {
 	if (typeof record.title !== "string" || !Array.isArray(record.messages)) return;
-	const events = projectSessionEvidence(record)?.events ?? [];
 	const poses = new Map<string, { pose: SessionEvidenceEvent; previousWork?: string }>();
 	for (const result of events) {
 		if (result.kind === "question" || result.kind === "problem") {
@@ -91,9 +94,20 @@ function* closedQuestions(record: ChatRecord, includeCorrect = false): Generator
 	}
 }
 
-function* occurrences(record: ChatRecord): Generator<Occurrence> {
+function* occurrences(record: ChatRecord, directory: CourseDirectory): Generator<Occurrence> {
 	for (const row of closedQuestions(record)) {
 		if (row.reason) yield { ...row, reason: row.reason };
+	}
+	for (const q of sharedAttempts(directory, record.id)) {
+		if (q.grade === "correct" || q.grade === "ungraded") continue;
+		const reason = q.grade === "weak" ? "weakEvidence" : q.grade === "assisted" ? "solvedWithHints" :
+			q.grade === "unknown" ? "dontKnow" : q.grade === "skipped" ? "skipped" : "incorrect";
+		// There is no native tool call to replay or jump to. The stable key
+		// identifies the question within the separate synced transcript.
+		const position = { messageId: "sync-" + q.id, messageIndex: -1, partIndex: 0, atMs: q.time };
+		yield { id: q.id, kind: q.options?.length ? "quiz" : "explain", reason, question: q.question, shared: q,
+			pose: { ...position, kind: "question", context: q.context },
+			result: { ...position, kind: "answer", text: q.answer } };
 	}
 }
 
@@ -156,6 +170,7 @@ function questionInput(record: ChatRecord, pose: SessionEvidenceEvent) {
 
 function questionFields(record: ChatRecord, row: Omit<Occurrence, "reason">): RetestQuestion {
 	const { pose, result, question, kind } = row;
+	if (row.shared) return { kind, question, context: pose.context, options: row.shared.options, multiple: row.shared.multiple };
 	const input = questionInput(record, pose);
 	const saved = savedResult(record, result);
 	const quiz = row.kind === "quiz" ? quizFields(input, saved, result) : undefined;
@@ -182,13 +197,14 @@ function detail(record: ChatRecord, row: Occurrence, last?: RetestAttempt): Rete
 		...item(record, row, last), ...questionFields(record, row),
 		previous: result.kind === "outcome" ? previousWork : previous, thinking: result.thinking,
 		readingThinking: result.readingThinking,
-		verdict: result.kind === "outcome" ? result.text : undefined, missClass: result.missClass,
+		verdict: row.shared?.feedback ?? (result.kind === "outcome" ? result.text : undefined), missClass: result.missClass,
 	};
 }
 
 // Only add labels supported by the question format. In particular, difficulty
 // can be searched verbatim in the question, never inferred from prior answers.
 function questionType(record: ChatRecord, row: Omit<Occurrence, "reason">, parsed: ReturnType<typeof parsePracticeOptions>) {
+	if (row.shared) return row.shared.options?.length ? row.shared.multiple ? "多选题" : "单选题" : "简答题";
 	if (row.kind === "quiz") {
 		const quiz = quizFields(questionInput(record, row.pose), savedResult(record, row.result), row.result);
 		if (quiz.multiple) return "多选题";
@@ -255,7 +271,7 @@ function filteredRetests(directory: CourseDirectory, chats: Sources, input: Reco
 		const title = record.title.toLowerCase();
 		const remaining = terms.filter(term => !title.includes(term));
 		let attempts: ReturnType<typeof readRetests> | undefined;
-		for (const row of occurrences(record)) {
+		for (const row of occurrences(record, directory)) {
 			const time = row.result.atMs ?? row.pose.atMs;
 			if (from !== undefined && (time == null || time < from)) continue;
 			if (until !== undefined && (time == null || time >= until)) continue;
@@ -320,7 +336,7 @@ export function getRetestBatch(directory: CourseDirectory, chats: Sources, refs:
 		const record = chats.getChat(course);
 		requireCourse(record && record.id === course, missing, 404);
 		const attempts = readRetests(directory, course);
-		for (const row of occurrences(record)) {
+		for (const row of occurrences(record, directory)) {
 			const position = positions.get(row.id);
 			if (position === undefined) continue;
 			requireCourse(row.kind !== "plugin", "插件题仅支持预览，无法加入练习。");
@@ -391,7 +407,7 @@ export function retestRequest(directory: CourseDirectory, chats: Sources, input:
 	requireCourse(scope.allows(course) && validRetestId(id), missing, 404);
 	const record = chats.getChat(course);
 	requireCourse(record && record.id === course, missing, 404);
-	for (const row of occurrences(record)) {
+	for (const row of occurrences(record, directory)) {
 		if (row.id !== id) continue;
 		if (action === "retest-detail") return detail(record, row, readRetests(directory, course)[id]);
 		return item(record, row, saveRetest(directory, course, id, input));

@@ -3,6 +3,7 @@ import path from "node:path";
 import type { RetestAttempt, RetestOutcome } from "../core/dsh-workspace.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "../store/atomic-write.ts";
 import { CourseError, hashText, requireCourse, type CourseDirectory } from "./dsh-workspaces.ts";
+import { reviewIndex, useCourseBook } from "./dsh-sync-book.ts";
 
 type Attempts = Record<string, RetestAttempt>;
 const attemptFile = (directory: CourseDirectory, course: string) =>
@@ -20,7 +21,7 @@ function validAttempt(value: unknown): value is RetestAttempt {
 
 /** Store only the latest retry per source occurrence. Questions, grades and
  * solutions always come from live session evidence, never from this file. */
-export function readRetests(directory: CourseDirectory, course: string): Attempts {
+export function localRetests(directory: CourseDirectory, course: string): Attempts {
 	const file = attemptFile(directory, course);
 	if (!fs.existsSync(file)) return {};
 	try {
@@ -29,6 +30,15 @@ export function readRetests(directory: CourseDirectory, course: string): Attempt
 			&& Object.entries(data.attempts).every(([id, a]) => validRetestId(id) && validAttempt(a))) return data.attempts;
 	} catch { /* Do not overwrite unreadable local answers. */ }
 	throw new CourseError("无法读取本课复测记录，原文件已保留。", 500);
+}
+
+export function readRetests(directory: CourseDirectory, course: string): Attempts {
+	const result = localRetests(directory, course);
+	for (const [id, review] of Object.entries(reviewIndex(directory, course))) {
+		const local = result[id];
+		if (!local || (local.outcome !== "independent" && (review.outcome === "independent" || review.time >= local.time))) result[id] = review;
+	}
+	return result;
 }
 
 /** Synchronous read/check/replace on the desktop server. Replaying a save
@@ -43,9 +53,13 @@ export function saveRetest(directory: CourseDirectory, course: string, id: strin
 	requireCourse(last?.outcome !== "independent" && (expected === undefined || expected === (last?.time ?? null)),
 		"这道题的复测结果已更新，请刷新后重试。", 409);
 	const next = { time: Math.max(Date.now(), (last?.time ?? 0) + 1), outcome, ...(typeof answer === "string" && { answer }) };
-	attempts[id] = next;
+	const local = localRetests(directory, course);
+	local[id] = next;
 	fs.mkdirSync(directory.folder, { recursive: true, mode: 0o700 });
-	writeFileAtomicSync(attemptFile(directory, course), JSON.stringify({ version: 1, attempts }), { mode: 0o600 });
+	writeFileAtomicSync(attemptFile(directory, course), JSON.stringify({ version: 1, attempts: local }), { mode: 0o600 });
+	try {
+		return useCourseBook(directory, course, (book, key) => book.review(key, id, next)) ?? next;
+	} catch { /* The next successful export also carries any unsynced local reviews. */ }
 	return next;
 }
 
