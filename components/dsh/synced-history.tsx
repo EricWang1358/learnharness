@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ChevronDown, History } from "lucide-react";
+import { HostMarkdown } from "@/components/host-markdown";
 import type { History as SharedClassroom } from "@/dsh-plugin/sync/schema.mjs";
 import { useWorkspace, workspaceRequest } from "./workspace";
 
@@ -40,7 +41,7 @@ export function SyncedHistory({ course, space, version, initial }: {
 			<ChevronDown aria-hidden className={open ? "size-4 rotate-180" : "size-4"} />
 		</button>
 		{open && <div className="mt-4 space-y-4 [overflow-wrap:anywhere]">
-			{progress && <div><h3 className="mb-1 font-medium">学习进度</h3><div className="whitespace-pre-wrap">{progress}</div></div>}
+			{progress && <div><h3 className="mb-1 font-medium">学习进度</h3><HostMarkdown text={progress} passiveLinks /></div>}
 			{plan && <details open={initial}>
 				<summary className="cursor-pointer font-medium">学习计划 · {plan.nodes.length} 个节点</summary>
 				<ol className="mt-2 space-y-2">{plan.nodes.map(n => <li key={n.id} className="flex gap-3">
@@ -60,14 +61,15 @@ export function SyncedHistory({ course, space, version, initial }: {
 				onClick={() => workspace?.openRetest(space)}>打开工作区错题本 · 本课 {missed.length} 题待复测</button>}
 			{rows.filter(row => row.tag === "note").map(row => <details key={row.id} open={!chat.length}>
 				<summary className="cursor-pointer font-medium">课堂笔记</summary>
-				<p className="mt-2 whitespace-pre-wrap">{row.text}</p>
+				<HostMarkdown text={row.text} passiveLinks className="mt-2" />
 			</details>)}
 			{chat.length > limit && <button type="button" className="text-muted-foreground hover:text-foreground"
 				onClick={() => setLimit(n => n + 30)}>查看更早的 {Math.min(30, chat.length - limit)} 条</button>}
 			{chat.slice(-limit).map(row => <article key={row.id} className="space-y-1">
 				<p className="text-xs text-muted-foreground">{row.channel && channel[row.channel]} · {row.who === "user" ? "我" : "老师"}
 					{row.time > 0 && " · " + new Date(row.time).toLocaleString()}</p>
-				<div className="whitespace-pre-wrap leading-relaxed">{row.text}</div>
+				{row.who === "teacher" ? <HostMarkdown text={row.text} passiveLinks /> :
+					<div className="rounded-xl bg-muted/50 px-3 py-2 whitespace-pre-wrap leading-relaxed">{row.text}</div>}
 			</article>)}
 			{initial && <p className="text-muted-foreground">在下方发消息即可接着学。原会话保留在 DSH 中。</p>}
 		</div>}

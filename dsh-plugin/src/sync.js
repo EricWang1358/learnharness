@@ -11,6 +11,17 @@ export async function localCourses(ctx,ws,params,signal){
   return result.value
 }
 
+// The host bounds each RPC. Every confirmed candidate should be discoverable
+// even in a large course library. Each page returns the cumulative catalog.
+export async function discoverLocalCourses(call,ws,output,ids,signal) {
+  let list
+  for(let start=0;start<Math.max(1,ids.length);start+=250){
+    signal.throwIfAborted()
+    list=await call(ws,{action:'list',output,sessionIds:ids.slice(start,start+250)},signal)
+  }
+  return list
+}
+
 export function sharedQuestion(id) {
   return '【跨端复测 #'+id+'】请针对所选错题换一个情境，使用「### 复测题 · 简答」等题头。先不要透露答案。'
 }

@@ -1,7 +1,7 @@
 import {notesFile,progressFile,validSegment,validRoot,validate,isExpectedAbsolutePath,hasCourseMarker} from './course-files.js'
 import React from 'react'
 import {createStudio} from './studio.jsx'
-import {hasSync, localCourses} from './sync.js'
+import {discoverLocalCourses, hasSync, localCourses} from './sync.js'
 import {recent, startClass, identifyActiveLesson, refreshLessonTitles, desktopSurface} from './session.js'
 
 export default function createClassroom(require) {
@@ -341,7 +341,7 @@ export default function createClassroom(require) {
       const activeIntent = mode === 'new' ? '开课' : intent
       const directory = selectedItem?.directory || `${activeRoot}/${activeCourse}`
       const canScan = !!(scanSessionId || syncCourses)
-      const lessonIds = JSON.stringify(previous.map(item=>item.sessionId).slice(0,250))
+      const lessonIds = JSON.stringify(previous.map(item=>item.sessionId))
 
       useEffect(() => () => {
         pending.current?.abort()
@@ -389,11 +389,13 @@ export default function createClassroom(require) {
         }
 
         setScan({ status: 'loading', courses: [], incomplete: false, reasons: [], message: '' })
+        let running=false
         const refresh = (initial=false) => Promise.resolve()
           .then(async () => {
+            running=true
             if(syncCourses){
               try {
-                const entries=await syncCourses(workspace,{action:'list',output:activeRoot,sessionIds:initial?JSON.parse(lessonIds):[]},controller.signal)
+                const entries=await discoverLocalCourses(syncCourses,workspace,activeRoot,initial?JSON.parse(lessonIds):[],controller.signal)
                 const courses=entries.map(item=>({...item,course:item.directory.split('/').at(-1)}))
                 return {status:'ready',courses,reasons:[],incomplete:false}
               }catch(error){
@@ -417,8 +419,10 @@ export default function createClassroom(require) {
             })
           })
 
+          .finally(()=>{running=false})
+
         void refresh(true)
-        const onFocus=()=>{if(!lockedRef.current&&!document.hidden)void refresh()}
+        const onFocus=()=>{if(!running&&!lockedRef.current&&!document.hidden)void refresh()}
         const timer=syncCourses && setInterval(onFocus,15000)
         if(syncCourses)window.addEventListener('focus',onFocus)
         return () => {

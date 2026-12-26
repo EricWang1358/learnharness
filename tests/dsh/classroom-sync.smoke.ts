@@ -16,7 +16,7 @@ test("packaged classroom imports a plugin lesson, resumes on request and publish
 	await mkdir(folder);
 	const root = await realpath(folder);
 	const { id: space } = await select(root);
-	const db = join(fixture.home, "LearnHarness", "classroom-sync", "v1");
+	const db = join(fixture.home, ".learnharness", "classroom-sync", "v1");
 	const user = (seq: number, text: string) => ({ seq, time: 100 + seq, type: "user/message", data: { source: { kind: "user" }, content: text } });
 	const teacher = (seq: number, text: string) => ({ seq, time: 100 + seq, type: "assistant/message", data: {
 		message: { content: [{ type: "thinking", thinking: "private-trace" }, { type: "text", text }] },

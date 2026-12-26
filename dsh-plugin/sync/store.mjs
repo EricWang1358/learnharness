@@ -24,8 +24,9 @@ export function workspaceKey(root) {
 }
 
 export function privateDirectory() {
-  const base = process.env.LOCALAPPDATA || path.join(/* turbopackIgnore: true */ os.homedir(),'.local','share')
-  return path.join(/* turbopackIgnore: true */ base,'LearnHarness','classroom-sync','v1')
+  // Packaged Windows hosts can each see a different virtual AppData.
+  // The user profile stays common across packaged and unpackaged hosts.
+  return path.join(/* turbopackIgnore: true */ os.homedir(),'.learnharness','classroom-sync','v1')
 }
 
 function directoryOK(directory) {

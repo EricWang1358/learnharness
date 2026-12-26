@@ -3,11 +3,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {withBook,digest,scanNotes,workspaceKey} from '../sync/store.mjs'
+import {withBook,digest,scanNotes,workspaceKey,privateDirectory} from '../sync/store.mjs'
 import {lessonProjection,pluginSource} from '../sync/plugin.mjs'
 import {teacherContext} from '../sync/context.mjs'
 import {createSync,installSync} from '../sync/host.mjs'
-import {sharedQuestion} from '../src/sync.js'
+import {discoverLocalCourses,sharedQuestion} from '../src/sync.js'
 
 const start='/learnharness 续学\n课程名："代数"\n课程目录："DSHLearn/代数"\n本次主题："函数"'
 const user=(seq,text)=>({type:'user/message',seq,time:1000+seq,data:{source:{kind:'user'},content:[{type:'text',text}]}})
@@ -42,6 +42,31 @@ function env(t){
   const book=fn=>withBook(root,fn,base)
   return {root,tmp,base,registry,ws,ctx,api,call,book,session,opened,closed}
 }
+
+test('The host request limit never truncates the course library or requires a session', async()=>{
+  const ids=Array.from({length:503},(_,i)=>String(i))
+  const batches=[]
+  const list=entries=>discoverLocalCourses(async(_ws,payload)=>{
+    batches.push(payload.sessionIds)
+    return batches.length
+  },{},'DSHLearn',entries,new AbortController().signal)
+  assert.equal(await list(ids),3)
+  assert.deepEqual(batches.map(page=>page.length),[250,250,3])
+  assert.deepEqual(batches.flat(),ids)
+  assert.equal(await list([]),4)
+  assert.deepEqual(batches.at(-1),[])
+})
+
+test('App-specific Windows data redirection cannot split the library',()=>{
+  const previous=process.env.LOCALAPPDATA
+  try{
+    process.env.LOCALAPPDATA=path.join(os.tmpdir(),'app-specific-container')
+    assert.equal(privateDirectory(),path.join(os.homedir(),'.learnharness','classroom-sync','v1'))
+  }finally{
+    if(previous===undefined)delete process.env.LOCALAPPDATA
+    else process.env.LOCALAPPDATA=previous
+  }
+})
 
 test('Committed visible lesson data only, original binding, plan, confidence and non-executable context',()=>{
   const snap=lessonProjection('s',[...events,
