@@ -1,4 +1,16 @@
 {
+  "1.0.10": {
+    "zh": [
+      "长课按需渐进加载与代码块离屏回收，切课滚动更流畅",
+      "新增 30 项 Cool UI 特效，可一键开关与保存预设",
+      "侧栏、右栏、弹窗与折叠平滑过渡，语音转写支持安全续写"
+    ],
+    "en": [
+      "Open and scroll long lessons smoothly with tail-first loading and CodeLab recycling.",
+      "Customize 30 Cool UI micro-interactions with one-click toggle and 3 preset slots.",
+      "Enjoy smoother sidebar, panel, dialog, and disclosure motion plus safer voice drafts."
+    ]
+  },
   "1.0.9": {
     "zh": [
       "模型不可用时，换模型重试回复，无需重新答题",

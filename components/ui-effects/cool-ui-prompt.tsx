@@ -116,7 +116,7 @@ export function CoolUiPrompt({ disabled = false }: { disabled?: boolean }) {
 							<ShinyText>{title}</ShinyText>
 						</h3>
 						<span className="rounded-full border border-border bg-muted px-2 py-0.5 font-ui text-[11px] text-foreground/85">
-							1.0.9-alpha
+							1.0.10
 						</span>
 					</div>
 					<button

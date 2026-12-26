@@ -1,6 +1,6 @@
 # LearnHarness DSH for Windows x64
 
-运行 Windows x64 安装器 `LearnHarness-DSH-1.0.9-x64-Setup.exe`，选择安装目录。[发行页](https://github.com/EricWang1358/learnharness/releases)提供已公开版本的安装器与校验文件。安装器使用 NSIS，为当前用户创建桌面和开始菜单快捷方式，并在 Windows 的「已安装的应用」中提供卸载入口。构建产物目前没有代码签名。
+运行 Windows x64 安装器 `LearnHarness-DSH-1.0.10-x64-Setup.exe`，选择安装目录。[发行页](https://github.com/EricWang1358/learnharness/releases)提供已公开版本的安装器与校验文件。安装器使用 NSIS，为当前用户创建桌面和开始菜单快捷方式，并在 Windows 的「已安装的应用」中提供卸载入口。构建产物目前没有代码签名。
 
 从 1.0.2 升级时，旧版仍可能自动下载并在退出时安装。请等安装窗口显示完成后再启动课堂。自 1.0.3 起，检查更新不会自动下载安装包。下载和重启分别需要确认。若界面显示「下载并准备」，等准备就绪后点「快速重启」；若提示常规更新，点「下载更新」或「下载常规更新」，下载完成后再点「重启安装」。
 
