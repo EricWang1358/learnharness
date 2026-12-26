@@ -3,7 +3,7 @@ import { useUiText } from "../ui-language";
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
-import { HostDialog } from "@/components/host-dialog";
+import { HostDialog, playExitGhost } from "@/components/host-dialog";
 import { moveDrafts } from "./file-drafts";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { useServerEvent, useServerResync } from "@/components/server-events";
@@ -90,6 +90,11 @@ function Desktop({ children }: { children: ReactNode }) {
 	}, []);
 	const [graphSpace, setGraphSpace] = useState("");
 	const [draft, setDraft] = useState<Birth>({});
+	const captureFeedback = useCallback((node: HTMLDivElement | null) => {
+		if (!node) return;
+		node.parentElement?.querySelector(":scope > .ds-feedback-exit")?.remove();
+		return () => playExitGhost(node, "ds-feedback-exit", 130);
+	}, []);
 	const [feedback, setFeedback] = useState<Feedback>();
 	const [loadError, setLoadError] = useState("");
 	const version = useRef(0);
@@ -249,7 +254,7 @@ function Desktop({ children }: { children: ReactNode }) {
 			<RetestDialog initialSpace={retest.space} initialGoal={retest.goal} close={() => setRetest(undefined)} />
 		</Suspense>}
 		{access && state && <Permissions {...access} state={state} close={() => setAccess(undefined)} />}
-		{(feedback || loadError || showEntryRecovery) && <div className="ds ds-feedback" role={feedback?.error || loadError || showEntryRecovery ? "alert" : "status"}>
+		{(feedback || loadError || showEntryRecovery) && <div ref={captureFeedback} className="ds ds-feedback" data-warning={!!(feedback?.error || loadError || showEntryRecovery)} role={feedback?.error || loadError || showEntryRecovery ? "alert" : "status"}>
 			{showEntryRecovery ? <>
 				<span>{uiText("未能确认切换到本课工作区。侧栏还没有显示本课的工作区。可在全局课程里重新打开本课。")} {showEntryRecovery.text}</span>
 				<button type="button" className="ds-button shrink-0 self-start" data-testid="dsh-entry-recovery" onClick={() => manage("*")}>{uiText("打开全局课程")}</button>

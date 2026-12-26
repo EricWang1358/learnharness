@@ -430,7 +430,6 @@ function QuestionDockForm({
 	const rippleEnabled = useUiEffect("au-ripple-choice");
 	const textureEnabled = useUiEffect("cu-texture-btn");
 	const liquidEnabled = useUiEffect("au-liquid-button");
-	const glassEnabled = useUiEffect("ld-glass-refract");
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(active && onPrepareSubmission), imageDraft);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -1115,7 +1114,6 @@ function QuestionDockForm({
 					className={cn(
 						"rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50",
 						glowEnabled && "lh-fx-glow-edge",
-						glassEnabled && "lh-fx-glass",
 					)}
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">

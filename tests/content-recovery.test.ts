@@ -193,3 +193,36 @@ test("control-space recovery requires unit-like evidence and keeps genuine rows 
 		"`" + math`$2\\ \\text{m}$` + "`",
 	]) assert.equal(repairMathForDisplay(source), source);
 });
+
+test("fast-paths and bounded LRU preserve exact output across prose, prices, escapes, and eviction", () => {
+	const plainProse = "Plain Python lesson explaining lists, dicts, comprehensions, and generators.";
+	assert.equal(repairMathForDisplay(plainProse), plainProse);
+	assert.equal(prepareMarkdownMath(plainProse), plainProse);
+	assert.equal(restoreMathEscapes(plainProse), plainProse);
+	assert.equal(transformMathDelimiters(plainProse), plainProse);
+
+	const codeOnly = "```python\ndef add(a, b):\n    return a + b\n```";
+	assert.equal(repairMathForDisplay(codeOnly), codeOnly);
+	assert.equal(prepareMarkdownMath(codeOnly), codeOnly);
+
+	const literalControlNoMath = "col1\talpha\ncol2\tbeta\r\nline3\fformfeed";
+	assert.equal(restoreMathEscapes(literalControlNoMath), literalControlNoMath);
+	assert.equal(repairMathForDisplay(literalControlNoMath), literalControlNoMath);
+
+	const controlNoLetter = "$x +\t1$ and $y +\n2$ and $z +\r\n3$";
+	assert.equal(restoreMathEscapes(controlNoLetter), controlNoLetter);
+
+	const dollarEscapeInCode = "`\\$100` and \\$50 and $x + \\$5$";
+	assert.equal(transformMathDelimiters(dollarEscapeInCode), "`\\$100` and \\$50 and $x + \\text{\\textdollar}5$");
+
+	// Evict past CACHE_MAX (256) and verify exact results remain identical.
+	const tricky = "Price $25 and $30 plus $\\frac{1}{2}$ and \\(a+b\\) and " + math`\n\n` + "end";
+	const expectedRepair = repairMathForDisplay(tricky);
+	const expectedPrepare = prepareMarkdownMath(expectedRepair);
+	for (let i = 0; i < 300; i++) {
+		const item = `Item #${i} costs $${i} and $${i + 1}, formula $x_${i} = ${i}$.`;
+		assert.equal(prepareMarkdownMath(repairMathForDisplay(item)), prepareMarkdownMath(item));
+	}
+	assert.equal(repairMathForDisplay(tricky), expectedRepair);
+	assert.equal(prepareMarkdownMath(expectedRepair), expectedPrepare);
+});

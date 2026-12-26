@@ -221,7 +221,7 @@ export function MinimalHome({
 				)}
 				{cardShell ? (
 					<TiltCard
-						className={`pointer-events-auto rounded-2xl border border-border/60 bg-card/65 px-7 py-5${glowEnabled ? " lh-fx-glow-edge" : ""}${glassEnabled ? " lh-fx-glass" : ""}`}
+						className={`pointer-events-auto rounded-2xl border border-border/60 bg-card/75 px-7 py-5${glowEnabled ? " lh-fx-glow-edge" : ""}`}
 					>
 						{summaryNode}
 					</TiltCard>

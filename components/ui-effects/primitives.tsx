@@ -26,6 +26,7 @@ import {
 	type MotionValue,
 } from "motion/react";
 import { Check, RotateCcw } from "lucide-react";
+import { useUiLanguage, useUiText } from "@/components/ui-language";
 import { useUiEffect, useUiEffectIntensity } from "./hooks.ts";
 
 const APPLE_EASE = [0.32, 0.72, 0, 1] as const;
@@ -224,7 +225,6 @@ function TextPressureGlyph({
 	useShiny: boolean;
 	registerRef: (idx: number, el: HTMLSpanElement | null) => void;
 }) {
-	const spanRef = useRef<HTMLSpanElement | null>(null);
 	const boost = useTransform(mouseX, (x) => {
 		if (!Number.isFinite(x)) return 0;
 		const cx = centersRef.current?.[idx] ?? 0;
@@ -235,21 +235,9 @@ function TextPressureGlyph({
 	const scale = useSpring(rawScale, { stiffness: 360, damping: 32 });
 	const y = useSpring(rawY, { stiffness: 360, damping: 32 });
 
-	useEffect(() => {
-		const applyVisual = (b: number) => {
-			const el = spanRef.current;
-			if (!el) return;
-			if (useShiny) el.classList.toggle("lh-fx-shiny", b < 0.2);
-			el.style.color = b > 0.35 ? "var(--lh-accent)" : "";
-		};
-		applyVisual(boost.get());
-		return boost.on("change", applyVisual);
-	}, [boost, useShiny]);
-
 	return (
 		<motion.span
 			ref={(el) => {
-				spanRef.current = el;
 				registerRef(idx, el);
 			}}
 			className={`inline-block ${useShiny ? "lh-fx-shiny" : ""}`}
@@ -490,7 +478,13 @@ function getCssScrollTimelineSnapshot(): boolean {
 
 const scrollableObservers = new WeakMap<
 	HTMLElement,
-	{ count: number; ro: ResizeObserver | null; observedChild: Element | null; update: () => void }
+	{
+		count: number;
+		ro: ResizeObserver | null;
+		observedChild: Element | null;
+		timer: ReturnType<typeof setTimeout> | null;
+		update: () => void;
+	}
 >();
 
 function releaseScrollableMarker(scrollEl: HTMLElement) {
@@ -498,6 +492,10 @@ function releaseScrollableMarker(scrollEl: HTMLElement) {
 	if (!entry) return;
 	entry.count--;
 	if (entry.count > 0) return;
+	if (entry.timer !== null) {
+		clearTimeout(entry.timer);
+		entry.timer = null;
+	}
 	entry.ro?.disconnect();
 	scrollableObservers.delete(scrollEl);
 	scrollEl.removeAttribute("data-lh-scrollable");
@@ -524,8 +522,22 @@ function retainScrollableMarker(scrollEl: HTMLElement): () => void {
 			scrollEl.setAttribute("data-lh-scrollable", next);
 		}
 	};
-	const ro = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
-	const entry = { count: 1, ro, observedChild: null as Element | null, update };
+	const scheduleUpdate = () => {
+		const entry = scrollableObservers.get(scrollEl);
+		if (!entry || entry.timer !== null) return;
+		entry.timer = setTimeout(() => {
+			entry.timer = null;
+			update();
+		}, 200);
+	};
+	const ro = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleUpdate) : null;
+	const entry = {
+		count: 1,
+		ro,
+		observedChild: null as Element | null,
+		timer: null as ReturnType<typeof setTimeout> | null,
+		update,
+	};
 	scrollableObservers.set(scrollEl, entry);
 	ro?.observe(scrollEl);
 	const firstChild = scrollEl.firstElementChild;
@@ -905,6 +917,27 @@ export function MagneticPill({
 	);
 }
 
+function useGridPresence(open: boolean, enabled: boolean, durationMs = 220) {
+	const [rendered, setRendered] = useState(open);
+	const [shown, setShown] = useState(open);
+	useEffect(() => {
+		if (!enabled) {
+			setRendered(open);
+			setShown(open);
+			return;
+		}
+		if (open) {
+			setRendered(true);
+			const raf = requestAnimationFrame(() => setShown(true));
+			return () => cancelAnimationFrame(raf);
+		}
+		setShown(false);
+		const timer = setTimeout(() => setRendered(false), durationMs);
+		return () => clearTimeout(timer);
+	}, [open, enabled, durationMs]);
+	return { rendered: enabled ? rendered : open, shown: enabled ? shown : open };
+}
+
 /* ===== 11. Expandable Panel (cu-expandable-card) ===== */
 export function ExpandablePanel({
 	open,
@@ -920,21 +953,17 @@ export function ExpandablePanel({
 	const enabled = useUiEffect("cu-expandable-card");
 	const reduced = useClientReducedMotion();
 	const on = (active ?? enabled) && !reduced;
+	const { rendered, shown } = useGridPresence(open, on);
 	if (!on) return open ? <div className={className}>{children}</div> : null;
+	if (!rendered) return null;
 	return (
-		<AnimatePresence initial={false}>
-			{open && (
-				<motion.div
-					initial={{ height: 0, opacity: 0 }}
-					animate={{ height: "auto", opacity: 1 }}
-					exit={{ height: 0, opacity: 0 }}
-					transition={{ duration: 0.22, ease: APPLE_EASE }}
-					className={`overflow-hidden ${className}`}
-				>
-					{children}
-				</motion.div>
-			)}
-		</AnimatePresence>
+		<div
+			aria-hidden={!shown || undefined}
+			inert={!shown || undefined}
+			className={`grid transition-[grid-template-rows,opacity] duration-[220ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none ${shown ? "grid-rows-[1fr] opacity-100" : "pointer-events-none grid-rows-[0fr] opacity-0"} ${className}`}
+		>
+			<div className="min-h-0 overflow-hidden">{children}</div>
+		</div>
 	);
 }
 
@@ -981,20 +1010,21 @@ export function ShiftCard({
 		>
 			<div className="relative z-10">{children}</div>
 			{on && actions && (
-				<motion.div
-					initial={false}
-					animate={{ height: open ? "auto" : 0, opacity: open ? 1 : 0 }}
-					transition={{ duration: 0.22, ease: APPLE_EASE }}
-					className="relative z-10 overflow-hidden"
+				<div
+					aria-hidden={!open || undefined}
+					inert={!open || undefined}
+					className={`relative z-10 grid transition-[grid-template-rows,opacity] duration-[220ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none ${open ? "grid-rows-[1fr] opacity-100" : "pointer-events-none grid-rows-[0fr] opacity-0"}`}
 				>
-					<div
-						className="flex items-center justify-between gap-2 border-t border-border px-3.5 py-2 text-xs text-muted-foreground"
-						style={{ backgroundColor: "color-mix(in oklab, var(--lh-accent) 8%, var(--card))" }}
-					>
-						<span className="truncate">{actionHint}</span>
-						<div className="flex shrink-0 items-center gap-1.5">{actions}</div>
+					<div className="min-h-0 overflow-hidden">
+						<div
+							className="flex items-center justify-between gap-2 border-t border-border px-3.5 py-2 text-xs text-muted-foreground"
+							style={{ backgroundColor: "color-mix(in oklab, var(--lh-accent) 8%, var(--card))" }}
+						>
+							<span className="truncate">{actionHint}</span>
+							<div className="flex shrink-0 items-center gap-1.5">{actions}</div>
+						</div>
 					</div>
-				</motion.div>
+				</div>
 			)}
 		</motion.div>
 	);
@@ -1015,21 +1045,21 @@ export function SpringDisclosure({
 	const enabled = useUiEffect("au-spring-collapse");
 	const reduced = useClientReducedMotion();
 	const on = (active ?? enabled) && !reduced;
+	const { rendered, shown } = useGridPresence(open, on);
 	if (!on) return open ? <div className={className}>{children}</div> : null;
+	if (!rendered) return null;
 	return (
-		<AnimatePresence initial={false}>
-			{open && (
-				<motion.div
-					initial={{ opacity: 0, height: 0, y: -4 }}
-					animate={{ opacity: 1, height: "auto", y: 0 }}
-					exit={{ opacity: 0, height: 0, y: -4 }}
-					transition={{ duration: 0.22, ease: APPLE_EASE }}
-					className={`overflow-hidden ${className}`}
-				>
-					{children}
-				</motion.div>
-			)}
-		</AnimatePresence>
+		<div
+			aria-hidden={!shown || undefined}
+			inert={!shown || undefined}
+			className={`grid transition-[grid-template-rows,opacity] duration-[220ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none ${shown ? "grid-rows-[1fr] opacity-100" : "pointer-events-none grid-rows-[0fr] opacity-0"} ${className}`}
+		>
+			<div
+				className={`min-h-0 overflow-hidden transition-transform duration-[220ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none ${shown ? "translate-y-0" : "-translate-y-1"}`}
+			>
+				{children}
+			</div>
+		</div>
 	);
 }
 
@@ -1797,6 +1827,9 @@ export function ReactionPop({
 }) {
 	const enabled = useUiEffect("b2-au-reaction-pop");
 	const reduced = useClientReducedMotion();
+	const uiText = useUiText();
+	const language = useUiLanguage();
+	const isZh = language === "zh" || (!language && process.env.LH_RELEASE_PREFIX === "dsh-");
 	const on = (active ?? enabled) && !reduced;
 
 	const [pops, setPops] = useState<ReactionPopItem[]>([]);
@@ -1824,7 +1857,9 @@ export function ReactionPop({
 		lastTriggerRef.current = triggerKey;
 
 		const seq = ++seqRef.current;
-		const labels = kind === "correct" ? ["✓ 漂亮", "+1"] : ["再核对", "差一点"];
+		const labels = kind === "correct"
+			? [uiText(isZh ? "✓ 漂亮" : "✓ Nice!"), "+1"]
+			: [uiText(isZh ? "再核对" : "Check again"), uiText(isZh ? "差一点" : "Close!")];
 		const colorVar = kind === "correct" ? "--lh-success" : "--lh-error";
 		const batch: ReactionPopItem[] = labels.map((text, idx) => ({
 			id: seq * 10 + idx,
@@ -1838,7 +1873,7 @@ export function ReactionPop({
 			timersRef.current.delete(tid);
 		}, 1250);
 		timersRef.current.add(tid);
-	}, [on, triggerKey, kind]);
+	}, [on, triggerKey, kind, uiText, isZh]);
 
 	if (!on || pops.length === 0) return null;
 

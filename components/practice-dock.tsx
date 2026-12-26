@@ -117,7 +117,6 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 	const textureEnabled = useUiEffect("cu-texture-btn");
 	const expandableEnabled = useUiEffect("cu-expandable-card");
 	const magneticEnabled = useUiEffect("mp-magnetic-pill");
-	const glassEnabled = useUiEffect("ld-glass-refract");
 	const storageKey = nativeDsh && draftKey ? "lh.dsh.practice." + draftKey : undefined;
 	useLayoutEffect(() => {
 		if (!storageKey) return;
@@ -209,7 +208,7 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 				type="button"
 				data-testid="practice-dock-bar"
 				onClick={onExpand}
-				className="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
+				className="dock-variant flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
 			>
 				<ChevronRightIcon className="size-4 shrink-0 rotate-90" />
 				<span className="font-medium">{label}</span>
@@ -298,7 +297,6 @@ export function PracticeDock({ viewReader, problemCallId, draftKey, grading, inp
 				className={cn(
 					"m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50",
 					glowEnabled && "lh-fx-glow-edge",
-					glassEnabled && "lh-fx-glass",
 				)}
 			>
 				<div className="flex flex-wrap items-center justify-between gap-x-2 px-2.5 pt-2 text-xs font-medium text-muted-foreground">

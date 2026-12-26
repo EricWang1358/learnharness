@@ -10,12 +10,17 @@ import { attachmentPopupPlacement, attachmentPopupWidth } from "../components/at
 import { FloatingWindow } from "../components/floating-window.tsx";
 import { SessionKindFilterGroup, SidebarProvider } from "../components/sidebar.tsx";
 
-test("historical editors mount two per frame, evict to measured previews, and pin interaction or focus", t => {
-	const { document, window } = parseHTML("<html><body></body></html>");
+test("historical editors mount one per idle frame, wait for scroll settle, and pin interaction or focus", t => {
+	const { document, window } = parseHTML('<html><body><div role="log"><main></main></div></body></html>');
+	const root = document.querySelector("main")!;
+	const added = t.mock.method(root, "addEventListener");
+	const removed = t.mock.method(root, "removeEventListener");
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const frames = new Map<number, FrameRequestCallback>();
 	const visibility = new Map<Element, (visible: boolean) => void>();
 	const sizes = new Map<Element, (height: number) => void>();
 	let serial = 0, mounts = 0, disposed = 0;
+	const order: string[] = [];
 	let active: Element | null = null;
 	Object.defineProperty(document, "activeElement", { get: () => active });
 	const values = {
@@ -48,28 +53,48 @@ test("historical editors mount two per frame, evict to measured previews, and pi
 		code.dataset.codePreview = "";
 		code.textContent = "source";
 		grid.append(code, host);
-		document.body.append(grid);
-		host.getBoundingClientRect = () => ({ height: 215.8 }) as DOMRect;
+		root.append(grid);
+		host.getBoundingClientRect = () => { order.push("read"); return { height: 215.8 } as DOMRect; };
 		const close = observeCodePreview(host, code, "source", () => {
 			mounts++;
 			host.textContent = "editor";
-			return () => { disposed++; host.textContent = ""; };
+			return () => { order.push("dispose"); disposed++; host.textContent = ""; };
 		});
 		return { host, code, close, show: visibility.get(grid)! };
 	});
-	function frame() {
-		assert.equal(frames.size, 1);
+	function frame(callbacks = 1) {
+		assert.equal(frames.size, callbacks);
 		for (const [id, run] of [...frames]) if (frames.delete(id)) run(0);
 	}
-	for (const block of blocks) block.show(true);
+	assert.equal(added.mock.callCount(), 1);
+	blocks[0]!.show(true);
+	blocks[1]!.show(true);
+	frame(); // idle initial paint: no timer tick required
+	assert.equal(mounts, 1);
+	root.dispatchEvent(new window.Event("scroll"));
+	for (const block of blocks.slice(2)) block.show(true);
+	t.mock.timers.tick(100);
+	root.dispatchEvent(new window.Event("scroll"));
 	blocks[5]!.show(false);
-	for (const count of [2, 4, 5]) { frame(); assert.equal(mounts, count); }
+	t.mock.timers.tick(119);
+	assert.equal(frames.size, 0);
+	assert.equal(mounts, 1);
+	t.mock.timers.tick(1);
+	for (const count of [2, 3, 4, 5]) { frame(); assert.equal(mounts, count); }
 	assert.equal(frames.size, 0);
 	for (const resize of sizes.values()) resize(216);
 	const block = blocks[0]!;
+	assert.equal(block.code.hidden, false);
+	frame(5);
 	assert.equal(block.code.hidden, true);
 	block.show(false);
-	assert.equal(disposed, 1);
+	blocks[2]!.show(false);
+	blocks[3]!.show(false);
+	blocks[3]!.show(true); // re-entry cancels a pending exit
+	assert.equal(disposed, 0);
+	frame();
+	assert.deepEqual(order, ["read", "read", "dispose", "dispose"]);
+	assert.equal(disposed, 2);
 	assert.equal(block.host.textContent, "");
 	assert.equal(block.code.textContent, "source");
 	assert.equal(block.code.hidden, false);
@@ -80,6 +105,8 @@ test("historical editors mount two per frame, evict to measured previews, and pi
 	sizes.get(block.host)!(0);
 	assert.equal(block.code.hidden, false);
 	sizes.get(block.host)!(216);
+	assert.equal(block.code.hidden, false);
+	frame();
 	assert.equal(block.code.hidden, true);
 	assert.equal(block.code.textContent, "");
 	assert.equal(block.code.style.minHeight, "");
@@ -89,9 +116,12 @@ test("historical editors mount two per frame, evict to measured previews, and pi
 	assert.equal(block.host.textContent, "unsaved");
 	active = blocks[1]!.host;
 	blocks[1]!.show(false);
-	assert.equal(disposed, 1);
+	assert.equal(disposed, 2);
 	blocks[5]!.show(true);
+	root.dispatchEvent(new window.Event("scroll"));
 	for (const b of blocks) b.close();
+	assert.equal(removed.mock.callCount(), 1);
+	t.mock.timers.tick(120);
 	assert.equal(disposed, mounts);
 	assert.equal(frames.size + sizes.size + visibility.size, 0);
 });

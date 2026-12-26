@@ -118,7 +118,7 @@ export function SettingsSegmentedControl<T extends string>({ label, options, val
 }) {
 	const groupRef = useRef<HTMLDivElement>(null);
 	const buttonRefs = useRef(new Map<T, HTMLButtonElement>());
-	const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
+	const [pill, setPill] = useState<{ left: number; width: number; baseWidth: number } | null>(null);
 	const optionsKey = options.map(option => option.value).join("|");
 	useLayoutEffect(() => {
 		const group = groupRef.current;
@@ -128,7 +128,7 @@ export function SettingsSegmentedControl<T extends string>({ label, options, val
 			const width = active.offsetWidth;
 			if (width <= 0) return;
 			const left = active.offsetLeft;
-			setPill(prev => prev && prev.left === left && prev.width === width ? prev : { left, width });
+			setPill(prev => prev && prev.left === left && prev.width === width ? prev : { left, width, baseWidth: prev?.baseWidth ?? width });
 		};
 		measure();
 		if (typeof ResizeObserver === "undefined") return;
@@ -139,8 +139,8 @@ export function SettingsSegmentedControl<T extends string>({ label, options, val
 	}, [value, optionsKey]);
 	return <div ref={groupRef} role="radiogroup" aria-label={label} className="relative flex rounded-lg border border-border/60 bg-muted/30 p-0.5">
 		{pill && <span aria-hidden="true" data-segment-pill=""
-			className="pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-md bg-background shadow-sm transition-[transform,width] duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none"
-			style={{ width: pill.width, transform: `translate3d(${pill.left}px, 0, 0)` }} />}
+			className="pointer-events-none absolute top-0.5 bottom-0.5 left-0 origin-left rounded-md bg-background shadow-sm transition-transform duration-200 ease-[var(--lh-ease-apple)] motion-reduce:transition-none"
+			style={{ width: pill.baseWidth, transform: `translate3d(${pill.left}px, 0, 0) scaleX(${pill.width / pill.baseWidth})` }} />}
 		{options.map(option => <button key={option.value} ref={node => { if (node) buttonRefs.current.set(option.value, node); else buttonRefs.current.delete(option.value); }}
 			type="button" role="radio" aria-checked={option.value === value}
 			data-testid={testidPrefix ? `${testidPrefix}-${option.value}` : undefined} data-option-value={option.value}

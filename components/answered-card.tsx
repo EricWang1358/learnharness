@@ -70,6 +70,7 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 	const [whyOpen, setWhyOpen] = useDisclosure("why"); // the tucked explanation (predictions, owner 2026-10-03)
 	const [flipOpen, setFlipOpen] = useState(false);
 	const glowEnabled = useUiEffect("ac-glow-card");
+	const activeGlow = glowEnabled && !restored;
 	const rippleEnabled = useUiEffect("au-ripple-choice");
 	const flipCardEnabled = useUiEffect("au-flip-card");
 	const reactionPopEnabled = useUiEffect("b2-au-reaction-pop");
@@ -200,11 +201,11 @@ export const AnsweredCard = memo(function AnsweredCard({ answer: savedAnswer, in
 		    the bottom rhythm when a row ends the card. */}
 		<div
 			ref={cardRef}
-			onPointerMove={glowEnabled ? trackGlowPointer : undefined}
+			onPointerMove={activeGlow ? trackGlowPointer : undefined}
 			className={cn(
 				"rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0",
 				!restored && "lh-card-enter",
-				glowEnabled && "lh-fx-glow-edge",
+				activeGlow && "lh-fx-glow-edge",
 				(rippleEnabled || reactionPopEnabled) && isQuiz && !answer.dontKnow && !restored && "relative",
 				rippleEnabled && isQuiz && !answer.dontKnow && !restored && !answer.correct && "lh-fx-wrong-shake",
 			)}

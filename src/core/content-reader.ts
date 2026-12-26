@@ -19,6 +19,27 @@ const runLength = (text: string, i: number, char: string) => { let n = 0; while 
 type MarkdownNode = { type: string; position?: { start: { offset?: number }; end: { offset?: number } }; children?: MarkdownNode[] };
 type LiteralRange = { start: number; end: number; escapedFence?: true };
 
+const CACHE_MAX = 256;
+const CACHE_MAX_LEN = 32_768;
+const literalRangesMathCache = new Map<string, LiteralRange[]>();
+const literalRangesPlainCache = new Map<string, LiteralRange[]>();
+
+function lruGet<V>(cache: Map<string, V>, key: string): V | undefined {
+	const hit = cache.get(key);
+	if (hit === undefined) return undefined;
+	cache.delete(key);
+	cache.set(key, hit);
+	return hit;
+}
+
+function lruSet<V>(cache: Map<string, V>, key: string, value: V): void {
+	if (cache.size >= CACHE_MAX) {
+		const oldest = cache.keys().next().value;
+		if (oldest !== undefined) cache.delete(oldest);
+	}
+	cache.set(key, value);
+}
+
 /** Read virtual lines without decoding their contents. Only odd final slashes
  * denote layout; even runs before n remain literal source. */
 function escapedFenceRanges(text: string, native: LiteralRange[]): { fences: LiteralRange[]; native: LiteralRange[] } {
@@ -91,11 +112,18 @@ function nativeLiteralRanges(text: string, offset = 0, plainMarkdown = false): L
 }
 
 function literalRanges(text: string, plainMarkdown = false): LiteralRange[] {
+	const cache = plainMarkdown ? literalRangesPlainCache : literalRangesMathCache;
+	if (text.length <= CACHE_MAX_LEN) {
+		const hit = lruGet(cache, text);
+		if (hit !== undefined) return hit;
+	}
 	const { fences, native } = escapedFenceRanges(text, nativeLiteralRanges(text, 0, plainMarkdown));
 	// Native inline ranges/openers starting INSIDE a virtual code section
 	// cannot extend beyond its close and swallow following prose either.
-	return [...native.filter(range => !fences.some(fence => fence.start <= range.start && range.start < fence.end)), ...fences]
+	const result = [...native.filter(range => !fences.some(fence => fence.start <= range.start && range.start < fence.end)), ...fences]
 		.sort((a, b) => a.start - b.start);
+	if (text.length <= CACHE_MAX_LEN) lruSet(cache, text, result);
+	return result;
 }
 
 /** Before enabling inline math, protect pairs of shell references or prices
@@ -329,6 +357,7 @@ function decodeEscapedCodeFence(raw: string): string | null {
 /** Document escapes are not arbitrary string decoding. Complete known TeX
  * words win over the prefix `\\n`; native code is never rewritten. */
 export function recoverDocumentLayout(text: string): string {
+	if (!text.includes("\\n")) return text;
 	const spans = readContentSpans(text);
 	const candidates = spans.filter(span => span.kind !== "code").map(span => span.raw).join("\u0000");
 	const declared = new Set([

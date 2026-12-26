@@ -11,6 +11,8 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { LearnerImageStrip, type LearnerImageClipboard } from "./learner-image-clipboard";
 
+const actionMotion = "motion-safe:starting:opacity-0 motion-safe:starting:scale-[0.98] transition-[background-color,color,opacity,scale] duration-150 ease-[var(--lh-ease-apple)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100";
+
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
  * the chat view's overlay, so the shell can later morph chat → question
@@ -246,7 +248,7 @@ export function Composer({
 						type="submit"
 						data-testid="next-problem-button"
 						aria-label={uiText("Next problem")}
-						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
+						className={cn("flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background hover:bg-success/85", actionMotion)}
 					>
 						{process.env.LH_RELEASE_PREFIX === "dsh-" ? uiText("下一题") : uiText("Next problem")}
 						<ArrowRightIcon className="size-4" />
@@ -264,7 +266,8 @@ export function Composer({
 							aria-describedby={starting ? startingStatusId : undefined}
 							disabled={!starting && !busy && !canSend}
 							className={cn(
-								"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
+								"flex size-10 shrink-0 items-center justify-center rounded-[10px] disabled:active:scale-100 aria-disabled:active:scale-100",
+								actionMotion,
 								starting && "aria-disabled:cursor-wait aria-disabled:opacity-40",
 								busy && !starting && !canSend
 									? "bg-secondary text-foreground hover:bg-accent"

@@ -12,11 +12,11 @@
  */
 
 @keyframes lh-fx-shiny {
-	0% {
-		background-position: 220% 50%;
+	0%, 100% {
+		opacity: 0.72;
 	}
-	100% {
-		background-position: -120% 50%;
+	50% {
+		opacity: 1;
 	}
 }
 

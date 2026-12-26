@@ -129,8 +129,8 @@ export function OverlayScrollArea({ scrollRef, areaClassName, edgeOnly = false, 
 				<div aria-hidden="true" data-testid="overlay-scroll-thumb" data-visible={visible}
 					onPointerDown={onThumbDown} onPointerMove={onThumbMove} onPointerUp={onThumbUp} onPointerCancel={onThumbUp}
 					className={cn("absolute z-10 rounded-full transition-opacity motion-reduce:transition-none",
-						edgeOnly ? "ds-course-thumb" : "right-0.5 w-1.5 bg-border duration-200 ease-[var(--lh-ease-apple)] hover:bg-muted-foreground",
-						dragging && !edgeOnly && "bg-muted-foreground", visible ? "opacity-100" : "pointer-events-none opacity-0")}
+						edgeOnly ? "ds-course-thumb" : "right-0.5 w-1.5 bg-border hover:bg-muted-foreground",
+						dragging && !edgeOnly && "bg-muted-foreground", visible ? "opacity-100 duration-75" : "pointer-events-none opacity-0 duration-[180ms] ease-[var(--lh-ease-apple)]")}
 					style={{ top: 0, height: thumb.height, transform: `translate3d(0, ${thumb.top}px, 0)` }} />
 			)}
 		</div>

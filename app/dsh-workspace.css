@@ -100,10 +100,6 @@
 	border-radius: 4px; background: var(--ds-ink); opacity: .24;
 }
 .ds-course-thumb:is(:hover, :active)::before { width: 4px; opacity: .46; }
-@media (prefers-reduced-motion: no-preference) {
-	.ds-course-thumb { transition-property: opacity; transition-duration: 160ms; }
-	.ds-course-thumb[data-visible=true] { transition-duration: 75ms; }
-}
 /* DSH conversations share a two-row composer. Keep the actual editor,
    controls and portal anchors mounted while LearnHarness swaps in a card. */
 [data-dsh-desktop] [data-testid="user-message"] {
@@ -452,14 +448,26 @@
 .ds-approval b { display: flex; align-items: center; gap: 6px; }
 .ds-approval div:first-child { min-width: 0; flex: 1 1 210px; }
 .ds-approval pre { max-height: 110px; overflow: auto; font-size: 12px; color: var(--ds-muted); }
-.ds-feedback { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 360; box-shadow: var(--ds-shadow); display: flex; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--ds-line); background: var(--ds-surface); gap: 16px; max-width: 88vw; }
-.ds-feedback[role="alert"] { color: var(--ds-warn); }
+.ds-feedback { position: fixed; bottom: 18px; left: 50%; transform: translate3d(-50%, 0, 0); z-index: 360; box-shadow: var(--ds-shadow); display: flex; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--ds-line); background: var(--ds-surface); gap: 16px; max-width: 88vw; }
+.ds-feedback[data-warning=true] { color: var(--ds-warn); }
+@media (prefers-reduced-motion: no-preference) {
+	.ds-feedback { animation: ds-feedback-enter 180ms var(--lh-ease-apple); }
+	.ds-feedback-exit { animation: ds-feedback-leave 130ms var(--lh-ease-apple) forwards; }
+}
+@keyframes ds-feedback-enter {
+	from { opacity: 0; transform: translate3d(-50%, 8px, 0); }
+	to { opacity: 1; transform: translate3d(-50%, 0, 0); }
+}
+@keyframes ds-feedback-leave {
+	to { opacity: 0; transform: translate3d(-50%, 4px, 0); }
+}
 /* The track glides while the child keeps its full width. The sizing cell
    keeps the track measurable even after a media preview unmounts. */
 .ds-panel-slot {
 	--panel-size: min(var(--ds-panel-width), 52vw, 900px);
 	flex: none; display: grid; overflow: clip; grid-template-columns: minmax(0, 1fr);
 }
+.ds-panel-slot[data-resizing="true"] { transition: none !important; }
 .ds-panel-slot::before { content: ""; grid-area: 1 / 1; width: var(--panel-size); pointer-events: none; }
 .ds-panel-slot > .ds-panel { grid-area: 1 / 1; }
 .ds-panel-slot[data-open=false] { grid-template-columns: minmax(0, 0fr); pointer-events: none; }

@@ -203,14 +203,14 @@ function SettingsDialog({
 	initialRow: string | null;
 }) {
 	const uiText = useUiText();
-	// Keep the original visual frame and plain dim backdrop. The shared
+	// Keep the backdrop separate from the animated visual frame. The shared
 	// untransformed boundary also contains this modal's portaled menus.
 	return <SettingsDialogBody onClose={onClose} initialSection={initialSection}
 		initialRow={initialRow} navigationRequest={navigationRequest}
 		renderFrame={frame => <HostDialog open layerId={layerId} ownerId={null}
 			onClose={onClose} frame={frame} aria-label={uiText("Settings")}
 			backdropProps={{
-				className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80",
+				className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-[2px]",
 				"data-testid": "settings-backdrop",
 			}}>{frame.props.children}</HostDialog>} />;
 }

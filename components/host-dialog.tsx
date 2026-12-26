@@ -42,28 +42,49 @@ function stripCloneSemantics(root: HTMLElement): void {
 	}
 }
 
+const exitGhosts = new Map<string, () => void>();
+
+export function clearExitGhost(ownerKey: string): void {
+	exitGhosts.get(ownerKey)?.();
+}
+
+function appendExitGhost(host: HTMLElement, ghost: HTMLElement, lifetime: number, ownerKey?: string) {
+	const win = host.ownerDocument.defaultView ?? window;
+	const remove = () => {
+		win.clearTimeout(timer);
+		ghost.remove();
+		if (ownerKey && exitGhosts.get(ownerKey) === remove) exitGhosts.delete(ownerKey);
+	};
+	if (ownerKey) {
+		clearExitGhost(ownerKey);
+		ghost.setAttribute("data-exit-owner", ownerKey);
+		exitGhosts.set(ownerKey, remove);
+	}
+	host.appendChild(ghost);
+	const timer = win.setTimeout(remove, lifetime);
+}
+
 /** Play a GPU-only non-interactive exit clone on unmount so conditionally
  * rendered portals animate out while real focus/ARIA/layer cleanup stays frame-0. */
-export function playExitGhost(el: HTMLElement | null, exitClass: string, durationMs: number): void {
+export function playExitGhost(el: HTMLElement | null, exitClass: string, durationMs: number, ownerKey?: string): void {
 	if (!el || !shouldAnimateExit() || !el.isConnected || el.style.visibility === "hidden") return;
 	if (el.querySelector("iframe, video, audio, object, embed")) return;
 	const host = el.parentElement?.isConnected ? el.parentElement : el.ownerDocument.body;
 	if (!host) return;
 	const clone = el.cloneNode(true) as HTMLElement;
 	stripCloneSemantics(clone);
+	// The placed popover selector otherwise outranks the exit animation.
+	clone.removeAttribute("data-placed");
 	clone.classList.remove("lh-menu-enter", "lh-backdrop-enter", "settings-dialog-pop", "lh-find-enter");
 	clone.classList.add(exitClass);
 	clone.scrollTop = el.scrollTop;
-	host.appendChild(clone);
-	const win = el.ownerDocument.defaultView ?? window;
-	win.setTimeout(() => clone.remove(), durationMs + 30);
+	appendExitGhost(host, clone, durationMs + 30, ownerKey);
 }
 
-function playDialogExitGhost(backdrop: HTMLElement | null, zIndex: number): void {
+function playDialogExitGhost(backdrop: HTMLElement | null, zIndex: number, ownerKey: string): void {
 	if (!backdrop || !shouldAnimateExit() || !backdrop.isConnected) return;
 	if (backdrop.querySelector("iframe, video, audio, object, embed")) return;
 	const doc = backdrop.ownerDocument;
-	const win = doc.defaultView ?? window;
 	const wrapper = doc.createElement("div");
 	wrapper.style.position = "fixed";
 	wrapper.style.inset = "0";
@@ -83,8 +104,7 @@ function playDialogExitGhost(backdrop: HTMLElement | null, zIndex: number): void
 		frame.classList.add("lh-dialog-exit");
 	}
 	wrapper.appendChild(clone);
-	doc.body.appendChild(wrapper);
-	win.setTimeout(() => wrapper.remove(), 160);
+	appendExitGhost(doc.body, wrapper, 160, ownerKey);
 }
 type FrameProps = HTMLAttributes<HTMLElement> & { ref?: Ref<HTMLElement> };
 export interface HostDialogProps {
@@ -183,8 +203,12 @@ function OpenHostDialog({
 		focusAuthorityRef.current = { active: layer.active, order: layer.order };
 		zIndexRef.current = INTERACTION_LAYER_Z_BASE + layer.order;
 	});
+	const [exitOwner] = useState(() => `dialog:${backdropProps["data-testid"] ?? labels["aria-label"] ?? layerId ?? "modal"}`);
+	useLayoutEffect(() => {
+		clearExitGhost(exitOwner);
+		return () => playDialogExitGhost(backdropRef.current, zIndexRef.current, exitOwner);
+	}, [exitOwner]);
 	useLayoutEffect(() => () => {
-		playDialogExitGhost(backdropRef.current, zIndexRef.current);
 		// The registration cleanup runs first. Deposed parents never acquire
 		// return authority; a newer modal also revokes an old closing ticket.
 		const authority = focusAuthorityRef.current;

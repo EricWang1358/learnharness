@@ -20,7 +20,7 @@ export function reservedToolRendererNames(): string[] {
 }
 
 const PREVIEW_ROWS = "[data-older-transcript-row], [data-restored-transcript-row]";
-const MAX_MOUNTS_PER_FRAME = 2;
+const MAX_MOUNTS_PER_FRAME = 1;
 const pendingMounts = new Set<() => void>();
 let mountFrame: number | undefined;
 function flushMounts() {
@@ -40,6 +40,68 @@ function cancelMount(mount: () => void) {
 	mountFrame = undefined;
 }
 
+function enqueueMount(mount: () => void) {
+	if (typeof requestAnimationFrame !== "function") return mount();
+	pendingMounts.add(mount);
+	mountFrame ??= requestAnimationFrame(flushMounts);
+}
+
+// Each scroll viewport pauses only its own waiting blocks. Moving queued
+// work out of the global frame queue also stops rAF during long flings.
+function createScrollGate(root: Element) {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const waiting = new Set<() => void>();
+	function settle() {
+		timer = undefined;
+		for (const mount of waiting) enqueueMount(mount);
+	}
+	function scroll() {
+		if (timer !== undefined) clearTimeout(timer);
+		else for (const mount of waiting) cancelMount(mount);
+		timer = setTimeout(settle, 120);
+	}
+	root.addEventListener("scroll", scroll, { passive: true });
+	return {
+		refs: 0,
+		queue(mount: () => void) {
+			waiting.add(mount);
+			if (timer === undefined) enqueueMount(mount);
+		},
+		waiting,
+		release() {
+			if (--this.refs) return;
+			root.removeEventListener("scroll", scroll);
+			if (timer !== undefined) clearTimeout(timer);
+			scrollGates.delete(root);
+		},
+	};
+}
+const scrollGates = new WeakMap<Element, ReturnType<typeof createScrollGate>>();
+function acquireScrollGate(root: Element) {
+	const gate = scrollGates.get(root) ?? createScrollGate(root);
+	if (!gate.refs++) scrollGates.set(root, gate);
+	return gate;
+}
+
+// IO callbacks for separate editors may arrive in separate microtasks.
+// Collect a frame's geometry before disposing any of their plugin roots.
+const exits = new Map<HTMLElement, (height: number) => void>();
+let exitFrame: number | undefined;
+function flushExits() {
+	exitFrame = undefined;
+	const measured = Array.from(exits, ([host, evict]) => ({ host, evict, height: host.getBoundingClientRect().height }));
+	for (const { host, evict, height } of measured) {
+		if (exits.get(host) !== evict) continue;
+		exits.delete(host);
+		evict(height);
+	}
+}
+function cancelExit(host: HTMLElement) {
+	if (!exits.delete(host) || exits.size || exitFrame === undefined) return;
+	cancelAnimationFrame(exitFrame);
+	exitFrame = undefined;
+}
+
 function clearPreview(code: HTMLPreElement) {
 	code.hidden = true;
 	code.textContent = "";
@@ -50,57 +112,78 @@ function clearPreview(code: HTMLPreElement) {
  * the empty plugin host (zero height before mounting). */
 export function observeCodePreview(host: HTMLElement, code: HTMLPreElement, source: string, start: () => () => void) {
 	let dispose: (() => void) | undefined;
+	const root = host.closest('[role="log"]')?.firstElementChild;
+	const gate = root && typeof IntersectionObserver !== "undefined" ? acquireScrollGate(root) : null;
 	let sizing: ResizeObserver | undefined;
+	let paint: number | undefined;
+	const stopSizing = () => {
+		if (paint !== undefined) cancelAnimationFrame(paint);
+		paint = undefined;
+		sizing?.disconnect();
+		sizing = undefined;
+	};
 	let interacted = false, alive = true;
 	const pin = () => { interacted = true; };
 	const events = ["pointerdown", "keydown", "beforeinput", "input", "click", "paste", "cut"];
 	for (const event of events) host.addEventListener(event, pin, true);
 	const mount = () => {
+		gate?.waiting.delete(mount);
 		if (!alive || !host.isConnected || dispose) return;
 		dispose = start();
 		const resize = new ResizeObserver(entries => {
 			if (sizing !== resize || !entries.some(entry => entry.contentRect.height > 0)) return;
 			resize.disconnect();
 			sizing = undefined;
-			clearPreview(code);
+			// Allow the shadow editor to paint after its shell first measures.
+			if (typeof requestAnimationFrame !== "function") return clearPreview(code);
+			paint = requestAnimationFrame(() => {
+				paint = undefined;
+				clearPreview(code);
+			});
 		});
 		sizing = resize;
 		resize.observe(host);
 	};
-	const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
-		if (!alive || !host.isConnected || !entries.length) return;
-		if (entries.at(-1)!.isIntersecting) {
-			if (dispose) return;
-			if (typeof requestAnimationFrame !== "function") return mount();
-			pendingMounts.add(mount);
-			mountFrame ??= requestAnimationFrame(flushMounts);
-			return;
-		}
-		cancelMount(mount);
-		if (!dispose || interacted || host.contains(host.ownerDocument.activeElement) || host.shadowRoot?.activeElement) return;
-		sizing?.disconnect();
-		sizing = undefined;
-		const height = host.getBoundingClientRect().height;
+	const pinned = () => interacted || host.contains(host.ownerDocument.activeElement) || !!host.shadowRoot?.activeElement;
+	const evict = (height: number) => {
+		if (!alive || !dispose || pinned()) return;
+		stopSizing();
 		if (height > 0) code.style.minHeight = `${Math.round(height)}px`;
 		code.textContent = source;
 		code.hidden = false;
 		dispose();
 		dispose = undefined;
-	}, { root: host.closest('[role="log"]')?.firstElementChild, rootMargin: "80% 0px" });
+	};
+	const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
+		if (!alive || !host.isConnected || !entries.length) return;
+		if (entries.at(-1)!.isIntersecting) {
+			cancelExit(host);
+			if (dispose) return;
+			return gate ? gate.queue(mount) : enqueueMount(mount);
+		}
+		gate?.waiting.delete(mount);
+		cancelMount(mount);
+		if (!dispose || pinned()) return;
+		exits.set(host, evict);
+		if (typeof requestAnimationFrame !== "function") return flushExits();
+		exitFrame ??= requestAnimationFrame(flushExits);
+	}, { root, rootMargin: "80% 0px" });
 	if (observer) observer.observe(code.parentElement!);
 	else mount();
 	return () => {
 		alive = false;
+		cancelExit(host);
 		cancelMount(mount);
+		gate?.waiting.delete(mount);
+		gate?.release();
 		observer?.disconnect();
-		sizing?.disconnect();
-		sizing = undefined;
+		stopSizing();
 		for (const event of events) host.removeEventListener(event, pin, true);
 		dispose?.();
 	};
 }
 
-function RendererMount({ registration, mount, label, fallback, corner, markdown, source }: {
+function RendererMount({ registration, mount, label, fallback, corner, markdown, source, language }: {
 	registration: CodeBlockRegistration | ToolRendererRegistration;
 	mount: PluginMount;
 	label: string;
@@ -108,6 +191,7 @@ function RendererMount({ registration, mount, label, fallback, corner, markdown,
 	corner?: ReactNode;
 	markdown?: string;
 	source?: string;
+	language?: string;
 }) {
 	const { manager } = usePlugins();
 	const container = useRef<HTMLDivElement>(null);
@@ -140,7 +224,7 @@ function RendererMount({ registration, mount, label, fallback, corner, markdown,
 	const body = <div ref={container} data-plugin-renderer={label} data-selection-markdown={markdown}
 		className={source ? "col-start-1 row-start-1 min-w-0" : "min-w-0"} />;
 	const content = source ? <div className="grid min-w-0 items-start">
-		<pre ref={preview} hidden data-code-preview="" className="col-start-1 row-start-1 m-0 max-h-[42dvh] min-w-0 overflow-auto rounded-xl border bg-background px-4 py-3 font-mono text-sm leading-[1.6]" />
+		<pre ref={preview} hidden data-code-preview="" data-code-preview-lang={language} className="col-start-1 row-start-1 m-0 max-h-[42dvh] min-w-0 overflow-auto rounded-xl border bg-background px-4 py-3 font-mono text-sm leading-[1.6]" />
 		{body}
 	</div> : body;
 	// Use a host-owned column; a floating corner could cover the plugin's
@@ -158,7 +242,7 @@ export function PluginCodeBlock({ language, source, meta, incomplete, fallback, 
 	const mount = useMemo<PluginMount>(() => (container, signal) => registration?.renderer.mount(container, { language, source, meta, incomplete, signal }),
 		[registration, language, source, meta, incomplete]);
 	if (!registration) return <>{fallback}</>;
-	return <RendererMount registration={registration} mount={mount} label={`Plugin code block (${language})`} fallback={fallback} corner={corner} markdown={getMarkdown?.()} source={source} />;
+	return <RendererMount registration={registration} mount={mount} label={`Plugin code block (${language})`} fallback={fallback} corner={corner} markdown={getMarkdown?.()} source={source} language={language} />;
 }
 
 /** Preserve native text (and an honest image attachment note) when no details

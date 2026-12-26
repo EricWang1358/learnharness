@@ -71,6 +71,8 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, getAnchorR
 	const lastAnchorRef = useRef<{ left: number; top: number; right: number; bottom: number } | null>(null);
 	const anchorRectReader = useRef(getAnchorRect); anchorRectReader.current = getAnchorRect;
 	const placedCallback = useRef(onPlaced); placedCallback.current = onPlaced;
+	const interacting = useRef<(() => void) | undefined>(undefined);
+	const travel = useRef({ x: 0, y: 0 });
 	const followAnchor = !!observeAnchor && frame === null && !docked;
 	const measurePlacement = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
 		const next = place(box, viewport);
@@ -81,7 +83,7 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, getAnchorR
 	// A parent commit can move a visible anchor without any resize or scroll event.
 	useLayoutEffect(() => {
 		const box = boxRef.current, win = box?.ownerDocument.defaultView;
-		if (!followAnchor || !box || !win) return;
+		if (interacting.current || !followAnchor || !box || !win) return;
 		const read = anchorRectReader.current;
 		if (!read) return;
 		const next = read();
@@ -94,7 +96,7 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, getAnchorR
 	});
 	useLayoutEffect(() => {
 		const box = boxRef.current, win = box?.ownerDocument.defaultView;
-		if (followAnchor && box && win && !anchorRectReader.current) measurePlacement(box, floatingViewport(win, avoidWindowControls));
+		if (!interacting.current && followAnchor && box && win && !anchorRectReader.current) measurePlacement(box, floatingViewport(win, avoidWindowControls));
 	}, [avoidWindowControls, boxRef, followAnchor, measurePlacement]);
 	useLayoutEffect(() => {
 		const box = boxRef.current;
@@ -103,6 +105,7 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, getAnchorR
 		let raf = 0;
 		const fit = () => {
 			raf = 0;
+			if (interacting.current) return;
 			const viewport = floatingViewport(win, avoidWindowControls);
 			const frame = frameRef.current;
 			if (frame) {
@@ -160,45 +163,62 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, getAnchorR
 	const placed = !docked && (placement !== null || frame !== null);
 	useEffect(() => { if (placed) placedCallback.current?.(); }, [placed]);
 
-	const dragCleanup = useRef<() => void>(undefined);
-	useLayoutEffect(() => () => dragCleanup.current?.(), [docked]);
-	const track = (event: ReactPointerEvent<HTMLElement>, onMove: (event: PointerEvent) => void, commit: () => void) => {
-		dragCleanup.current?.();
-		const handle = event.currentTarget, pointer = event.pointerId;
-		handle.setPointerCapture(pointer);
-		const move = (event: PointerEvent) => { if (event.pointerId === pointer) onMove(event); };
-		const end = (event: PointerEvent) => { if (event.pointerId === pointer) { cleanup(); commit(); } };
-		const cleanup = () => {
-			handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end);
-			handle.removeEventListener("pointercancel", end); handle.removeEventListener("lostpointercapture", end);
-			dragCleanup.current = undefined;
-		};
-		dragCleanup.current = cleanup;
-		handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", end);
-		handle.addEventListener("pointercancel", end); handle.addEventListener("lostpointercapture", end);
-	};
+	useLayoutEffect(() => () => interacting.current?.(), [docked]);
 	const start = (event: ReactPointerEvent<HTMLElement>, edge?: FloatingResizeEdge) => {
 		const box = boxRef.current, win = box?.ownerDocument.defaultView;
-		if (event.button !== 0 || !box || !win || (!edge && (event.target as Element).closest("button"))) return;
+		if (interacting.current || event.button !== 0 || !box || !win || (!edge && (event.target as Element).closest("button"))) return;
 		event.preventDefault();
 		const rect = box.getBoundingClientRect();
 		const current = frameRef.current ?? { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
 		const origin = { x: event.clientX, y: event.clientY };
+		const handle = event.currentTarget, pointer = event.pointerId;
+		handle.setPointerCapture(pointer);
+		box.dataset.interacting = edge ? "resize" : "drag";
+		let raf: number | undefined;
 		let changed: FloatingFrame | undefined;
-		setFrame(current);
-		track(event, move => {
-			const travel = { x: move.clientX - origin.x, y: move.clientY - origin.y };
+		const resolve = () => {
 			const viewport = floatingViewport(win, avoidWindowControls);
-			changed = edge ? resizeFloatingFrame(current, edge, travel, viewport)
-				: fitFloatingFrame({ ...current, x: current.x + travel.x, y: current.y + travel.y }, viewport);
-			setFrame(changed);
-		}, () => { if (changed) onFrameCommit?.(changed); });
+			const delta = travel.current;
+			return edge ? resizeFloatingFrame(current, edge, delta, viewport)
+				: fitFloatingFrame({ ...current, x: current.x + delta.x, y: current.y + delta.y }, viewport);
+		};
+		const paint = () => {
+			raf = undefined;
+			changed = resolve();
+			if (edge) setFrame(changed);
+			else box.style.transform = `translate3d(${changed.x - current.x}px, ${changed.y - current.y}px, 0)`;
+		};
+		const move = (event: PointerEvent) => {
+			if (event.pointerId !== pointer) return;
+			travel.current.x = event.clientX - origin.x;
+			travel.current.y = event.clientY - origin.y;
+			raf ??= win.requestAnimationFrame(paint);
+		};
+		const end = (event: PointerEvent) => {
+			if (event.pointerId !== pointer) return;
+			// Release can precede the queued paint. Commit the newest sample.
+			if (raf !== undefined) changed = resolve();
+			cleanup();
+			setFrame(changed ?? current);
+			if (changed) onFrameCommit?.(changed);
+		};
+		const cleanup = () => {
+			if (raf !== undefined) win.cancelAnimationFrame(raf);
+			if (!edge) box.style.transform = "";
+			delete box.dataset.interacting;
+			handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end);
+			handle.removeEventListener("pointercancel", end); handle.removeEventListener("lostpointercapture", end);
+			interacting.current = undefined;
+		};
+		interacting.current = cleanup;
+		handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", end);
+		handle.addEventListener("pointercancel", end); handle.addEventListener("lostpointercapture", end);
 	};
 	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
 		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };
 	return <div ref={boxRef} role={docked ? "region" : "dialog"} aria-label={title} data-testid={testId} tabIndex={-1}
 		style={docked ? undefined : { position: "fixed", zIndex, ...style }} className={cn("lh-no-drag flex min-h-0 flex-col outline-none",
-			docked ? "relative flex-1 overflow-hidden" : "overflow-visible", className)}>
+			docked ? "relative flex-1 overflow-hidden" : "overflow-visible [&[data-interacting]>[data-floating-surface]]:backdrop-filter-none", className)}>
 		<div data-floating-surface=""
 			className={docked ? "flex min-h-0 flex-1 flex-col overflow-hidden"
 				: cn("flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background/85 p-3 text-sm shadow-xl backdrop-blur-[8px]", placed && "lh-panel-enter")}>

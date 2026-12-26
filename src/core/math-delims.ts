@@ -34,9 +34,31 @@ function replaceEscapedDollars(content: string): string {
 	return out;
 }
 
+const CACHE_MAX = 256;
+const CACHE_MAX_LEN = 32_768;
+const prepareCache = new Map<string, string>();
+const repairCache = new Map<string, string>();
+
+function lruGet(cache: Map<string, string>, key: string): string | undefined {
+	const hit = cache.get(key);
+	if (hit === undefined) return undefined;
+	cache.delete(key);
+	cache.set(key, hit);
+	return hit;
+}
+
+function lruSet(cache: Map<string, string>, key: string, value: string): void {
+	if (cache.size >= CACHE_MAX) {
+		const oldest = cache.keys().next().value;
+		if (oldest !== undefined) cache.delete(oldest);
+	}
+	cache.set(key, value);
+}
+
 /** Read old \(...\)/\[...\] syntax without touching literal content or
  * reparsing native math as Markdown. Dollar authoring remains native. */
 export function transformMathDelimiters(markdown: string): string {
+	if (!markdown.includes("\\(") && !markdown.includes("\\[") && !markdown.includes("\\$")) return markdown;
 	let offset = 0;
 	return readContentSpans(markdown).map(span => {
 		const start = offset; offset += span.raw.length;
@@ -57,7 +79,14 @@ export function transformMathDelimiters(markdown: string): string {
 /** Render-facing Markdown projection. Keep the source-level delimiter
  * conversion API transparent to prices, parameter names and other prose. */
 export function prepareMarkdownMath(markdown: string): string {
-	return transformMathDelimiters(protectProseDollars(markdown));
+	if (!markdown.includes("$") && !markdown.includes("\\")) return markdown;
+	if (markdown.length <= CACHE_MAX_LEN) {
+		const hit = lruGet(prepareCache, markdown);
+		if (hit !== undefined) return hit;
+	}
+	const result = transformMathDelimiters(protectProseDollars(markdown));
+	if (markdown.length <= CACHE_MAX_LEN) lruSet(prepareCache, markdown, result);
+	return result;
 }
 
 const DEBRIS: Record<string, string> = {
@@ -71,7 +100,8 @@ const DEBRIS: Record<string, string> = {
  * model-authoring policy this includes newline+u→nu in inline math only;
  * already-correct commands are never decoded into whitespace. */
 export function restoreMathEscapes(text: string): string {
-	if (!/[\b\t\n\v\f\r]/.test(text)) return text;
+	if (!text.includes("$") && !text.includes("\\(") && !text.includes("\\[")) return text;
+	if (!/[\b\t\n\v\f\r][A-Za-z]/.test(text)) return text;
 	return mapMathContent(text, (body, display) => outsideTexComments(body, part => {
 		const restored = part.replace(/[\b\t\v\f\r]/g, (char, offset: number) => {
 			if (char === "\r" && part[offset + 1] === "\n") return char;
@@ -152,11 +182,19 @@ function recoverCommandRuns(inner: string, display: boolean): string {
 }
 
 export function healOverescapedCommands(text: string): string {
-	return text.includes("\\\\") ? mapMathContent(text, recoverCommandRuns) : text;
+	if (!text.includes("\\\\") || (!text.includes("$") && !text.includes("\\(") && !text.includes("\\["))) return text;
+	return mapMathContent(text, recoverCommandRuns);
 }
 
 /** Presentation-only, language-independent recovery. Shape parsing, saved
  * identities, grading and model history must use the unprojected source. */
 export function repairMathForDisplay(text: string): string {
-	return healOverescapedCommands(restoreMathEscapes(recoverDocumentLayout(text)));
+	if (!text.includes("$") && !text.includes("\\")) return text;
+	if (text.length <= CACHE_MAX_LEN) {
+		const hit = lruGet(repairCache, text);
+		if (hit !== undefined) return hit;
+	}
+	const result = healOverescapedCommands(restoreMathEscapes(recoverDocumentLayout(text)));
+	if (text.length <= CACHE_MAX_LEN) lruSet(repairCache, text, result);
+	return result;
 }

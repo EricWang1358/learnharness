@@ -361,6 +361,26 @@ function PanelBody({ w, panel, capturePanel, resize, stops, uiText, layers }: {
 	uiText: ReturnType<typeof useUiText>;
 	layers: ReturnType<typeof useOptionalInteractionLayers>;
 }) {
+	const gesture = useRef<{ pointer: number; host: HTMLElement; initial: string; width?: number; raf?: number } | null>(null);
+	useLayoutEffect(() => () => {
+		const active = gesture.current;
+		if (!active) return;
+		if (active.raf !== undefined) cancelAnimationFrame(active.raf);
+		active.host.style.setProperty("--ds-panel-width", active.initial);
+		delete active.host.dataset.resizing;
+		gesture.current = null;
+	}, []);
+	const endResize = (event: React.PointerEvent) => {
+		const active = gesture.current;
+		if (!active || active.pointer !== event.pointerId) return;
+		if (active.raf !== undefined) cancelAnimationFrame(active.raf);
+		if (active.width !== undefined) {
+			active.host.style.setProperty("--ds-panel-width", `${active.width}px`);
+			resize(active.width);
+		}
+		delete active.host.dataset.resizing;
+		gesture.current = null;
+	};
 	const { course, tab } = panel;
 	const selected = panelTabs.findIndex(value => value === tab);
 	const Icon = tabs[tab].icon;
@@ -378,10 +398,20 @@ function PanelBody({ w, panel, capturePanel, resize, stops, uiText, layers }: {
 			else w.show();
 		}}>
 		<div className="ds-grip" role="separator" aria-label={uiText("调整右栏宽度")} aria-orientation="vertical" onPointerDown={e => {
+			const host = e.currentTarget.closest<HTMLElement>(".ds-panel-slot");
+			if (!host || gesture.current || e.button !== 0) return;
 			e.currentTarget.setPointerCapture(e.pointerId);
+			host.dataset.resizing = "true";
+			gesture.current = { pointer: e.pointerId, host, initial: host.style.getPropertyValue("--ds-panel-width") };
 		}} onPointerMove={e => {
-			if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(Math.min(window.innerWidth * .62, Math.max(330, window.innerWidth - e.clientX)));
-		}} />
+			const active = gesture.current;
+			if (!active || active.pointer !== e.pointerId) return;
+			active.width = Math.min(window.innerWidth * .62, Math.max(330, window.innerWidth - e.clientX));
+			active.raf ??= requestAnimationFrame(() => {
+				active.raf = undefined;
+				active.host.style.setProperty("--ds-panel-width", `${active.width}px`);
+			});
+		}} onPointerUp={endResize} onPointerCancel={endResize} onLostPointerCapture={endResize} />
 		<header className="ds-head"><Icon size={17} /><h2>{uiText(tabs[tab].name)}</h2>
 			<Hint label={uiText("关闭右栏")} binding={tab === "question" ? "escape" : undefined} side="left">
 				<button className="ds-icon" onClick={event => {
