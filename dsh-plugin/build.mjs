@@ -28,8 +28,8 @@ function emit(file, body) {
   } else fs.writeFileSync(target, normalized)
 }
 emit('client.js', '// Generated from src/launcher.jsx by node build.mjs. See NOTICE.md.\n' +
-  "window.__ModuleLoader__.load({id:'dsh-learnharness',factory:require=>{const module={exports:{}};\n" +
-  out.outputFiles[0].text + '\nreturn module.exports.default(require)}})\n')
+  "window.__ModuleLoader__.load({id:'dsh-learnharness',factory:require=>(module=>{\n" +
+  out.outputFiles[0].text + '\nreturn module.exports.default(require)})({exports:{}})})\n')
 let notice = '# Runtime dependencies\n\nReact and React DOM are provided by DSH. The client bundle includes the following software.\n'
 for (const [name, file] of [['lucide-react','LICENSE'],['katex','LICENSE'],['marked','LICENSE.md']]) {
   const dir = path.dirname(require.resolve(name + '/package.json'))

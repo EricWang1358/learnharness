@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {recent, identifyActiveLesson, originalLesson, findLesson, startClass, stillOwned, desktopSurface, refreshLessonTitles, waitForModel, checkModel} from '../src/session.js'
 import {lessonTitle,courseFromText} from '../src/lesson.js'
-import {readCourseFile,notesFile,progressFile} from '../src/course-files.js'
+import {courseFiles,readCourseFile,notesFile,progressFile} from '../src/course-files.js'
 
 const intro='/learnharness 开课\n课程名："微积分"\n课程目录："学习/微积分"\n本次主题："切线"'
 const meta=courseFromText(intro)
@@ -237,6 +237,44 @@ test('duplicate new course, workspace change, unavailable skills and closing a p
     assert.equal(app.calls.at(-1),'discard')
     assert.equal(app.calls.some(c=>['prompt','show','accepted'].includes(c[0])),false)
   }
+})
+
+test('legacy DSH releases keep session-relative workspace file RPCs',()=>{
+  const workspaceFiles={}
+  for(const version of ['0.3.0-rc.4','0.4.0-alpha.1']){
+    const ctx={modules:{manifest:{release:{version}}},remote:{workspaceFiles}}
+    assert.equal(courseFiles(ctx,'D:/Study'),workspaceFiles)
+  }
+})
+
+test('RC.1 previews use an absolute location for each marker and page and do not change scope on denial',async()=>{
+  const calls=[]
+  const ctrl=signal()
+  const ctx={modules:{manifest:{release:{version:'0.4.0-rc.1+desktop'}}},remote:{workspaceFiles:{
+    async read(id,location,range,s){
+      assert.equal(id,'old')
+      assert.equal(s,ctrl)
+      assert.deepEqual(Object.keys(location),['path'])
+      calls.push([location.path,range.offset])
+      if(range.offset===3)return {ok:false,error:{code:'workspace-file/host-not-authorized'}}
+      return {ok:true,value:{absolutePath:location.path,text:range.limit?'<!-- learnharness:course:v1 -->':'第一页',
+        offset:range.offset,lines:1,eof:false}}
+    },
+  }}}
+  const ws={path:'D:\\学习\\'}
+  const files=courseFiles(ctx,ws.path)
+  const page=offset=>readCourseFile(files,'old',ws,meta,notesFile,offset,ctrl,()=>true)
+  assert.deepEqual(await page(1),{text:'第一页',next:2})
+  await assert.rejects(page(3),/读取权限/u)
+  const base='D:\\学习\\学习\\微积分\\'
+  assert.deepEqual(calls,[[base+progressFile,1],[base+notesFile,1],[base+progressFile,1],[base+notesFile,3]])
+  for(const bad of ['','relative','D:/学习/../其他','\\\\remote\\share']){
+    await assert.rejects(readCourseFile(courseFiles(ctx,bad),'old',{path:bad},meta,notesFile,1,ctrl,()=>true),/工作区/u)
+  }
+  assert.throws(()=>files.read('old','../其他/学习进度.md',{offset:1},ctrl),/课程目录/u)
+  assert.equal(calls.length,4)
+  await courseFiles(ctx,'/home/learner').read('old','课程/课堂笔记.md',{offset:1},ctrl)
+  assert.equal(calls.at(-1)[0],'/home/learner/课程/课堂笔记.md')
 })
 
 test('explicit file preview rechecks the original workspace and marker before each page',async()=>{

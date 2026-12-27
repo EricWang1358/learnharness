@@ -75,6 +75,8 @@ function mount(t, {
   search,
   read,
   sync,
+  version = '0.3.0-rc.4',
+  workspaceFiles,
   onCreate,
 } = {}) {
   const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
@@ -98,6 +100,7 @@ function mount(t, {
   assert.equal(registration.id, manifest.name)
   const client = registration.factory(key => { if(key === 'react/jsx-runtime') return jsx; assert.equal(key, 'react'); return React })
   const ctx = {
+    modules: { manifest: { release: { version } } },
     slots: {
       inject(slot, install) { return install() },
       register(options, Component) { slots.set(options.name, { options, Component }); return () => slots.delete(options.name) },
@@ -132,7 +135,7 @@ function mount(t, {
           return catalog ? { ok: true, value: { skills: await catalog } } : { ok: false }
         },
       },
-      workspaceFiles: {
+      workspaceFiles: workspaceFiles ?? {
         async list() { throw new Error('must never call workspaceFiles.list') },
         async search(target, request, signal) {
           fileCalls.push({
@@ -205,6 +208,38 @@ function mount(t, {
     },
   }
 }
+
+test('RC.1 fallback search binds the primary directory, including marker reads, and rejects the extra root', async t => {
+  const calls = []
+  const primary = 'E:\\学习资料\\课程'
+  const state = { ...ready, items: [{ ...workspace, path: primary, defaultEnvironmentId: 'env' }] }
+  const app = mount(t, { state, version: '0.4.0-rc.1', workspaceFiles: {
+    async search(id, location, query, signal) {
+      calls.push([id, location.path, query?.query, signal])
+      return defaultSearch('DSHLearn')
+    },
+    async read(id, location, range, signal) {
+      calls.push([id, location.path, range.limit, signal])
+      const name = location.path.includes('微积分') ? '微积分' : '线性代数'
+      return defaultRead(name === '微积分' ? primary : 'E:\\附加目录', 'DSHLearn/' + name + '/学习进度.md')
+    },
+  } })
+  app.pick('alpha')
+  await flush()
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[0].slice(0, 3), ['existing', primary, 'DSHLearn/'])
+  assert.ok(calls[0][3] instanceof AbortSignal)
+  for (const [id, file, limit, signal] of calls.slice(1)) {
+    assert.equal(id, 'existing')
+    assert.match(file, /^E:\\学习资料\\课程\\DSHLearn\\(微积分|线性代数)\\学习进度\.md$/u)
+    assert.equal(limit, 1)
+    assert.equal(signal, calls[0][3])
+  }
+  const rows = app.all('ul[aria-label="课程列表"] button')
+  assert.equal(rows.length, 1)
+  assert.match(rows[0].textContent, /微积分/u)
+  assert.deepEqual(app.calls, [])
+})
 
 test('a workspace with every session archived can show desktop and practice courses without creating a session', async t=>{
   const requests=[]

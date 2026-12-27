@@ -10,7 +10,8 @@ const endpoint='learnharness/sync'
 const requireValue=value=>{if(!value)throw new Error('当前工作区不可用。')}
 const isId=value=>typeof value==='string' && value.length>0 && value.length<=160
 const own=(registry,ws,id)=>ws.sessionIds.includes(id) && !registry.archivedSessionIds.includes(id)
-const location=(registry,ws)=>ws.path || registry.environments.mainDirectory(ws.defaultEnvironmentId)
+// Match DSH's workspace feed. Additional roots are not classroom identities.
+const location=(registry,ws)=>ws.defaultEnvironmentId ? registry.environments.mainDirectory(ws.defaultEnvironmentId) : ws.path
 const same=(a,b)=>typeof b==='string' && path.isAbsolute(b) && !path.relative(a,b)
 const userMessage=text=>{
   const name='learnharness-sync'

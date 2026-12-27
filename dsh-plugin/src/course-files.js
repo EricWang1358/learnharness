@@ -46,6 +46,33 @@ export function hasCourseMarker(pageValue) {
     pageValue.text.replace(/\r$/u, '') === courseMarker
 }
 
+// RC.1 requires a local WorkspaceLocation. The older two hosts use the
+// session's root implicitly. Select once from DSH's boot manifest, never
+// retry a failed read with a different scope or an additional directory.
+export function courseFiles(ctx, workspacePath) {
+  const files = ctx.remote.workspaceFiles
+  if (ctx.modules.manifest.release?.version?.split('+', 1)[0] !== '0.4.0-rc.1') return files
+  function location(relative) {
+    if (typeof workspacePath !== 'string' || !/^(?:[a-z]:[\\/]|\/(?!\/))/iu.test(workspacePath) ||
+        /[\u0000-\u001f\u007f]/u.test(workspacePath) || workspacePath.split(/[\\/]/u).some(s => s === '.' || s === '..')) {
+      throw Error('请检查当前工作区和 DSH 连接。')
+    }
+    if (relative === undefined) return {path: workspacePath}
+    const parts = relative.split('/')
+    if (!parts.every(validSegment)) throw Error('请检查课程目录和文件名。')
+    const separator = /^[a-z]:\\/iu.test(workspacePath) ? '\\' : '/'
+    const base = workspacePath.replace(/[\\/]+$/u, '')
+    return {path: base + separator + parts.join(separator)}
+  }
+  return {
+    search(sessionId, request, signal) {
+      return files.search(sessionId, location(), request, signal)
+    },
+    read(sessionId, relative, range, signal) {
+      return files.read(sessionId, location(relative), range, signal)
+    },
+  }
+}
 
 export function validBinding(meta) {
   if (!meta || typeof meta.course !== 'string' || typeof meta.directory !== 'string' ||

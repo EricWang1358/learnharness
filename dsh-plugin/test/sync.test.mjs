@@ -144,6 +144,31 @@ test('Local owner, registry & initial request gates across rc.4 and alpha.1, all
   await assert.rejects(call({action:'view',directory:h.directory,sessionId:'unrelated'}))
 })
 
+test('RC.1 binds the main directory only, even when an extra directory has an identically named lesson',async t=>{
+  const {root,tmp,ws,registry,call,session}=env(t)
+  const extra=path.join(tmp,'extra')
+  for(const folder of [root,extra]){
+    const dir=path.join(folder,'DSHLearn','代数')
+    fs.mkdirSync(dir,{recursive:true})
+    fs.writeFileSync(path.join(dir,'课堂笔记.md'),'<!-- DSHLearn:begin -->\n'+(folder===root?'主目录':'附加目录')+'\n<!-- DSHLearn:end -->')
+  }
+  ws.path=extra
+  ws.defaultEnvironmentId='one'
+  registry.environments={mainDirectory:id=>id==='one'?root:extra}
+  const list=await call({action:'list'})
+  assert.equal(list.length,1)
+  const first=await call({action:'view',directory:list[0].directory})
+  assert.match(first.rows[0].text,/主目录/u)
+  assert.doesNotMatch(JSON.stringify(first),/附加目录/u)
+  await assert.rejects(call({action:'list',workspacePath:extra}))
+  session.header.cwd=extra
+  await assert.rejects(call({action:'view',directory:list[0].directory,sessionId:'s'}))
+  ws.defaultEnvironmentId='two'
+  await assert.rejects(call({action:'list'}))
+  const second=await call({action:'list',workspacePath:extra})
+  assert.notEqual(second[0].id,first.id)
+})
+
 test('SQLite course identity, old revisions, independent sources, aliases, review convergence and root isolation',t=>{
   const {book,tmp,base,root}=env(t)
   const snap=lessonProjection('s',events)

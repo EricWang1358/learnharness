@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react'
 import {ChevronLeft, ChevronRight, RotateCcw} from 'lucide-react'
-import {notesFile, progressFile, readCourseFile} from './course-files.js'
+import {courseFiles, notesFile, progressFile, readCourseFile} from './course-files.js'
 import {stillOwned} from './session.js'
 import {Prose} from './prose.jsx'
 
@@ -14,7 +14,7 @@ export function Documents({ctx, workspace, sessionId, meta, owned, children}) {
   useEffect(()=>{
     if(!file||!owned) return
     const controller=new AbortController()
-    readCourseFile(ctx.remote.workspaceFiles,sessionId,workspace,meta,file,offset,controller.signal,
+    readCourseFile(courseFiles(ctx,workspace.path),sessionId,workspace,meta,file,offset,controller.signal,
       ()=>stillOwned(ctx,workspace,sessionId)).then(page=>{
       if(!controller.signal.aborted) show({key,...page})
     }).catch(error=>{

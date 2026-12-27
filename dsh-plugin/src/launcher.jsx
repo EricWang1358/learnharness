@@ -1,4 +1,4 @@
-import {notesFile,progressFile,validSegment,validRoot,validate,isExpectedAbsolutePath,hasCourseMarker} from './course-files.js'
+import {notesFile,progressFile,validSegment,validRoot,validate,isExpectedAbsolutePath,hasCourseMarker,courseFiles} from './course-files.js'
 import React from 'react'
 import {createStudio} from './studio.jsx'
 import {discoverLocalCourses, hasSync, localCourses} from './sync.js'
@@ -9,7 +9,7 @@ export default function createClassroom(require) {
     const id = 'dsh-learnharness'
     const title = () => '学习课堂'
     const inject = [
-      'slots', 'sidebarRightTabs', 'workspaces', 'sessions', 'uiWorkspace',
+      'modules', 'slots', 'sidebarRightTabs', 'workspaces', 'sessions', 'uiWorkspace',
       'remote', 'remote.skills', 'remote.workspaceFiles', 'connection', 'modelDirectories',
     ]
     const description = 'LearnHarness 学习课堂：在独立学习目录中开课、续学、整理课堂笔记和复测错题。'
@@ -1088,7 +1088,7 @@ export default function createClassroom(require) {
         identifyActive: (ws,id,signal)=>identifyActiveLesson(ctx,ws,id,signal),
         syncCourses: hasSync(ctx) ? (ws,params,signal)=>localCourses(ctx,ws,params,signal) : undefined,
         scanCourses: (sessionId, workspacePath, root, signal, page) =>
-          discoverCourses(ctx.remote.workspaceFiles, sessionId, workspacePath, root, signal, page),
+          discoverCourses(courseFiles(ctx, workspacePath), sessionId, workspacePath, root, signal, page),
         startLesson: (workspace, text, signal, onAccepted, options) =>
           startClass(ctx, studio, workspace, text, signal, onAccepted, { ...options, ...guards }),
         recentLessons: (ws, archived) => recent(ctx, ws, archived),

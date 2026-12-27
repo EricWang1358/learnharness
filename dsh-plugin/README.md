@@ -1,19 +1,22 @@
 # LearnHarness 学习课堂 · DSH 插件
 
-版本 `0.0.3`，支持 DeepSeek Harness Web 和 Desktop 的 `0.3.0-rc.4`、`0.4.0-alpha.1`。课堂使用原来的 DSH 会话、模型和思考档位。无需另装 LearnHarness 桌面应用或给插件配置密钥。
+版本 `0.0.4`，支持 DeepSeek Harness Web 和 Desktop 的 `0.3.0-rc.4`、`0.4.0-alpha.1` 和 `0.4.0-rc.1`。课堂使用原来的 DSH 会话、模型和思考档位。无需另装 LearnHarness 桌面应用或给插件配置密钥。
 
 ## 安装
 
-从下方步骤构建本地插件包。将 `dsh-learnharness-0.0.3.tgz` 留在稳定的本机路径，在插件包所在目录运行相应命令。Web 和 Desktop 的插件配置彼此独立，分别安装并在重启宿主后确认「学习课堂」已启用。
+在 DSH「插件」→「添加插件」里粘贴[插件包地址](https://github.com/EricWang1358/learnharness/releases/download/dsh-learn-plugin-v0.0.4/dsh-learnharness-0.0.4.tgz)，按提示安装或更新，重启宿主后确认「学习课堂」已启用。Web 和 Desktop 的插件配置彼此独立，两边都用时请分别安装。无需开启版本豁免。
+
+也可以从 [Release](https://github.com/EricWang1358/learnharness/releases/tag/dsh-learn-plugin-v0.0.4) 下载插件包或按下方步骤从源码构建。使用 Web 命令行时，把安装包保存在稳定的本机路径，在其所在目录运行下列命令。Desktop 的插件由桌面应用管理，请使用应用内的「添加插件」。
 
 ```powershell
-dsh plugin --profile web add .\dsh-learnharness-0.0.3.tgz
-dsh plugin --profile desktop add .\dsh-learnharness-0.0.3.tgz
+dsh plugin --profile web add .\dsh-learnharness-0.0.4.tgz
 ```
 
 ## 同一台电脑上续学
 
-在 LearnHarness DSH Main 和插件中选同一个工作区。新版 Main 首次打开后会把登记的旧课加入本机课程库。插件点「学习课堂」进入该工作区，可直接看到桌面课程和没有笔记目录的练习课。工作区没有可用 DSH 会话时也能查看列表。选中后可查看「同步学习记录」，点击「继续学习」才会请老师接着教。
+在 DSH 的「学习课堂」中选择学习资料所在的工作区。`0.4.0-rc.1` 支持多目录工作区，课堂以**主目录**为准。附加目录的同名课程不会合并。要学习附加目录中的课程，请将该目录作为另一个工作区的主目录打开。
+
+LearnHarness DSH Main 和插件的完整记录同步需要包含本机课程库的 Main 构建（从提交 `9fe32cc0` 起）。已发布的桌面安装包 `1.0.10` 早于该功能。首次打开支持同步的 Main 后，在两端选择相同的主目录，即可看到已有桌面课程和没有笔记目录的练习课。工作区没有可用 DSH 会话时也能查看列表。选中后可查看「同步学习记录」，点击「继续学习」才会请老师接着教。
 
 - 两端保留原会话。同课的可见对话、题目、作答、把握度、批改、进度、错题、掌握证据和学习计划可以接续。打开另一端或回到前台时自动检查更新，也可以点「刷新」。同步本身不调用模型。
 - 在「错题复测」中选择另一端的错题，使用「换题复测」。明确批改通过后，另一端也会更新。插件里的错题同样可在桌面端参加筛选和 AI 选题。
