@@ -410,3 +410,119 @@ test('a shared retry chain keeps the parent key and the first successful variati
   assert.equal(revised.attempts.length,1)
   assert.equal(last.reviews[1].review.outcome,'incorrect')
 })
+
+// Enough short turns to exceed the checkpoint budget without large text.
+function longJournal(){
+  const events=journal()
+  for(let i=events.length;i<=7000;i++)events.push(teacher(i,'继续'))
+  return events
+}
+
+test('a long lesson reuses only the full normalized view, including hidden turn boundaries',()=>{
+  const cached=createLessonProjector(),events=longJournal()
+  const read=()=>cached('s',events)
+  let snap=read()
+  assert.ok(cached('s',structuredClone(events))===snap)
+  const change=()=>{
+    const next=read()
+    assert.ok(next!==snap)
+    assert.deepEqual(next,project(events))
+    assert.ok(read()===next)
+    snap=next
+  }
+  const content=events[3].data.message.content
+  content[0].text='### 批改 · 错误'
+  change()
+  assert.equal(snap.attempts[0].grade,'incorrect')
+  content[0].text='    ### 批改 · 错误'
+  change()
+  assert.equal(snap.attempts[0].grade,'ungraded')
+  content[0].text='### 批改 · 错误'
+  content.push({type:'tool-call',input:{private:'ignored'}})
+  change()
+  content.at(-1).input.private='also ignored'
+  assert.ok(read()===snap)
+  content.reverse()
+  change()
+  assert.equal(snap.attempts[0].grade,'incorrect')
+  events[3].data.interrupted=true
+  change()
+  delete events[3].data.interrupted
+  events.splice(3,0,{seq:9000,type:'turn/end',data:{}})
+  change()
+  assert.equal(snap.attempts[0].grade,'ungraded')
+  events[3]={seq:9000,type:'assistant/live-chunk',data:{}}
+  change()
+  assert.equal(snap.attempts[0].grade,'incorrect')
+  const previous=snap
+  events.push({seq:9001,type:'assistant/live-chunk',data:{}})
+  change()
+  assert.equal(snap.rows,previous.rows)
+  assert.equal(snap.revision,previous.revision+1)
+  events.push(teacher(9002,'### 学习进度\n复习加法'))
+  change()
+  assert.equal(snap.progress,'复习加法')
+  events.length=8
+  change()
+  assert.equal(snap.rows.length,7)
+})
+
+test('a long lesson shares the weighted LRU, skips malformed or excessive input and stays workspace scoped',()=>{
+  const cached=createLessonProjector(),events=longJournal()
+  const a=cached('s',events,'one')
+  assert.ok(cached('s',events,'one')===a)
+  const b=cached('s',events,'two')
+  assert.notEqual(b,a)
+  // Two copies cannot fit. A rejected candidate must not evict the healthy one.
+  for(const bad of [{time:-1},{time:1.5},{time:NaN},{seq:'8000'}]){
+    const invalid=[...events,{...teacher(8000,'异常'),...bad}]
+    assert.ok(cached('bad',invalid)!==cached('bad',invalid))
+  }
+  const giant=[...events,user(8000,'甲'.repeat(1024*1024))]
+  assert.ok(cached('giant',giant)!==cached('giant',giant))
+  assert.ok(cached('s',events,'two')===b)
+  assert.ok(cached('s',events,'one')!==a)
+})
+
+test('a long lesson still requires committed source receipts and cannot replace a newer host',async t=>{
+  const {book,events,history}=fixture(t)
+  events.push(...longJournal().slice(events.length))
+  const host=createSessionProjections(),other=createSessionProjections()
+  const read=api=>api.load('root','s',async()=>events)
+  const first=await read(host)
+  assert.ok(await read(host)===first)
+  assert.throws(()=>book(b=>b.batchPlugins(tx=>{
+    host.publishPlugin(tx,first)
+    throw Error('rollback')
+  })),/rollback/)
+  assert.equal(host.confirmedHash(first),undefined)
+  const id=book(b=>host.publishPlugin(b,first))
+  assert.ok(host.confirmedHash(first))
+  const peer=await read(other)
+  assert.equal(book(b=>other.publishPlugin(b,peer)),id)
+  events[3]=teacher(3,'### 批改 · 错误')
+  const newer=await read(other)
+  assert.equal(book(b=>other.publishPlugin(b,newer)),id)
+  assert.equal(history().attempts[0].grade,'incorrect')
+  events[3]=teacher(3,'### 批改 · 正确')
+  assert.ok(await read(host)===first)
+  book(b=>host.publishPlugin(b,first))
+  assert.equal(host.confirmedHash(first),undefined)
+  assert.equal(history().attempts[0].grade,'incorrect')
+})
+
+test('compact admission never displaces a normal checkpoint or expands the 12-lesson cap',()=>{
+  const large=longJournal(),small=journal(),normal=large.slice(0,2200)
+  const cached=createLessonProjector()
+  const first=cached('small',small)
+  const big=cached('large',large)
+  assert.ok(cached('large',large)===big)
+  const ordinary=cached('normal',normal)
+  assert.ok(cached('small',small)===first,'reclaim the compact entry first')
+  assert.ok(cached('large',large)!==big)
+  assert.ok(cached('normal',normal)===ordinary,'a miss cannot evict the regular checkpoint')
+  const crowded=createLessonProjector()
+  const prior=Array.from({length:12},(_,i)=>crowded(String(i),small))
+  assert.ok(crowded('large',large)!==crowded('large',large))
+  for(const [i,snap] of prior.entries())assert.ok(crowded(String(i),small)===snap)
+})

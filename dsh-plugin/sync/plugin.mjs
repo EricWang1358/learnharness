@@ -44,17 +44,42 @@ export function lessonProjection(id,events) {
   if(input)return projectLesson(id,input)
 }
 
+// A compact entry holds only the materialized view and a checksum of
+// all visible fields. Charge the displayed rows, UTF-16 text, sequence
+// bindings, attempts, evidence and any retained correction hints separately.
+function viewWeight(snap,base){
+  return base+32*snap.sequence.size+240*snap.attempts.length+
+    80*snap.mastery.length+256*snap.reviews.length+256*(snap.plan?.nodes.length??0)+
+    192*(snap.detached?.length??0)+320*(snap.ignoredReviews?.length??0)+256*(snap.legacyReviews?.length??0)
+}
+
 // A session offset is a length, not a content version. Compare independent
 // visible rows in order, including interruption, tool and turn boundaries.
 // Retain no native events, raw tool payloads, live chunks or open handles.
 export function createLessonProjector() {
   const recent=new Map()
   const budget=2*1024*1024
-  let remaining=budget
+  let remaining=budget,compactKey
   function drop(key){
     const old=recent.get(key)
     if(old){remaining+=old.weight;recent.delete(key)}
+    if(key===compactKey)compactKey=undefined
     return old
+  }
+  function retain(key,cache){
+    // At most one opportunistic compact entry. Reclaim it before
+    // displacing a regular lesson that can also resume after an append.
+    if(cache.stamp && compactKey)drop(compactKey)
+    while(recent.size>=12 || remaining<cache.weight)drop(compactKey??recent.keys().next().value)
+    if(cache.stamp)compactKey=key
+    remaining-=cache.weight
+    recent.set(key,cache)
+    return cache.snap
+  }
+  function reuse(key,cache,revision){
+    // A new invisible event still advances the native log offset.
+    if(cache.snap.revision!==revision)cache.snap={...cache.snap,revision}
+    return retain(key,cache)
   }
   return (id,events,scope='')=>{
     const key=JSON.stringify([scope,id])
@@ -62,25 +87,33 @@ export function createLessonProjector() {
     const old=drop(key)
     if(!input)return
     const {rows,revision}=input
-    if(old && sameRows(old.checkpoint.current.rows,rows)){
-      // A new invisible event still advances the native log offset.
-      if(old.snap.revision!==revision)old.snap={...old.snap,revision}
-      remaining-=old.weight
-      recent.set(key,old)
-      return old.snap
-    }
+    if(old?.checkpoint && sameRows(old.checkpoint.current.rows,rows))return reuse(key,old,revision)
     // Bound text and per-row overhead, including the teaching checkpoint.
-    // Oversize or malformed journals are replayed without retaining state.
-    const weight=rows.reduce((sum,row)=>sum+512+row.text.length,0)
-    if(weight>budget || !rows.every(row=>Number.isSafeInteger(row.id) &&
+    const chars=rows.reduce((sum,row)=>sum+row.text.length,0)
+    const weight=512*rows.length+chars
+    if(weight>budget){
+      // Drop the checkpoint before dropping a long, text-light lesson.
+      // Never use this entry as a prefix for an edit or append.
+      const minimum=192*rows.length+2*chars
+      const available=remaining+(recent.get(compactKey)?.weight??0)
+      const valid=n=>Number.isSafeInteger(n) && n>=0 && !Object.is(n,-0)
+      if(minimum>available || (!compactKey && recent.size>=12) || !rows.every(r=>valid(r.id) &&
+        (r.time==null||valid(r.time)) && (r.replyTo==null||valid(r.replyTo))))return projectLesson(id,input)
+      // messages() creates data-only rows with scalar values. Exclude
+      // non-finite numbers and negative zero above, so JSON preserves
+      // their distinctions regardless of V8's internal numeric layout.
+      const stamp=digest(JSON.stringify(rows))
+      if(old?.stamp===stamp)return reuse(key,old,revision)
+      const snap=projectLesson(id,input)
+      const size=viewWeight(snap,minimum)
+      return size>available?snap:retain(key,{weight:size,stamp,snap})
+    }
+    if(!rows.every(row=>Number.isSafeInteger(row.id) &&
       (row.time==null||Number.isFinite(row.time)) && (row.replyTo==null||Number.isSafeInteger(row.replyTo))))
       return projectLesson(id,input)
-    while(recent.size>=12 || remaining<weight)drop(recent.keys().next().value)
-    const cache={weight,checkpoint:{current:old?.checkpoint.current}}
+    const cache={weight,checkpoint:{current:old?.checkpoint?.current}}
     cache.snap=projectLesson(id,input,cache,old)
-    recent.set(key,cache)
-    remaining-=weight
-    return cache.snap
+    return retain(key,cache)
   }
 }
 
