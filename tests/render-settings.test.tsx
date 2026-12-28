@@ -60,6 +60,7 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 			["keys", "Providers", "key"],
 			["agent", "Agent", "bot"],
 			["appearance", "Appearance", "palette"],
+			["ui-effects", "UI Effects", "sparkles"],
 			["graph", "Graph", "waypoints"],
 			["keyboard", "Keyboard", "keyboard"],
 			["general", "General", "settings"],
@@ -73,7 +74,7 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 		for (const [id, label, iconName] of expected) {
 			const button = document.querySelector(`[data-testid="settings-nav-${id}"]`)!;
 			assert.equal(button.textContent, label);
-			assert.equal(button.getAttribute("aria-current"), String(id === "keys"));
+			assert.equal(button.getAttribute("aria-current"), id === "keys" ? "true" : null);
 			const icons = button.querySelectorAll("svg");
 			assert.equal(icons.length, 1);
 			const icon = icons[0]!;
@@ -87,18 +88,18 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 		}
 	});
 
-	it("the dialog frame: role=dialog + the ✕ + the six-section nav, Providers first and General last", () => {
+	it("the dialog frame: role=dialog + the ✕ + seven native sections, Providers first and General last", () => {
 		const html = renderToStaticMarkup(<SettingsDialogBody onClose={() => {}} />);
 		assert.ok(html.includes('role="dialog"'));
 		assert.ok(html.includes('aria-modal="true"'));
 		assert.ok(html.includes('aria-label="Close settings"'));
-		for (const id of ["general", "keys", "agent", "appearance", "graph", "keyboard"]) {
+		for (const id of ["general", "keys", "agent", "appearance", "ui-effects", "graph", "keyboard"]) {
 			assert.ok(html.includes(`data-testid="settings-nav-${id}"`), id);
 		}
 		// Providers is the first landing section; internal keys deep links survive.
 		assert.ok(tagOf(html, "settings-nav-keys").includes('aria-current="true"'));
 		assert.ok(html.indexOf('data-testid="settings-nav-keys"') < html.indexOf('data-testid="settings-nav-general"'));
-		assert.ok(tagOf(html, "settings-nav-keyboard").includes('aria-current="false"'));
+		assert.equal(tagOf(html, "settings-nav-keyboard").includes("aria-current"), false);
 		// Fetches don't run under SSR — the loading state IS the SSR state.
 		assert.ok(html.includes("Loading settings…"));
 		// Modal-only doctrine: no link back to /settings anywhere in it.

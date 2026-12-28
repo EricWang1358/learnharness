@@ -90,6 +90,7 @@ declare global {
 			chooseAttachmentFolder?: () => Promise<string | null>;
 			/** Open only the app-owned community plugins directory. */
 			openPluginsFolder?: () => Promise<void>;
+
 			selectWorkspace?: () => Promise<string | null>;
 			openWorkspaceFolder?: (space: string, at?: string) => Promise<void>;
 			openHtmlPreview?: (ticket: string, filename: string, html: string) => Promise<void>;
@@ -183,6 +184,10 @@ export function SidebarProvider({ children, product = false }: { children: React
 		const stored = localStorage.getItem(STORAGE_KEY);
 		// Default: open (first run introduces the sidebar).
 		setOpen(stored === null ? true : stored === "1");
+		if (typeof requestAnimationFrame !== "function" || typeof cancelAnimationFrame !== "function") {
+			setMounted(true);
+			return () => off?.();
+		}
 		const frame = requestAnimationFrame(() => setMounted(true));
 		return () => { cancelAnimationFrame(frame); off?.(); };
 	}, []);
