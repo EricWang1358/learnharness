@@ -508,7 +508,7 @@ function resolveReviewState(repairs,reviews,questions,local,bindings) {
   return {reviews,revoked:[...revoked]}
 }
 
-function contents(db,id,exclude) {
+function contents(db,id,exclude,owner) {
   const rows=[], attempts=[], mastery=[]
   const winners={}
   const noteRecovery={}
@@ -516,6 +516,15 @@ function contents(db,id,exclude) {
   const repairs=repairIndex(db,id)
   const damaged=new Set()
   const reviews=currentReviews(db,id,repairs,damaged)
+  // Use the same winner for both views. Absence of a shared row preserves
+  // a legitimate embedded verdict. A damaged row or explicit withdrawal
+  // must not fall back to the very same verdict it invalidated.
+  const resolve=attempt=>{
+    const review=reviews.get(attempt.id)
+    if(review)return review
+    if(attempt.review && !damaged.has(attempt.id) && validReview(attempt.review) &&
+      !withdrawn(repairs.get(attempt.id),attempt.review))return attempt.review
+  }
   for(const part of parts) {
     const x=JSON.parse(part.body)
     if(part.channel==='notes')for(const key of ['note','progress']){
@@ -526,10 +535,9 @@ function contents(db,id,exclude) {
     for(const attempt of x.attempts) {
       // The shared winner has already resolved time ties, corrections
       // and alternate proofs. An embedded v1 copy is only a fallback.
-      const review=reviews.get(attempt.id)
+      const review=resolve(attempt)
       if(review)attempt.review=review
-      else if(attempt.review!==undefined && (damaged.has(attempt.id) || !validReview(attempt.review) ||
-        withdrawn(repairs.get(attempt.id),attempt.review)))delete attempt.review
+      else if(attempt.review!==undefined)delete attempt.review
       attempts.push({...attempt,channel:part.channel})
     }
     for(const m of x.mastery) mastery.push(m)
@@ -539,14 +547,27 @@ function contents(db,id,exclude) {
   // classroom's context. But excluding it from a contested field would
   // resurrect an older plan whenever the learner opens the newest session.
   const hasPlan=!!winners.plan, hasProgress=!!winners.progress
-  if(exclude && (hasPlan || hasProgress)){
-    const own=db.prepare('SELECT id,channel,updated,body FROM source WHERE course=? AND id=?').get(id,exclude)
-    if(own)mergeEvidence(winners,own,JSON.parse(own.body))
+  const reopened=[]
+  const changed=owner && (damaged.size || repairs.size || [...reviews.values()].some(r=>r.outcome!=='independent'))
+  if(exclude && (hasPlan || hasProgress || changed)){
+    const own=db.prepare('SELECT id,channel,updated,hash,body FROM source WHERE course=? AND id=?').get(id,exclude)
+    if(own){
+      const content=JSON.parse(own.body)
+      if(hasPlan || hasProgress)mergeEvidence(winners,own,content)
+      // An omitted native session contributes only verified withdrawals,
+      // never its answers, feedback or duplicate rows. The caller checks
+      // either the publication receipt or the live exercise before use.
+      if(changed && own.channel==='plugin' && (owner===true || owner===own.hash))for(const q of content.attempts){
+        if(q.review?.outcome!=='independent' || !validReview(q.review) || resolve(q)?.outcome==='independent')continue
+        const {id,time,question,options,multiple,topic,grade}=q
+        reopened.push({id,time,question,options,multiple,topic,grade})
+      }
+    }
   }
   const plan=hasPlan?winners.plan.value:undefined, progress=hasProgress?winners.progress.value:undefined
   const byTime=(a,b)=>a.time-b.time
   return {rows:rows.sort(byTime),attempts:attempts.sort(byTime),mastery:mastery.sort(byTime),plan,progress,
-    ...(Object.keys(noteRecovery).length && {noteRecovery}),reviews:Object.fromEntries(reviews)}
+    ...(reopened.length && {reopened}),...(Object.keys(noteRecovery).length && {noteRecovery}),reviews:Object.fromEntries(reviews)}
 }
 
 export function withBook(root,callback,base=privateDirectory()){
@@ -662,12 +683,12 @@ export function withBook(root,callback,base=privateDirectory()){
         for(const confirm of receipts)confirm()
       },
       version:id=>readCatalog(db,id)[0]?.version,
-      view:(id,exclude)=>{
+      view:(id,exclude,owner)=>{
         if(!validId(id))return
         db.exec('BEGIN')
         try {
           const meta=catalog(db,id)[0]
-          return meta ? {...meta,...contents(db,id,exclude)} : undefined
+          return meta ? {...meta,...contents(db,id,exclude,owner)} : undefined
         } finally {db.exec('COMMIT')}
       },
       review:(id,key,value,expected)=>change(db,()=>{

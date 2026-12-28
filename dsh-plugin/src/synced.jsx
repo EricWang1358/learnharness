@@ -1,10 +1,11 @@
 import React, {useEffect,useState} from 'react'
 import {RotateCcw} from 'lucide-react'
 import {hasSync, localCourses, sharedQuestion} from './sync.js'
+import {matchesGrades,needsGradeCards} from './classroom-projection.js'
 import {Prose} from './prose.jsx'
 import {noteRecoveryNotice} from '../sync/notice.mjs'
 
-export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,revision){
+export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,revision,local){
   const [saved,setSaved]=useState()
   const key=JSON.stringify([workspace.workspaceId,workspace.path,sessionId,meta.directory])
   useEffect(()=>{
@@ -19,8 +20,14 @@ export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,rev
       busy=!!decision
       if(busy)setSaved(last=>({...last,saving:true,warning:''}))
       try{
-        const value=await localCourses(ctx,workspace,{action:'view',directory:meta.directory,
-          sessionId:committed?sessionId:undefined,version,...decision},signal)
+        let value=await localCourses(ctx,workspace,{action:'view',directory:meta.directory,
+          sessionId:committed?sessionId:undefined,version,...(committed && needsGradeCards() && {includeGradeCards:true}),...decision},signal)
+        if(signal.aborted || stamp!==generation)return
+        if(value?.gradeStamp && !await matchesGrades(local,value)){
+          value={...value,sourceUnconfirmed:true,gradeCheckUnavailable:needsGradeCards() && !Array.isArray(value.gradeCards),
+            passed:[],reopened:[],corrections:[]}
+        }
+        if(value?.gradeCards)value={...value,gradeCards:undefined}
         if(!signal.aborted && stamp===generation && !value?.unchanged){
           // A successful retry must also clear an earlier file warning
           // when the verified contents and therefore version did not change.
@@ -50,7 +57,7 @@ export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,rev
       window.removeEventListener('focus',poll)
       document.removeEventListener('visibilitychange',poll)
     }
-  },[ctx,key,owned,committed,revision])
+  },[ctx,key,owned,committed,revision,local])
   return owned && saved?.key===key ? saved : null
 }
 
@@ -99,7 +106,8 @@ export function SharedLesson({value,expanded=false}){
   const [open,setOpen]=useState(expanded)
   if(!value)return null
   const {rows,progress,plan,mastery}=value
-  const notice=value.sourceUnconfirmed?'原会话和本机同步库的记录有差异。已保留两端内容，请先核对原会话。':
+  const notice=value.gradeCheckUnavailable?'当前浏览器无法核对同步成绩。已保留本次课堂的记录，请更新本机 DSH 插件后刷新。':
+    value.sourceUnconfirmed?'原会话和本机同步库的记录有差异。已保留两端内容，请先核对原会话。':
     value.notesUnavailable?'课程文件暂时无法核对，保留上次同步的记录。下次刷新会自动重试。':
     noteRecoveryNotice(value.noteRecovery)
   if(!rows.length && !progress && !plan && !mastery.length && !notice)return null

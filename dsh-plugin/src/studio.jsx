@@ -10,7 +10,7 @@ import {createReceipts,draftCard,draftRepair,draftVersions,openDraft,withSubmiss
 import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, originalLesson, desktopSurface, markUnverified} from './session.js'
 import {Prose} from './prose.jsx'
 import {SharedLesson, SharedAttempts, ReviewCorrections, useSharedLesson} from './synced.jsx'
-import {needsReview} from './sync.js'
+import {needsReview,sharedQuestion} from './sync.js'
 import sheet from './studio.css'
 
 function useStore(store) {
@@ -309,7 +309,8 @@ function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,sha
         <Record q={q}/>
         {q.answer&&<details><summary>我的答案与讲解</summary><p className="quoted">{learnerText(q.answer)}</p><Prose text={q.feedback}/></details>}
         {q.status==='待批改'&&<Supplement q={q} blocked={blocked} send={send}/>}
-        {q.status==='待复测'&&!q.passed&&<button className="primary" disabled={blocked||!!state.parked||!!state.pending?.parent||!!state.awaiting}
+        {q.reopened ? <button className="primary" disabled={!canRetry} onClick={()=>void retry(sharedQuestion(q.reopened))}>
+          <RotateCcw/>{state.pending?'答完当前题后复测':'换题复测'}</button> : q.status==='待复测'&&!q.passed&&<button className="primary" disabled={blocked||!!state.parked||!!state.pending?.parent||!!state.awaiting}
           onClick={()=>void send(actionText('复测',q,{pendingId:state.pending?.id}))}><RotateCcw/>
           {state.pending?.parent||state.parked?'复测中':state.pending?'暂存当前题，先复测':'换题复测'}</button>}
       </article>)}
@@ -361,11 +362,12 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const sessionList=useStore(ctx.sessions.list)
   const ws=spaces.items.find(w=>w.workspaceId===workspace.workspaceId)
   const owned=stillOwned(ctx,workspace,sessionId)
-  const shared=useSharedLesson(ctx,workspace,owned&&!history.hasMore,meta,sessionId,!!rows.length,revision)
+  const shared=useSharedLesson(ctx,workspace,owned&&!history.hasMore,meta,sessionId,!!rows.length,revision,local.state)
   const attempts=shared?.value?.attempts||[]
   const misses=attempts.filter(needsReview)
-  const state=useMemo(()=>withSharedPasses(local.state,shared?.revision===revision?shared.value?.passed:undefined),
-    [local,shared,revision])
+  const verified=shared?.revision===revision && !shared.value?.sourceUnconfirmed ? shared.value : undefined
+  const state=useMemo(()=>withSharedPasses(local.state,verified?.passed,verified?.gradeStamp?verified.reopened:undefined),
+    [local,verified])
   const {approval, failure}=useMemo(()=>classroomStatus(snapshot.history.entries,native),[snapshot,native])
   useEffect(()=>{
     if(!owned || history.hasMore || native.historyLoadStatus==='error')return
