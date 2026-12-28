@@ -13,17 +13,23 @@ export function submitKey(e, submit) {
 }
 
 function label(q) {
-  return (q.kind==='随堂题'?'随堂测验':q.kind)+(q.multiple?' · 多选':'')
+  const title=q.kind==='随堂题'?'随堂测验':q.kind
+  if(!q.choices.length || /^(单选|多选)题?$/u.test(title))return title
+  return title+(q.multiple?' · 多选':' · 单选')
 }
 
 export function Question({q,draft,update,blocked,send,asking,setAsking,running,stop}) {
   const {picks,confidence,dontKnow,thought}=draft
   const [skip,setSkip]=useState(false)
   const dock=useRef()
-  const canSubmit=!blocked && !asking && (dontKnow || (q.choices.length?picks.length>0:!!thought.trim()))
+  // A saved selection may predate the corrected question mode. Keep it in
+  // the draft until the learner explicitly replaces or clears it.
+  const conflict=picks.length>0 && (dontKnow || (!q.multiple && picks.length>1) ||
+    picks.some(letter=>!q.choices.some(c=>c.letter===letter)))
+  const canSubmit=!blocked && !asking && !conflict && (dontKnow || (q.choices.length?picks.length>0:!!thought.trim()))
   const choose=letter=>{
     if (!letter) return update({picks:[],dontKnow:!dontKnow})
-    const next=q.multiple ? picks.includes(letter)?picks.filter(v=>v!==letter):[...picks,letter] : [letter]
+    const next=q.multiple && !conflict ? picks.includes(letter)?picks.filter(v=>v!==letter):[...picks,letter] : [letter]
     update({picks:next,dontKnow:false})
   }
   function submit(e) {
@@ -65,9 +71,14 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
   return <section ref={dock} className="quiz" data-testid="question-dock" aria-label="待回答题卡">
     <div className="question-body">
       <div className="quiz-top">{label(q)}</div>
+      {conflict&&<div role="alert" className="notice">
+        <span>旧草稿选了 {picks.map(v=>typeof v==='string'&&/^[A-H]$/u.test(v)?v:'无效选项').join('、')}。
+          {!q.choices.length?'本题需文字作答，请清除旧选项。':q.multiple?'请重新选择。':'本题为单选，请重新选择一项。'}</span>
+        <button type="button" onClick={()=>update({picks:[],dontKnow:false})}>清除旧选项</button>
+      </div>}
       <Prose text={q.stem}/>
       <div className="choices" role={q.multiple||!q.choices.length?'group':'radiogroup'} aria-label="选项">
-        {q.choices.map((c,i)=><QuestionOptionRow key={c.letter} multiple={q.multiple} selected={picks.includes(c.letter)}
+        {q.choices.map((c,i)=><QuestionOptionRow key={c.letter} multiple={q.multiple} selected={!conflict&&picks.includes(c.letter)}
           data-kbdrow={i} letter={c.letter} aria-label={c.letter+' '+c.text} onClick={()=>choose(c.letter)}>
           <Prose text={c.text} passive/>
         </QuestionOptionRow>)}

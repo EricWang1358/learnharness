@@ -21,8 +21,10 @@ export type Content = {
 };
 export type Submission = Content & {
   /** Host-only replay hints. Never sent to the teacher or the renderer. */
-  projection?: 2;
+  projection?: 1 | 2 | 3;
   detached?: { original: string; attempt: string }[];
+  ignoredReviews?: { id: string; review: Review; verdict: string; shared: boolean }[];
+  legacyReviews?: { id: string; review: Review }[];
   /** Last explicit evidence for each field. Zero denotes unknown legacy time. */
   planTime?: number; progressTime?: number;
   channel: Channel; source: string; directory: string; title: string;

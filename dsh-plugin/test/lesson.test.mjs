@@ -293,7 +293,7 @@ test('a native DSH answer needs an explicit verdict, while an ordinary message l
 
 test('ordered multi-select and all six confidence values are human-readable in DSH',()=>{
   for (const confidence of confidenceStops) {
-    const answer=actionText('作答',main,{picks:['B','A','A'],confidence,thought:' 验证 '})
+    const answer=actionText('作答',{...main,multiple:true},{picks:['B','A','A'],confidence,thought:' 验证 '})
     assert.equal(answer,'【作答 #16】\n选择：A. 斜率是 2；B. 斜率是 4\n把握度：'+confidence+'%\n思路：验证')
   }
 })
