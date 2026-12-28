@@ -64,10 +64,14 @@ test("plugin setup stops at a failed locked install", () => {
 	});
 });
 
-type WorkflowStep = { id?: string; run?: string; if?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> };
+type WorkflowStep = {
+	id?: string; run?: string; if?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string>;
+	"working-directory"?: string; "continue-on-error"?: boolean | string;
+};
 type WorkflowJob = {
 	name?: string;
 	"runs-on"?: string;
+	"continue-on-error"?: boolean | string;
 	if?: string;
 	needs?: string;
 	env?: Record<string, string>;
@@ -137,6 +141,23 @@ test("contributor and CI entry points prepare plugins before typechecking or bui
 		const source = readFileSync(path.join(root, ".github", "workflows", workflow), "utf8");
 		assertRootGatePreparation(yaml.load(source), workflow);
 	}
+});
+
+test("full DSH CI installs the locked classroom plugin and checks the shipped client before the complete suite", () => {
+	const workflow = yaml.load(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
+	const job = workflow.jobs.dsh;
+	assert.ok(job);
+	assert.equal(job["continue-on-error"] ?? false, false);
+	const steps = job.steps?.filter(step => step["working-directory"] === "dsh-plugin") ?? [];
+	const commands = steps.flatMap(step => {
+		assert.equal(condition(step), "env.CI_SCOPE != 'docs'");
+		assert.equal(step["continue-on-error"] ?? false, false);
+		return step.run?.trim().split(/\r?\n/).map(line => line.trim()) ?? [];
+	});
+	assert.deepEqual(commands, ["npm ci", "npm test"], "check the committed bundle without regenerating it first");
+	const { scripts } = JSON.parse(readFileSync(new URL("../dsh-plugin/package.json", import.meta.url), "utf8"));
+	assert.equal(scripts.pretest, undefined, "a pretest rebuild could hide stale generated files");
+	assert.deepEqual(scripts.test.split(/\s*&&\s*/), ["node build.mjs --check", "node --test test/*.test.mjs"]);
 });
 
 test("the contributor guide documents the exact plugin-setup command", () => {
@@ -246,11 +267,12 @@ test("the CI classifier proves docs-only against the proposed merge or the entir
 			{ PUSH_BEFORE: unrelated }, { PUSH_BEFORE: "0".repeat(40) }, { PUSH_BEFORE: "invalid" },
 			{ PUSH_AFTER: guides.PR_HEAD_SHA }, { ...push(base, guides.PR_HEAD_SHA) },
 		]) assert.equal(decide({ ...merged, ...fields }, "push", true), full, JSON.stringify(fields));
-		for (const file of ["skills/learnharness-plugins/SKILL.md", "src/agent/prompts/prompt.md", "docs/plugin-authoring.md",
+		for (const file of ["skills/learnharness-plugins/SKILL.md", "dsh-plugin/skill/SKILL.md", "src/agent/prompts/prompt.md", "docs/plugin-authoring.md",
 			"docs/dialog-overlay-contract.md", "docs/compaction-accounting.md", "docs/parakeet-model.md", "docs/unknown.md"]) {
 			assert.equal(decide(mergeFixture(() => put(file, "changed")), "pull_request", true), full, file);
 		}
 		for (const file of ["src/lesson.ts", "src/agent/prompts/prompt.md", ".github/workflows/ci.yml",
+			"dsh-plugin/client.js", "dsh-plugin/src/lesson.js", "dsh-plugin/test/classroom-entry.test.mjs",
 			"package-lock.json", "runtime/dsh/package-lock.json", "docs/new-image.svg", "docs/unexpected name.md"]) {
 			assert.equal(decide(mergeFixture(() => {
 				put("docs/guide.md", "updated guide");

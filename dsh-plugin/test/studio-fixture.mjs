@@ -20,7 +20,7 @@ function store(value){
 
 // The real shipped studio and its shadow DOM. The native host deliberately
 // completes reads and retained bindings after their caller has cancelled.
-export async function fixture(t,{timers={},connection}={}){
+export async function fixture(t,{timers={},connection,viaLauncher=false}={}){
   const {window,document}=parseHTML('<!doctype html><html><body></body></html>')
   Object.defineProperty(document,'compatMode',{value:'CSS1Compat'})
   const create=document.createElement.bind(document)
@@ -42,7 +42,7 @@ export async function fixture(t,{timers={},connection}={}){
       else Reflect.deleteProperty(globalThis,key)
     }
   })
-  let plugin,main,provider
+  let plugin,main,Launcher,provider
   const storage=new Map()
   const localStorage={
     getItem:key=>storage.get(key)??null,
@@ -81,7 +81,9 @@ export async function fixture(t,{timers={},connection}={}){
     connection,
     effect:install=>{const dispose=install();if(dispose)cleanup.push(dispose)},
     sidebarRightTabs:{register(){}},
-    slots:{inject:(_,fn)=>fn(),register:spec=>{if(spec.name==='main')main=spec.inject()}},
+    slots:{inject:(_,fn)=>fn(),register(spec,Component){
+      if(spec.name==='main'){main=spec.inject();Launcher=Component}
+    }},
     workspaces:{list:store(spaces)},
     sessions:{
       list:store({byId:Object.fromEntries(ids.map(id=>[id,{id,title:'学习课堂 · '+id}]))}),
@@ -104,16 +106,30 @@ export async function fixture(t,{timers={},connection}={}){
     remote:{skills:{list:async()=>({ok:true,value:{skills:[{name,description,modelInvocable}]}})}},
   }
   client.apply(ctx)
-  async function open(id){
+  async function open(id,fromLauncher=false){
     let view
-    await act(async()=>main.startLesson(workspace,start(id),new AbortController().signal,
-      (_,v)=>{view=v},{sessionId:id,inline:true}))
-    const shadow=document.querySelector('dialog:last-of-type').firstElementChild.shadowRoot
+    if(fromLauncher){
+      const mount=document.body.appendChild(create('div'))
+      const root=dom.createRoot(mount)
+      cleanup.push(()=>root.unmount())
+      await act(async()=>root.render(React.createElement(Launcher,{
+        ...main,useWorkspaces:select=>select(spaces),useWorkspaceAccess:()=>true,renderFactorySlot:()=>null,
+      })))
+      const recent=[...mount.querySelectorAll('ul[aria-label="最近上课"] button')]
+        .find(button=>button.querySelector('.lh-row-label')?.textContent===id)
+      assert.ok(recent&&!recent.disabled,'the main slot must offer the requested recent course')
+      await act(async()=>recent.click())
+    }else{
+      await act(async()=>main.startLesson(workspace,start(id),new AbortController().signal,
+        (_,v)=>{view=v},{sessionId:id,inline:true}))
+    }
+    const shadow=document.querySelector('dialog:last-of-type')?.firstElementChild?.shadowRoot
+    assert.ok(shadow,'the shipped client must mount a classroom dialog')
     const click=async name=>act(async()=>[...shadow.querySelectorAll('.courses button')]
       .find(button=>button.querySelector('strong').textContent===name).click())
     return {view,shadow,click,title:()=>shadow.querySelector('header h1')?.textContent}
   }
-  const first=await open('甲')
+  const first=await open('甲',viaLauncher)
   assert.equal(first.title(),'甲')
   return {...first,open,pause,opened,spaces,retained,bindings,prompts,models,localStorage}
 }
