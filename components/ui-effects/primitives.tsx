@@ -47,9 +47,6 @@ function subscribeReducedMotion(onChange: () => void): () => void {
 }
 
 function getReducedMotionSnapshot(): boolean {
-	// A non-visual renderer may expose a document without a frame clock.
-	// Use the immediate path so disclosures cannot stay hidden or inert.
-	if (typeof requestAnimationFrame !== "function" || typeof cancelAnimationFrame !== "function") return true;
 	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
 	return Boolean(window.matchMedia("(prefers-reduced-motion: reduce)")?.matches);
 }
@@ -921,10 +918,13 @@ export function MagneticPill({
 }
 
 function useGridPresence(open: boolean, enabled: boolean, durationMs = 220) {
+	// A non-visual renderer can lack the frame clock used by this transition.
+	// Keep the panel interactive without changing the user's motion preference.
+	const animate = enabled && typeof requestAnimationFrame === "function" && typeof cancelAnimationFrame === "function";
 	const [rendered, setRendered] = useState(open);
 	const [shown, setShown] = useState(open);
 	useEffect(() => {
-		if (!enabled) {
+		if (!animate) {
 			setRendered(open);
 			setShown(open);
 			return;
@@ -937,8 +937,8 @@ function useGridPresence(open: boolean, enabled: boolean, durationMs = 220) {
 		setShown(false);
 		const timer = setTimeout(() => setRendered(false), durationMs);
 		return () => clearTimeout(timer);
-	}, [open, enabled, durationMs]);
-	return { rendered: enabled ? rendered : open, shown: enabled ? shown : open };
+	}, [open, animate, durationMs]);
+	return { rendered: animate ? rendered : open, shown: animate ? shown : open };
 }
 
 /* ===== 11. Expandable Panel (cu-expandable-card) ===== */
