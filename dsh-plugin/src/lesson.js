@@ -21,6 +21,9 @@ export function courseFromText(text) {
 }
 
 function textParts(content) {
+  // Native text-only turns need no intermediate arrays. Mixed parts still
+  // use the original text ordering, newline and tool-boundary rules.
+  if (content.length === 1 && content[0]?.type === 'text' && typeof content[0].text === 'string') return content[0].text
   return content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(p => p.text).join('\n')
 }
 
@@ -83,7 +86,7 @@ export function messages(entries) {
       // A tool preamble is not the teacher's final response. Keep only that
       // distinction, never the tool's name, arguments or result.
       if (Array.isArray(content)) {
-        const tool=content.findLastIndex(p=>p?.type==='tool-call')
+        const tool=content.length===1?-1:content.findLastIndex(p=>p?.type==='tool-call')
         const final=tool<0?parts:textParts(content.slice(tool+1))
         if(/^(?:[ \t]*\r?\n)*(?: {4}|\t)/u.test(final))row.indented=true
         if(tool>=0){
