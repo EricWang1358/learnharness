@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {validBinding, validRoot} from '../src/course-files.js'
 import {noteSections} from './sections.mjs'
+import {checkPluginPage,linkReviews,needsReviewLinks,queuedReview,unresolvedJournal} from './review-links.mjs'
 import {evidenceTimes,mergeEvidence,noteVersion} from './evidence.mjs'
 import {currentReviews, decideRepair, detectRepairs, ignoreOldVerdicts, recordProof, reconcileProofs, repairIndex, repairVersions,
   reviewChanges, reviewRule, sameJournal, withdrawn} from './review-repair.mjs'
@@ -92,9 +93,13 @@ function change(db,fn,withinBatch=false){
   }
 }
 
-function saveReview(db, course, key, value, expected, replay=false, origin) {
+function validateReview(key,value) {
   check(validId(key) && asTime(value.time) && ['independent','assisted','skipped','incorrect'].includes(value.outcome))
   check(value.answer===undefined || (typeof value.answer==='string' && value.answer.length<=32000))
+}
+
+function saveReview(db, course, key, value, expected, replay=false, origin) {
+  validateReview(key,value)
   const old=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,key)
   const stored=old && JSON.parse(old.value)
   const rule=reviewRule(db,course,key,value,stored)
@@ -219,6 +224,7 @@ function publish(db, snap, target, root, receipt) {
     return publishNotes(db,root,snap)
   }
   const projection=channel==='plugin' && [2,3].includes(snap.projection) ? snap.projection : undefined
+  for(const entry of reviews)validateReview(entry.id,entry.review)
   const compare=(plan && snap.planTime==null) || (progress && snap.progressTime==null)
   const lookup=()=>db.prepare('SELECT course,channel,hash,revision'+(compare?',updated,body':'')+' FROM source WHERE id=?').get(source)
   const submission={...snap,kind,reviews,projection,noteFiles:undefined}
@@ -226,7 +232,8 @@ function publish(db, snap, target, root, receipt) {
   // writer for unchanged snapshots. Re-check all bindings under the lock.
   const cached=lookup()
   const serialized=serialize(submission,cached)
-  if(cached && cached.hash===serialized.hash && cached.channel===channel && (!target || cached.course===target)){
+  if(cached && cached.hash===serialized.hash && cached.channel===channel && (!target || cached.course===target) &&
+    !needsReviewLinks(db,cached,submission)){
     if(channel==='plugin'){
       const confirmed=confirmOffset(db,cached,snap)
       if(receipt)receipt.hash=confirmed
@@ -247,8 +254,14 @@ function publish(db, snap, target, root, receipt) {
   },receipt?.batch)
 }
 
+function publishLinks(db,id,snap,hash,origin) {
+  linkReviews(db,id,snap,hash,origin,
+    (key,review,owner)=>saveReview(db,id,key,review,undefined,true,owner))
+}
+
 function put(db, snap, payload, hash, target, replacedHash) {
-  const {source,channel,directory,title,kind,updated,revision,attempts,reviews}=snap
+  const {source,channel,directory,title,kind,updated,revision,attempts}=snap
+  const origin=channel==='plugin' && snap.projection===3 ? {source,hash} : undefined
   const old=db.prepare('SELECT course,channel,revision,hash FROM source WHERE id=?').get(source)
   const mapped=db.prepare('SELECT course FROM alias WHERE dir=?').get(group(directory))
   if(target!==undefined){
@@ -258,7 +271,13 @@ function put(db, snap, payload, hash, target, replacedHash) {
   let previous,priorBody
   if(old){
     check(old.channel===channel)
-    if (old.hash===hash || old.revision>revision) return old.course
+    if(old.hash===hash){
+      // Older books can have the exact source hash but no shared review.
+      // Backfill only the associations, without replacing the source body.
+      if(channel!=='notes' && needsReviewLinks(db,old,snap))publishLinks(db,old.course,snap,hash,origin)
+      return old.course
+    }
+    if (old.revision>revision) return old.course
     if(channel==='plugin'){
       if(replacedHash && old.hash!==replacedHash)return old.course
       if(snap.projection){
@@ -276,16 +295,18 @@ function put(db, snap, payload, hash, target, replacedHash) {
       // A sequence number is not proof that a rewritten card is the same
       // exercise. Keep the verified book and surface a conflict instead of
       // silently assigning an existing cross-device review to a new question.
-      if(previous?.projection===3 && snap.projection===3 &&
-        !sameJournal(previous,snap.rows.slice(0,previous.rows.length)) &&
-        db.prepare('SELECT 1 FROM review WHERE course=? LIMIT 1').get(old.course)){
+      if(previous && snap.projection===3 &&
+        !sameJournal(previous,snap.rows.slice(0,previous.rows.length))){
         const incoming=new Map(attempts.map(q=>[q.id,q]))
         const reviewed=db.prepare('SELECT 1 FROM review WHERE course=? AND question=?')
+        let uncertain
         for(const prior of previous.attempts){
           const next=incoming.get(prior.id)
           if(next && next.question===prior.question && next.multiple===prior.multiple &&
             JSON.stringify(next.options)===JSON.stringify(prior.options))continue
-          if(reviewed.get(old.course,prior.id))return old.course
+          if(reviewed.get(old.course,prior.id) || queuedReview(db,old.course,prior.id))return old.course
+          uncertain??=unresolvedJournal(db,old.course,source,body=>sourceHash(snap,body,[]))
+          if(uncertain)return old.course
         }
       }
     }
@@ -315,14 +336,10 @@ function put(db, snap, payload, hash, target, replacedHash) {
     const verified=emitted?.length && old.hash===sourceHash(snap,priorBody,emitted)
     ignoreOldVerdicts(db,id,previous,snap,verified)
   }
-  const origin=channel==='plugin' && snap.projection===3 ? {source,hash} : undefined
   if(origin && previous?.projection===3)reconcileProofs(db,id,snap,old.hash,hash,
     (key,review,owner)=>saveReview(db,id,key,review,undefined,true,owner))
   for(const q of attempts)if(q.review)saveReview(db,id,q.id,q.review,undefined,true,origin)
-  if(reviews.length) {
-    const ids=new Set(contents(db,id).attempts.map(q=>q.id))
-    for(const {id:key,review} of reviews) if(ids.has(key)) saveReview(db,id,key,review,undefined,true,origin)
-  }
+  if(channel!=='notes')publishLinks(db,id,snap,hash,origin)
   return id
 }
 
@@ -444,7 +461,7 @@ export function withBook(root,callback,base=privateDirectory()){
   function publishPlugin(snap,previousHash,replacedHash,batch=false){
     check(snap.channel==='plugin' && validId(snap.source))
     const match=previousHash && pluginMatch(snap.source,previousHash)
-    if(match)return {course:match.course,hash:confirmOffset(db,match,snap)}
+    if(match && !needsReviewLinks(db,match,snap))return {course:match.course,hash:confirmOffset(db,match,snap)}
     const receipt={replacedHash,batch}
     const course=publish(db,snap,undefined,root,receipt)
     return {course,hash:receipt.hash}
@@ -492,7 +509,8 @@ export function withBook(root,callback,base=privateDirectory()){
       }),
       list:()=>catalog(db),
       publish:(snap,target)=>publish(db,snap,target,root),
-      pluginMatches:(source,hash)=>!!hash && !!pluginMatch(source,hash),
+      checkPluginPage:items=>checkPluginPage(db,items),
+      pluginMatches:(source,hash)=>!!(hash && pluginMatch(source,hash)),
       publishPlugin,
       batchPlugins:run=>{
         const receipts=[]
