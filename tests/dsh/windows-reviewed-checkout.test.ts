@@ -11,7 +11,8 @@ test("fresh Git checkouts preserve the reviewed Windows bytes even with core.aut
 	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 	// Keep the synthetic index, Git settings and checkout entirely independent
 	// of the developer's repository (including inherited GIT_DIR and hooks).
-	const env = {
+	const env: NodeJS.ProcessEnv = {
+		NODE_ENV: "test",
 		PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: root, USERPROFILE: root,
 		GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
 	};
