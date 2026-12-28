@@ -108,7 +108,9 @@ Plugin-owned state is `data/flashcards.json`: a versioned JSON snapshot, atomica
 
 Review content mounts own only their DOM, widgets and timers. Host presentation cleanup/remount (including development StrictMode replay) does not close the logical review session; actual close, reopen and owner abort still tear down its content scopes. Accepted review ratings and worker chunks are applied once. Cancel closes the batch's application gate before cancelling outstanding tasks; previously applied chunks remain. Restart reconciles durable worker outcomes without replaying unfinished model work. A failed save is visibly separate from successful model generation; retry saving does not make another model call. All content deletion waits until generation finishes or is cancelled to avoid stale results and destinations.
 
-The store is deliberately small and simple: one backend process owns writes. Simultaneously running independent app-server processes against the same plugin data directory is not supported. If dataset size makes rewriting the snapshot expensive, measure that concrete case before introducing more storage machinery.
+One backend process owns writes. Simultaneously running independent app-server processes against the same plugin data directory is not supported.
+
+Ratings use a request ID index and cache introductions within the current study day. A rating copies the affected proposition and appends a receipt. The first rating after load or a general edit encodes the previous receipt history once. Subsequent ratings reuse those bytes and batch new receipts into segments. Disk writes still scale with the size of the complete snapshot, so a version 1 reader or backup tool always sees a single, current file. An interrupted write leaves the previous snapshot in place. A retry after a successful write returns the original outcome without advancing the schedule again.
 
 ## Tests and boundaries
 
