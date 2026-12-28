@@ -3,7 +3,9 @@ import React, {useState, useEffect, useSyncExternalStore, useMemo, useRef, useLa
 import {ArrowUp, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardCheck, Download, ExternalLink, FileText, Folder, FolderOpen, FolderPlus, History, LibraryBig, NotebookPen, PanelLeft, Plus, Search, Square, X, Moon, Sun, ListChecks, RotateCcw, LoaderCircle, GraduationCap} from 'lucide-react'
 import {LhMark} from '../../components/lh-mark.tsx'
 import {Question, Discussion, Record, submitKey} from './question.jsx'
-import {actionText, classroomStatus, learnerText, isSlash, lessonTitle, messages, notebook, project} from './lesson.js'
+import {actionText, classroomStatus, learnerText, isSlash, lessonTitle, messages, notebook} from './lesson.js'
+import {classroomProjection,withSharedPasses} from './classroom-projection.js'
+import {sameRows} from './message-rows.js'
 import {createReceipts,openDraft,withSubmissionDeadline} from './draft.js'
 import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, originalLesson, desktopSurface, markUnverified} from './session.js'
 import {Prose} from './prose.jsx'
@@ -331,26 +333,21 @@ function useDiscussionOverlay(study,open) {
 function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded}) {
   const {session,eventSource}=binding
   const native=useStore(session)
-  const history=useStore(eventSource)
+  const journal=useMemo(()=>classroomProjection(eventSource),[eventSource])
+  const snapshot=useSyncExternalStore(journal.subscribe,journal.getSnapshot)
+  const {history,local,streaming}=snapshot
+  const {rows,revision}=local
   const model=useStore(models.store)
   const spaces=useStore(ctx.workspaces.list)
   const sessionList=useStore(ctx.sessions.list)
   const ws=spaces.items.find(w=>w.workspaceId===workspace.workspaceId)
   const owned=stillOwned(ctx,workspace,sessionId)
-  const {rows,streaming}=useMemo(()=>messages(history.entries),[history])
-  const shared=useSharedLesson(ctx,workspace,owned&&!history.hasMore,meta,sessionId,!!rows.length,rows.at(-1)?.id)
+  const shared=useSharedLesson(ctx,workspace,owned&&!history.hasMore,meta,sessionId,!!rows.length,revision)
   const attempts=shared?.value?.attempts||[]
   const misses=attempts.filter(needsReview)
-  const state=useMemo(()=>{
-    const result=project(rows)
-    const passed=new Set(shared?.value?.passed)
-    if(passed.size){
-      for(const q of result.questions)if(passed.has(q.id))q.passed=true
-      result.missed=result.missed.filter(q=>!q.passed)
-    }
-    return result
-  },[rows,shared?.value])
-  const {approval, failure}=useMemo(()=>classroomStatus(history.entries,native),[history,native])
+  const state=useMemo(()=>withSharedPasses(local.state,shared?.revision===revision?shared.value?.passed:undefined),
+    [local,shared,revision])
+  const {approval, failure}=useMemo(()=>classroomStatus(snapshot.history.entries,native),[snapshot,native])
   useEffect(()=>{
     if(!owned || history.hasMore || native.historyLoadStatus==='error')return
     if(failure && !rows.length) markUnverified(ctx,workspace,sessionId)
@@ -438,7 +435,7 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
     setError('')
     const parent=lifetime.current.signal
     const current=()=>!parent.aborted && !view.closed() && view.id===sessionId
-    const before=eventSource.getSnapshot()
+    const before=eventSource.getSnapshot().entries.at(-1)?.event?.seq
     const commit=async signal=>{
       if(!current())return
       await checkSkill(ctx,sessionId,signal,description)
@@ -449,12 +446,15 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
       if (!stillOwned(ctx,workspace,sessionId)) throw Error('工作区已变更，请从原工作区重新进入。')
       const live=session.getSnapshot()
       const latest=eventSource.getSnapshot()
-      const currentState=project(messages(latest.entries).rows)
+      // A same-ID replacement during preflight invalidates the displayed
+      // answer too. Compare with the rendered input before reusing its state.
+      if(!sameRows(rows,messages(latest.entries).rows))throw Error('会话已有变化，请确认最新记录再提交。')
+      const currentState=local.state
       const latestQuestion=currentState.pending
       if(supplement && !currentState.ungraded.some(q=>q.id===Number(supplement[1])))
         throw Error('这道题已不在待批改列表，请核对最新学习记录。')
       if(live.openState!=='open'||live.running||live.removed||live.pendingSubmissions.length||
-        latestQuestion?.id!==pending?.id||latest.entries.at(-1)?.event?.seq!==before.entries.at(-1)?.event?.seq||
+        latestQuestion?.id!==pending?.id||latest.entries.at(-1)?.event?.seq!==before||
         (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
       checkModel(models.store.getSnapshot(),model.current)
       const response=await session.prompt([{type:'text',text}], 'queue',signal)

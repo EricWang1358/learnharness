@@ -23,6 +23,73 @@ export function sameJournal(old,rows) {
     rows[i].id===id && rows[i].who===who && rows[i].time===time && rows[i].text===text)
 }
 
+// A v1 review has no source column. Preserve it for old readers, and keep
+// proof only for submissions actually observed by this writer. Never infer
+// ownership from coincident times or identical answers in an old book.
+const hasProofs=db=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_proof'").get()
+
+export function recordProof(db,course,key,review,origin,written,prior) {
+  if(!origin && !hasProofs(db))return
+  if(origin)db.exec(`CREATE TABLE IF NOT EXISTS review_proof (
+    source TEXT NOT NULL, course TEXT NOT NULL, question TEXT NOT NULL,
+    hash TEXT NOT NULL, value TEXT NOT NULL, state TEXT NOT NULL,
+    PRIMARY KEY(source,course,question,value));
+    CREATE INDEX IF NOT EXISTS proof_by_question ON review_proof(course,question,state)`)
+  const value=JSON.stringify(review)
+  if(written){
+    const previous=db.prepare("UPDATE review_proof SET state='alternate' WHERE course=? AND question=? AND state='winner'").run(course,key)
+    // An older desktop or legacy result may predate all ownership proofs.
+    // Preserve it as external evidence when a plugin pass supersedes it.
+    if(origin && prior && !previous.changes){
+      db.prepare("INSERT OR IGNORE INTO review_proof VALUES('',?,?,'',?,'alternate')")
+        .run(course,key,JSON.stringify(prior))
+    }
+  }
+  // A later, independent desktop retest must survive a retraction even
+  // when the older pass won the normal first-pass ordering rule.
+  if(!origin && (written || review.outcome!=='independent'))return
+  db.prepare(`INSERT INTO review_proof(source,course,question,hash,value,state) VALUES(?,?,?,?,?,?)
+    ON CONFLICT(source,course,question,value) DO UPDATE SET hash=excluded.hash,
+    state=CASE WHEN state='winner' THEN state ELSE excluded.state END`)
+    .run(origin?.source??'',course,key,origin?.hash??'',value,written?'winner':'alternate')
+}
+
+// Reconcile only rows that this exact committed source issued, never
+// matching by question ID alone. Keep retired evidence for audit. Replaying
+// the original journal can promote it again through the normal write path.
+export function reconcileProofs(db,course,snap,previousHash,hash,restore) {
+  if(!hasProofs(db))return
+  const own=db.prepare("SELECT question,value,state FROM review_proof WHERE source=? AND course=? AND hash=? AND state<>'retired'")
+    .all(snap.source,course,previousHash)
+  if(!own.length)return
+  const emitted=new Map()
+  function include(key,review) {
+    if(!emitted.has(key))emitted.set(key,[])
+    emitted.get(key).push(review)
+  }
+  for(const q of snap.attempts)if(q.review)include(q.id,q.review)
+  for(const {id,review} of snap.reviews)include(id,review)
+  const retired=[]
+  for(const {question,value,state} of own){
+    const prior=JSON.parse(value)
+    const keep=emitted.get(question)?.some(v=>identical(v,prior))
+    db.prepare('UPDATE review_proof SET state=?,hash=? WHERE source=? AND course=? AND question=? AND value=?')
+      .run(keep?state:'retired',keep?hash:previousHash,snap.source,course,question,value)
+    if(keep || state!=='winner')continue
+    const decision=latest(db,course,question)
+    if(decision && same(JSON.parse(decision.evidence).prior,prior))continue
+    const removed=db.prepare('DELETE FROM review WHERE course=? AND question=? AND value=?').run(course,question,value)
+    if(removed.changes)retired.push(question)
+  }
+  for(const question of retired){
+    const others=db.prepare(`SELECT p.source,p.hash,p.value FROM review_proof p
+      LEFT JOIN source s ON p.source=s.id AND p.course=s.course
+      WHERE p.course=? AND p.question=? AND p.state='alternate' AND p.source<>?
+        AND (p.source='' OR p.hash=s.hash) ORDER BY p.rowid`).all(course,question,snap.source)
+    for(const row of others)restore(question,JSON.parse(row.value),row.source?row:undefined)
+  }
+}
+
 // A verdict found inside a notebook or an example was never a grade.
 // Keep the original row and review intact. Mask only the exact outcome
 // emitted by that journal, never an unrelated retest or a human decision.

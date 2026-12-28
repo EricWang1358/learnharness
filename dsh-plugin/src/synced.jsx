@@ -4,7 +4,7 @@ import {hasSync, localCourses, sharedQuestion} from './sync.js'
 import {Prose} from './prose.jsx'
 import {noteRecoveryNotice} from '../sync/notice.mjs'
 
-export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,refresh){
+export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,revision){
   const [saved,setSaved]=useState()
   const key=JSON.stringify([workspace.workspaceId,workspace.path,sessionId,meta.directory])
   useEffect(()=>{
@@ -24,15 +24,17 @@ export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,ref
         if(!signal.aborted && stamp===generation && !value?.unchanged){
           // A successful retry must also clear an earlier file warning
           // when the verified contents and therefore version did not change.
-          version=value?.notesUnavailable?undefined:value?.version
+          version=value?.notesUnavailable||value?.sourceUnconfirmed?undefined:value?.version
           // Pin the decision to exactly the course version the learner saw.
           const decide=(serial,choice)=>load({action:'review-decision',serial,decision:choice,
             version:value.version,courseId:value.id})
-          setSaved({key,value,decide})
+          // A same-ID journal rewrite may change which local card a pass
+          // refers to. A response only vouches for the replay it refreshed.
+          setSaved({key,value,decide,revision})
         }
       }catch{
         if(signal.aborted || stamp!==generation)return
-        setSaved(last=>({key,value:last?.key===key?last.value:null,offline:true,
+        setSaved(last=>({key,value:last?.key===key?last.value:null,revision:last?.key===key?last.revision:undefined,offline:true,
           warning:decision?'未能确认订正结果，请等待同步刷新后重新核对。':''}))
         version=undefined
       }finally{if(stamp===generation){running=false;busy=false}}
@@ -48,7 +50,7 @@ export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,ref
       window.removeEventListener('focus',poll)
       document.removeEventListener('visibilitychange',poll)
     }
-  },[ctx,key,owned,committed,refresh])
+  },[ctx,key,owned,committed,revision])
   return owned && saved?.key===key ? saved : null
 }
 
@@ -97,7 +99,8 @@ export function SharedLesson({value,expanded=false}){
   const [open,setOpen]=useState(expanded)
   if(!value)return null
   const {rows,progress,plan,mastery}=value
-  const notice=value.notesUnavailable?'课程文件暂时无法核对，保留上次同步的记录。下次刷新会自动重试。':
+  const notice=value.sourceUnconfirmed?'原会话和本机同步库的记录有差异。已保留两端内容，请先核对原会话。':
+    value.notesUnavailable?'课程文件暂时无法核对，保留上次同步的记录。下次刷新会自动重试。':
     noteRecoveryNotice(value.noteRecovery)
   if(!rows.length && !progress && !plan && !mastery.length && !notice)return null
   const current=plan?.nodes.find(n=>n.status==='current')

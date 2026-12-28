@@ -5,18 +5,25 @@ export interface Book {
   bySource(source: string): string | undefined;
   list(): Summary[];
   scanNotes(output?: string, onFailure?: () => void): Submission[];
+  noteIndex(output: string): Map<string, string>;
+  publishNoteBatch(directories: string[]): Map<string, string | null>;
   refreshNotes(id: string, directory: string): void;
   reviews(id: string): Record<string, Review>;
   corrections(id: string): { serial: number; action: "pending" | "correct" | "undo" | "keep";
     time: number; question: string; alternate: string; answer?: string }[];
   decide(id: string, version: string, serial: number, decision: "correct" | "keep" | "undo"): void;
   publish(snap: Submission, target?: string): string;
+  publishPlugin(snap: Submission, previousHash?: string, replacedHash?: string): { course: string; hash?: string };
+  pluginMatches(source: string, hash?: string): boolean;
+  batchPlugins(run: (batch: Pick<Book, "publishPlugin"> & { afterCommit(fn: () => void): void }) => void): void;
   version(id: string): string | undefined;
   view(id: string, exclude?: string): History | undefined;
   review(id: string, key: string, value: Review, expected?: number | null): Review;
 }
 export function digest(value: string): string;
 export function workspaceKey(root: string): string;
+export function noteSource(directory: string): string;
+export function noteFolder(root: string, relative: string): string | undefined;
 export function privateDirectory(): string;
 export function withBook<T>(root: string, callback: (book: Book) => T, base?: string): T;
 export function scanNotes(root: string, output?: string, onFailure?: () => void): Submission[];

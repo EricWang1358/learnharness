@@ -1,4 +1,5 @@
 import {gradeResponse,legacySupplement,noteRequest} from './grading.js'
+import {extendsRows} from './message-rows.js'
 export {containsGrade} from './grading.js'
 
 // The journal is DSH's. Rebuild the entire teaching view from committed, visible messages.
@@ -236,14 +237,43 @@ export function actionText(kind, question, {picks=[], thought='', confidence=50,
   throw new Error('未知的课堂操作')
 }
 
-export function project(rows, onDetachedReview, onIgnoredGrade) {
-  const questions = [], transcript = [], notes = [], map = new Map()
+// A later grade or retest can update an old card. A manual conversion can
+// even attach a question to an old teacher row. Fork those mutable objects
+// and reconnect every outstanding operation before consuming the suffix.
+function resumeLesson(prior) {
+  const map=new Map()
+  if(!prior)return {questions:[],transcript:[],notes:[],map}
+  const copies=new Map()
+  const questions=prior.questions.map(q=>{
+    const copy={...q}
+    copies.set(q,copy)
+    map.set(q.id,copy)
+    return copy
+  })
+  const card=q=>copies.get(q)
+  const transcript=prior.transcript.map(row=>row.question?{...row,question:card(row.question)}:{...row})
+  return {
+    questions,transcript,notes:prior.notes.slice(),map,
+    pending:card(prior.pending),awaiting:card(prior.awaiting),parked:card(prior.parked),helped:card(prior.helped),
+    gradeRequest:prior.gradeRequest && {...prior.gradeRequest,target:card(prior.gradeRequest.target)},
+    request:prior.request && {...prior.request,park:card(prior.request.park)},
+    hintFor:prior.hintFor,ask:prior.ask,takingNotes:prior.takingNotes,legacyShared:prior.legacyShared,
+  }
+}
+
+// Optional caller-owned checkpoint for one journal. Only a verified strict
+// append can resume. Audit callbacks then cover the suffix alone. Commit
+// the new checkpoint after replay succeeds, so errors leave the old one valid.
+export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
+  const prior=extendsRows(checkpoint?.current?.rows,rows)?checkpoint.current:undefined
+  const offset=prior?.rows.length??0
+  const added=checkpoint?rows.slice(offset).map(row=>({...row})):rows
+  const saved=resumeLesson(prior)
+  const {questions,transcript,notes,map}=saved
   // A question may remain ungraded for many turns. Only the specific
   // user event requesting a grade can authorize a reply to resolve it.
-  let pending, awaiting, gradeRequest, helped, parked, hintFor, ask = false
-  let takingNotes=false
-  let request, legacyShared
-  for (const row of rows) {
+  let {pending,awaiting,gradeRequest,helped,parked,hintFor,ask=false,takingNotes=false,request,legacyShared}=saved
+  for (const row of added) {
     const copy = {...row}
     transcript.push(copy)
     if (row.who === 'user') {
@@ -260,7 +290,7 @@ export function project(rows, onDetachedReview, onIgnoredGrade) {
       const shared = /^【跨端复测 #([a-f0-9]{64})】/u.exec(meta?.topic ?? row.text)
       if (shared && !pending && !awaiting && !parked) {
         request = {source:row.id, sharedRetry:shared[1]}
-        if (onDetachedReview) legacyShared = shared[1]
+        if (onDetachedReview || checkpoint) legacyShared = shared[1]
         ask = false
         continue
       }
@@ -401,6 +431,13 @@ export function project(rows, onDetachedReview, onIgnoredGrade) {
   }
   const missed = questions.filter(q => q.status === '待复测' && !q.passed && !(q.parent && map.has(q.parent)))
   const ungraded=questions.filter(q=>q.status==='待批改')
+  if(checkpoint){
+    checkpoint.current={
+      rows:prior?prior.rows.concat(added):added,questions,transcript,notes,
+      pending,awaiting,gradeRequest,helped,parked,hintFor,ask,takingNotes,request,legacyShared,
+    }
+    checkpoint.offset=offset
+  }
   return {questions, transcript, pending, parked, missed, notes, ungraded, awaiting, grading:awaiting??ungraded.at(-1)}
 }
 
