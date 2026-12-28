@@ -1649,6 +1649,7 @@ export function Chat({
 	const applyReadingThinking = useCallback((v: string) => {
 		readingThinkingRef.current = v;
 	}, []);
+	const draftReview = pending ? questionDraft(pending.key)?.review : undefined;
 	const pendingQuestionId = pendingPlugin ? pluginQuestionOccurrenceKey(pendingPlugin.occurrence) : pending?.key ?? null;
 	useLayoutEffect(() => {
 		// Different calls never share a draft; a failed submission of THIS
@@ -1660,7 +1661,7 @@ export function Chat({
 				? previous
 				: { questionId: pendingQuestionId, value, revision: previous.revision + 1 },
 		);
-	}, [pendingQuestionId, questionDraft, pluginQuestionDraft]);
+	}, [pendingQuestionId, questionDraft, pluginQuestionDraft, draftReview]);
 
 	// The phase at every message (one linear fold): the transcript draws a
 	// color-coded dotted divider at each boundary; the header chip reads the
@@ -3164,6 +3165,14 @@ export function Chat({
 					reconciliation={reconciliation}
 					onRetrySync={reconcile}
 					initialQuestionDraft={pending ? questionDraft(pending.key)?.form : undefined}
+					draftReview={draftReview}
+					onResolveDraft={(reviewed, draft) => {
+						if (!pending || questionDraft(pending.key)?.review !== reviewed) return;
+						saveQuestionDraft(pending.key, { ...draft, reviewed });
+						const value = draft.readingThinking ?? "";
+						applyReadingThinking(value);
+						setReadingThinkingSeed(previous => ({ questionId: pending.key, value, revision: previous.revision + 1 }));
+					}}
 					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
 					workingRef={workingRef}
 					practice={activeProblem}
@@ -3575,6 +3584,8 @@ function SessionSyncNotice({ reconciliation, onRetry }: {
 	);
 }
 
+const noDraftSubscription = () => () => {};
+
 /** Host-only composition/test seam; never part of the plugin SDK. */
 export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef, zoomAtRef,
@@ -3582,7 +3593,7 @@ export function DockOverlay({
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
 	answerImageDraft, practiceDraftKey,
 	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
-	initialQuestionDraft,
+	initialQuestionDraft, draftReview, onResolveDraft,
 	onSaveQuestionDraft,
 	workingRef,
 	practice, practiceGrading, retestProgress, pluginPractice,
@@ -3642,6 +3653,8 @@ export function DockOverlay({
 	reconciliation: "ready" | "syncing" | "failed";
 	onRetrySync(): Promise<boolean>;
 	initialQuestionDraft?: QuestionFormDraft;
+	draftReview?: QuestionDockProps["draftReview"];
+	onResolveDraft?: QuestionDockProps["onResolveDraft"];
 	onSaveQuestionDraft: (draft: QuestionFormDraft | undefined) => void;
 	/** The dock's current unsubmitted working, for the side thread. */
 	workingRef?: { current: string };
@@ -3721,6 +3734,7 @@ export function DockOverlay({
 	const [revealed, setRevealed] = useState(false);
 	const revealPending = requiresReveal && !revealed;
 
+	const client = useSyncExternalStore(noDraftSubscription, () => true, () => false);
 	const pendingId = pluginQuestion ? pluginQuestionOccurrenceKey(pluginQuestion.occurrence) : unreadablePlugin ? "unreadable-plugin-question" : pending?.key ?? null;
 	const readingInputRef = useRef<HTMLDivElement>(null);
 	const ownsDock = !!pending || !!pluginQuestion || unreadablePlugin || !!practice;
@@ -4218,7 +4232,7 @@ export function DockOverlay({
 					    teach-phase check waits — the same cue that collapses it. It
 					    claims dictated speech until the learner reveals the check
 					    (the dock reclaims then). Rides the check answer on submit. */}
-					{(pending || pluginQuestion) && requiresReveal && (
+					{(pending || pluginQuestion) && requiresReveal && !(client && draftReview) && (
 						<ReadingThinkingField
 							key={pendingId}
 							dictation={readingDictation}
@@ -4273,6 +4287,8 @@ export function DockOverlay({
 									hasPendingInput={onBuiltinPendingInput}
 									preparing={preparing}
 									initialDraft={initialQuestionDraft}
+									draftReview={draftReview}
+									onResolveDraft={onResolveDraft}
 									onSaveDraft={onSaveQuestionDraft}
 									workingRef={workingRef}
 									onEscape={dictationCancel}

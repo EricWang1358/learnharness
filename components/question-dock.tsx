@@ -19,6 +19,8 @@ import { ToolContentResponse } from "@/components/ai-elements/message";
 import { HostMarkdown } from "@/components/host-markdown";
 import { QuestionPreview } from "@/components/question-preview";
 import { CaseMaterial } from "./case-material";
+import { DraftReviewPanel, type ResolveReview } from "./dsh/draft-review";
+import type { DraftReview } from "./dsh/drafts";
 import { cn } from "@/lib/utils";
 import {
 	buildAnswer,
@@ -202,6 +204,8 @@ export interface QuestionDockProps {
 	preparing?: boolean;
 	/** Restore only this call's unconfirmed submission after recovery. */
 	initialDraft?: QuestionFormDraft;
+	draftReview?: DraftReview;
+	onResolveDraft?: ResolveReview;
 	onSaveDraft?: (draft: QuestionFormDraft | undefined) => void;
 	/** Escape in a question field stops dictation (STT wave) — threaded
 	 *  from the page that owns the dictation hook. */
@@ -246,6 +250,8 @@ export function QuestionDock({
 	hasPendingInput,
 	preparing,
 	initialDraft,
+	draftReview,
+	onResolveDraft,
 	onSaveDraft,
 	onEscape,
 	phase = "probe",
@@ -261,6 +267,20 @@ export function QuestionDock({
 	// client-side navigation uses the restored form immediately.
 	const client = useSyncExternalStore(noSubscription, () => true, () => false);
 	const restoring = !client && process.env.LH_RELEASE_PREFIX === "dsh-" && !!initialDraft;
+	const dock = useRef<HTMLDivElement>(null);
+	const reviewing = client && !!draftReview && !!onResolveDraft;
+	const wasReviewing = useRef(false);
+	const reviewEnter = useRef(false);
+	const controller = useOptionalInteractionLayers();
+	const active = expanded && !classroomActions?.paused;
+	useLayoutEffect(() => {
+		const returned = wasReviewing.current && !reviewing;
+		wasReviewing.current = reviewing;
+		if (!active || !returned || document.activeElement && document.activeElement !== document.body) return;
+		const target = dock.current?.querySelector<HTMLElement>('[data-kbdrow][aria-checked="true"]')
+			?? dock.current?.querySelector<HTMLElement>('[data-kbdrow="0"], [data-file-path-input]');
+		if (target && (!controller || controller.isElementEligible(target))) target.focus();
+	}, [active, reviewing, controller]);
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
 	// the probe quiz ("probe") is quiz-shaped, the probe free-recall
@@ -302,15 +322,28 @@ export function QuestionDock({
 					}
 				/>
 			)}
-			<div className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
-				<QuestionDockForm
+			<div ref={dock} className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}
+				onKeyDownCapture={event => {
+					// An Enter that accepted the review can repeat on a newly
+					// mounted answer. It must not toggle or submit that answer.
+					if (event.key !== "Enter" || composingQuestionKey(event.nativeEvent)) return;
+					if (!event.repeat) reviewEnter.current = reviewing;
+					else if (reviewEnter.current) {
+						event.preventDefault();
+						event.stopPropagation();
+					}
+				}}
+				onKeyUpCapture={event => { if (event.key === "Enter") reviewEnter.current = false; }}>
+				{client && draftReview && onResolveDraft ? (
+					<DraftReviewPanel active={active} review={draftReview} resolve={onResolveDraft} />
+				) : <QuestionDockForm
 					key={restoring ? "hydrating" : "ready"}
 					viewReader={viewReader}
 					toolName={toolName}
 					toolCallId={toolCallId}
 					input={parsed}
 					phase={phase}
-					active={expanded && !classroomActions?.paused}
+					active={active}
 					onSubmit={onSubmit}
 					classroomActions={classroomActions}
 					onPrepareSubmission={onPrepareSubmission}
@@ -325,7 +358,7 @@ export function QuestionDock({
 					compactionRunning={compactionRunning}
 					layoutRequest={layoutRequest}
 					onLayout={onLayout}
-				/>
+				/>}
 			</div>
 		</>
 	);
@@ -522,8 +555,15 @@ function QuestionDockForm({
 	if (chosen === undefined && preference !== null) setConfIdx(confIdx);
 	const snapshot = useRef(onSaveDraft);
 	snapshot.current = onSaveDraft;
-	const hasDraftSnapshot = useRef(false);
+	const hasDraftSnapshot = useRef(!!initialDraft);
+	const restored = useRef(initialDraft);
 	useLayoutEffect(() => {
+		// Rendering a verified restoration isn't an edit. Preserve its exact
+		// bytes and pending receipt, including through Strict Mode replays.
+		const old = restored.current;
+		if (old && old.selection === sel && old.confidenceIndex === confIdx &&
+			old.thinking === thinking && old.other === other && old.text === text) return;
+		restored.current = undefined;
 		const save = snapshot.current;
 		if (process.env.LH_RELEASE_PREFIX === "dsh-" && save && (chosen !== undefined || sel.selected.size || sel.dontKnow || thinking || other || text)) {
 			save({ selection: { ...sel, selected: new Set(sel.selected) }, thinking, other, text, confidenceIndex: confIdx });
