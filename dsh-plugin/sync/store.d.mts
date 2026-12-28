@@ -1,5 +1,6 @@
 import type { Attempt, History, Review, Submission, Summary } from "./schema.mjs";
 
+export const reviewBatchSize: number;
 export function validReview(value: unknown): value is Review;
 
 export interface Book {
@@ -13,6 +14,7 @@ export interface Book {
   reviews(id: string): Record<string, Review>;
   reviewState(id: string, local: Record<string, Review>, bindings?: Record<string, string>): { reviews: Record<string, Review>; revoked: string[] };
   retestSnapshot(id: string, exclude: string): { questions: Attempt[]; resolve(local: Record<string, Review>, bindings?: Record<string, string>): ReturnType<Book["reviewState"]> };
+  deliverReviews(id: string, items: { key: string; value: Review; binding?: string }[]): Map<string, Review | undefined>;
   deliverReview(id: string, key: string, value: Review, binding?: string): Review | undefined;
   corrections(id: string): { serial: number; action: "pending" | "correct" | "undo" | "keep";
     time: number; question: string; alternate: string; answer?: string }[];

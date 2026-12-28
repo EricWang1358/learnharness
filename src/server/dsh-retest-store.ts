@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { validReview, type Book } from "../../dsh-plugin/sync/store.mjs";
+import { reviewBatchSize, validReview, type Book } from "../../dsh-plugin/sync/store.mjs";
 import type { RetestAttempt, RetestOutcome } from "../core/dsh-workspace.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "../store/atomic-write.ts";
 import { CourseError, hashText, requireCourse, type CourseDirectory, type SpaceIndex } from "./dsh-workspaces.ts";
@@ -140,25 +140,28 @@ function sameAttempt(a: RetestAttempt, b: RetestAttempt) {
 	return a.time === b.time && a.outcome === b.outcome && a.answer === b.answer;
 }
 
-/** No chat export is needed. Book.deliverReview verifies the question in this
+/** No chat export is needed. Book.deliverReviews verifies the question in this
  * course, rechecks for competing writes under lock and returns the winner.
  * A crash before the second atomic write leaves a safe, idempotent retry. */
 export function deliverRetests(directory: CourseDirectory, course: string, journal: Journal, book: Book, key: string) {
 	const shared = book.reviews(key);
 	const delivered = new Set<string>();
-	for (const id of journal.pending) {
-		const attempt = journal.attempts[id]!;
+	// Do not hold a writer lock across the entire offline backlog. Only
+	// committed groups can set local receipts. A missing or damaged item
+	// stays pending without preventing delivery of neighboring answers.
+	for (let start = 0; start < journal.pending.length; start += reviewBatchSize) {
+		const group = journal.pending.slice(start, start + reviewBatchSize).map(id => ({
+			key: id, value: journal.attempts[id]!, binding: journal.bindings?.[id],
+		}));
 		try {
-			// Only the transaction can tell a prior winner from a user
-			// correction. An absent question still throws and stays pending.
-			const winner = book.deliverReview(key, id, attempt, journal.bindings?.[id]);
-			if (winner) shared[id] = winner;
-			else delete shared[id];
-			delivered.add(id);
-		} catch (error) {
-			// Do not pay SQLite's busy timeout once per queued answer.
-			if ((error as { code?: string }).code === "ERR_SQLITE_ERROR") break;
-			// A temporarily missing question must not block the others.
+			for (const [id, winner] of book.deliverReviews(key, group)) {
+				if (winner) shared[id] = winner;
+				else delete shared[id];
+				delivered.add(id);
+			}
+		} catch {
+			// Stop on a failed transaction, including SQLite's busy timeout.
+			break;
 		}
 	}
 	if (delivered.size) {
