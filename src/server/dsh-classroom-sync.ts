@@ -17,7 +17,12 @@ type Source = {
 	createChat(title: string, kind?: "practice"): ChatRecord;
 	deleteChat(id: string): boolean;
 };
-type Result = { versions: Record<string, string>; added: number; unavailable: number; pendingRetests: Record<string, number> };
+type Result = {
+	versions: Record<string, string>; added: number; unavailable: number;
+	pendingRetests: Record<string, number>;
+	/** No trusted count exists for these journals. Never send answers or filesystem paths. */
+	unavailableRetests: string[];
+};
 type HostCourse = [string, CourseEntry];
 
 function location(space: LearningSpace, id: string, prefs: CourseEntry, title: string) {
@@ -114,7 +119,7 @@ export class ClassroomSync {
 	}
 
 	private async reconcile(exportOnly: boolean, force: boolean): Promise<Result> {
-		const result: Result = { versions: {}, added: 0, unavailable: 0, pendingRetests: {} };
+		const result: Result = { versions: {}, added: 0, unavailable: 0, pendingRetests: {}, unavailableRetests: [] };
 		if (!syncEnabled(this.directory)) return result;
 		const initial = this.directory.read();
 		const roots = new Set(initial.spaces.map(scope));
@@ -137,7 +142,10 @@ export class ClassroomSync {
 					if (!journal.pending.length) continue;
 					waiting.set(id, journal);
 					result.pendingRetests[id] = journal.pending.length;
-				} catch { fail(); }
+				} catch {
+					result.unavailableRetests.push(id);
+					fail();
+				}
 			}
 			if (!files || !active(registered)) continue;
 			const confirm = () => {

@@ -29,12 +29,27 @@ type Feedback = { text: string; error: boolean; course?: string };
 type EntryRefusal = { course: string; space: string; text: string };
 type CheckResult = "ready" | "partial" | "failed";
 type FileCheck = { roots: string; status: "checking" | CheckResult; revision: number };
+type RetestReceipt = { unavailable: number; pendingRetests?: Record<string, number>; unavailableRetests?: string[] };
+// Zero is an acknowledgement. An unreadable journal has no trustworthy count.
+type RetestSync = Record<string, number | "unavailable" | "unknown">;
+function reconcileRetests(old: RetestSync, result: RetestReceipt, saved: ReadonlySet<string>) {
+	const next: RetestSync = { ...result.pendingRetests };
+	for (const course of result.unavailableRetests ?? []) next[course] = "unavailable";
+	// Older partial responses cannot identify the affected courses. Keep known
+	// pending work until the server supplies a definitive receipt.
+	const complete = result.pendingRetests && (!result.unavailable || result.unavailableRetests !== undefined);
+	for (const [course, status] of Object.entries(old)) {
+		if (saved.has(course)) next[course] = status;
+		else if (!Object.hasOwn(next, course)) next[course] = complete ? 0 : status === 0 ? "unknown" : status;
+	}
+	return JSON.stringify(next) === JSON.stringify(old) ? old : next;
+}
 type Workspace = {
 	state?: WorkspaceView; space?: LearningSpace; current?: string;
 	sharedVersions?: Record<string, string>;
 	verifyFiles?: () => Promise<CheckResult>;
 	fileCheck?: FileCheck;
-	pendingRetests: Record<string, number>;
+	retestSync: RetestSync;
 	reportRetestSync: (course: string, count: number) => void;
 	draft: Birth; setDraft: (v: Birth) => void;
 	reload: () => Promise<void>; pick: () => Promise<string | undefined>;
@@ -72,17 +87,11 @@ function Desktop({ children }: { children: ReactNode }) {
 	const current = /^\/chat\/(?!new$)([a-zA-Z0-9_-]+)$/u.exec(pathname)?.[1];
 	const [state, setState] = useState<WorkspaceView & { classroomSync?: boolean }>();
 	const [sharedVersions, setSharedVersions] = useState<Record<string, string>>({});
-	const [pendingRetests, setPendingRetests] = useState<Record<string, number>>({});
-	const receipt = useRef(0);
+	const [retestSync, setRetestSync] = useState<RetestSync>({});
+	const savedDuringPoll = useRef(new Set<string>());
 	const reportRetestSync = useCallback((course: string, count: number) => {
-		receipt.current++;
-		setPendingRetests(old => {
-			if ((old[course] ?? 0) === count) return old;
-			const next = { ...old };
-			if (count) next[course] = count;
-			else delete next[course];
-			return next;
-		});
+		savedDuringPoll.current.add(course);
+		setRetestSync(old => old[course] === count ? old : { ...old, [course]: count });
 	}, []);
 	const [panel, show] = useState<Panel>();
 	const closePanelIfCurrent = useCallback((expected: Panel) => {
@@ -168,16 +177,14 @@ function Desktop({ children }: { children: ReactNode }) {
 		let manual: Check | undefined;
 		async function refresh(full: boolean): Check {
 			if (controller.signal.aborted) return "failed";
-			const before = receipt.current;
+			const saved = savedDuringPoll.current = new Set<string>();
 			try {
-				const result = await workspaceRequest<{ versions: Record<string, string>; added: number; unavailable: number; pendingRetests?: Record<string, number> }>(
+				const result = await workspaceRequest<RetestReceipt & { versions: Record<string, string>; added: number }>(
 					{ action: "sync-courses", ...(full && { verifyFiles: true }) }, controller.signal);
 				if (controller.signal.aborted || !result.versions) return "failed";
-				// A save response received during this poll has fresher counts.
-				const counts = result.pendingRetests;
-				if (counts && before === receipt.current) {
-					setPendingRetests(old => JSON.stringify(old) === JSON.stringify(counts) ? old : counts);
-				}
+				// A concurrent save supersedes this receipt only for its own course.
+				const newer = new Set(saved);
+				setRetestSync(old => reconcileRetests(old, result, newer));
 				setSharedVersions(old => {
 					const next = result.unavailable ? { ...old, ...result.versions } : result.versions;
 					return JSON.stringify(old) === JSON.stringify(next) ? old : next;
@@ -320,14 +327,14 @@ function Desktop({ children }: { children: ReactNode }) {
 		[native, closeNative, nativeFailed],
 	);
 	const contextValue = useMemo<Workspace>(() => ({
-		state, space: activeSpace, current, sharedVersions, pendingRetests, reportRetestSync,
+		state, space: activeSpace, current, sharedVersions, retestSync, reportRetestSync,
 		verifyFiles: roots ? verifyFiles : undefined, fileCheck,
 		reload, act, notice, pick, openFolder, openNative, show, closePanelIfCurrent, library, manage, draft, setDraft, graphSpace, setGraphSpace,
 		panel: visiblePanel,
 		permissionCommand, attachReference, reference, openRetest,
 		native: nativeHandle,
 	}), [
-		state, activeSpace, current, sharedVersions, pendingRetests, reportRetestSync, roots, verifyFiles, fileCheck,
+		state, activeSpace, current, sharedVersions, retestSync, reportRetestSync, roots, verifyFiles, fileCheck,
 		reload, act, notice, pick, openFolder, openNative, closePanelIfCurrent, library, draft, graphSpace,
 		visiblePanel, permissionCommand, attachReference, reference, openRetest, nativeHandle,
 	]);

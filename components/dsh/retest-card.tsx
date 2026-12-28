@@ -53,6 +53,8 @@ function fresh(detail: RetestDetail): RetestDraft {
 export function RetestCard({ detail, space, drafts, close, locked, setLocked, commit, reload, next, focusAnswer }: CardProps) {
 	const t = useUiText();
 	const w = useWorkspace()!;
+	const sync = w.retestSync[detail.course];
+	const unavailable = sync === "unavailable";
 	const router = useRouter();
 	const binding = useQuestionSubmitBinding();
 	const problem = useMemo(() => retestProblem(detail), [detail]);
@@ -117,6 +119,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 		w.show(); close(); router.push(retestSource(detail));
 	});
 	const record = (outcome: RetestOutcome, revise = false) => guarded(async () => {
+		if (unavailable) return;
 		const result = await workspaceRequest<RetestItem>({ ...coordinates, action: "retest-record", outcome, questionVersion: detail.questionVersion,
 			answer: outcome === "skipped" ? undefined : response || undefined, expected: detail.last?.time ?? null });
 		if (result.pendingRetests !== undefined) w.reportRetestSync(result.course, result.pendingRetests);
@@ -124,7 +127,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 		patch({ time: result.last?.time, stage: revise ? "revise" : "done", helped: !!assisted || revise });
 	});
 	const check = () => {
-		if (!response || response.length > 32000 || locked || voice.active || saving.current) return;
+		if (unavailable || !response || response.length > 32000 || locked || voice.active || saving.current) return;
 		switch (checkRetest(problem, selected, answer)) {
 			case "compare": patch({ stage: "assess" }); break;
 			case "retry": void record("incorrect", true); break;
@@ -164,8 +167,12 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 			})} /> : <>
 				<div className="ds-retest-mode">
 					<span>{t("原题重做")}</span>
-					{detail.pendingRetests !== undefined && !w.pendingRetests[detail.course] &&
+					{detail.pendingRetests !== undefined && sync === 0 &&
 						<span role="status" data-testid="retest-synced">{t("复测记录已同步")}</span>}
+					{typeof sync === "number" && sync > 0 &&
+						<span role="status" data-testid="retest-course-pending">{t("本课有 {count} 条复测记录待同步").replace("{count}", String(sync))}</span>}
+					{detail.pendingRetests !== undefined && (sync === undefined || sync === "unknown") &&
+						<span role="status" data-testid="retest-sync-unknown">{t("复测记录的同步状态尚未确认")}</span>}
 					{!reading && thinkFirst && <span>{t("先思考后看选项")}</span>}
 					{showDraft && <button className="ds-link" data-testid="retest-variant" disabled={locked} onClick={changeProblem}>
 						<Shuffle size={14} />{t("换个条件")}</button>}
@@ -225,21 +232,24 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 				</div>}
 			</>}
 		</div>
+		{unavailable && <div className="ds-retest-notice" role="status" data-testid="retest-sync-unavailable">
+			<p className="ds-error">{t("本课暂停保存和同步，原文件已保留。请备份并检查本机复测记录，修复后返回课堂自动重试。")}</p>
+		</div>}
 		{error && <div className="ds-retest-notice" role="alert"><p className="ds-error">{t(error)}</p>
 			{!reviewing && <button type="button" className="ds-button" disabled={locked} onClick={reload}>{t("重新读取")}</button>}</div>}
 		{!reviewing && detail.kind !== "plugin" && <footer>
 			{!reading && <>
-				{detail.status !== "skipped" && <button className="ds-link" data-testid="retest-skip" disabled={locked} onClick={() => void record("skipped")}>{t("跳过本题")}</button>}
+				{detail.status !== "skipped" && <button className="ds-link" data-testid="retest-skip" disabled={locked || unavailable} onClick={() => void record("skipped")}>{t("跳过本题")}</button>}
 				<span />
-				<small>{t(binding === "mod+enter" ? "Ctrl + 回车核对" : "回车核对")}</small>
-				<button className="ds-button" data-testid="retest-explanation" disabled={locked} onClick={() => void record("incorrect")}>{t("查看解析")}</button>
-				<button className="ds-button primary" data-testid="retest-check" disabled={!response || response.length > 32000 || locked}
+				{!unavailable && <small>{t(binding === "mod+enter" ? "Ctrl + 回车核对" : "回车核对")}</small>}
+				<button className="ds-button" data-testid="retest-explanation" disabled={locked || unavailable} onClick={() => void record("incorrect")}>{t("查看解析")}</button>
+				<button className="ds-button primary" data-testid="retest-check" disabled={unavailable || !response || response.length > 32000 || locked}
 					onClick={check}>{t(stage === "revise" ? "再核对一次" : "核对答案")}</button>
 			</>}
 			{stage === "assess" && <>
 				<span />
-				<button className="ds-button" data-testid="retest-assess-fail" disabled={locked} onClick={() => void record("incorrect")}>{t("仍需复测")}</button>
-				<button className="ds-button primary" data-testid="retest-assess-pass" disabled={locked}
+				<button className="ds-button" data-testid="retest-assess-fail" disabled={locked || unavailable} onClick={() => void record("incorrect")}>{t("仍需复测")}</button>
+				<button className="ds-button primary" data-testid="retest-assess-pass" disabled={locked || unavailable}
 					onClick={() => void record(assisted ? "assisted" : "independent")}>{t(assisted ? "在帮助下答对了" : "我独立答对了")}</button>
 			</>}
 			{done && <>
