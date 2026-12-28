@@ -3,6 +3,8 @@ import type { ProblemAttachment } from "../core/practice-problems.ts";
 import type { CoursePrefs, RetestBatch, RetestDetail, RetestOutcome } from "../core/dsh-workspace.ts";
 import { activeProblemOf } from "../core/native-messages.ts";
 import { optionBadgeLetter, optionLetterAt } from "../core/question-core.ts";
+import { withJudgeOptionLines } from "../core/practice-options.ts";
+import { retestRef } from "../core/retest-ref.ts";
 import { projectSessionEvidence } from "../core/session-evidence.ts";
 import type { PracticeInput } from "./dsh-practice.ts";
 import { getRetestBatch } from "./dsh-retest.ts";
@@ -27,7 +29,7 @@ export async function prepareRetestBatch(directory: CourseDirectory, chats: Sour
 		// A source may have moved or disappeared while the model was working.
 		items = getRetestBatch(directory, chats, ordered, space);
 	}
-	return { order: batch.order, items: items.map(({ course, id }) => ({ course, id })) };
+	return { order: batch.order, items: items.map(retestRef) };
 }
 
 export function originalProblem(detail: RetestDetail): string {
@@ -62,7 +64,18 @@ export function retestTurn(directory: CourseDirectory, chats: Sources, record: C
 	if (done && input.type !== "next") return {
 		instructions: position(done) + "Discuss the previous problem and explain as much as requested. Only the Next button or Enter on empty input advances. Do not call problem or conclude.",
 	};
-	const [detail] = getRetestBatch(directory, chats, [batch.items[done]!], prefs.spaceId);
+	const ref = batch.items[done]!;
+	const [detail] = getRetestBatch(directory, chats, [ref], prefs.spaceId);
+	// Before an old queue poses its next shared exercise, persist its exact
+	// identity. Never infer the identity of an already presented problem.
+	if (!ref.questionVersion && detail?.questionVersion) {
+		directory.edit(index => {
+			const current = index.courses[record.id]?.retestBatch?.items[done];
+			requireCourse(current?.course === ref.course && current.id === ref.id && current.questionVersion === undefined,
+				"复测题目已变化，请刷新后重试。", 409);
+			current.questionVersion = detail.questionVersion;
+		});
+	}
 	const statement = originalProblem(detail!);
 	const data = { statement, multiple: detail!.multiple };
 	return {
@@ -105,8 +118,13 @@ export function recordRetestOutcome(directory: CourseDirectory, chats: Sources, 
 	const index = problems.findIndex(p => p.messageIndex === pose.messageIndex && p.partIndex === pose.partIndex);
 	const ref = prefs.retestBatch.items[index];
 	if (!ref) return;
-	const [source] = getRetestBatch(directory, chats, [ref], prefs.spaceId);
-	if (!source || source.last?.outcome === "independent" || originalProblem(source) !== problems[index]?.text) return;
+	// The original can change while the learner answers. A changed or
+	// unversioned shared problem keeps its grade in this practice only.
+	const [source] = getRetestBatch(directory, chats, [{ course: ref.course, id: ref.id }], prefs.spaceId);
+	if (!source || source.last?.outcome === "independent" || source.questionVersion !== ref.questionVersion) return;
+	const original = originalProblem(source);
+	const presented = problems[index]?.text;
+	if (original !== presented && withJudgeOptionLines(original) !== presented) return;
 	const work = events.findLast(e => e.kind === "work" && e.pose?.messageIndex === pose.messageIndex && e.pose.partIndex === pose.partIndex);
 	const answer = work?.text;
 	let outcome: RetestOutcome;
@@ -120,5 +138,7 @@ export function recordRetestOutcome(directory: CourseDirectory, chats: Sources, 
 		case "movedOn": outcome = "skipped"; break;
 		default: return;
 	}
-	saveRetest(directory, ref.course, ref.id, { outcome, answer: answer && answer.length <= 32000 ? answer : undefined, expected: source.last?.time ?? null });
+	saveRetest(directory, ref.course, ref.id, {
+		outcome, answer: answer && answer.length <= 32000 ? answer : undefined, expected: source.last?.time ?? null,
+	}, source.questionVersion);
 }

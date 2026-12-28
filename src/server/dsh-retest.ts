@@ -6,6 +6,7 @@ import { toolQuestionKind } from "../core/pending.ts";
 import { isPracticeFillBlank, parsePracticeOptions, practicePreview } from "../core/practice-options.ts";
 import { isSnapshotId, type ProblemAttachment } from "../core/practice-problems.ts";
 import { isCorrect, normalizeOptions, resolveCorrect } from "../core/question-core.ts";
+import { retestRef } from "../core/retest-ref.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
 import { parseExplainInput, parseQuizInput } from "../core/tool-parts.ts";
 import { pendingRetestCount, retestReader, saveRetest, validRetestId } from "./dsh-retest-store.ts";
@@ -116,13 +117,22 @@ function retestPreview(question: string, parsed = parsePracticeOptions(question)
 	return practicePreview(stem);
 }
 
+function statusOf(reason: RetestReason, last?: RetestAttempt) {
+	return last?.outcome === "independent" ? "passed" :
+		(last ? last.outcome === "skipped" : reason === "skipped") ? "skipped" : "pending";
+}
+
+function requireVersion(expected: unknown, actual: string | undefined) {
+	requireCourse(expected === undefined || expected === actual, "复测题目已变化，请刷新后重试。", 409);
+}
+
 function item(record: ChatRecord, row: Occurrence, last?: RetestAttempt, parsed?: ReturnType<typeof parsePracticeOptions>,
 	deferPreview = false): RetestItem {
 	return {
 		id: row.id, course: record.id, title: record.title, messageId: row.pose.messageId, time: row.result.atMs ?? row.pose.atMs,
 		kind: row.kind, reason: row.reason, preview: deferPreview ? "" : retestPreview(row.question, parsed),
-		status: last?.outcome === "independent" ? "passed" :
-			(last ? last.outcome === "skipped" : row.reason === "skipped") ? "skipped" : "pending",
+		status: statusOf(row.reason, last),
+		...(row.shared && { questionVersion: exerciseVersion(row.shared) }),
 		...(last && { last }),
 	};
 }
@@ -292,9 +302,10 @@ function filteredRetests(directory: CourseDirectory, chats: Sources, input: Reco
 			if (!missingTerms.every(term => format.includes(term))) continue;
 			attempts ??= reader.read();
 			const last = attempts[row.id];
+			const category = statusOf(row.reason, last);
+			counts[category]++;
+			if (category !== status) continue;
 			const value = item(record, row, last && { time: last.time, outcome: last.outcome }, parsed, deferPreview);
-			counts[value.status]++;
-			if (value.status !== status) continue;
 			if (includeFormat) format ||= questionType(record, row, parsed);
 			rows.push(deferPreview ? { ...value, deferredPreview: row.question }
 				: includeFormat && format ? { ...value, format } : value);
@@ -310,7 +321,7 @@ function page(directory: CourseDirectory, chats: Sources, input: Record<string, 
 	requireCourse(typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0
 		&& typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 && limit <= 100, "复测页码无效。");
 	const { rows, counts } = filteredRetests(directory, chats, input);
-	const selectable = rows.filter(row => row.kind !== "plugin").map(({ id, course }) => ({ id, course }));
+	const selectable = rows.filter(row => row.kind !== "plugin").map(retestRef);
 	const items = rows.slice(offset, offset + limit).map(({ deferredPreview, ...row }) =>
 		deferredPreview === undefined ? row : { ...row, preview: retestPreview(deferredPreview) });
 	return { items, selectable, counts, offset, total: rows.length };
@@ -320,8 +331,8 @@ function page(directory: CourseDirectory, chats: Sources, input: Record<string, 
  * client-supplied previews, references, or pagination as the AI's source. */
 export function retestCandidates(directory: CourseDirectory, chats: Sources, input: Record<string, unknown>): RetestCandidate[] {
 	const { rows } = filteredRetests(directory, chats, input, true);
-	return rows.filter(row => row.kind !== "plugin").map(({ id, course, kind, preview, time, format }) =>
-		({ id, course, kind, preview, time, ...(format && { format }) }));
+	return rows.filter(row => row.kind !== "plugin").map(row =>
+		({ ...retestRef(row), kind: row.kind, preview: row.preview, time: row.time, ...(row.format && { format: row.format }) }));
 }
 
 const missing = "原题已删除或不在当前工作区。";
@@ -349,7 +360,9 @@ export function getRetestBatch(directory: CourseDirectory, chats: Sources, refs:
 			const position = positions.get(row.id);
 			if (position === undefined) continue;
 			requireCourse(row.kind !== "plugin", "插件题仅支持预览，无法加入练习。");
-			resolved[position] = detail(record, row, attempts[row.id]);
+			const value = detail(record, row, attempts[row.id]);
+			requireVersion(refs[position]!.questionVersion, value.questionVersion);
+			resolved[position] = value;
 			positions.delete(row.id);
 			if (!positions.size) break;
 		}
@@ -419,13 +432,14 @@ export function retestRequest(directory: CourseDirectory, chats: Sources, input:
 	const reader = retestReader(directory, course, scope.index);
 	for (const row of occurrences(record, reader.questions)) {
 		if (row.id !== id) continue;
-		const questionVersion = row.shared && exerciseVersion(row.shared);
 		if (action === "retest-detail") {
 			const { last, retained } = reader.history(id);
-			return { ...detail(record, row, last), ...(retained.length && { retained }), ...(questionVersion && { questionVersion }) };
+			const value = detail(record, row, last);
+			requireVersion(input.questionVersion, value.questionVersion);
+			return { ...value, ...(retained.length && { retained }) };
 		}
-		requireCourse(input.questionVersion === undefined || input.questionVersion === questionVersion,
-			"复测题目已变化，请刷新后重试。", 409);
+		const questionVersion = row.shared && exerciseVersion(row.shared);
+		requireVersion(input.questionVersion, questionVersion);
 		const saved = item(record, row, saveRetest(directory, course, id, input, questionVersion));
 		const pending = pendingRetestCount(directory, course);
 		if (pending !== undefined) saved.pendingRetests = pending;

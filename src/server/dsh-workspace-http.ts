@@ -1,3 +1,4 @@
+import { retestKey, selectedRetests } from "../core/retest-ref.ts";
 import { desktopAPIAuthorized } from "./desktop-access.ts";
 import { restartPending, reserveIdleRestart } from "./turn-liveness.ts";
 import { classroomWorkRunning } from "./dsh-chat.ts";
@@ -233,11 +234,12 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		// Don't silently widen the scope if evidence changed in another window.
 		const expected = b.expected;
 		requireCourse(Array.isArray(expected) && expected.length === candidates.length &&
-			candidates.every(({ id, course }, i) => expected[i]?.id === id && expected[i]?.course === course),
+			candidates.every(({ id, course, questionVersion }, i) => expected[i]?.id === id && expected[i]?.course === course
+				&& (expected[i].questionVersion === undefined || expected[i].questionVersion === questionVersion)),
 		"题单已变化，请刷新后再选题。", 409);
 		const plan = await suggestRetest(candidates, typeof b.goal === "string" ? b.goal : "", req.signal, b.language === "en" ? "en" : "zh");
-		const chosen = new Set(plan.items.map(item => item.id));
-		return respond({ scope: plan.scope, items: candidates.filter(item => chosen.has(item.id)) });
+		const chosen = new Set(plan.items.map(retestKey));
+		return respond({ scope: plan.scope, items: selectedRetests(candidates, chosen) });
 	}
 	if (action === "retest-export") return respond(exportRetestQuestions(courses, stores.chatStore, b));
 	if (action === "course-phone-list" || action === "course-phone-export")

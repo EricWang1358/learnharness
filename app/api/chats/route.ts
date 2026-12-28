@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
 	chainsForSelection, danglingQuestionOf, formatChainLine, isAccess, isDshMode, MAX_GRAPH_CONTEXT_PICKS, newGraphContextMessage,
 	phaseAt3Lh, productDshModelStatus, THINKING_LEVELS, type ChatListItem, type ChatSettings, type GraphContextPick, type RetestBatch,
@@ -141,26 +142,39 @@ export async function POST(req: Request) {
 	if (draft?.space !== undefined && draft.space !== null && !courses.read().spaces.some(s => s.id === draft.space))
 		return Response.json({ error: "所选工作区不可用。" }, { status: 409 });
 	let retestBatch: RetestBatch | undefined;
+	let figures: ReturnType<typeof retestAttachmentImages> = [];
 	if (body.retestBatch !== undefined) {
 		if (!permission || !desktopAPIAuthorized(req.headers) || req.headers.get("x-lh-workspace") !== "1")
 			return Response.json({ error: "仅限学习版桌面窗口。" }, { status: 403 });
 		if (!kind || draft?.mode !== "learn" || (draft.space !== null && typeof draft.space !== "string") || body.graphContext !== undefined)
 			return Response.json({ error: "复测练习参数无效。" }, { status: 400 });
 		try {
-			retestBatch = await prepareRetestBatch(courses, stores.chatStore, body.retestBatch, draft.space ?? undefined, req.signal);
+			const space = draft.space ?? undefined;
+			retestBatch = await prepareRetestBatch(courses, stores.chatStore, body.retestBatch, space, req.signal);
 			req.signal.throwIfAborted();
+			// Resolving the figures rechecks all selected originals. A concurrent
+			// revision must fail before a new practice appears in the sidebar.
+			figures = retestAttachmentImages(courses, stores.chatStore, retestBatch, space);
 		} catch (e) {
 			return e instanceof CourseError ? Response.json({ error: e.message }, { status: e.status })
 				: Response.json({ error: "未能创建复测练习，请重试。" }, { status: 503 });
 		}
 	}
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
-	// Retest figure snapshots are owned by the SOURCE sessions; copy the
-	// selected originals' images into the new record (same snapshot ids) so
-	// replayed attachments resolve — and pass admission — in this session.
-	if (retestBatch) {
-		for (const { snapshotId, image } of retestAttachmentImages(courses, stores.chatStore, retestBatch, typeof draft?.space === "string" ? draft.space : undefined))
-			stores.chatStore.saveImageSnapshot(chat.id, snapshotId, image);
+	if (figures.length) {
+		// Keep the store's per-image identity checks. Roll back only our own
+		// new, empty practice and the images already copied into it.
+		const expected = { ...chat };
+		try {
+			for (const { snapshotId, image } of figures) {
+				stores.chatStore.saveImageSnapshot(chat.id, snapshotId, image);
+				(expected.imageSnapshots ??= {})[snapshotId] = image;
+			}
+		} catch {
+			if (expected.kind === "practice" && !expected.messages.length && isDeepStrictEqual(stores.chatStore.getChat(chat.id), expected))
+				stores.chatStore.deleteChat(chat.id);
+			return Response.json({ error: "未能创建复测练习，请重试。" }, { status: 503 });
+		}
 	}
 	if (permission) {
 		courses.birth(chat.id, permission, undefined, {

@@ -255,11 +255,11 @@ test("owned DSH source files keep native title only for allowed truncation/ifram
 		["components/dsh/import-topics.tsx", ["title={s.title}", "title={source}"]],
 		["components/dsh/mobile-course.tsx", ["title={course.title}", "title={preview}"]],
 		["components/dsh/native-dictation.tsx", ["title={problem}"]],
-		["components/dsh/retest-advisor.tsx", ["title={item.preview}"]],
+		["components/dsh/retest-advisor.tsx", ["title={label(item, item.preview)}"]],
 		["components/dsh/retest-card.tsx", ["title={detail.title}"]],
 		["components/dsh/retest-mobile.tsx", ["title={full ? undefined : label}"]],
 		["components/dsh/retest-selection.tsx", ['title={model.provider + " · " + model.id}']],
-		["components/dsh/retest.tsx", ["title={item.title}", "title={title}"]],
+		["components/dsh/retest.tsx", ["title={label(item, item.title)}", "title={title}"]],
 		["components/dsh/task-list.tsx", ["title={title}"]],
 	]);
 

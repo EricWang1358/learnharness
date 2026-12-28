@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, ArrowUpRight, CheckCircle2, Eye, Lightbulb, PencilLine, RotateCcw, Shuffle } from "lucide-react";
-import type { RetestDetail, RetestItem, RetestOutcome } from "@/src/core";
+import { retestKey, retestRef, type RetestDetail, type RetestItem, type RetestOutcome } from "@/src/core";
 import { DictationBar, joinDictation, useDictation } from "../dictation";
 import { HostMarkdown } from "../host-markdown";
 import { useQuestionSubmitBinding } from "../settings/appearance";
@@ -59,7 +59,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	const binding = useQuestionSubmitBinding();
 	const problem = useMemo(() => retestProblem(detail), [detail]);
 	const { choices, thinkFirst } = problem;
-	const draftKey = JSON.stringify([detail.course, detail.id, detail.questionVersion]);
+	const draftKey = retestKey(detail);
 	const [draft, set] = useState(() => {
 		const cached = drafts.get(draftKey);
 		return cached && cached.time === detail.last?.time ? cached : fresh(detail);
@@ -111,7 +111,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 		try { await task(); } catch (e) { fail(errorText(e)); }
 		finally { setLocked(false); saving.current = false; }
 	};
-	const coordinates = { space, course: detail.course, id: detail.id };
+	const coordinates = { space, ...retestRef(detail) };
 	const source = () => guarded(async () => {
 		await workspaceRequest({ ...coordinates, action: "retest-detail" });
 		const sourceSpace = w.state?.courses[detail.course]?.spaceId ?? null;
@@ -120,7 +120,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	});
 	const record = (outcome: RetestOutcome, revise = false) => guarded(async () => {
 		if (unavailable) return;
-		const result = await workspaceRequest<RetestItem>({ ...coordinates, action: "retest-record", outcome, questionVersion: detail.questionVersion,
+		const result = await workspaceRequest<RetestItem>({ ...coordinates, action: "retest-record", outcome,
 			answer: outcome === "skipped" ? undefined : response || undefined, expected: detail.last?.time ?? null });
 		if (result.pendingRetests !== undefined) w.reportRetestSync(result.course, result.pendingRetests);
 		commit(result);
