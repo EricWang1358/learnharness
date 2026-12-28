@@ -6,7 +6,7 @@ import {Question, Discussion, Record, submitKey} from './question.jsx'
 import {actionText, classroomStatus, learnerText, isSlash, lessonTitle, messages, notebook} from './lesson.js'
 import {classroomProjection,withSharedPasses} from './classroom-projection.js'
 import {sameRows} from './message-rows.js'
-import {createReceipts,openDraft,withSubmissionDeadline} from './draft.js'
+import {createReceipts,draftCard,draftRepair,draftVersions,openDraft,withSubmissionDeadline} from './draft.js'
 import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, originalLesson, desktopSurface, markUnverified} from './session.js'
 import {Prose} from './prose.jsx'
 import {SharedLesson, SharedAttempts, ReviewCorrections, useSharedLesson} from './synced.jsx'
@@ -23,10 +23,11 @@ const defaultTheme = () => readCache('learnharness-theme')==='light'?'light':'da
 export function createStudio(ctx, require, Library) {
   const views = new Set()
   const receipts=createReceipts()
+  const unsavedDrafts=new Map()
   function dispose() {for (const view of [...views]) view.discard()}
   window.addEventListener?.('pagehide',dispose)
   return {
-    dispose() {dispose();window.removeEventListener?.('pagehide',dispose)},
+    dispose() {dispose();unsavedDrafts.clear();window.removeEventListener?.('pagehide',dispose)},
     reserve(course, inline) {
       if (!window.document) return {show(){},closed(){return false},discard(){}}
       const {createRoot}=require('react-dom/client')
@@ -152,7 +153,8 @@ export function createStudio(ctx, require, Library) {
           docTitle(info.meta.course)
           const switchTo=nextId=>generation===stamp && show(info,nextId)
           root.render(<Boundary key={id+stamp} go={back} close={view.discard}>
-            <Study {...info} binding={binding} Library={Library} view={view} receipts={receipts} close={view.discard} go={back} switchTo={switchTo} embedded={!!dialog}/>
+            <Study {...info} binding={binding} Library={Library} view={view} receipts={receipts} unsavedDrafts={unsavedDrafts}
+              close={view.discard} go={back} switchTo={switchTo} embedded={!!dialog}/>
           </Boundary>)
           view.focus()
         } catch(error) {
@@ -330,7 +332,24 @@ function useDiscussionOverlay(study,open) {
   return open&&narrow
 }
 
-function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded}) {
+function DraftConflict({ticket,disabled,resolve}) {
+  const summary=useRef(null)
+  useLayoutEffect(()=>{summary.current?.focus()},[ticket.other])
+  const [local,other]=useMemo(()=>draftVersions(ticket),[ticket])
+  return <div role="alert" className="notice draft-review">
+    <span>另一窗口已修改草稿。本窗口的新内容尚未保存，请核对两个版本。</span>
+    <details><summary ref={summary}>查看另一窗口草稿并对照本窗口</summary>
+      <div className="draft-versions">
+        <label>本窗口草稿<textarea readOnly rows="3" value={local}/></label>
+        <label>另一窗口草稿<textarea readOnly rows="3" value={other}/></label>
+      </div>
+    </details>
+    <button disabled={disabled} onClick={()=>resolve(false)}>载入另一窗口草稿</button>
+    <button disabled={disabled} onClick={()=>resolve(true)}>用本窗口草稿覆盖</button>
+  </div>
+}
+
+function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded}) {
   const {session,eventSource}=binding
   const native=useStore(session)
   const journal=useMemo(()=>classroomProjection(eventSource),[eventSource])
@@ -372,13 +391,15 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
   const lock=useRef(null)
   const lifetime=useRef(null)
   const draftKey=JSON.stringify(['lh-draft-v1',workspace.workspaceId,workspace.path,sessionId,pending?.id??'chat'])
-  const slot=useMemo(()=>openDraft(draftKey),[draftKey])
+  const slot=useMemo(()=>openDraft(draftKey,unsavedDrafts),[draftKey,unsavedDrafts])
   const ticket=useSyncExternalStore(slot.subscribe,slot.getSnapshot)
-  const accepted=receipt?.key===draftKey
+  const card=useMemo(()=>draftCard(pending),[pending])
+  const accepted=receipt?.key===draftKey && receipt.card===card
   const draft=accepted?receipt.ticket.value:ticket.value
-  const frozen=accepted || sending?.answerKey===draftKey
+  const repair=useMemo(()=>draftRepair(ticket,pending,card),[ticket,pending,card])
+  const frozen=accepted || sending?.answerKey===draftKey || !!ticket.other
   function update(change) {
-    if(!frozen && lock.current?.answerKey!==draftKey)slot.edit(change)
+    if(!frozen && lock.current?.answerKey!==draftKey && (!repair || 'picks' in change))slot.edit(change,card)
   }
   // Queue acknowledgement and journal delivery can arrive in either order.
   // Only retire the original answer once both agree, even across a card change.
@@ -391,7 +412,7 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
     void models.load().catch(()=>{})
     return ()=>controller.abort()
   },[sessionId])
-  useEffect(()=>{setAsking(false)},[pending?.id])
+  useEffect(()=>{setAsking(false)},[card,ticket.other])
   useEffect(()=>{
     if(topic && !pending && !initial && !draft.thought && rows.length) update({thought:topic})
   },[])
@@ -413,7 +434,7 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
   },[native.loadingOlder,history.hasMore,history.entries[0]?.event?.seq,native.historyLoadStatus])
 
   const busy=!!sending||following||native.running||!!native.pendingSubmissions.length||native.awaitingFirstTurn
-  const blocked=!!(busy || accepted || !owned || native.openState!=='open'||native.removed||history.hasMore||
+  const blocked=!!(busy || accepted || ticket.other || !owned || native.openState!=='open'||native.removed||history.hasMore||
     model.routable!==true||model.status==='selecting'||model.pending)
   const room=useMemo(()=>ws&&owned?recent(ctx,ws,spaces.archivedSessionIds):[],[ws,owned,spaces.archivedSessionIds,sessionList])
   const spaceTitle=workspace.title==='default-workspace'?'默认工作区':workspace.title||workspace.path
@@ -457,6 +478,7 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
         latestQuestion?.id!==pending?.id||latest.entries.at(-1)?.event?.seq!==before||
         (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
       checkModel(models.store.getSnapshot(),model.current)
+      if((question || chat) && (repair || !slot.ready(ticket)))throw Error('草稿已有变化，请核对后再提交。')
       const response=await session.prompt([{type:'text',text}], 'queue',signal)
       signal.throwIfAborted()
       if(!response?.ok || response.value?.accepted!==true) throw Error('未能确认发送结果，请先查看 DSH 原会话，避免重复提交。')
@@ -475,7 +497,7 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
         void session.rename(lessonTitle(meta.course)).catch(()=>{})
         setSetup('')
       }
-      if(answer)receipts.accept(lessonKey,{key:draftKey,id:question.id,text,slot,ticket})
+      if(answer)receipts.accept(lessonKey,{key:draftKey,id:question.id,text,card,slot,ticket})
       else if(asked||chat)slot.finish(ticket,asked?'question':'chat')
       if(!asked)setAsking(false)
       setFollowing(true)
@@ -517,7 +539,7 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
   ]
   const tools=[['class',GraduationCap,'课堂'],['review',ListChecks,'错题复测'],['history',History,'学习记录']]
   const study=useRef(null)
-  const discussing=!!pending&&asking&&tab==='class'
+  const discussing=!!pending&&asking&&!ticket.other&&tab==='class'
   const modal=useDiscussionOverlay(study,discussing)
   return <div ref={study} className={['study',sidebar?'show-side':'',folded?'folded':'',asking?'asking':''].join(' ')} data-tone={theme}>
     {sidebar&&<button inert={modal} className="scrim" onClick={()=>setSidebar(false)} aria-label="关闭课程菜单"/>}
@@ -572,6 +594,8 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
         {(model.routable!==true||model.status==='error')&&<button onClick={()=>void models.load().catch(()=>{})}>刷新模型</button>}
         {error&&<button aria-label="关闭提示" onClick={()=>setError('')}><X/></button>}
       </div>}
+      {ticket.other&&<DraftConflict ticket={ticket} disabled={busy||accepted}
+        resolve={keep=>{slot.resolve(ticket,keep);setError('')}}/>}
       {tab==='class'?<>
         <Journal asking={asking} state={state} running={busy&&!asking&&!approval} streaming={asking?'':streaming} course={meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
         <div className="dock">
@@ -580,7 +604,8 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
           {pending&&state.ungraded.length>0&&<div className="waiting-note" role="status">有 {state.ungraded.length} 道题待批改。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
           {shared?.value?.corrections?.some(r=>r.action==='pending')&&
             <div className="waiting-note" role="status">有历史复测需要核对。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
-          {pending?<Question key={pending.id} q={pending} draft={draft} update={update} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
+          {pending?<Question key={card} q={pending} draft={draft} update={update} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
+              repair={repair} conflictPending={!!ticket.other}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
             <>
             {!busy&&!setup&&rows.length>0&&<div className="shortcuts">
@@ -590,7 +615,7 @@ function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,model
               {state.ungraded.length>1&&<button onClick={()=>navigate('history')}><ClipboardCheck/>选择补批题目（{state.ungraded.length}）</button>}
             </div>}
             <form className="chat" onSubmit={submit}>
-              {!setup&&<textarea rows="2" aria-label="课堂消息" maxLength={8000} placeholder="提问、补充学习目标，或让老师继续…"
+              {!setup&&<textarea rows="2" aria-label="课堂消息" maxLength={8000} readOnly={!!ticket.other} placeholder="提问、补充学习目标，或让老师继续…"
                 value={draft.thought} onChange={e=>update({thought:e.target.value})} onKeyDown={e=>submitKey(e,submit)}/>}
               <div className="quiz-actions"><span>↵ 提交 · ⇧↵ 换行</span>
                 {native.running?<button type="button" className="stop" onClick={stop}><Square/>停止</button>:

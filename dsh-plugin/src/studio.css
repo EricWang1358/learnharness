@@ -104,6 +104,14 @@ h1{font:900 32px/1.15 "Source Serif 4","Noto Serif SC","Songti SC","SimSun",seri
 .hint,.tagline,.progress,.notice,.waiting-note{font-size:13px;color:var(--ds-muted)}
 .notice{padding:6px 16px;color:var(--warn);background:var(--card);overflow:auto;max-height:20dvh;flex:none}
 .notice button,.waiting-note button{flex:none}
+.notice.draft-review{flex-wrap:wrap;overflow-wrap:anywhere;white-space:pre-wrap}
+.draft-review>div,.draft-review>details[open]{flex-basis:100%;min-width:0}
+.draft-review summary{cursor:pointer}
+.draft-review:has(.draft-versions){max-height:45dvh}
+.draft-versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:6px;margin-block:6px}
+.draft-versions label{min-width:0}
+.draft-versions textarea{height:10dvh;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;background:var(--background);color:var(--foreground);border:1px solid var(--ds-line);border-radius:8px;font-size:14px;padding:4px 8px}
+.draft-versions textarea:focus{outline:2px solid var(--ds-muted);outline-offset:-2px}
 .waiting-note{font-size:12px}
 .spin{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}

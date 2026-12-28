@@ -3,6 +3,67 @@ import {confidenceStops} from './lesson.js'
 const fresh=()=>({picks:[],dontKnow:false,thought:'',confidence:50,question:''})
 const storageWarning='浏览器无法暂存草稿，请在关闭前保存。'
 
+// Native sequence numbers survive journal replacements. Bind only the
+// exercise, never the surrounding grading, drafts, live chunks or timestamps.
+export function draftCard(q) {
+  if(!q)return
+  const {id,kind,stem,multiple,parent,sharedRetry,choices}=q
+  return JSON.stringify({id,kind,stem,multiple,parent,sharedRetry,
+    choices:choices.map(({letter,text})=>({letter,text}))})
+}
+
+function readCard(card) {
+  let old
+  try{if(card)old=JSON.parse(card)}catch{ /* unknown draft format */ }
+  if(typeof old?.stem==='string' && Array.isArray(old.choices) &&
+    old.choices.every(c=>typeof c?.letter==='string' && typeof c.text==='string'))return old
+}
+
+function selection(old,picks) {
+  return picks.map(letter=>{
+    const prior=old?.choices.find(c=>c.letter===letter)
+    return prior?letter+'. '+prior.text:typeof letter==='string'?letter:'无效选项'
+  }).join('、')
+}
+
+function previewFields({card,value}) {
+  const old=readCard(card)
+  const {picks,dontKnow,confidence,thought,question}=value
+  return {题目:old?.stem,选择:selection(old,picks),状态:dontKnow?'我还不会':'',
+    把握度:confidence+'%',思路:thought,追问:question}
+}
+
+// Put the changed fields first in both previews. On small screens even
+// two short answers may need scrolling to reveal their follow-up.
+export function draftVersions(ticket) {
+  const {other}=ticket
+  const local=previewFields(ticket),remote=previewFields(other)
+  const labels=Object.keys(local).filter(k=>local[k]||remote[k])
+    .sort((a,b)=>Number(local[a]===remote[a])-Number(local[b]===remote[b]))
+  const format=fields=>labels.map(k=>k+'　'+(fields[k]||'（空）')).join('\n')
+  return [format(local),other.raw===null?'另一窗口已清除草稿。':other.warning?other.raw:format(remote)]
+}
+
+// Recovery is a preview, never a write. Offer a permutation only when all
+// labels match uniquely and the rest of the exercise is exactly the same.
+export function draftRepair({card,value},q,identity=draftCard(q)) {
+  if(!q || card===identity)return
+  const {picks,dontKnow,thought}=value
+  if(!card && !picks.length && !dontKnow && (q.choices.length || !thought.trim()))return
+  const old=readCard(card)
+  const repair={stem:old?.stem??'',selected:selection(old,picks)}
+  if(!old || !picks.length || dontKnow || (!q.multiple && picks.length>1) ||
+    new Set(picks).size!==picks.length || old.choices.length!==q.choices.length ||
+    JSON.stringify({...old,choices:q.choices})!==identity)return repair
+  const labels=new Map(q.choices.map(c=>[c.text,c.letter]))
+  const original=new Map(old.choices.map(c=>[c.letter,c.text]))
+  if(labels.size!==q.choices.length || original.size!==old.choices.length ||
+    new Set(original.values()).size!==original.size || !old.choices.every(c=>labels.has(c.text)))return repair
+  const proposal=picks.map(letter=>labels.get(original.get(letter)))
+  if(proposal.every(Boolean))repair.proposal=proposal
+  return repair
+}
+
 // v1 is still readable by older clients. Never rewrite a draft just by opening
 // it. In particular, keep conflicting selections for explicit reconciliation.
 function decode(raw) {
@@ -22,7 +83,8 @@ function decode(raw) {
     if(valid)value[field]=entry
     else repaired=true
   }
-  return {value,raw,warning:repaired?'旧草稿有字段格式异常，已保留可用内容，请核对后再提交。':''}
+  const card=typeof saved.card==='string'?saved.card:undefined
+  return {value,raw,card,warning:repaired?'旧草稿有字段格式异常，已保留可用内容，请核对后再提交。':''}
 }
 
 function read(key) {
@@ -31,14 +93,28 @@ function read(key) {
 
 // The ticket is an immutable snapshot, not a reference to the current React
 // render. Compare both its identity and the stored revision before cleanup.
-export function openDraft(key) {
-  let current=decode(read(key))
+export function openDraft(key,unsavedDrafts) {
+  // An interrupted native journal can temporarily replace a question with
+  // chat. Retain only unsaved snapshots across remounts, never stores,
+  // listeners, normal drafts or references to the native session.
+  let current=unsavedDrafts?.get(key)??decode(read(key))
   const listeners=new Set()
   function publish(next){
+    const pending=unsavedDrafts?.get(key)
+    // A late receipt from an unmounted card cannot release a newer edit.
+    if(unsavedDrafts && (!pending || pending===current)){
+      if(next.other || next.dirty)unsavedDrafts.set(key,next)
+      else unsavedDrafts.delete(key)
+    }
     current=next
     for(const notify of listeners)notify()
   }
-  function save(value){
+  // Keep the last readable revision alongside any unsaved edits. If storage
+  // recovers, a different window may have advanced while it was unavailable.
+  function unsaved(value,card){
+    publish({...current,value,card,dirty:true,warning:storageWarning})
+  }
+  function save(value,card){
     try {
       if(!value){
         window.localStorage.removeItem(key)
@@ -46,27 +122,63 @@ export function openDraft(key) {
         return
       }
       const revision=globalThis.crypto?.randomUUID?.()??Date.now()+'-'+Math.random()
-      const raw=JSON.stringify({...value,revision})
+      const raw=JSON.stringify({...value,card,revision})
       window.localStorage.setItem(key,raw)
-      publish({value,raw,warning:''})
+      publish({value,raw,card,warning:''})
     } catch {
-      publish({value:value??current.value,raw:undefined,warning:storageWarning})
+      unsaved(value??current.value,card??current.card)
     }
+  }
+  function changed(ticket){
+    const raw=read(key)
+    if(raw===undefined)return decode(raw)
+    if(raw!==ticket.raw && !(raw===null && ticket.raw===undefined))return decode(raw)
   }
   return {
     getSnapshot:()=>current,
     subscribe(notify){listeners.add(notify);return ()=>listeners.delete(notify)},
-    edit(change){save({...current.value,...change})},
+    edit(change,card=current.card){
+      if(current.other)return
+      const other=changed(current)
+      if(other){
+        if(other.raw===undefined)return unsaved({...current.value,...change},card)
+        // A late edit can merge disjoint fields on the same card. A new
+        // selection and its "don't know" flag are one logical field.
+        const fields=Object.keys(change)
+        if('picks' in change || 'dontKnow' in change)fields.push('picks','dontKnow')
+        if(current.dirty || !other.raw || other.warning || other.card!==card ||
+          fields.some(k=>JSON.stringify(current.value[k])!==JSON.stringify(other.value[k]))){
+          publish({...current,value:{...current.value,...change},card,other})
+          return
+        }
+      }
+      save({...(other?.value??current.value),...change},card)
+    },
+    ready(ticket){
+      if(current!==ticket || ticket.other)return false
+      const other=changed(ticket)
+      if(!other || other.raw===undefined)return true
+      publish({...ticket,other})
+      return false
+    },
+    resolve(ticket,keepLocal){
+      if(current!==ticket || !ticket.other)return
+      const other=changed(ticket.other)
+      if(other && other.raw===undefined)publish({...ticket,warning:storageWarning})
+      else if(other)publish({...ticket,other})
+      else if(keepLocal)save(ticket.value,ticket.card)
+      else publish(ticket.other)
+    },
     finish(ticket,field){
-      if(current!==ticket)return
+      if(current!==ticket || ticket.other || ticket.dirty)return
       const raw=read(key)
       if(raw===undefined||ticket.raw===undefined)return
       if(raw!==ticket.raw){
         publish(decode(raw))
         return
       }
-      if(field==='question')save({...ticket.value,question:''})
-      else if(field==='answer'&&ticket.value.question)save({...fresh(),question:ticket.value.question})
+      if(field==='question')save({...ticket.value,question:''},ticket.card)
+      else if(field==='answer'&&ticket.value.question)save({...fresh(),question:ticket.value.question},ticket.card)
       else if(field==='answer'||field==='chat')save(null)
     }
   }
@@ -88,7 +200,13 @@ export function createReceipts(){
     },
     reconcile(lesson,receipt,questions){
       if(!receipt||pending.get(lesson)!==receipt)return
-      const recorded=questions.find(q=>q.id===receipt.id)?.answer
+      const question=questions.find(q=>q.id===receipt.id)
+      if(question && receipt.card && receipt.card!==draftCard(question)){
+        pending.delete(lesson)
+        notify()
+        return
+      }
+      const recorded=question?.answer
       if(!recorded)return
       pending.delete(lesson)
       if(recorded===receipt.text)receipt.slot.finish(receipt.ticket,'answer')
