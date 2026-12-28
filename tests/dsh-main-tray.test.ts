@@ -24,6 +24,7 @@ function fixture(t: TestContext, profile = fs.mkdtempSync(path.join(os.tmpdir(),
 	const calls: string[] = [], errors: string[] = [], prompts: Options[] = [], trays: Tray[] = [];
 	const handlers = new Map<string, Handler>();
 	const state = {
+		waitingForSave: false,
 		minimized: false, destroyed: false, quitting: false, badMenu: false,
 		getColors(): { color: string; symbolColor: string } { throw Error("Theme unavailable"); },
 		answer: async (): Promise<Answer> => ({ response: 2 }), getIcons: async () => icons,
@@ -39,7 +40,11 @@ function fixture(t: TestContext, profile = fs.mkdtempSync(path.join(os.tmpdir(),
 	}
 	const app = Object.assign(new EventEmitter(), {
 		getName: () => "Main", getPath: (name: string) => { assert.equal(name, "userData"); return profile; },
-		quit() { calls.push("quit"); app.emit("before-quit"); if (close()) calls.push("blocked"); },
+		quit() {
+			calls.push("quit");
+			app.emit("before-quit", { defaultPrevented: state.waitingForSave });
+			if (!state.waitingForSave && close()) calls.push("blocked");
+		},
 	});
 	class Tray extends EventEmitter {
 		menu: Item[] = [];
@@ -58,7 +63,8 @@ function fixture(t: TestContext, profile = fs.mkdtempSync(path.join(os.tmpdir(),
 			showErrorBox(_title: string, text: string) { errors.push(text); },
 		},
 	};
-	const control = installMainTray({ electron, win, origin, getIcons: () => state.getIcons(), getColors: () => state.getColors(), isQuitting: () => state.quitting });
+	const control = installMainTray({ electron, win, origin, getIcons: () => state.getIcons(), getColors: () => state.getColors(),
+		isQuitting: () => state.quitting, hasCloseChecks: () => state.waitingForSave });
 	t.after(() => { control.dispose(); fs.rmSync(profile, { recursive: true, force: true }); });
 	return {
 		app, win, event, calls, errors, prompts, state, control, handlers, close, trays, profile, file: path.join(profile, "main-close-behavior"),
@@ -167,6 +173,18 @@ for (const route of ["tray", "exit", "app menu"]) test(`${route}: warns once and
 	f.state.answer = async () => ({ response: 0 });
 	exit(); await tick(); f.control.dispose();
 	assert.deepEqual(f.calls, route === "tray" ? ["ready", "hide", "destroy", "quit"] : ["quit"]);
+});
+
+test("a save check that cancels tray exit preserves the restore action", async t => {
+	const f = fixture(t);
+	f.state.waitingForSave = true;
+	f.set("tray"); f.close(); await tick();
+	f.state.answer = async () => ({ response: 0 });
+	f.trays[0]!.menu[2]!.click(); await tick();
+	assert.deepEqual(f.calls, ["ready", "hide", "quit"]);
+	assert.equal(f.control.restore(), true);
+	assert.deepEqual(f.calls.slice(-3), ["show", "focus", "destroy"]);
+	assert.equal(f.get(), "tray");
 });
 
 test("read/write failure is explicit and retryable; failed remember never hides or exits", async t => {

@@ -554,6 +554,7 @@ describe("plugin management transport and window ownership", () => {
 		f.manager.reconcile([info()]); await tick();
 		const reloading = f.manager.reload();
 		const disabling = f.manager.setEnabled("fixture", false);
+		assert.equal(ctx.registerBeforeDisable, undefined, "community code cannot block disable");
 		assert.equal(ctx.signal.aborted, true);
 		oldList.resolve(Response.json({ plugins: [info()], directory: "/stale" })); await reloading;
 		activation.resolve(); await tick(); assert.equal(cleaned, 1);
@@ -561,6 +562,77 @@ describe("plugin management transport and window ownership", () => {
 		put.resolve(Response.json({})); await disabling;
 		assert.equal(f.manager.getSnapshot().plugins[0]!.info.enabled, false);
 		f.manager.dispose();
+	});
+
+	it("a Core disable waits for the current save with calls still live and rejects duplicate requests", async () => {
+		const saved = deferred<Response>();
+		const requests: string[] = [];
+		let ctx!: PluginFrontendContext;
+		const f = fixture({ activate(context) {
+			ctx = context;
+			ctx.registerBeforeDisable!(async () => {
+				await ctx.call("save");
+				return () => true;
+			});
+		} }, { fetch: async (url, init) => {
+			requests.push(init?.method ?? "GET");
+			if (String(url).endsWith("/call")) return saved.promise;
+			if (init?.method === "PUT") assert.equal(ctx.signal.aborted, true);
+			return Response.json({ plugins: [] });
+		} });
+		f.manager.reconcile([info("core", { origin: "core" })]); await tick();
+		const disabling = f.manager.setEnabled("core", false);
+		await f.manager.setEnabled("core", false);
+		assert.equal(ctx.signal.aborted, false);
+		assert.equal(f.manager.getSnapshot().plugins[0]!.busy, true);
+		assert.deepEqual(requests, ["POST"]);
+		saved.resolve(Response.json({ result: true })); await disabling;
+		assert.deepEqual(requests, ["POST", "PUT", "GET"]);
+		await f.manager.dispose();
+	});
+
+	it("cancellation, a failed preparation and a newer edit keep the Core plugin and layouts active", async () => {
+		let ctx!: PluginFrontendContext, pruned = false, attempts = 0;
+		const f = fixture({ activate(context) {
+			ctx = context;
+			ctx.registerBeforeDisable!(async () => {
+				if (++attempts === 1) return false;
+				if (attempts === 2) throw new Error("save failed");
+				return () => false;
+			});
+		} }, { pruneSidePanelIntents: () => { pruned = true; } });
+		f.manager.reconcile([info("core", { origin: "core" })]); await tick();
+		pruned = false;
+		for (let i = 1; i <= 3; i++) {
+			await f.manager.setEnabled("core", false);
+			assert.equal(f.manager.getSnapshot().plugins[0]!.busy, false);
+			assert.equal(ctx.signal.aborted, false);
+			if (i === 2) assert.match(f.manager.getSnapshot().error!, /save failed/);
+		}
+		assert.equal(attempts, 3);
+		assert.deepEqual(f.requests, []);
+		assert.equal(pruned, false);
+		await f.manager.dispose();
+	});
+
+	it("another window can replace a Core activation during disable and a late confirmation cannot stop its successor", async () => {
+		const confirmation = deferred<() => boolean>();
+		const contexts: PluginFrontendContext[] = [];
+		const active = info("core", { origin: "core" });
+		const f = fixture({ activate(ctx) {
+			contexts.push(ctx);
+			ctx.registerBeforeDisable!(() => confirmation.promise);
+		} });
+		f.manager.reconcile([active]); await tick();
+		const disabling = f.manager.setEnabled("core", false);
+		f.host.fetch = async () => Response.json({ plugins: [{ ...active, revision: "new" }] });
+		await f.manager.reload();
+		await disabling; await tick();
+		assert.equal(contexts[0]!.signal.aborted, true);
+		assert.equal(f.manager.getSnapshot().plugins[0]!.busy, false);
+		confirmation.resolve(() => true); await tick();
+		assert.equal(contexts[1]!.signal.aborted, false);
+		await f.manager.dispose();
 	});
 
 	it("global Off remains actionable when the opt-in truth reload is still pending", async () => {

@@ -1,6 +1,8 @@
 import type { NoteSnapshot, NoteStorage } from "./storage.ts";
 
 export const AUTOSAVE_MS = 500;
+export const REPLY_TIMEOUT_MS = 10_000;
+export const TIMEOUT_MESSAGE = "No reply from Notes. A save may already have reached the file.";
 export const CONFLICT_MESSAGE = "This note changed outside this editor. Your text is still here, but it was not saved.";
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -51,6 +53,27 @@ export class NoteDocument {
 
   get dirty() { return this.version !== this.saved; }
 
+  /** Keep the original revision after a lost reply. The backend accepts an
+   * identical retry and rejects a retry against a different saved note. */
+  private async reply<T>(request: Promise<T>): Promise<T> {
+    let cancel!: () => void;
+    const deadline = new Promise<never>((_, reject) => {
+      cancel = this.schedule(() => reject(new Error(TIMEOUT_MESSAGE)), REPLY_TIMEOUT_MS);
+    });
+    this.signal.addEventListener("abort", cancel, { once: true });
+    try { return await Promise.race([request, deadline]); }
+    finally { this.signal.removeEventListener("abort", cancel); cancel(); }
+  }
+
+  draft() {
+    const { text, version } = this;
+    return {
+      id: this.id, text: text ?? this.additions.reduce(appendParagraph, ""), additionsOnly: text === null,
+      conflict: this.error?.kind === "conflict", timedOut: this.error?.message === TIMEOUT_MESSAGE,
+      unchanged: () => this.version === version && this.text === text && !this.writing && !this.reloading,
+    };
+  }
+
   private state(): DocumentState {
     return { text: this.text, dirty: this.dirty, saving: this.writing !== null, reloading: this.reloading, reset: this.reset, error: this.error };
   }
@@ -83,7 +106,7 @@ export class NoteDocument {
     const read = async () => {
       try {
         this.signal.throwIfAborted();
-        const snapshot = await this.storage.read(this.id);
+        const snapshot = await this.reply(this.storage.read(this.id));
         this.signal.throwIfAborted();
         this.revision = snapshot.revision;
         this.text = this.additions.reduce(appendParagraph, snapshot.text);
@@ -120,10 +143,12 @@ export class NoteDocument {
     return this.flush();
   }
 
-  flush(): Promise<void> {
+  flush(retryConflict = false): Promise<void> {
     this.cancelTimer?.();
     this.cancelTimer = null;
-    if (this.error?.kind === "conflict") { this.publish(); return Promise.reject(new Error(this.error.message)); }
+    if (this.error?.kind === "conflict" && (!retryConflict || this.reloading)) {
+      this.publish(); return Promise.reject(new Error(this.error.message));
+    }
     const target = this.version;
     if (target !== this.saved) this.requested = { version: target, text: this.text };
     const wait = (job: Promise<void>) => job.catch(error => { if (this.saved < target || target === 0) throw error; });
@@ -136,8 +161,11 @@ export class NoteDocument {
           const captured = this.requested;
           const text = captured.text!; // A successful load materializes any queued append first.
           let result;
-          try { result = await this.storage.save(this.id, text, this.revision); }
-          catch (error) { this.error = { kind: "save", message: message(error) }; throw error; }
+          try { result = await this.reply(this.storage.save(this.id, text, this.revision)); }
+          catch (error) {
+            if (this.error?.kind !== "conflict") this.error = { kind: "save", message: message(error) };
+            throw error;
+          }
           if (result.status === "conflict") {
             this.error = { kind: "conflict", message: CONFLICT_MESSAGE };
             throw new Error(CONFLICT_MESSAGE);
@@ -169,7 +197,7 @@ export class NoteDocument {
     this.reloading = true;
     this.publish();
     try {
-      const snapshot = await this.storage.read(this.id);
+      const snapshot = await this.reply(this.storage.read(this.id));
       this.signal.throwIfAborted();
       if (this.version !== version) return; // A later edit/append was not confirmed for replacement.
       this.text = snapshot.text;
@@ -213,7 +241,22 @@ export function createDocuments(storage: NoteStorage, signal: AbortSignal, sched
     documents.set(id, document);
     return document;
   }
+  const pending = () => Array.from(documents.values()).filter(document => document.dirty);
   return Object.assign(open, {
+    async prepareDisable(retryConflicts = false) {
+      let batch = pending();
+      while (!signal.aborted && batch.length) {
+        const results = await Promise.allSettled(batch.map(document => document.flush(retryConflicts)));
+        batch = pending(); // Another edit or selection may have arrived during the saves.
+        if (results.some(result => result.status === "rejected")) break;
+      }
+      const captured = new Map(batch.map(document => [document, document.draft()]));
+      return {
+        drafts: [...captured.values()],
+        // Empty after a clean save. A discard covers only the exact drafts shown.
+        confirm: () => !signal.aborted && pending().every(document => captured.get(document)?.unchanged()),
+      };
+    },
     flushPending() {
       if (signal.aborted) return;
       for (const document of documents.values()) if (document.dirty) void document.flush().catch(() => {});

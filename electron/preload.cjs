@@ -37,6 +37,30 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 let openSettingsListener = null;
 let pendingOpenSettings = null;
+const closeChecks = new Map();
+let saving = false, approval = null;
+ipcRenderer.on("lh:close:prepare", async (_event, ticket) => {
+	if (!Number.isSafeInteger(ticket) || process.isMainFrame === false) return;
+	if (saving || !closeChecks.size) return ipcRenderer.send("lh:close:result", ticket, false);
+	saving = true;
+	const current = [...closeChecks];
+	// Pass an opaque, one-use revocation to participating editors. An edit
+	// while another check is pending also makes this entire answer stale.
+	const attempt = approval = {};
+	const invalidate = () => {
+		if (approval !== attempt) return;
+		approval = null;
+		if (!saving) ipcRenderer.send("lh:close:result", ticket, false);
+	};
+	let ready = false;
+	try {
+		const results = await Promise.all(current.map(([check, revocable]) => revocable ? check(invalidate) : check()));
+		ready = approval === attempt && results.every(result => result === true);
+	} catch { /* Failed checks keep the window and server available. */ }
+	finally { saving = false; }
+	if (!ready) approval = null;
+	ipcRenderer.send("lh:close:result", ticket, ready);
+});
 ipcRenderer.on("lh:open-settings", (_event, section) => {
 	if (openSettingsListener) openSettingsListener(section);
 	else pendingOpenSettings = section;
@@ -51,6 +75,17 @@ contextBridge.exposeInMainWorld("lh", {
 	getPathForFile: (file) => webUtils.getPathForFile(file),
 	chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
 	openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
+	onPrepareClose: (callback, revocable) => {
+		if (process.isMainFrame === false || typeof callback !== "function") return () => {};
+		approval = null;
+		closeChecks.set(callback, revocable === true);
+		ipcRenderer.send("lh:close:watch", true);
+		return () => {
+			if (!closeChecks.delete(callback)) return;
+			approval = null;
+			ipcRenderer.send("lh:close:watch", closeChecks.size > 0);
+		};
+	},
 	// Only the DSH classroom host registers this set of IPC handlers.
 	...(process.argv?.includes("--lh-dsh-workspace") ? {
 		selectWorkspace: () => ipcRenderer.invoke("lh:workspace:select"),

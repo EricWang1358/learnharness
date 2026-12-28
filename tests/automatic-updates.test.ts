@@ -61,6 +61,9 @@ function fixture({ packaged = true, updaterMissing = false, platform = "darwin",
 		constructor() { super(); windows.push(this); }
 		loadURL() { this.webContents.loading = true; }
 		isMinimized() { return this.minimized; }
+		isVisible() { return true; }
+		isDestroyed() { return false; }
+		close() { order.push("close"); }
 		restore() { this.minimized = false; }
 		focus() { this.focused = true; }
 		show() {}
@@ -250,6 +253,50 @@ describe("status observation never controls the updater", () => {
 });
 
 describe("startup, timer, trusted IPC and menu wiring", () => {
+	it("ordinary close, app quit and immediate restart wait for the current window's draft check", async () => {
+		for (const route of ["window", "quit", "install"]) {
+			const f = fixture(); await f.run("main()");
+			const win = f.windows[0]!, sender = win.webContents;
+			const event = { sender, senderFrame: sender.mainFrame };
+			const check = f.listeners.get("lh:close:watch")! as (...args: unknown[]) => void;
+			const reply = f.listeners.get("lh:close:result")! as (...args: unknown[]) => void;
+			check(event, true);
+			f.run("serverProcess = fixtureChild");
+			f.app.quit = () => { f.app.emit("before-quit", { preventDefault() { assert.fail("approved twice"); } }); };
+			let prevented = 0;
+			const intent = { preventDefault() { prevented++; } };
+			const begin = () => {
+				if (route === "window") win.emit("close", intent);
+				else if (route === "quit") f.app.emit("before-quit", intent);
+				else f.listeners.get("lh:update-install")!(event);
+				assert.equal(sender.messages.at(-1)!.channel, "lh:close:prepare");
+				return sender.messages.at(-1)!.value;
+			};
+			reply(event, begin(), false);
+			await new Promise(resolve => setImmediate(resolve));
+			assert.deepEqual(f.order, []);
+			const ticket = begin();
+			assert.deepEqual(f.order, []);
+			reply(event, ticket, true);
+			await new Promise(resolve => setImmediate(resolve));
+			if (route === "install") {
+				const before = sender.messages.length;
+				win.emit("close", intent);
+				f.app.emit("before-quit", intent);
+				assert.equal(sender.messages.length, before, "do not ask the stopped server to save twice");
+			} else if (route === "quit") {
+				assert.deepEqual(f.order, [], "main keeps the server while a native unload veto is possible");
+				sender.emit("will-prevent-unload");
+				const retry = begin();
+				assert.equal(sender.messages.at(-1)!.channel, "lh:close:prepare");
+				reply(event, retry, true);
+				await new Promise(resolve => setImmediate(resolve));
+				f.app.emit("will-quit");
+			}
+			assert.equal(prevented, route === "install" ? 0 : route === "quit" ? 3 : 2);
+			assert.deepEqual(f.order, route === "window" ? ["close"] : route === "quit" ? ["SIGTERM"] : ["SIGTERM", "install"]);
+		}
+	});
 	it("starts and retains the 24h timer without any Settings subscription, checking current preference each time", async () => {
 		const f = fixture(); f.setSettings({ general: { autoUpdate: false } });
 		await f.run("main()");

@@ -411,6 +411,14 @@ export interface PluginFrontendContext {
 	/** Register sync/async resource cleanup for deactivation; late registrations
 	 * are still invoked. An activation may also return a cleanup function. */
 	cleanup(dispose: PluginCleanup): void;
+	/** Core only. Prepare for an explicit disable in this window while calls and
+	 * UI are still available. Return false to cancel or a synchronous final check
+	 * that no newer draft would be lost. An optional desktop window check saves
+	 * without disabling the plugin. Call invalidate once on the next dirty
+	 * transition after a successful check. Older hosts may omit it. External
+	 * changes and forced shutdown still abort immediately. One registration
+	 * per activation. */
+	registerBeforeDisable?(prepare: () => Promise<false | (() => boolean)>, beforeClose?: (invalidate?: () => void) => Promise<boolean>): () => void;
 	/** Register a plugin-owned body view with host chrome. Invalid/duplicate IDs
 	 * throw; returned unregister removes the view without deleting plugin data. */
 	registerView(view: PluginView): () => void;

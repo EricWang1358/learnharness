@@ -61,6 +61,7 @@
 .lh-session-notes-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .25rem; }
 .lh-session-notes-recovery { display: grid; gap: .75rem; padding: 1.25rem; }
 .lh-session-notes-recovery h2 { font-weight: 600; }
+.lh-session-notes-recovery label { min-width: 0; overflow-wrap: anywhere; }
 .lh-session-notes-recovery textarea {
   width: 100%; min-height: 9rem; padding: .5rem; border: 1px solid var(--border);
   font-family: var(--font-mono); background: var(--background); color: var(--foreground);

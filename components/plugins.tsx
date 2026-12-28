@@ -96,6 +96,7 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 				fetch: (...args) => fetch(...args), importModule: importPluginModule,
 				pathname: () => window.location.pathname, navigate: path => routerRef.current.push(path),
 				openSettings: pluginId => window.dispatchEvent(new CustomEvent("lh:open-plugin-settings", { detail: pluginId })),
+				onPrepareClose: window.lh?.onPrepareClose,
 				style: (url, onError) => {
 					const link = document.createElement("link");
 					link.rel = "stylesheet"; link.href = url; link.onerror = onError;

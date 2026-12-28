@@ -684,6 +684,7 @@ export interface PluginFrontendContext {
     readonly manifest: PluginManifest;
     readonly signal: AbortSignal;
     cleanup(dispose: PluginCleanup): void;
+    registerBeforeDisable?(prepare: () => Promise<false | (() => boolean)>, beforeClose?: (invalidate?: () => void) => Promise<boolean>): () => void;
     registerView(view: PluginView): () => void;
     registerSidePanel(panel: PluginRegisteredSidePanel): PluginSidePanelRegistration;
     registerPageWindow(window: PluginRegisteredPageWindow): PluginPageWindowRegistration;
@@ -732,6 +733,7 @@ export interface PluginFrontendContext {
 - [manifest](#pluginfrontendcontext-manifest)
 - [signal](#pluginfrontendcontext-signal)
 - [cleanup](#pluginfrontendcontext-cleanup)
+- [registerBeforeDisable](#pluginfrontendcontext-registerbeforedisable)
 - [registerView](#pluginfrontendcontext-registerview)
 - [registerSidePanel](#pluginfrontendcontext-registersidepanel)
 - [registerPageWindow](#pluginfrontendcontext-registerpagewindow)
@@ -790,6 +792,27 @@ cleanup(dispose: PluginCleanup): void;
 | `dispose` | `PluginCleanup` |
 
 **Returns:** `void`.
+
+### PluginFrontendContext registerBeforeDisable
+
+Core only. Prepare for an explicit disable in this window while calls and
+UI are still available. Return false to cancel or a synchronous final check
+that no newer draft would be lost. An optional desktop window check saves
+without disabling the plugin. Call invalidate once on the next dirty
+transition after a successful check. Older hosts may omit it. External
+changes and forced shutdown still abort immediately. One registration
+per activation.
+
+```ts
+registerBeforeDisable?(prepare: () => Promise<false | (() => boolean)>, beforeClose?: (invalidate?: () => void) => Promise<boolean>): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `prepare` | `() => Promise<false \| (() => boolean)>` |
+| `beforeClose?` | `(invalidate?: () => void) => Promise<boolean>` |
+
+**Returns:** `() => void`.
 
 ### PluginFrontendContext registerView
 

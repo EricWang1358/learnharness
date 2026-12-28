@@ -73,7 +73,7 @@ async function restoreInstaller(updater, info) {
 // ticket, so a late click from another window cannot accept a newer offer.
 // Use promises for terminal transitions: NSIS can emit update-downloaded
 // before finishing cache writes and even after a late cancellation.
-function createDshUpdateFlow(updater, report, log, install, quick, request) {
+function createDshUpdateFlow(updater, report, log, install, quick, request, prepareClose) {
 	let estimatedDownloadSize;
 	let phase = "idle";
 	let info = null;
@@ -187,10 +187,25 @@ function createDshUpdateFlow(updater, report, log, install, quick, request) {
 		if (id !== ticket || !info || phase !== "downloaded") return;
 		ticket++;
 		show("installing");
+		let approval;
+		const canRestart = () => {
+			if (phase !== "installing") return false;
+			if (approval === true || approval?.current?.() === true) return true;
+			show("downloaded");
+			return false;
+		};
 		try {
+			// Finish any editor interaction before the final file verification
+			// and before starting the short restart reservation. Revalidate
+			// synchronously at each boundary, especially before arming the
+			// helper (its eventual disconnect already commits the swap).
+			approval = prepareClose ? await prepareClose() : true;
+			if (!canRestart()) return;
 			if (route.quick) {
 				await prepared.verify();
+				if (!canRestart()) return;
 				const idle = await quick.idle().catch(() => null);
+				if (!canRestart()) return;
 				if (!idle) return show("downloaded", { blocked: idle === false ? "busy" : "unknown" });
 				await prepared.arm();
 				quick.quit();
@@ -200,15 +215,18 @@ function createDshUpdateFlow(updater, report, log, install, quick, request) {
 			if (!await verifyInstaller(file, info) || file !== updater.installerPath) {
 				throw Object.assign(new Error("Installer unavailable or changed"), { code: "DSH_INSTALLER_INVALID" });
 			}
-			if (phase !== "installing") return;
+			if (!canRestart()) return;
 			if (quick) {
 				const idle = await quick.idle().catch(() => null);
+				if (!canRestart()) return;
 				if (!idle) return show("downloaded", { blocked: idle === false ? "busy" : "unknown" });
 			}
 			install();
 		} catch (error) {
 			if (route.quick) return fallback(error, "install");
 			fail("install", error);
+		} finally {
+			approval?.release?.();
 		}
 	}
 	return { check, download, cancel, installReady };

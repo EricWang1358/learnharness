@@ -1,6 +1,7 @@
 import { t } from "./locale.ts";
 import type { PluginFrontendContext, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginButtonProps } from "learnharness-plugin-api";
-import { createDocuments, type DocumentState, type NoteDocument } from "./documents.ts";
+import { createDocuments, type DocumentState, type NoteDocument, TIMEOUT_MESSAGE } from "./documents.ts";
+import { prepareNotesDisable } from "./disable.ts";
 import { mountEditor } from "./editor.ts";
 import type { NoteSnapshot, SaveResult } from "./storage.ts";
 
@@ -87,7 +88,7 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     if (error?.kind === "read") cancelFocus();
     const conflict = error?.kind === "conflict";
     const notice = conflict ? (copied !== null && copied === state.text ? `${t("Draft copied.")} ${error.message}` : error.message)
-      : error ? `${error.kind === "read" ? t("Could not open notes.") : t("Could not save notes.")} ${error.message}` : "";
+      : error ? `${error.kind === "read" ? t("Could not open notes.") : t("Could not save notes.")} ${error.message === TIMEOUT_MESSAGE ? t(TIMEOUT_MESSAGE) : error.message}` : "";
     status.hidden = !error;
     if (feedback.textContent !== notice) feedback.textContent = notice;
     const retry = error?.kind === "read" ? "Retry load" : "Retry save";
@@ -136,6 +137,7 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
 }
 
 export function activate(ctx: PluginFrontendContext): void {
+  let invalidateClose: (() => void) | undefined;
   const beforeUnload = (event: BeforeUnloadEvent) => {
     notes.flushPending();
     event.preventDefault();
@@ -145,8 +147,18 @@ export function activate(ctx: PluginFrontendContext): void {
     read: sessionId => ctx.call<NoteSnapshot>("read-note", { sessionId }),
     save: (sessionId, text, expected) => ctx.call<SaveResult>("save-note", { sessionId, text, expected }),
   }, ctx.signal, undefined, dirty => {
-    if (dirty) window.addEventListener("beforeunload", beforeUnload);
-    else window.removeEventListener("beforeunload", beforeUnload);
+    if (dirty) {
+      window.addEventListener("beforeunload", beforeUnload);
+      const invalidate = invalidateClose;
+      invalidateClose = undefined;
+      invalidate?.();
+    } else window.removeEventListener("beforeunload", beforeUnload);
+  });
+  ctx.registerBeforeDisable?.(() => prepareNotesDisable(ctx, notes), async (invalidate?: () => void) => {
+    const confirm = await prepareNotesDisable(ctx, notes, true);
+    if (!confirm || !confirm()) return false;
+    invalidateClose = invalidate;
+    return true;
   });
   const earlyFlush = () => { if (document.visibilityState === "hidden") notes.flushPending(); };
   document.addEventListener("visibilitychange", earlyFlush, { signal: ctx.signal });
