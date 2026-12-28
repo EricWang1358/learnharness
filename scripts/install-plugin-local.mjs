@@ -1,7 +1,8 @@
 /** Copy a built community package into an explicit plugins directory.
- * Portable: Node built-ins only. Run the project's build before this helper.
+ * Portable: Node built-ins only. Use --build from npm or supply a built project.
  * The host, not this helper, decides app compatibility and plugin enablement. */
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -116,8 +117,18 @@ export function installPluginLocal({ project = process.cwd(), pluginsDirectory }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
 	try {
-		if (process.argv.length !== 3 || !process.argv[2].trim()) throw Error('Usage: node scripts/install-plugin-local.mjs "<plugins-directory>" (run after building)');
-		const result = installPluginLocal({ pluginsDirectory: process.argv[2] });
+		const build = process.argv[2] === "--build";
+		const args = process.argv.slice(build ? 3 : 2);
+		if (args.length !== 1 || !args[0].trim()) throw Error('Usage: node scripts/install-plugin-local.mjs [--build] "<plugins-directory>"');
+		if (build) {
+			// npm quotes arguments for the first executable in the script. On
+			// Windows "npm run build && node ..." escapes the path for npm.cmd
+			// twice. Keep the directory in this process and run only the build.
+			const npm = process.env.npm_execpath;
+			if (!npm) throw Error("Use --build through npm run install:local.");
+			execFileSync(process.execPath, [npm, "run", "build"], { stdio: "inherit", windowsHide: true });
+		}
+		const result = installPluginLocal({ pluginsDirectory: args[0] });
 		console.log(`[plugin-install] ${result.copied ? "Installed" : "Already built in place"}: ${result.directory}`);
 		console.log("Refresh Community plugins and enable new plugins. Restart LearnHarness to load changes to already-loaded code.");
 	} catch (error) { console.error("[plugin-install]", error.message); process.exitCode = 1; }
