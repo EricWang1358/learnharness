@@ -2,8 +2,8 @@
 // Never withdraw it just because a newer parser didn't produce a pass.
 // The journal is additive to v1 and created only for a verifiable mismatch.
 const exists=db=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_repair'").get()
-const same=(a,b)=>a?.outcome==='independent' && b?.outcome==='independent' &&
-  a.time===b.time && a.answer===b.answer
+const identical=(a,b)=>!!a && !!b && a.outcome===b.outcome && a.time===b.time && a.answer===b.answer
+const same=(a,b)=>a?.outcome==='independent' && identical(a,b)
 const describe=q=>[q.context,q.question,...(q.options||[]).map((o,i)=>String.fromCharCode(65+i)+'. '+o)]
   .filter(Boolean).join('\n\n')
 const latest=(db,course,key)=>exists(db) && db.prepare(
@@ -21,6 +21,27 @@ function append(db,course,key,action,evidence) {
 export function sameJournal(old,rows) {
   return old.rows.length===rows.length && old.rows.every(({id,who,time,text},i)=>
     rows[i].id===id && rows[i].who===who && rows[i].time===time && rows[i].text===text)
+}
+
+// A verdict found inside a notebook or an example was never a grade.
+// Keep the original row and review intact. Mask only the exact outcome
+// emitted by that journal, never an unrelated retest or a human decision.
+export function ignoreOldVerdicts(db,course,previous,snap,verifiedShared) {
+  if(!sameJournal(previous,snap.rows.slice(0,previous.rows.length)))return
+  const teachers=new Map(previous.rows.filter(r=>r.who==='teacher').map(r=>[r.id,r.time]))
+  const before=new Map(previous.attempts.map(q=>[q.id,q.review]))
+  const fresh=new Map(snap.attempts.map(q=>[q.id,q.review]))
+  for(const {id,review,verdict,shared} of snap.ignoredReviews){
+    if(!review.answer || !review.time || teachers.get(verdict)!==review.time)continue
+    if(shared ? !verifiedShared : !same(before.get(id),review))continue
+    if(identical(fresh.get(id),review) || snap.reviews.some(r=>r.id===id && identical(r.review,review)))continue
+    if(latest(db,course,id))continue
+    const row=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,id)
+    if(!row || !identical(JSON.parse(row.value),review))continue
+    // Older clients offer a manual decision only if evidence.prior matches
+    // the review. Keep parser exclusions outside that decision protocol.
+    append(db,course,id,'ignored',{ignored:review,source:snap.source,verdict})
+  }
 }
 
 // Called inside the source publish transaction. Join a previously omitted
@@ -81,7 +102,8 @@ export function repairIndex(db,course) {
   return new Map(rows.map(r=>[r.question,{...r,evidence:JSON.parse(r.evidence)}]))
 }
 
-export const withdrawn=(entry,value)=>entry?.action==='correct' && same(value,entry.evidence.prior)
+export const withdrawn=(entry,value)=>entry?.action==='ignored' ? identical(value,entry.evidence.ignored) :
+  entry?.action==='correct' && same(value,entry.evidence.prior)
 
 export function currentReviews(db,course,repairs=repairIndex(db,course)) {
   const result=new Map()
@@ -95,6 +117,7 @@ export function currentReviews(db,course,repairs=repairIndex(db,course)) {
 export function reviewChanges(db,course) {
   const changes=[]
   for(const [key,{serial,action,evidence}] of repairIndex(db,course)){
+    if(action==='ignored')continue
     const {prior,question,alternate}=evidence
     const row=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,key)
     // A subsequent real review supersedes the preview and makes undo obsolete.

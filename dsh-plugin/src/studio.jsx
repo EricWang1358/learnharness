@@ -217,6 +217,11 @@ function Journal({asking,state,streaming,running,blocked,send,course,initial,sha
   </main>
 }
 
+function Supplement({q,blocked,send}){
+  return <button disabled={blocked} title={'补充批改 · '+q.stem}
+    onClick={()=>void send(actionText('补充批改',q))}><ClipboardCheck/>补充批改</button>
+}
+
 function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,shared,attempts,misses,retry,canRetry}) {
   const reviews=tab==='review'
   const items=reviews?state.missed:state.questions
@@ -249,7 +254,8 @@ function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,sha
       {items.slice().reverse().map(q=><article key={q.id}>
         <Record q={q}/>
         {q.answer&&<details><summary>我的答案与讲解</summary><p className="quoted">{learnerText(q.answer)}</p><Prose text={q.feedback}/></details>}
-        {q.status==='待复测'&&!q.passed&&<button className="primary" disabled={blocked||!!state.parked||!!state.pending?.parent||!!state.grading}
+        {q.status==='待批改'&&<Supplement q={q} blocked={blocked} send={send}/>}
+        {q.status==='待复测'&&!q.passed&&<button className="primary" disabled={blocked||!!state.parked||!!state.pending?.parent||!!state.awaiting}
           onClick={()=>void send(actionText('复测',q,{pendingId:state.pending?.id}))}><RotateCcw/>
           {state.pending?.parent||state.parked?'复测中':state.pending?'暂存当前题，先复测':'换题复测'}</button>}
       </article>)}
@@ -358,6 +364,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
   }
   async function send(text,question,firstRetry=false) {
     if(lock.current || blocked || !text.trim())return
+    const supplement=/^【补充批改 #(\d+)】/u.exec(text)
     if(text!==setup && !firstRetry && isSlash(text)) {setError('课堂内容含有独立的斜杠指令，请删去该指令或在 DSH 会话中直接使用。');return}
     lock.current=true
     setSending(true)
@@ -371,7 +378,10 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
       if (!stillOwned(ctx,workspace,sessionId)) throw Error('工作区已变更，请从原工作区重新进入。')
       const live=session.getSnapshot()
       const latest=eventSource.getSnapshot()
-      const latestQuestion=project(messages(latest.entries).rows).pending
+      const currentState=project(messages(latest.entries).rows)
+      const latestQuestion=currentState.pending
+      if(supplement && !currentState.ungraded.some(q=>q.id===Number(supplement[1])))
+        throw Error('这道题已不在待批改列表，请核对最新学习记录。')
       if(live.openState!=='open'||live.running||live.removed||live.pendingSubmissions.length||
         latestQuestion?.id!==pending?.id||latest.entries.at(-1)?.event?.seq!==before.entries.at(-1)?.event?.seq||
         (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
@@ -388,7 +398,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
         const current={...liveDraft.current,question:''}
         setData({key:draftKey,draft:current})
         writeCache(draftKey,current)
-      } else if(!asked && (question || (text===draft.thought.trim() && liveDraft.current===draft))) {
+      } else if(!asked && !supplement && (question || (text===draft.thought.trim() && liveDraft.current===draft))) {
         writeCache(draftKey,undefined)
         setData({key:draftKey,draft:freshDraft()})
       }
@@ -497,6 +507,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
         <div className="dock">
           {waiting&&!approval&&<div className="waiting-note">可在原会话查看处理进度。<button onClick={go}>查看 DSH</button></div>}
           {state.parked&&<div className="waiting-note" role="status">原题和草稿已暂存，复测批改后自动恢复。</div>}
+          {pending&&state.ungraded.length>0&&<div className="waiting-note" role="status">有 {state.ungraded.length} 道题待批改。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
           {shared?.value?.corrections?.some(r=>r.action==='pending')&&
             <div className="waiting-note" role="status">有历史复测需要核对。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
           {pending?<Question key={pending.id} q={pending} draft={draft} update={update} blocked={blocked} send={send}
@@ -505,7 +516,8 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
             {!busy&&!setup&&rows.length>0&&<div className="shortcuts">
               <button disabled={blocked} onClick={()=>void send('请接着上一段讲解继续，给我一道随堂题，先不显示答案。')}><ChevronRight/>继续学习</button>
               <button disabled={blocked} onClick={()=>void send('请把刚才的难点换个例子讲，先不要出新题。')}><CircleHelp/>换个例子</button>
-              {state.grading&&<button disabled={blocked} onClick={()=>void send('请核对上一次作答，按「### 批改 · 正确」或「### 批改 · 需复习」给出明确结论和依据。')}><ClipboardCheck/>补充批改</button>}
+              {state.ungraded.length===1&&<Supplement q={state.grading} send={send} blocked={blocked}/>}
+              {state.ungraded.length>1&&<button onClick={()=>navigate('history')}><ClipboardCheck/>选择补批题目（{state.ungraded.length}）</button>}
             </div>}
             <form className="chat" onSubmit={submit}>
               {!setup&&<textarea rows="2" aria-label="课堂消息" maxLength={8000} placeholder="提问、补充学习目标，或让老师继续…"
@@ -525,7 +537,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
       </>:tab==='library'||tab==='new'?
         <Library key={tab} view={view} spaces={spaces} workspace={workspace} firstMode={tab==='new'?'new':'courses'} navigate={navigate}/>:
         <Ledger files={{ctx,workspace,sessionId,meta,owned}} tab={tab} setTab={navigate} state={state} course={meta.course} send={send} blocked={blocked||!!setup}
-          shared={shared} attempts={attempts} misses={misses} retry={retry} canRetry={!blocked&&!pending&&!state.grading&&!state.parked}
+          shared={shared} attempts={attempts} misses={misses} retry={retry} canRetry={!blocked&&!pending&&!state.awaiting&&!state.parked}
           download={download} busy={busy&&!approval} go={go}/>}
     </div>
     {pending&&asking&&tab==='class'&&<Discussion q={pending} draft={draft} update={update} send={send} blocked={blocked}

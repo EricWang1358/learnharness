@@ -155,6 +155,9 @@ export function createSync(ctx,base) {
       if(signal.aborted || member(registry,session)!==root)return decision
       const input=decision.messages.findLast(m=>m.source.kind==='user')
       const prompt=messages([{event:{type:'user/message',seq:0,data:input}}]).rows[0]?.text||''
+      // A supplement refers exclusively to an answer in this journal.
+      // Foreign material may contain another response to the same problem.
+      if(/^【补充批改 #\d+】/u.test(prompt))return decision
       const topic=courseFromText(prompt)?.topic ?? prompt
       const retest=topic.startsWith('【跨端复测')
       const selected=/^【跨端复测 #([a-f0-9]{64})】/u.exec(topic)?.[1] ?? ''

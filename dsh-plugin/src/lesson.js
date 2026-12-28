@@ -1,3 +1,6 @@
+import {gradeResponse,legacySupplement,noteRequest} from './grading.js'
+export {containsGrade} from './grading.js'
+
 // The journal is DSH's. Rebuild the entire teaching view from committed, visible messages.
 // A native user reading the same session sees ordinary Markdown, never an opaque tool payload.
 export const confidenceStops = [0, 30, 50, 70, 90, 100]
@@ -16,10 +19,14 @@ export function courseFromText(text) {
   } catch { /* An ordinary message isn't a course binding. */ }
 }
 
+function textParts(content) {
+  return content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(p => p.text).join('\n')
+}
+
 function visible(content) {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
-  return content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(p => p.text).join('\n').trim()
+  return textParts(content).trim()
 }
 
 // The first real user event owns the binding, even when it contained
@@ -63,7 +70,10 @@ export function messages(entries) {
     if (who === 'user') replyTo = seq
     else if (data.interrupted) replyTo = null
     const content = who === 'user' ? data.content : data.message?.content
-    const text = visible(content)
+    // Keep the existing normalized journal bytes. Preserve indentation
+    // separately so trimming a text block cannot promote a code example.
+    const parts=Array.isArray(content) ? textParts(content) : undefined
+    const text = parts===undefined ? visible(content) : parts.trim()
     if (!text) continue
     seen.add(seq)
     const row = {id:seq, who, text, time, interrupted:!!data.interrupted}
@@ -71,7 +81,18 @@ export function messages(entries) {
       row.replyTo = turn != null && data.turn != null && turn !== data.turn ? null : replyTo
       // A tool preamble is not the teacher's final response. Keep only that
       // distinction, never the tool's name, arguments or result.
-      if (Array.isArray(content) && content.some(p=>p?.type==='tool-call')) row.continues = true
+      if (Array.isArray(content)) {
+        const tool=content.findLastIndex(p=>p?.type==='tool-call')
+        const final=tool<0?parts:textParts(content.slice(tool+1))
+        if(/^(?:[ \t]*\r?\n)*(?: {4}|\t)/u.test(final))row.indented=true
+        if(tool>=0){
+          // Older hosts also commit final text after a tool block in the
+          // same message. Never use the tool preamble as a final verdict.
+          const tail=final.trim()
+          if(tail)row.gradeStart=text.length-tail.length
+          else row.continues=true
+        }
+      }
     }
     rows.push(row)
   }
@@ -137,15 +158,9 @@ export function teachingText(text) {
     return ' '.repeat(line.length)
   })
 }
-const quizHeader = /^[ \t]{0,3}(?:#{1,6}[ \t]*|\*\*|【)(?:\*\*)?[ \t]*(随堂题|摸底题|复测题|练习题|课堂提问|单选题|多选题|思考题|自由作答题|本次问题|诊断题|小测验|小测|提问|问题)(?=[·｜|：:（( \t*)】\-]|$)(?:[ \t]*[·｜|：:（( -]?[ \t]*(单选|多选|简答|自由作答|判断|问答)题?[）)]?)?[ \t]*(?:\*\*|】)?[ \t]*[：:]?[ \t]*/mu
-const gradeHeader = /^[ \t]{0,3}(?:#{1,6}[ \t]*|\*\*|【)?(?:\*\*)?(?:批改|判定|判题|作答反馈|复测结果|反馈)[ \t]*[·\-|｜:： ]+[ \t]*(?:\*\*)?(需复习|需要复习|待复测|错误|部分正确|未通过|正确|通过|答对了|答错了)(?:\*\*|】)?(?:[ \t，,。！!：:]|$)/mu
-const noteHeader = /^[ \t]{0,3}(?:#{1,6}[ \t]*|\*\*|【)(?:\*\*)?(?:课堂笔记|本课小结|课堂小结|学习笔记)/mu
+const quizHeader = /^[ \t]{0,3}(?:#{1,6}[ \t]*|\*\*|【)(?:\*\*)?[ \t]*(随堂题|摸底题|复测题|练习题|课堂提问|单选题?|多选题?|简答题?|自由作答题?|思考题|本次问题|诊断题|小测验|小测|提问|问题)(?=[·｜|：:（( \t*)】\-]|$)(?:[ \t]*[·｜|：:（( -]?[ \t]*(单选|多选|简答|自由作答|判断|问答)题?(?=[ \t*）)】：:]|$)[）)]?)?[ \t]*(?:\*\*|】)?[ \t]*[：:]?[ \t]*/mu
 const option = /^\s*(?:[-*]\s+)?(?:\*\*)?[(（]?([A-H])(?:[.．、:：)）]|\*\*[.．、:：)）])[ \t]*(?:\*\*)?[ \t]*(.+)$/u
 const stop = /^[ \t]{0,3}(?:#{1,6}[ \t]*|\*\*)?(?:参考答案|答案|正确选项|解析|提示|解答)(?:[：:\s]|$)/mu
-
-export function containsGrade(text) {
-  return gradeHeader.test(text)
-}
 
 export function extractQuestion(text, manual = false, masked = teachingText(text)) {
   const header = quizHeader.exec(masked)
@@ -155,7 +170,11 @@ export function extractQuestion(text, manual = false, masked = teachingText(text
   const content = text.slice(start,start+end).trim()
   if (!content || content.length > 16000) return
   const lines = content.split(/\r?\n/u)
-  const lead = lines.findIndex(s => option.test(s))
+  const kind = header?.[1] || '随堂题'
+  const mode = /^(单选|多选|简答|自由作答)题?$/u.exec(kind)?.[1] || header?.[2]
+  // In an open question, lettered lines are part of the text to discuss.
+  const open = mode === '简答' || mode === '自由作答' || mode === '问答'
+  const lead = open ? -1 : lines.findIndex(s => option.test(s))
   const choices = []
   if (lead > 0) {
     for (const line of lines.slice(lead)) {
@@ -172,15 +191,16 @@ export function extractQuestion(text, manual = false, masked = teachingText(text
   if (choices.length < 2) choices.length = 0
   const stem = (choices.length ? lines.slice(0,lead).join('\n') : content).trim()
   if (!stem) return
-  const multiple = !!choices.length && /多选|选择所有|所有正确|不止一项/u.test((header?.[0] || '') + stem)
-  return {stem,choices,multiple,kind:header?.[1] || '随堂题',intro:header ? text.slice(0,header.index).trim() : ''}
+  const multiple = !!choices.length && (mode ? mode === '多选' : /多选|选择所有|所有正确|不止一项/u.test(stem))
+  return {stem,choices,multiple,kind,intro:header ? text.slice(0,header.index).trim() : ''}
 }
 
 export function learnerText(text) {
   if (/^【跨端复测 #[a-f0-9]{64}】/u.test(text)) return '换一道题复测 · 同步错题'
-  const action = /^【(作答|先问老师|复测|跳过|我还不会|转为题卡) #\d+】/u.exec(text)
+  const action = /^【(作答|先问老师|复测|跳过|我还不会|转为题卡|补充批改) #(\d+)】/u.exec(text)
   if (!action) return text.startsWith('【整理课堂笔记】') ? '整理并保存课堂笔记' : text
   switch (action[1]) {
+    case '补充批改': return '补充批改 · #'+action[2]
     case '先问老师': return '追问 · '+text.slice(text.indexOf('\n')+1).trim()
     case '作答': return text.slice(action[0].length).trim() || '已交卷'
     case '复测': return /^【复测 #\d+】 先保留未答题 #\d+，/u.test(text) ? '暂存当前题，先换题复测' : '换一道题复测'
@@ -197,9 +217,15 @@ export function resultLabel(q) {
 export function actionText(kind, question, {picks=[], thought='', confidence=50, pendingId} = {}) {
   const tag = '【' + kind + ' #' + question.id + '】'
   if (kind === '作答') {
+    if (!Array.isArray(picks) || picks.some(letter => !question.choices.some(c => c.letter === letter)))
+      throw Error('草稿里有不属于本题的选项，请重新作答。')
+    if (question.choices.length && (!picks.length || (!question.multiple && picks.length !== 1)))
+      throw Error(question.multiple ? '请至少选择一项。' : '单选题只能选择一项。')
+    if (!question.choices.length && !thought.trim()) throw Error('请先填写回答。')
     const answer = question.choices.filter(c => picks.includes(c.letter)).map(c => c.letter + '. ' + c.text)
     return [tag, answer.length && '选择：' + answer.join('；'), '把握度：' + confidence + '%', thought.trim() && '思路：' + thought.trim()].filter(Boolean).join('\n')
   }
+  if (kind === '补充批改') return tag + ' 请只核对本会话中【作答 #'+question.id+'】及对应原题。首行单独写「### 批改 · 正确」或「### 批改 · 需复习」，再说明依据。找不到原题或原作答时请说明，不要猜测。保留当前题，不另出题。'
   if (kind === '先问老师') return tag + ' 先别判分或换题，解惑后留在原题。\n' + thought.trim()
   if (kind === '复测') {
     const pause = Number.isSafeInteger(pendingId) ? '先保留未答题 #'+pendingId+'，不要批改或跳过它。复测批改后回到原题，不另出题。' : ''
@@ -210,9 +236,12 @@ export function actionText(kind, question, {picks=[], thought='', confidence=50,
   throw new Error('未知的课堂操作')
 }
 
-export function project(rows, onDetachedReview) {
+export function project(rows, onDetachedReview, onIgnoredGrade) {
   const questions = [], transcript = [], notes = [], map = new Map()
-  let pending, grading, nativeAnswer, helped, parked, hintFor, ask = false
+  // A question may remain ungraded for many turns. Only the specific
+  // user event requesting a grade can authorize a reply to resolve it.
+  let pending, awaiting, gradeRequest, helped, parked, hintFor, ask = false
+  let takingNotes=false
   let request, legacyShared
   for (const row of rows) {
     const copy = {...row}
@@ -220,36 +249,45 @@ export function project(rows, onDetachedReview) {
     if (row.who === 'user') {
       hintFor = undefined
       request = undefined
+      gradeRequest = undefined
+      helped = undefined
       const meta = courseFromText(row.text)
+      takingNotes = meta?.intent==='整理课堂笔记' || noteRequest(row.text)
       if (meta) {
         copy.start = meta
         legacyShared = undefined
       }
       const shared = /^【跨端复测 #([a-f0-9]{64})】/u.exec(meta?.topic ?? row.text)
-      if (shared && !pending && !grading && !parked) {
+      if (shared && !pending && !awaiting && !parked) {
         request = {source:row.id, sharedRetry:shared[1]}
         if (onDetachedReview) legacyShared = shared[1]
         ask = false
         continue
       }
-      if (meta) continue
-      const cmd = /^【(作答|先问老师|复测|跳过|我还不会|转为题卡) #(\d+)】/u.exec(row.text)
+      if (meta || takingNotes) continue
+      const cmd = /^【(作答|先问老师|复测|跳过|我还不会|转为题卡|补充批改) #(\d+)】/u.exec(row.text)
       if (!cmd) {
-        nativeAnswer = pending && !row.text.startsWith('【') ? row : undefined
+        if(row.text===legacySupplement){
+          // The old prompt allowed a follow-up quiz in this same reply.
+          if(awaiting && !pending)gradeRequest={source:row.id,target:awaiting}
+          continue
+        }
+        if(pending && !row.text.startsWith('【'))gradeRequest={source:row.id,target:pending,native:row}
         ask = !!pending
         continue
       }
-      nativeAnswer = undefined
       const target = map.get(Number(cmd[2]))
       const kind = cmd[1]
       copy.action = kind
-      if (kind === '转为题卡' && !pending) {
+      if (kind === '补充批改') {
+        if(target?.status==='待批改')gradeRequest={source:row.id,target,supplement:true}
+      } else if (kind === '转为题卡' && !pending) {
         const origin = transcript.find(m => m.who === 'teacher' && m.id === Number(cmd[2]))
         const q = origin && extractQuestion(origin.text,true)
         if (q && !target) add(origin,q)
         ask = true
       } else if (kind === '复测') {
-        if (!target || target.status !== '待复测' || target.passed || parked || grading) continue
+        if (!target || target.status !== '待复测' || target.passed || parked || awaiting) continue
         const pause = /^【复测 #\d+】 先保留未答题 #(\d+)，/u.exec(row.text)
         const pauseId = pause ? Number(pause[1]) : undefined
         if (pauseId !== pending?.id || pending?.parent) continue
@@ -266,10 +304,11 @@ export function project(rows, onDetachedReview) {
         target.answeredAt = row.time
         target.confidence = kind === '作答' ? row.text.match(/把握度：(\d+)%/u)?.[1] : undefined
         target.status = kind === '跳过' ? '已跳过' : kind === '我还不会' ? '待复测' : '待批改'
-        grading = kind === '作答' ? target : undefined
+        awaiting = kind === '作答' ? target : undefined
+        if(awaiting)gradeRequest={source:row.id,target}
         helped = kind === '我还不会' ? target : undefined
         pending = undefined
-        if (!grading && parked) restore()
+        if (!awaiting && parked) restore()
       }
       continue
     }
@@ -277,40 +316,59 @@ export function project(rows, onDetachedReview) {
     // Historical visible-only rows have no replyTo. Accept their immediate
     // reply, but never infer a retest from a later answer or a generic quiz.
     if (row.interrupted || (row.replyTo !== undefined && row.replyTo !== request?.source)) request = undefined
-    if (row.interrupted) continue
+    if (row.interrupted || (row.replyTo !== undefined && row.replyTo !== gradeRequest?.source)) gradeRequest = undefined
+    if (row.interrupted) {
+      takingNotes=false
+      continue
+    }
     const response = request
-    if (!row.continues) request = undefined
+    const grading = gradeRequest
+    if (!row.continues) request = gradeRequest = undefined
     const masked = teachingText(row.text)
-    const result = gradeHeader.exec(masked)
+    const result = gradeResponse(row,masked)
+    const isNote = result.note || takingNotes
+    if(!row.continues)takingNotes=false
+    const valid = grading && result.eligible && !isNote
+    if(result.previous!==undefined && (!valid || result.previous!==result.passed) && onIgnoredGrade){
+      if(awaiting)onIgnoredGrade(awaiting,row,result.previous)
+      else if(grading?.native)onIgnoredGrade({...grading.target,answer:grading.native.text,
+        answeredAt:grading.native.time},row,result.previous)
+    }
+    if (isNote) {
+      gradeRequest = undefined
+      if(result.note)notes.push(row)
+      continue
+    }
     if (helped) {
       helped.feedback = row.text.slice(0,quizHeader.exec(masked)?.index ?? row.text.length).trim()
       helped = undefined
     }
-    if (result && nativeAnswer && pending) {
-      // Only an explicit verdict in the same DSH conversation completes a native reply.
-      grading = pending
-      grading.answer = nativeAnswer.text
-      grading.answeredAt = nativeAnswer.time
-      pending = nativeAnswer = undefined
-      ask = false
-    }
-    if (result && grading && !ask) {
-      const passed = ['正确','通过','答对了'].includes(result[1])
-      grading.status = passed ? '正确' : '待复测'
-      grading.gradedAt = row.time
-      grading.feedback = row.text.slice(result.index).split(/\n(?=#{1,5} )/u,1)[0].trim()
-      if (passed && grading.parent) {
+    if (valid) {
+      gradeRequest=undefined
+      const {target,native}=grading
+      if(native){
+        target.answer=native.text
+        target.answeredAt=native.time
+        pending=undefined
+        ask=false
+      }
+      target.status = result.passed ? '正确' : '待复测'
+      target.gradedAt = row.time
+      target.feedback = row.text.slice(result.index).split(/\n(?=#{1,6} )/u,1)[0].trim()
+      if (result.passed && target.parent) {
         for (const q of questions) {
-          if ((q.id === grading.parent || q.parent === grading.parent) && q.status === '待复测') q.passed = true
+          if ((q.id === target.parent || q.parent === target.parent) && q.status === '待复测') q.passed = true
         }
       }
-      grading = undefined
-      if (parked) restore()
+      // A teacher may have issued another card instead of grading the
+      // retest. Completing that active card resumes the original draft.
+      // A supplement for some older answer never displaces a live card.
+      if (target===awaiting || native) {
+        awaiting = undefined
+        if (parked && !pending) restore()
+      }
     }
-    if (noteHeader.test(masked)) {
-      notes.push(row)
-      continue
-    }
+    if (grading?.supplement || result.example) continue
     const quiz = extractQuestion(row.text,false,masked)
     const retest = quiz?.kind === '复测题' ? response : undefined
     if (quiz) request = undefined
@@ -319,7 +377,7 @@ export function project(rows, onDetachedReview) {
       parked.status = '稍后作答'
       pending = undefined
     }
-    if (!quiz && !result && !pending && !grading && /[?？]|下列|请[回选写判简解计算说明]|^A[.、．]/mu.test(masked)) copy.canPractice = true
+    if (!quiz && result.index===undefined && !pending && !awaiting && /[?？]|下列|请[回选写判简解计算说明]|^A[.、．]/mu.test(masked)) copy.canPractice = true
     if (quiz && !pending && !ask) add(copy,quiz,retest)
   }
   function add(row,q,retest) {
@@ -332,7 +390,7 @@ export function project(rows, onDetachedReview) {
     row.question = pending
     questions.push(pending)
     map.set(row.id,pending)
-    grading = undefined
+    awaiting = undefined
     ask = false
   }
   function restore() {
@@ -342,7 +400,8 @@ export function project(rows, onDetachedReview) {
     ask = false
   }
   const missed = questions.filter(q => q.status === '待复测' && !q.passed && !(q.parent && map.has(q.parent)))
-  return {questions, transcript, pending, parked, missed, notes, grading}
+  const ungraded=questions.filter(q=>q.status==='待批改')
+  return {questions, transcript, pending, parked, missed, notes, ungraded, awaiting, grading:awaiting??ungraded.at(-1)}
 }
 
 export function notebook(course, state) {

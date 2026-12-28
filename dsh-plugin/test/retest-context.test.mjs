@@ -151,6 +151,14 @@ test('a missing or unavailable book cannot replay answers on recovery, later for
   assert.match(await ordinary('继续学习'),/OLD-EXPLANATION/u)
 })
 
+test('supplementary grading never attaches foreign answers to a local request',async t=>{
+  const source=lessonProjection('outside',[user(0,opening),teacher(1,'OLD-GRADE')])
+  source.attempts=[quiz]
+  const send=host(t,source)
+  assert.equal(await send('【补充批改 #2】请只核对原作答。'),undefined)
+  assert.match(await send('继续学习'),/OLD-GRADE/u)
+})
+
 test('after host restart only the replayed shared card suppresses history on help or submission',async t=>{
   const source=lessonProjection('outside',[user(0,opening),teacher(1,'OLD-EXPLANATION')])
   source.attempts=[quiz]

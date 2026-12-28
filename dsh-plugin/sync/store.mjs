@@ -7,7 +7,7 @@ import path from 'node:path'
 import {validBinding, validRoot} from '../src/course-files.js'
 import {noteSections} from './sections.mjs'
 import {evidenceTimes,mergeEvidence,noteVersion} from './evidence.mjs'
-import {currentReviews, decideRepair, detectRepairs, repairIndex, repairVersions,
+import {currentReviews, decideRepair, detectRepairs, ignoreOldVerdicts, repairIndex, repairVersions,
   reviewChanges, reviewRule, sameJournal, withdrawn} from './review-repair.mjs'
 
 export const digest = value => createHash('sha256').update(value).digest('hex')
@@ -103,11 +103,13 @@ function saveReview(db, course, key, value, expected, replay=false) {
   return value
 }
 
+const sourceHash=({directory,title,kind},payload,reviews)=>digest(JSON.stringify([directory,title,kind,payload,reviews]))
+
 function serialize(snap,previous,saved) {
-  const {directory,title,kind,rows,attempts,mastery,plan,progress,projection,noteFiles,reviews}=snap
+  const {rows,attempts,mastery,plan,progress,projection,noteFiles,reviews}=snap
   const payload=JSON.stringify({rows,attempts,mastery,plan,progress,projection,noteFiles,...evidenceTimes(snap,previous,saved)})
   check(Buffer.byteLength(payload)<=64*1024*1024)
-  return {payload,hash:digest(JSON.stringify([directory,title,kind,payload,reviews]))}
+  return {payload,hash:sourceHash(snap,payload,reviews)}
 }
 
 function publishNotes(db,root,snap) {
@@ -149,7 +151,7 @@ function publish(db, snap, target, root) {
     check(target===undefined)
     return publishNotes(db,root,snap)
   }
-  const projection=channel==='plugin' && snap.projection===2 ? 2 : undefined
+  const projection=channel==='plugin' && [2,3].includes(snap.projection) ? snap.projection : undefined
   const compare=(plan && snap.planTime==null) || (progress && snap.progressTime==null)
   const lookup=()=>db.prepare('SELECT course,channel,hash'+(compare?',updated,body':'')+' FROM source WHERE id=?').get(source)
   const submission={...snap,kind,reviews,projection,noteFiles:undefined}
@@ -173,15 +175,19 @@ function put(db, snap, payload, hash, target) {
     check(channel==='desktop' && validId(target) && db.prepare('SELECT 1 FROM course WHERE id=?').get(target))
     check((!old || old.course===target) && (!mapped || mapped.course===target))
   }
-  let previous
+  let previous,priorBody
   if(old){
     check(old.channel===channel)
     if (old.hash===hash || old.revision>revision) return old.course
     if(channel==='plugin'){
-      if(snap.projection===2)previous=JSON.parse(db.prepare('SELECT body FROM source WHERE id=?').get(source).body)
-      // A schema upgrade may reproject the same immutable journal exactly
-      // once. Never accept a different transcript at the same revision.
-      if(old.revision===revision && (!previous || previous.projection || !sameJournal(previous,snap.rows)))return old.course
+      if(snap.projection){
+        priorBody=db.prepare('SELECT body FROM source WHERE id=?').get(source).body
+        previous=JSON.parse(priorBody)
+      }
+      // The opening row omits its directory. At the same revision an
+      // upgrade must match both the original transcript and a known binding.
+      if(old.revision===revision && (!previous || (previous.projection??1)>=snap.projection ||
+        mapped?.course!==old.course || !sameJournal(previous,snap.rows)))return old.course
     }
     check(!mapped || mapped.course===old.course)
   }
@@ -194,7 +200,20 @@ function put(db, snap, payload, hash, target) {
     db.prepare('UPDATE course SET directory=?, title=?, kind=? WHERE id=?').run(directory,title,kind,id)
   }
   db.prepare('INSERT OR REPLACE INTO source VALUES(?,?,?,?,?,?,?)').run(source,id,channel,revision,updated,hash,payload)
-  if(previous && !previous.projection)detectRepairs(db,id,previous,snap,()=>contents(db,id).attempts)
+  if(previous && (previous.projection??1)===1)detectRepairs(db,id,previous,snap,()=>contents(db,id).attempts)
+  if(previous && (previous.projection??1)<3 && snap.projection===3 && snap.ignoredReviews?.length){
+    // Shared reviews were included in the source hash, but not its stored
+    // body. Prove the old association before overriding any shared outcome.
+    let emitted=snap.legacyReviews
+    if(emitted && old.revision<revision){
+      // The first replay may already include more reviews. Use timestamps
+      // only to narrow the candidates. The complete hash must still match.
+      const times=new Set(previous.rows.map(row=>row.time))
+      emitted=emitted.filter(({review})=>times.has(review.time))
+    }
+    const verified=emitted?.length && old.hash===sourceHash(snap,priorBody,emitted)
+    ignoreOldVerdicts(db,id,previous,snap,verified)
+  }
   for(const q of attempts)if(q.review)saveReview(db,id,q.id,q.review,undefined,true)
   if(reviews.length) {
     const ids=new Set(contents(db,id).attempts.map(q=>q.id))
