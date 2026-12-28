@@ -7,10 +7,10 @@ import {pathToFileURL} from 'node:url'
 import {createHash} from 'node:crypto'
 
 const {values:args}=parseArgs({options:{
-  smoke:{type:'boolean'},out:{type:'string'},plugin:{type:'string'},help:{type:'boolean',short:'h'},
+  smoke:{type:'boolean'},'check-retention':{type:'boolean'},out:{type:'string'},plugin:{type:'string'},help:{type:'boolean',short:'h'},
 }})
 if(args.help){
-  console.log('node dsh-plugin/bench/retry-projection.mjs [--plugin DIR] [--out FILE.json] [--smoke]')
+  console.log('node dsh-plugin/bench/retry-projection.mjs [--plugin DIR] [--out FILE.json] [--smoke] [--check-retention]')
   process.exit(0)
 }
 const format='learnharness-retry-projection-v1'
@@ -108,6 +108,10 @@ function scenario(mode,n){
 const sizes=args.smoke?[10]:[250,500,1000]
 for(const n of sizes)result.scenarios.push(scenario('retry',n))
 result.scenarios.push(scenario('direct',args.smoke?20:1000))
+// The standard fixture fits as a compact view. Larger bodies or another
+// lesson using the budget may deliberately prevent retention in real use.
+result.retentionPassed=result.scenarios.every(s=>s.reused===runs)
+if(args['check-retention'] && !result.retentionPassed)process.exitCode=1
 result.finished=new Date()
 const report=JSON.stringify(result,null,2)+'\n'
 if(out)fs.writeFileSync(out,report)
