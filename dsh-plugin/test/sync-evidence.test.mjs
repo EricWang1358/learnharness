@@ -173,3 +173,60 @@ test('Paired notes do not date either field by notebook edits, nor the other fie
   update('上次停在第三节',7)
   assert.equal(book(db=>db.view(id).progress),'上次停在第三节')
 })
+
+test('Tied dialogue, attempts and mastery keep source order without sorting full transcripts in SQLite',t=>{
+  const {book}=fixture(t)
+  const session=(key,updated)=>({
+    source:key.repeat(64),channel:'plugin',directory:'DSHLearn/数学',title:'数学',updated,revision:1,
+    rows:[{who:'teacher',time:10,text:key}],mastery:[{time:10,name:key}],
+    attempts:[{id:key.repeat(64),time:10,question:key}],
+  })
+  const id=book(b=>{
+    const course=b.publish(session('a',40))
+    assert.equal(b.publish(session('0',40)),course)
+    assert.equal(b.publish(session('f',20)),course)
+    return course
+  })
+  const original=DatabaseSync.prototype.prepare
+  const plans=[]
+  t.mock.method(DatabaseSync.prototype,'prepare',function(sql,...args){
+    if(/\bbody\b/i.test(sql) && /\bFROM source\b/i.test(sql)){
+      assert.equal(this.isTransaction,true)
+      const plan=original.call(this,'EXPLAIN QUERY PLAN '+sql).all()
+      plans.push(plan.map(row=>row.detail))
+    }
+    return original.call(this,sql,...args)
+  })
+  for(const [exclude,order] of [[undefined,['f','0','a']],['0'.repeat(64),['f','a']]]){
+    book(b=>{
+      const snapshot=b.view(id,exclude)
+      assert.deepEqual(snapshot.rows.map(row=>row.text),order)
+      assert.deepEqual(snapshot.attempts.map(q=>q.question),order)
+      assert.deepEqual(snapshot.mastery.map(m=>m.name),order)
+      assert.deepEqual(b.retestSnapshot(id,exclude).questions.map(q=>q.question),order)
+    })
+  }
+  assert.equal(plans.length,4)
+  for(const plan of plans)assert.doesNotMatch(plan.join('\n'),/TEMP B-TREE FOR ORDER BY/i)
+})
+
+test('historical source keys and nonnumeric clocks retain native SQLite ordering',t=>{
+  const {book,dbFile}=fixture(t)
+  const make=letter=>({
+    source:letter.repeat(64),channel:'plugin',directory:'DSHLearn/数学',title:'数学',updated:40,revision:1,
+    rows:[{who:'teacher',time:10,text:letter}],mastery:[],attempts:[],
+  })
+  const id=book(b=>b.publish(make('a')))
+  for(const letter of ['b','c'])assert.equal(book(b=>b.publish(make(letter))),id)
+  // UTF-8 and UTF-16 order these two keys differently. SQLite puts text
+  // clocks after numeric ones regardless of the source ID.
+  const db=new DatabaseSync(dbFile)
+  try{
+    const patch=db.prepare('UPDATE source SET id=?,updated=? WHERE id=?')
+    patch.run('𠀀',40,'a'.repeat(64))
+    patch.run('本',40,'b'.repeat(64))
+    patch.run('0'.repeat(64),'old','c'.repeat(64))
+  }finally{db.close()}
+  const rows=book(b=>b.view(id)).rows
+  assert.deepEqual(rows.map(r=>r.text),['b','a','c'])
+})
