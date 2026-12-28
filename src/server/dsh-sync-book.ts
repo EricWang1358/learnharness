@@ -1,4 +1,4 @@
-import type { Attempt, History, Review } from "../../dsh-plugin/sync/schema.mjs";
+import type { History, Review } from "../../dsh-plugin/sync/schema.mjs";
 import { withBook, type Book } from "../../dsh-plugin/sync/store.mjs";
 import { teacherContext } from "../../dsh-plugin/sync/context.mjs";
 import { classroomDesktop, courses, hashText, validId, type CourseDirectory, type CourseEntry, type SpaceIndex } from "./dsh-workspaces.ts";
@@ -39,12 +39,14 @@ export function sharedTeacherContext(course: string) {
 	try { return teacherContext(sharedHistory(courses, course)); } catch { return ""; }
 }
 
-export function sharedAttempts(directory: CourseDirectory, course: string, index?: SpaceIndex): Attempt[] {
-	return sharedHistory(directory, course, index)?.attempts ?? [];
+export function sharedRetestSnapshot(directory: CourseDirectory, course: string, index: SpaceIndex) {
+	try {
+		return useCourseBook(directory, course, (book, id) => book.retestSnapshot(id, desktopSource(course)), index);
+	} catch { return; }
 }
 
-export function reviewState(directory: CourseDirectory, course: string, local: Record<string, Review>, bindings?: Record<string, string>) {
+export function reviewState(directory: CourseDirectory, course: string, local: Record<string, Review>, bindings?: Record<string, string>, index?: SpaceIndex) {
 	try {
-		return useCourseBook(directory, course, (book, id) => book.reviewState(id, local, bindings));
+		return useCourseBook(directory, course, (book, id) => book.reviewState(id, local, bindings), index);
 	} catch { return; } // Preserve local work while the shared drive is offline.
 }

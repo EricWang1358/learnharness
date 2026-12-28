@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import { withBook, workspaceKey, type Book } from "../../dsh-plugin/sync/store.mjs";
+import { exerciseVersion, withBook, workspaceKey, type Book } from "../../dsh-plugin/sync/store.mjs";
 import type { Submission } from "../../dsh-plugin/sync/schema.mjs";
 import type { ChatRecord } from "../../src/core/contracts/chat.ts";
 import type { RetestAttempt, RetestItem, RetestPage } from "../../src/core/dsh-workspace.ts";
 import { ClassroomSync } from "../../src/server/dsh-classroom-sync.ts";
-import { retestRequest } from "../../src/server/dsh-retest.ts";
+import { getRetestBatch, retestRequest } from "../../src/server/dsh-retest.ts";
 import { readRetests } from "../../src/server/dsh-retest-store.ts";
 import { CourseDirectory, hashText } from "../../src/server/dsh-workspaces.ts";
 
@@ -445,3 +445,78 @@ for (const [problem, value] of Object.entries({
 		} finally { db.close(); }
 	});
 }
+
+// A list/detail must never combine a question from one shared revision
+// and a grade from another. Each request must still observe later changes.
+for (const action of ["retest-list", "retest-detail", "batch"]) {
+	test("one shared snapshot per course for " + action, async t => {
+		const { directory, request, course, first, second, chats, snap, key, book, file } = await fixture(t);
+		const source = { ...snap, revision: 2, attempts: snap.attempts.map(q => ({ ...q, context: "Unique shared source probe" })) };
+		book(b => b.publish(source));
+		const bindings = Object.fromEntries(source.attempts.map(q => [q.id, exerciseVersion(q)]));
+		const original = { time: 15, outcome: "independent", answer: "原始记录" } satisfies RetestAttempt;
+		fs.writeFileSync(file, JSON.stringify({ version: 1, attempts: { [first]: original }, bindings: { [first]: bindings[first] } }));
+		const read = directory.read.bind(directory);
+		const parse = JSON.parse;
+		let reads = 0, decoded = 0;
+		t.mock.method(directory, "read", () => { reads++; return read(); });
+		t.mock.method(JSON, "parse", (text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
+			if (typeof text === "string" && text.includes("Unique shared source probe")) decoded++;
+			return parse(text, reviver);
+		});
+		if (action === "batch") {
+			const items = getRetestBatch(directory, chats, [{ course, id: second }, { course, id: first }]);
+			assert.deepEqual(items.map(i => i.id), [second, first]);
+			assert.deepEqual(items[1]?.last, original);
+		} else if (action === "retest-list") {
+			const result = request({ action, status: "passed" }) as RetestPage;
+			assert.equal(result.total, 1);
+			assert.ok(!JSON.stringify(result).includes(original.answer));
+		} else {
+			const detail = request({ action, course, id: first }) as RetestItem;
+			assert.deepEqual(detail.last, original);
+		}
+		assert.equal(decoded, 1);
+		assert.equal(reads, 1);
+		assert.equal(book(b => b.bySource(source.source)), key);
+	});
+}
+
+test("a competing review between question lookup and journal read is visible on the next request only", async t => {
+	const { directory, request, course, first, book, key, file, legacy } = await fixture(t);
+	legacy({});
+	const read = fs.readFileSync;
+	let published = false;
+	const updated = { time: 25, outcome: "independent", answer: "来自另一端" } satisfies RetestAttempt;
+	t.mock.method(fs, "readFileSync", (...args: Parameters<typeof fs.readFileSync>) => {
+		if (!published && args[0] === file) {
+			published = true;
+			book(b => b.review(key, first, updated));
+		}
+		return read(...args);
+	});
+	const detail = () => request({ action: "retest-detail", course, id: first }) as RetestItem;
+	assert.equal(detail().last, undefined);
+	assert.ok(published);
+	assert.deepEqual(detail().last, updated);
+	assert.deepEqual(readRetests(directory, course)[first], updated);
+});
+
+test("a filter with no matching questions leaves unrelated damaged journal bytes alone", async t => {
+	const { request, file } = await fixture(t);
+	fs.writeFileSync(file, "{");
+	const result = request({ action: "retest-list", query: "不会匹配的内容" }) as RetestPage;
+	assert.equal(result.total, 0);
+	assert.equal(fs.readFileSync(file, "utf8"), "{");
+});
+
+test("an exported desktop question is not duplicated in the foreign retest list", async t => {
+	const { request, course, snap, book, key } = await fixture(t);
+	const desktop = { ...snap, channel: "desktop" as const, source: hashText("desktop/" + course), attempts: [
+		{ ...snap.attempts[0]!, id: hashText("desktop-original"), question: "本机另一个原题" },
+	] };
+	book(b => b.publish(desktop, key));
+	const list = request({ action: "retest-list" }) as RetestPage;
+	assert.equal(list.total, 2);
+	assert.ok(!JSON.stringify(list).includes("本机另一个原题"));
+});
