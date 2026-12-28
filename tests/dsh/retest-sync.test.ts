@@ -13,7 +13,7 @@ import { getRetestBatch, retestRequest } from "../../src/server/dsh-retest.ts";
 import { deliverRetests, readRetests, retestJournal } from "../../src/server/dsh-retest-store.ts";
 import { CourseDirectory, hashText } from "../../src/server/dsh-workspaces.ts";
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, peer?: string) {
 	const sandbox = fs.realpathSync.native(tmpdir());
 	const parent = fs.mkdtempSync(join(sandbox, "lh-review-sync-"));
 	t.after(() => {
@@ -31,10 +31,11 @@ async function fixture(t: TestContext) {
 		getChat: (id: string) => records.get(id) ?? null,
 		listChats: () => [...records.values()],
 		createChat(title: string) {
-			assert.equal(records.size, 0);
+			const id = records.size ? peer : course;
+			assert.ok(id && !records.has(id));
 			const createdAt = new Date().toISOString();
-			const record: ChatRecord = { id: course, title, createdAt, updatedAt: createdAt, messages: [] };
-			records.set(course, record);
+			const record: ChatRecord = { id, title, createdAt, updatedAt: createdAt, messages: [] };
+			records.set(id, record);
 			return record;
 		},
 		deleteChat: (id: string) => records.delete(id),
@@ -153,6 +154,37 @@ test("repeating a submission after a lost acknowledgement reconciles the existin
 	assert.deepEqual(save(first), saved);
 	assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).pending, []);
 	assert.equal(book(b => b.version(key)), version);
+});
+
+test("one unreadable journal has an explicit scope while a healthy course delivers and local evidence survives", async t => {
+	const peer = "peer";
+	const { first, second, save, bridge, book, key, passed, directory, file, course, snap } = await fixture(t, peer);
+	const other = hashText("other");
+	const peerKey = book(b => b.publish({ ...snap, title: "几何", directory: "DSHLearn/几何", source: hashText("plugin/peer"),
+		attempts: [{ id: other, question: "示例", grade: "incorrect", time: 10 }] }));
+	assert.equal((await bridge.refresh()).added, 1);
+	const good = { time: 20, outcome: "independent", answer: "private answer" };
+	const raw = JSON.stringify({ version: 1, attempts: { [first]: good, [second]: { ...good, time: -1 } }, pending: [first] });
+	const peerFile = join(directory.folder, "retest-" + hashText(peer) + ".json");
+	fs.writeFileSync(file, raw);
+	fs.writeFileSync(peerFile, JSON.stringify({ version: 1, attempts: { [other]: good }, pending: [other] }));
+	const receipt = await bridge.refresh();
+	assert.equal(receipt.unavailable, 1);
+	assert.deepEqual(receipt.unavailableRetests, [course]);
+	assert.deepEqual(receipt.pendingRetests, {});
+	assert.ok(!JSON.stringify(receipt).includes(good.answer));
+	assert.throws(() => save(second), /无法读取本课复测记录/u);
+	assert.equal(fs.readFileSync(file, "utf8"), raw);
+	assert.equal(book(b => b.reviews(key)[first]), undefined);
+	assert.equal(book(b => b.reviews(peerKey)[other]?.answer), good.answer);
+	assert.equal(passed().total, 2);
+
+	// Simulate an explicit local repair. Only now can this file be acknowledged.
+	fs.writeFileSync(file, JSON.stringify({ version: 1, attempts: { [first]: good }, pending: [first] }));
+	const recovered = await bridge.refresh();
+	assert.deepEqual(recovered.unavailableRetests, []);
+	assert.deepEqual(recovered.pendingRetests, {});
+	assert.equal(book(b => b.reviews(key)[first]?.answer), good.answer);
 });
 
 test("a malformed delivery journal is reported and never replaced", async t => {

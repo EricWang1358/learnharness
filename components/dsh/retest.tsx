@@ -26,8 +26,12 @@ export function RetestDialog({ initialSpace, initialGoal, close }: { initialSpac
 	const t = useUiText();
 	const w = useWorkspace()!;
 	const [space, setSpace] = useState(initialSpace);
-	const pending = Object.entries(w.pendingRetests).reduce((total, [course, count]) =>
-		!space || w.state?.courses[course]?.spaceId === space ? total + count : total, 0);
+	let pending = 0, unavailable = 0;
+	for (const [course, status] of Object.entries(w.retestSync)) {
+		if (space && w.state?.courses[course]?.spaceId !== space) continue;
+		if (status === "unavailable") unavailable++;
+		else if (typeof status === "number") pending += status;
+	}
 	const [locked, setLocked] = useState(false);
 	const [offline, setOffline] = useState(false);
 	const [asking, setAsking] = useState(initialGoal !== undefined);
@@ -57,6 +61,9 @@ export function RetestDialog({ initialSpace, initialGoal, close }: { initialSpac
 		{pending > 0 && <small className="px-4 py-2" role="status" data-testid="retest-pending-sync">
 			{t("已保存到本机，{count} 条复测记录待同步。课堂会自动重试。").replace("{count}", String(pending))}
 		</small>}
+		{unavailable > 0 && <small className="ds-error px-4 py-2" role="status" data-testid="retest-unavailable-sync">
+			{t("{count} 门课的本机复测记录无法核验。原文件已保留，请先备份并检查记录。").replace("{count}", String(unavailable))}
+		</small>}
 		<Board key={space} space={space || undefined} close={close} locked={locked} setLocked={setLocked} offline={offline}
 			asking={asking} goal={goal} setGoal={setGoal} />
 	</HostDialog>;
@@ -69,6 +76,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 }) {
 	const t = useUiText();
 	const language = useUiLanguage();
+	const { retestSync } = useWorkspace()!;
 	const [status, select] = useState<RetestStatus>("pending");
 	const [offset, paginate] = useState(0);
 	const [query, filter] = useState("");
@@ -204,7 +212,11 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 									: item.status === "pending" ? reasons[item.reason] : statuses[item.status])}
 								{item.time != null && <time>{new Date(item.time).toLocaleDateString(language === "en" ? "en" : "zh-CN", { month: "short", day: "numeric" })}</time>}
 							</small>
-							<strong>{item.preview}</strong><span title={item.title}>{item.title}</span>
+							<strong>{item.preview}</strong><span title={item.title}>
+								{retestSync[item.course] === "unavailable" ? t("本课需检查") + " · "
+									: typeof retestSync[item.course] === "number" && retestSync[item.course] ? t("本课待同步") + " · " : ""}
+								{item.title}
+							</span>
 						</button></div>)}
 			</div>
 			{page && (offset > 0 || more) && <div className="ds-row ds-retest-pages">
