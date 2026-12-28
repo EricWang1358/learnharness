@@ -16,12 +16,14 @@ import { useUiText } from "@/components/ui-language";
  *  execCommand path is the belt under that: a failed write would otherwise
  *  be a silent no-op, which is exactly what the owner saw. The fallback
  *  also reports whether removing its textarea displaced the keyboard origin. */
-async function copyText(text: string, origin?: HTMLButtonElement): Promise<{ ok: boolean; lostOrigin: boolean }> {
+async function copyText(text: string, isCurrent: () => boolean, origin?: HTMLButtonElement): Promise<{ ok: boolean; lostOrigin: boolean }> {
 	try {
 		await navigator.clipboard.writeText(text);
 		return { ok: true, lostOrigin: false };
 	} catch {
-		/* fall through to the legacy path */
+		// A late refusal must not replace the clipboard after a newer copy,
+		// or change focus after this component has unmounted.
+		if (!isCurrent()) return { ok: false, lostOrigin: false };
 	}
 	try {
 		const heldOrigin = origin?.ownerDocument === document && document.activeElement === origin;
@@ -72,7 +74,10 @@ export function MarkdownCopy({
 }) {
 	const uiText = useUiText();
 	const layers = useOptionalInteractionLayers();
-	const [feedback, setFeedback] = useState<"idle" | "copied" | "failed">("idle");
+	const [feedback, setFeedback] = useState<"idle" | "pending" | "copied" | "failed">("idle");
+	const iconMotion = feedback === "pending" || feedback === "failed"
+		? "transition-none"
+		: "transition-[scale,opacity] duration-[160ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none";
 	const attemptRef = useRef(0);
 	const timerRef = useRef<number | undefined>(undefined);
 	useEffect(() => () => {
@@ -99,27 +104,28 @@ export function MarkdownCopy({
 						const owner = origin && layers?.ownerOf(origin);
 						const foreground = origin && layers?.getTopLayerFor(origin);
 						const attempt = ++attemptRef.current;
+						const isCurrent = () => attempt === attemptRef.current;
 						window.clearTimeout(timerRef.current);
-						setFeedback("idle");
+						setFeedback("pending");
 						const text = getText();
 						if (text === undefined) { setFeedback("failed"); return; }
-						void copyText(text, origin).then(({ ok, lostOrigin }) => {
-							if (attempt !== attemptRef.current) return;
+						void copyText(text, isCurrent, origin).then(({ ok, lostOrigin }) => {
+							if (!isCurrent()) return;
 							// Only undo focus displacement caused by this copy's own temporary selection.
 							if (origin && lostOrigin && doc.activeElement === doc.body && doc.hasFocus?.() !== false &&
 								owner === layers?.ownerOf(origin) && foreground === layers?.getTopLayerFor(origin) &&
 								isInteractionScopeEligible(origin, layers)) origin.focus({ preventScroll: true });
 							setFeedback(ok ? "copied" : "failed");
 							if (ok) timerRef.current = window.setTimeout(() => {
-								if (attempt === attemptRef.current) setFeedback("idle");
+								if (isCurrent()) setFeedback("idle");
 							}, 1500);
 						});
 					}}
 				>
 					<span className="relative flex size-3.5 shrink-0 items-center justify-center">
-						<CheckIcon aria-hidden="true" className={cn("absolute size-3.5 transition-[transform,opacity] duration-[160ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+						<CheckIcon aria-hidden="true" className={cn("absolute size-3.5", iconMotion,
 							feedback === "copied" ? "scale-100 opacity-100" : "scale-75 opacity-0")} />
-						<CopyIcon aria-hidden="true" className={cn("size-3.5 transition-[transform,opacity] duration-[160ms] ease-[var(--lh-ease-apple)] motion-reduce:transition-none",
+						<CopyIcon aria-hidden="true" className={cn("size-3.5", iconMotion,
 							feedback === "copied" ? "scale-75 opacity-0" : "scale-100 opacity-100")} />
 					</span>
 					{toolbar && <span>{uiText(feedback === "failed" ? "Copy failed. Try again." : label)}</span>}

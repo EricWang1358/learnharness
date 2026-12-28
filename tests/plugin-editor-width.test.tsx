@@ -63,11 +63,12 @@ async function fixture(kind: "question" | "practice", initialHint?: WidthHint, {
 	}
 	const tree = () => <AppearanceProvider initialTheme={DEFAULT_THEME} initialAppearance={{ adaptiveQuestions: adaptive }}><Overlay /></AppearanceProvider>;
 	class Observer {
-		constructor(readonly callback: (entries: { contentRect: { height: number } }[]) => void) {}
-		notify = () => this.callback([{ contentRect: { height: 0 } }]);
-		observe() { window.addEventListener("resize", this.notify); }
-		unobserve() { this.disconnect(); }
-		disconnect() { window.removeEventListener("resize", this.notify); }
+		readonly targets = new Set<HTMLElement>();
+		constructor(readonly callback: (entries: { target: HTMLElement; contentRect: { width: number; height: number } }[]) => void) {}
+		notify = () => this.callback([...this.targets].map(target => ({ target, contentRect: { width: target.clientWidth, height: 0 } })));
+		observe(target: HTMLElement) { this.targets.add(target); window.addEventListener("resize", this.notify); }
+		unobserve(target: HTMLElement) { this.targets.delete(target); if (!this.targets.size) this.disconnect(); }
+		disconnect() { this.targets.clear(); window.removeEventListener("resize", this.notify); }
 	}
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.assign(globalThis, { ResizeObserver: Observer });
@@ -81,6 +82,11 @@ async function fixture(kind: "question" | "practice", initialHint?: WidthHint, {
 			}, fetch: async input => Response.json(String(input) === "/api/models" ? { providers: [], models: [], slots: {} } : {}),
 		});
 		return { ...app, state, calls,
+			// The dock applies the most recent observed column width on the next frame.
+			resize: (width: number) => act(async () => {
+				await app.resize(width);
+				await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+			}),
 			close: async () => { try { await app.close(); } finally { restoreObserver(); } },
 			width: () => Number(app.document.querySelector("[data-dock-width]")?.getAttribute("data-dock-width")) || null,
 			editor: () => app.document.querySelector<HTMLElement>("#width-test-editor"),

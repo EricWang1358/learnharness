@@ -145,6 +145,19 @@ function codeButton(f: CopyFixture, label = "Copy code") {
 	return control;
 }
 
+// Both SVGs stay mounted for the crossfade. Check the two opposing visual
+// states, including that an unsuccessful attempt cannot fade out an old check.
+function assertCopyState(control: HTMLButtonElement, state: "idle" | "pending" | "copied" | "failed") {
+	for (const name of ["copy", "check"]) {
+		const icon = control.querySelector(".lucide-" + name);
+		assert.ok(icon);
+		const shown = (name === "check") === (state === "copied");
+		assert.equal(icon.classList.contains("opacity-100"), shown, name + " during " + state);
+		assert.equal(icon.classList.contains("opacity-0"), !shown, name + " during " + state);
+		if (state === "pending" || state === "failed") assert.ok(icon.classList.contains("transition-none"), state);
+	}
+}
+
 // LinkeDOM has no native keyboard default action. Deliver the zero-detail click
 // Chromium dispatches for Enter/Space; the component still uses its native button.
 async function activateByKeyboard(control: HTMLButtonElement) {
@@ -164,10 +177,11 @@ test("a new keyboard copy clears the old check and reports failure without movin
 		const first = "const sample = 1;\n", second = "const sample = 2;\n";
 		await renderCode(f, first, "zh");
 		const control = codeButton(f, "复制代码"), feedback = control.parentElement?.querySelector('[role="status"]');
-		control.focus();
+		assertCopyState(control, "idle");
+		await act(async () => control.focus());
 		await activateByKeyboard(control);
 		const successText = feedback?.textContent;
-		assert.ok(control.querySelector(".lucide-check"));
+		assertCopyState(control, "copied");
 		assert.equal(document.activeElement, control);
 		await renderCode(f, second, "zh");
 		assert.equal(codeButton(f, "复制代码"), control);
@@ -176,9 +190,10 @@ test("a new keyboard copy clears the old check and reports failure without movin
 		const pending = heldWrite();
 		f.setWrite(() => pending.promise);
 		await activateByKeyboard(control);
-		const pendingChecked = !!control.querySelector(".lucide-check"), pendingText = feedback?.textContent;
+		assertCopyState(control, "pending");
+		const pendingText = feedback?.textContent;
 		await act(async () => { pending.reject(new Error("Synthetic clipboard refusal")); });
-		assert.equal(pendingChecked, false, "waiting for the newer write must not show the previous success");
+		assertCopyState(control, "failed");
 		assert.equal(successText, "已复制");
 		assert.equal(pendingText, "");
 		assert.equal(control.parentElement?.querySelector('[role="status"]'), feedback);
@@ -196,7 +211,7 @@ test("a new keyboard copy clears the old check and reports failure without movin
 		await activateByKeyboard(control);
 		assert.deepEqual(f.writes, [first, second, second]);
 		assert.deepEqual(f.fallbackWrites, [second, second]);
-		assert.ok(control.querySelector(".lucide-check"));
+		assertCopyState(control, "copied");
 		assert.equal(feedback.textContent, "已复制");
 		assert.equal(feedback.classList.contains("sr-only"), true);
 		assert.equal(document.activeElement, control);
@@ -228,12 +243,48 @@ test("a delayed earlier success cannot replace newer Copy feedback after the new
 		f.setWrite(async () => { throw new Error("Synthetic latest write refused"); });
 		await activateByKeyboard(control);
 		const newestStatus = feedback?.textContent;
+		assertCopyState(control, "failed");
 		await act(async () => { older.resolve(); });
-		assert.equal(!!control.querySelector(".lucide-check"), false, "old success must not overwrite the newer refusal");
+		assertCopyState(control, "failed");
 		assert.equal(newestStatus, "Copy failed. Try again.");
 		assert.equal(feedback?.textContent, newestStatus);
 		assert.deepEqual(f.writes, [first, second]);
 		assert.deepEqual(f.fallbackWrites, [second]);
+	});
+});
+
+test("an earlier refusal cannot fall back to copying old text after a newer success", async () => {
+	await withCopy(async f => {
+		const older = heldWrite();
+		await renderCode(f, "older\n", "en");
+		const control = codeButton(f);
+		f.setWrite(() => older.promise);
+		await activateByKeyboard(control);
+		await renderCode(f, "newer\n", "en");
+		assert.equal(codeButton(f), control);
+		f.setWrite(async () => {});
+		f.setFallback(true);
+		await activateByKeyboard(control);
+		assertCopyState(control, "copied");
+		await act(async () => { older.reject(new Error("Late refusal")); });
+		assert.deepEqual(f.writes, ["older\n", "newer\n"]);
+		assert.deepEqual(f.fallbackWrites, [], "a stale fallback would replace the newer clipboard contents");
+		assertCopyState(control, "copied");
+		assert.equal(control.parentElement?.querySelector('[role="status"]')?.textContent, "Copied");
+	});
+});
+
+test("a refusal after unmount cannot use the old clipboard fallback", async () => {
+	await withCopy(async f => {
+		const older = heldWrite();
+		await renderCode(f, "older\n", "en");
+		f.setWrite(() => older.promise);
+		f.setFallback(true);
+		await activateByKeyboard(codeButton(f));
+		await f.render(null);
+		await act(async () => { older.reject(new Error("Late refusal")); });
+		assert.deepEqual(f.writes, ["older\n"]);
+		assert.deepEqual(f.fallbackWrites, []);
 	});
 });
 
@@ -245,7 +296,7 @@ test("a keyboard fallback refusal restores focus from its own temporary selectio
 		f.setWrite(async () => { throw new Error("Synthetic modern copy unavailable"); });
 		f.setLegacyFocus(true);
 		f.duringFallback(() => assert.ok(document.activeElement?.matches("textarea")));
-		control.focus();
+		await act(async () => control.focus());
 		await activateByKeyboard(control);
 		assert.equal(document.activeElement === control, true, "loss to our removed temporary selection should return to the keyboard origin");
 		assert.equal(control.parentElement?.querySelector('[role="status"]')?.textContent, "Copy failed. Try again.");
@@ -276,14 +327,14 @@ test("fallback focus repair never overrides another focused control or a covered
 			f.setLegacyFocus(true);
 			f.setWrite(async () => { throw new Error("Synthetic clipboard refusal"); });
 			f.duringFallback(() => elsewhere.focus());
-			control.focus();
+			await act(async () => control.focus());
 			await activateByKeyboard(control);
 			assert.equal(document.activeElement === elsewhere, true, "a different focus during the fallback wins");
 
 			f.duringFallback(() => {});
 			const pending = heldWrite();
 			f.setWrite(() => pending.promise);
-			control.focus();
+			await act(async () => control.focus());
 			await activateByKeyboard(control);
 			document.body.append(overlay);
 			await act(async () => { pending.reject(new Error("Synthetic late refusal")); });
@@ -304,7 +355,7 @@ test("pointer copy and a keyboard origin already left before fallback do not res
 		const control = codeButton(f);
 		f.setLegacyFocus(true);
 		f.setWrite(async () => { throw new Error("Synthetic clipboard refusal"); });
-		control.focus();
+		await act(async () => control.focus());
 		const pointerClick = new window.Event("click", { bubbles: true, cancelable: true });
 		Object.defineProperty(pointerClick, "detail", { value: 1 });
 		await act(async () => { control.dispatchEvent(pointerClick); });
@@ -312,12 +363,12 @@ test("pointer copy and a keyboard origin already left before fallback do not res
 
 		const pending = heldWrite();
 		f.setWrite(() => pending.promise);
-		control.focus();
+		await act(async () => control.focus());
 		await activateByKeyboard(control);
 		const other = document.createElement("button");
 		document.body.append(other);
 		try {
-			other.focus();
+			await act(async () => other.focus());
 			await act(async () => { pending.reject(new Error("Synthetic delayed refusal")); });
 			assert.equal(document.activeElement === control, false);
 		} finally { other.remove(); }
