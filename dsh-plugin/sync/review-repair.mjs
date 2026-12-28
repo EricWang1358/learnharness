@@ -1,0 +1,129 @@
+// A v1 review may be the only surviving evidence of an actual retest.
+// Never withdraw it just because a newer parser didn't produce a pass.
+// The journal is additive to v1 and created only for a verifiable mismatch.
+const exists=db=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_repair'").get()
+const same=(a,b)=>a?.outcome==='independent' && b?.outcome==='independent' &&
+  a.time===b.time && a.answer===b.answer
+const describe=q=>[q.context,q.question,...(q.options||[]).map((o,i)=>String.fromCharCode(65+i)+'. '+o)]
+  .filter(Boolean).join('\n\n')
+const latest=(db,course,key)=>exists(db) && db.prepare(
+  'SELECT * FROM review_repair WHERE course=? AND question=? ORDER BY serial DESC LIMIT 1'
+).get(course,key)
+function append(db,course,key,action,evidence) {
+  db.exec(`CREATE TABLE IF NOT EXISTS review_repair (
+    serial INTEGER PRIMARY KEY, course TEXT NOT NULL REFERENCES course(id), question TEXT NOT NULL,
+    action TEXT NOT NULL, recorded INTEGER NOT NULL, evidence TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS repair_by_course ON review_repair(course,question,serial)`)
+  db.prepare('INSERT INTO review_repair(course,question,action,recorded,evidence) VALUES(?,?,?,?,?)')
+    .run(course,key,action,Date.now(),JSON.stringify(evidence))
+}
+
+export function sameJournal(old,rows) {
+  return old.rows.length===rows.length && old.rows.every(({id,who,time,text},i)=>
+    rows[i].id===id && rows[i].who===who && rows[i].time===time && rows[i].text===text)
+}
+
+// Called inside the source publish transaction. Join a previously omitted
+// attempt to the old pass using both the actual verdict time and the answer.
+// Ambiguity, an external pass, or a legitimate new pass must not be guessed.
+export function detectRepairs(db,course,previous,snap,allAttempts) {
+  const before=new Map(previous.attempts.map(q=>[q.id,q]))
+  const fresh=new Map(snap.attempts.map(q=>[q.id,q]))
+  const detached=new Map((snap.detached||[]).map(({original,attempt})=>[attempt,original]))
+  const added=new Map(),byVerdict=new Map()
+  const signature=q=>JSON.stringify([q.time,q.answer])
+  for(const q of snap.attempts){
+    if(before.has(q.id) || q.grade!=='correct' || q.time<=0 || !q.answer)continue
+    added.set(q.id,q)
+    if(detached.has(q.id))continue
+    const key=signature(q)
+    // Two candidates at the same time with the same answer are ambiguous.
+    byVerdict.set(key,byVerdict.has(key)?null:q)
+  }
+  if(!added.size)return
+  const consider=(original,review,alternate)=>{
+    if(!original || !alternate)return
+    // A *later* genuine pass in this same replay will supersede the old
+    // attribution via saveReview before this transaction becomes visible.
+    const protectedPass=v=>v?.outcome==='independent' && v.time<=alternate.time
+    if(protectedPass(original.review) || snap.reviews?.some(r=>r.id===original.id && protectedPass(r.review)))return
+    const row=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,original.id)
+    if(!row)return
+    const prior=JSON.parse(row.value)
+    if((review && !same(prior,review)) || !same(prior,{...alternate,outcome:'independent'}) ||
+      latest(db,course,original.id))return
+    append(db,course,original.id,'pending',{prior,question:describe(original),alternate:describe(alternate),
+      source:snap.source,attempt:alternate.id})
+  }
+  for(const q of previous.attempts){
+    if(q.review?.outcome!=='independent')continue
+    consider(fresh.get(q.id),q.review,byVerdict.get(signature(q.review)))
+  }
+  if(detached.size){
+    const all=new Map(allAttempts().map(q=>[q.id,q]))
+    for(const [attempt,original] of detached) {
+      const q=all.get(original)
+      if(q)consider({...q,review:undefined},undefined,added.get(attempt))
+    }
+  }
+}
+
+export function repairVersions(db,only) {
+  if(!exists(db))return []
+  return db.prepare('SELECT course,MAX(serial) AS serial FROM review_repair '+
+    (only?'WHERE course=? ':'')+'GROUP BY course').all(...(only?[only]:[]))
+}
+
+export function repairIndex(db,course) {
+  if(!exists(db))return new Map()
+  const rows=db.prepare(`SELECT * FROM review_repair WHERE serial IN
+    (SELECT MAX(serial) FROM review_repair WHERE course=? GROUP BY question) ORDER BY serial`).all(course)
+  return new Map(rows.map(r=>[r.question,{...r,evidence:JSON.parse(r.evidence)}]))
+}
+
+export const withdrawn=(entry,value)=>entry?.action==='correct' && same(value,entry.evidence.prior)
+
+export function currentReviews(db,course,repairs=repairIndex(db,course)) {
+  const result=new Map()
+  for(const {question,value} of db.prepare('SELECT question,value FROM review WHERE course=?').all(course)){
+    const review=JSON.parse(value)
+    if(!withdrawn(repairs.get(question),review))result.set(question,review)
+  }
+  return result
+}
+
+export function reviewChanges(db,course) {
+  const changes=[]
+  for(const [key,{serial,action,evidence}] of repairIndex(db,course)){
+    const {prior,question,alternate}=evidence
+    const row=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,key)
+    // A subsequent real review supersedes the preview and makes undo obsolete.
+    if(row ? !same(JSON.parse(row.value),prior) : action!=='correct')continue
+    changes.push({serial,action,question,alternate,time:prior.time,answer:prior.answer})
+  }
+  return changes
+}
+
+// The caller holds BEGIN IMMEDIATE and has checked the current course version.
+// Only an opaque preview number and the requested decision come from the UI.
+export function decideRepair(db,course,serial,decision) {
+  if(!Number.isSafeInteger(serial) || !['correct','undo','keep'].includes(decision))throw Error('订正请求无效。')
+  const entry=reviewChanges(db,course).find(r=>r.serial===serial)
+  if(!entry || (decision==='undo')!==(entry.action==='correct') || entry.action===decision)
+    throw Error('记录已更新，请刷新后再核对。')
+  const {question,evidence}=db.prepare('SELECT question,evidence FROM review_repair WHERE serial=? AND course=?').get(serial,course)
+  const detail=JSON.parse(evidence)
+  if(decision==='correct')db.prepare('DELETE FROM review WHERE course=? AND question=?').run(course,question)
+  if(decision==='undo')db.prepare('INSERT OR REPLACE INTO review VALUES(?,?,?,?)')
+    .run(course,question,detail.prior.time,JSON.stringify(detail.prior))
+  append(db,course,question,decision,detail)
+}
+
+export function reviewRule(db,course,key,value,prior) {
+  const row=latest(db,course,key)
+  if(!row)return {}
+  const entry={...row,evidence:JSON.parse(row.evidence)}
+  return {ignore:withdrawn(entry,value), obsolete:withdrawn(entry,prior),
+    confirmed:entry.action==='pending' && same(prior,entry.evidence.prior) &&
+      value.outcome==='independent' && value.time>prior.time}
+}

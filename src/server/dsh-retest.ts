@@ -8,7 +8,7 @@ import { isSnapshotId, type ProblemAttachment } from "../core/practice-problems.
 import { isCorrect, normalizeOptions, resolveCorrect } from "../core/question-core.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
 import { parseExplainInput, parseQuizInput } from "../core/tool-parts.ts";
-import { readRetests, saveRetest, validRetestId } from "./dsh-retest-store.ts";
+import { pendingRetestCount, readRetests, saveRetest, validRetestId } from "./dsh-retest-store.ts";
 import { sharedAttempts } from "./dsh-sync-book.ts";
 import type { Attempt } from "../../dsh-plugin/sync/schema.mjs";
 import { CourseError, hashText, requireCourse, spaceById, validId, type CourseDirectory } from "./dsh-workspaces.ts";
@@ -410,7 +410,10 @@ export function retestRequest(directory: CourseDirectory, chats: Sources, input:
 	for (const row of occurrences(record, directory)) {
 		if (row.id !== id) continue;
 		if (action === "retest-detail") return detail(record, row, readRetests(directory, course)[id]);
-		return item(record, row, saveRetest(directory, course, id, input));
+		const saved = item(record, row, saveRetest(directory, course, id, input));
+		const pending = pendingRetestCount(directory, course);
+		if (pending !== undefined) saved.pendingRetests = pending;
+		return saved;
 	}
 	throw new CourseError(missing, 404);
 }

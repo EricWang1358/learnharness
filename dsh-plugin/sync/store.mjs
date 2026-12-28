@@ -5,7 +5,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {validBinding, validRoot} from '../src/course-files.js'
-import {sections} from './sections.mjs'
+import {noteSections} from './sections.mjs'
+import {evidenceTimes,mergeEvidence} from './evidence.mjs'
+import {currentReviews, decideRepair, detectRepairs, repairIndex, repairVersions,
+  reviewChanges, reviewRule, sameJournal, withdrawn} from './review-repair.mjs'
 
 export const digest = value => createHash('sha256').update(value).digest('hex')
 const fold = value => process.platform === 'win32' ? value.toLowerCase() : value
@@ -81,12 +84,19 @@ function change(db,fn){
   } catch(error) { db.exec('ROLLBACK');throw error }
 }
 
-function saveReview(db, course, key, value, expected) {
+function saveReview(db, course, key, value, expected, replay=false) {
   check(validId(key) && asTime(value.time) && ['independent','assisted','skipped','incorrect'].includes(value.outcome))
   check(value.answer===undefined || (typeof value.answer==='string' && value.answer.length<=32000))
   const old=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,key)
-  const prior=old && JSON.parse(old.value)
-  if (prior && (prior.outcome==='independent' || prior.time>=value.time ||
+  const stored=old && JSON.parse(old.value)
+  const rule=reviewRule(db,course,key,value,stored)
+  if(rule.ignore) {
+    if(replay)return
+    if(!stored || rule.obsolete)throw Error('已订正的旧复测不能重复提交。')
+    return stored
+  }
+  const prior=rule.obsolete?undefined:stored
+  if (prior && !rule.confirmed && (prior.outcome==='independent' || prior.time>=value.time ||
     (prior.outcome===value.outcome && prior.answer===value.answer))) return prior
   if (expected!==undefined && (prior?.time??null)!==expected) throw new Error('复测记录已更新，请刷新。')
   db.prepare('INSERT OR REPLACE INTO review(course,question,time,value) VALUES(?,?,?,?)').run(course,key,value.time,JSON.stringify(value))
@@ -100,14 +110,26 @@ function publish(db, snap, target) {
   check(Array.isArray(rows) && Array.isArray(attempts) && Array.isArray(mastery) &&
     rows.every(r=>typeof r.text==='string' && asTime(r.time) && ['user','teacher'].includes(r.who)) &&
     attempts.every(q=>validId(q.id) && typeof q.question==='string' && asTime(q.time)))
-  const payload=JSON.stringify({rows,attempts,mastery,plan,progress})
-  check(Buffer.byteLength(payload)<=64*1024*1024)
-  const hash=digest(JSON.stringify([directory,title,kind,payload,reviews]))
+  check([snap.planTime,snap.progressTime].every(n=>n===undefined || asTime(n)))
+  const projection=channel==='plugin' && snap.projection===2 ? 2 : undefined
+  const compare=(plan || progress) && (channel==='notes' || (plan && snap.planTime==null) ||
+    (progress && snap.progressTime==null))
+  const lookup=()=>db.prepare('SELECT course,channel,hash'+(compare?',updated,body':'')+' FROM source WHERE id=?').get(source)
+  function serialize(previous) {
+    const payload=JSON.stringify({rows,attempts,mastery,plan,progress,projection,...evidenceTimes(snap,previous)})
+    check(Buffer.byteLength(payload)<=64*1024*1024)
+    return {payload,hash:digest(JSON.stringify([directory,title,kind,payload,reviews]))}
+  }
   // Idle refreshes are common in both hosts. Avoid blocking the other
   // writer for unchanged snapshots. Re-check all bindings under the lock.
-  const cached=db.prepare('SELECT course,channel,hash FROM source WHERE id=?').get(source)
-  if(cached && cached.hash===hash && cached.channel===channel && (!target || cached.course===target))return cached.course
-  return change(db,()=>put(db,{source,channel,directory,title,kind,updated,revision,attempts,reviews},payload,hash,target))
+  const cached=lookup()
+  const serialized=serialize(cached)
+  if(cached && cached.hash===serialized.hash && cached.channel===channel && (!target || cached.course===target))return cached.course
+  return change(db,()=>{
+    const current=compare && lookup()
+    const {payload,hash}=compare && current?.hash!==cached?.hash ? serialize(current) : serialized
+    return put(db,{...snap,kind,reviews,projection},payload,hash,target)
+  })
 }
 
 function put(db, snap, payload, hash, target) {
@@ -118,9 +140,16 @@ function put(db, snap, payload, hash, target) {
     check(channel==='desktop' && validId(target) && db.prepare('SELECT 1 FROM course WHERE id=?').get(target))
     check((!old || old.course===target) && (!mapped || mapped.course===target))
   }
+  let previous
   if(old){
     check(old.channel===channel)
-    if (old.hash===hash || old.revision>revision || (channel==='plugin' && old.revision===revision)) return old.course
+    if (old.hash===hash || old.revision>revision) return old.course
+    if(channel==='plugin'){
+      if(snap.projection===2)previous=JSON.parse(db.prepare('SELECT body FROM source WHERE id=?').get(source).body)
+      // A schema upgrade may reproject the same immutable journal exactly
+      // once. Never accept a different transcript at the same revision.
+      if(old.revision===revision && (!previous || previous.projection || !sameJournal(previous,snap.rows)))return old.course
+    }
     check(!mapped || mapped.course===old.course)
   }
   const id=old?.course || mapped?.course || target || randomUUID()
@@ -132,10 +161,11 @@ function put(db, snap, payload, hash, target) {
     db.prepare('UPDATE course SET directory=?, title=?, kind=? WHERE id=?').run(directory,title,kind,id)
   }
   db.prepare('INSERT OR REPLACE INTO source VALUES(?,?,?,?,?,?,?)').run(source,id,channel,revision,updated,hash,payload)
-  for(const q of attempts)if(q.review)saveReview(db,id,q.id,q.review)
+  if(previous && !previous.projection)detectRepairs(db,id,previous,snap,()=>contents(db,id).attempts)
+  for(const q of attempts)if(q.review)saveReview(db,id,q.id,q.review,undefined,true)
   if(reviews.length) {
     const ids=new Set(contents(db,id).attempts.map(q=>q.id))
-    for(const {id:key,review} of reviews) if(ids.has(key)) saveReview(db,id,key,review)
+    for(const {id:key,review} of reviews) if(ids.has(key)) saveReview(db,id,key,review,undefined,true)
   }
   return id
 }
@@ -159,28 +189,42 @@ function catalog(db,only) {
     row.version+=question+time
     row.updated=Math.max(time,row.updated)
   }
+  for(const {course,serial} of repairVersions(db,only)){
+    const item=map.get(course)
+    if(item)item.version+='/repair/'+serial
+  }
   for(const item of map.values()) item.version=digest(JSON.stringify([item.version,item.title,item.directory]))
   return [...map.values()].sort((a,b)=>b.updated-a.updated || a.id.localeCompare(b.id))
 }
 
 function contents(db,id,exclude) {
   const rows=[], attempts=[], mastery=[]
-  let plan,progress
-  const parts=db.prepare('SELECT id,channel,body FROM source WHERE course=? AND id<>? ORDER BY updated,id').all(id,exclude||'')
-  const reviews=new Map(db.prepare('SELECT question,value FROM review WHERE course=?').all(id).map(r=>[r.question,JSON.parse(r.value)]))
+  const winners={}
+  const parts=db.prepare('SELECT id,channel,updated,body FROM source WHERE course=? AND id<>? ORDER BY updated,id').all(id,exclude||'')
+  const repairs=repairIndex(db,id)
+  const reviews=currentReviews(db,id,repairs)
   for(const part of parts) {
     const x=JSON.parse(part.body)
     for(const row of x.rows) rows.push({...row,channel:part.channel})
     for(const attempt of x.attempts) {
+      if(withdrawn(repairs.get(attempt.id),attempt.review))delete attempt.review
       const review=reviews.get(attempt.id)
       const newer=review && (!attempt.review || (attempt.review.outcome!=='independent' &&
         (review.outcome==='independent'||review.time>=attempt.review.time)))
       attempts.push({...attempt,channel:part.channel,...(newer && {review})})
     }
     for(const m of x.mastery) mastery.push(m)
-    if(x.plan?.nodes?.length)plan=x.plan
-    if(x.progress)progress=x.progress
+    mergeEvidence(winners,part,x)
   }
+  // Do not duplicate the open session's dialogue or scores in the other
+  // classroom's context. But excluding it from a contested field would
+  // resurrect an older plan whenever the learner opens the newest session.
+  const hasPlan=!!winners.plan, hasProgress=!!winners.progress
+  if(exclude && (hasPlan || hasProgress)){
+    const own=db.prepare('SELECT id,channel,updated,body FROM source WHERE course=? AND id=?').get(id,exclude)
+    if(own)mergeEvidence(winners,own,JSON.parse(own.body))
+  }
+  const plan=hasPlan?winners.plan.value:undefined, progress=hasProgress?winners.progress.value:undefined
   const byTime=(a,b)=>a.time-b.time
   return {rows:rows.sort(byTime),attempts:attempts.sort(byTime),mastery:mastery.sort(byTime),plan,progress,reviews:Object.fromEntries(reviews)}
 }
@@ -192,7 +236,12 @@ export function withBook(root,callback,base=privateDirectory()){
   try {
     return callback({
       byPath,bySource,
-      reviews:id=>Object.fromEntries(db.prepare('SELECT question,value FROM review WHERE course=?').all(id).map(r=>[r.question,JSON.parse(r.value)])),
+      reviews:id=>Object.fromEntries(currentReviews(db,id)),
+      corrections:id=>reviewChanges(db,id),
+      decide:(id,version,serial,decision)=>change(db,()=>{
+        check(validId(id) && version && catalog(db,id)[0]?.version===version)
+        decideRepair(db,id,serial,decision)
+      }),
       list:()=>catalog(db),
       publish:(snap,target)=>publish(db,snap,target),
       version:id=>catalog(db,id)[0]?.version,
@@ -245,12 +294,13 @@ export function scanNotes(root,output='DSHLearn') {
         !/<!-- DSHLearn:begin -->[\s\S]*?<!-- DSHLearn:end -->/u.test(note.text))continue
       const stamp=Math.max(note.time,progress?.time||0)
       const source=digest('notes/'+group(directory))
-      const parsed=sections(progress?.text||'')
+      const parsed=noteSections(progress?.text.replace(/^<!-- learnharness:course:v1 -->\r?\n?/u,'')||'')
       const visible=note.text.replace(/<!-- DSHLearn:(?:begin|end) -->/gu,'').trim()
       result.push({source,channel:'notes',directory,title:candidate.name,revision:stamp,updated:stamp,plan:parsed.plan,
         rows:visible?[{id:source,who:'teacher',time:note.time,text:visible,tag:'note'}]:[],
-        progress:progress?.text.replace(/^<!-- learnharness:course:v1 -->\r?\n?/u,''), attempts:[],
-        mastery:parsed.detail?[{time:stamp,name:candidate.name,correct:null,detail:parsed.detail}]:[]})
+        progress:parsed.progress,attempts:[],
+        ...(parsed.plan && {planTime:progress.time}),...(parsed.progress && {progressTime:progress.time}),
+        mastery:parsed.detail?[{time:progress.time,name:candidate.name,correct:null,detail:parsed.detail}]:[]})
     } catch { /* Not a safe or readable existing course. */ }
   }
   return result

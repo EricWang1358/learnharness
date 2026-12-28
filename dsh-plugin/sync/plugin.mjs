@@ -14,14 +14,15 @@ export function lessonProjection(id,events) {
   if(!validBinding(meta))return
   // Omit live chunks, pre-lesson output and all tool payloads.
   const {rows}=messages(events.filter(e=>e.seq>=opening.seq &&
-    (e.type==='user/message'||e.type==='assistant/message')).map(event=>({event})))
+    (e.type==='user/message'||e.type==='assistant/message'||e.type==='turn/start'||e.type==='turn/end')).map(event=>({event})))
   const first=rows[0]
   if(!first||first.who!=='user')return
-  const state=project(rows)
+  const detached=[]
+  const state=project(rows,entry=>detached.push(entry))
   const source=pluginSource(id)
   const topic=meta.topic.startsWith('【跨端复测 ')?meta.course:meta.topic||meta.course
   const snap={
-    source,channel:'plugin',directory:meta.directory,title:meta.course,
+    source,channel:'plugin',projection:2,directory:meta.directory,title:meta.course,
     updated:Math.max(clock(rows.at(-1)?.time),clock(first.time)),
     revision:events.length,rows:[],attempts:[],mastery:[],reviews:[],sequence:new Map(),
   }
@@ -35,8 +36,9 @@ export function lessonProjection(id,events) {
     }else if(!row.interrupted){
       if(row.question){item.tag='question';snap.sequence.set(item.id,row.id)}
       const {plan,progress,detail}=sections(text)
-      if(plan)snap.plan=plan
-      if(progress)snap.progress=progress
+      // Ties within a session follow the committed transcript sequence.
+      if(plan && time>=(snap.planTime??0)){snap.plan=plan;snap.planTime=time}
+      if(progress && time>=(snap.progressTime??0)){snap.progress=progress;snap.progressTime=time}
       if(detail)snap.mastery.push({name:topic,time,correct:null,detail})
     }
     snap.rows.push(item)
@@ -74,5 +76,8 @@ export function lessonProjection(id,events) {
     }
     if(!q.parent && !q.sharedRetry)snap.attempts.push(attempt)
   }
+  // Only the host can associate a historical request with a visible new
+  // attempt. This hint is never included in teacher context or public rows.
+  if(detached.length)snap.detached=detached.map(({sharedRetry,id})=>({original:sharedRetry,attempt:key(id)}))
   return snap
 }

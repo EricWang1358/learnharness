@@ -6,7 +6,7 @@ import {Question, Discussion, Record, submitKey} from './question.jsx'
 import {actionText, classroomStatus, confidenceStops, learnerText, isSlash, lessonTitle, messages, notebook, project} from './lesson.js'
 import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, originalLesson, desktopSurface, markUnverified} from './session.js'
 import {Prose} from './prose.jsx'
-import {SharedLesson, SharedAttempts, useSharedLesson} from './synced.jsx'
+import {SharedLesson, SharedAttempts, ReviewCorrections, useSharedLesson} from './synced.jsx'
 import {needsReview} from './sync.js'
 import sheet from './studio.css'
 
@@ -235,6 +235,7 @@ function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,sha
         <div className="empty"><FileText/><h3>还没有整理过笔记</h3><p>在这里请老师整理本课。导出会同时带上你的答题记录。</p></div>}
     </Documents>:<>
       {!reviews&&<SharedLesson value={shared?.value}/>}
+      <ReviewCorrections shared={shared} disabled={busy||!files.owned}/>
       <p className="hint">{reviews?'选一条错题，让老师换个情境再考一次。':course+' · 已作答 '+(items.filter(q=>q.answer&&q.status!=='已跳过').length+attempts.filter(q=>q.grade!=='skipped').length)+' 题 · 待复测 '+(state.missed.length+misses.length)+' 题'}</p>
       {reviews&&!state.pending&&<div className="actions"><button disabled={blocked}
         onClick={()=>void send('请按本课的学习进度记录查找待复测的知识点，排除本会话已经复测通过的内容。换一个情境出一道复测题，没有记录请告诉我。')}>
@@ -496,6 +497,8 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
         <div className="dock">
           {waiting&&!approval&&<div className="waiting-note">可在原会话查看处理进度。<button onClick={go}>查看 DSH</button></div>}
           {state.parked&&<div className="waiting-note" role="status">原题和草稿已暂存，复测批改后自动恢复。</div>}
+          {shared?.value?.corrections?.some(r=>r.action==='pending')&&
+            <div className="waiting-note" role="status">有历史复测需要核对。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
           {pending?<Question key={pending.id} q={pending} draft={draft} update={update} blocked={blocked} send={send}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
             <>

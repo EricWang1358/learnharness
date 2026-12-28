@@ -1252,6 +1252,8 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"回车核对": "Enter to check",
 		"变式练习": "Practice variation",
 		"错题复测": "Review mistakes",
+		"已保存到本机，{count} 条复测记录待同步。课堂会自动重试。": "Saved on this device. Pending reviews ({count}) will sync automatically.",
+		"复测记录已同步": "Review synced",
 		"离线自测": "Offline review",
 		"返回选题": "Back to selection",
 		"原题预览": "Question preview",

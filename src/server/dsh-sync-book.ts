@@ -1,11 +1,17 @@
 import type { Attempt, History, Review } from "../../dsh-plugin/sync/schema.mjs";
 import { withBook, type Book } from "../../dsh-plugin/sync/store.mjs";
 import { teacherContext } from "../../dsh-plugin/sync/context.mjs";
-import { classroomDesktop, courses, hashText, validId, type CourseDirectory, type SpaceIndex } from "./dsh-workspaces.ts";
+import { classroomDesktop, courses, hashText, validId, type CourseDirectory, type CourseEntry, type SpaceIndex } from "./dsh-workspaces.ts";
 
 export const desktopSource = (course: string) => hashText("desktop/" + course);
 export const syncEnabled = (directory: CourseDirectory) =>
 	directory.syncRoot !== undefined || (directory === courses && classroomDesktop());
+
+export function boundCourse(book: Book, course: string, prefs: CourseEntry) {
+	const source = book.bySource(desktopSource(course));
+	if (source && prefs.syncId && prefs.syncId !== source) return;
+	return source ?? prefs.syncId;
+}
 
 /** Resolve the course via the host's own registry. Never pass a path, database
  * key or external session ID from the renderer to the filesystem. */
@@ -17,9 +23,8 @@ export function useCourseBook<T>(directory: CourseDirectory, course: string, fn:
 	const space = state.spaces.find(s => s.id === prefs?.spaceId);
 	if (!prefs || !space || state.moving?.[course]) return;
 	return withBook(space.root, book => {
-		const source = book.bySource(desktopSource(course));
-		const id = source ?? prefs.syncId;
-		if (!id || (source && prefs.syncId && prefs.syncId !== source)) return;
+		const id = boundCourse(book, course, prefs);
+		if (!id) return;
 		return fn(book, id);
 	}, directory.syncRoot);
 }

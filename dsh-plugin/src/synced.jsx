@@ -10,34 +10,79 @@ export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,ref
     if(!owned || !hasSync(ctx))return
     const controller=new AbortController()
     const {signal}=controller
-    let running=false,version
-    async function load(){
-      if(running || signal.aborted || document.hidden)return
+    let running=false,version,busy=false,generation=0
+    async function load(decision){
+      if(signal.aborted || busy || (!decision && (running || document.hidden)))return
+      const stamp=++generation
       running=true
+      busy=!!decision
+      if(busy)setSaved(last=>({...last,saving:true,warning:''}))
       try{
         const value=await localCourses(ctx,workspace,{action:'view',directory:meta.directory,
-          sessionId:committed?sessionId:undefined,version},signal)
-        if(!signal.aborted && !value?.unchanged){
+          sessionId:committed?sessionId:undefined,version,...decision},signal)
+        if(!signal.aborted && stamp===generation && !value?.unchanged){
           version=value?.version
-          setSaved({key,value})
+          // Pin the decision to exactly the course version the learner saw.
+          const decide=(serial,choice)=>load({action:'review-decision',serial,decision:choice,
+            version:value.version,courseId:value.id})
+          setSaved({key,value,decide})
         }
       }catch{
-        if(!signal.aborted)setSaved(last=>({key,value:last?.key===key?last.value:null,offline:true}))
+        if(signal.aborted || stamp!==generation)return
+        setSaved(last=>({key,value:last?.key===key?last.value:null,offline:true,
+          warning:decision?'未能确认订正结果，请等待同步刷新后重新核对。':''}))
         version=undefined
-      }finally{running=false}
+      }finally{if(stamp===generation){running=false;busy=false}}
     }
-    void load()
-    const timer=setInterval(load,9000)
-    window.addEventListener('focus',load)
-    document.addEventListener('visibilitychange',load)
+    const poll=()=>void load()
+    poll()
+    const timer=setInterval(poll,9000)
+    window.addEventListener('focus',poll)
+    document.addEventListener('visibilitychange',poll)
     return ()=>{
       controller.abort()
       clearInterval(timer)
-      window.removeEventListener('focus',load)
-      document.removeEventListener('visibilitychange',load)
+      window.removeEventListener('focus',poll)
+      document.removeEventListener('visibilitychange',poll)
     }
   },[ctx,key,owned,committed,refresh])
   return owned && saved?.key===key ? saved : null
+}
+
+export function ReviewCorrections({shared,disabled}){
+  const [confirm,setConfirm]=useState(null)
+  const rows=shared?.value?.corrections
+  if(!rows?.length)return null
+  const blocked=disabled || shared.offline || shared.saving
+  const pending=rows.filter(r=>r.action==='pending').length
+  return <section className="review-repairs" aria-label="核对历史复测">
+    <h3>核对历史复测{pending?' · '+pending+' 条待核对':''}</h3>
+    <p className="hint">旧版可能把另一题的作答算作原题复测。请核对两题。订正只改变本机同步库的复测结论，保留原会话和笔记。</p>
+    {shared.warning&&<p role="alert">{shared.warning}</p>}
+    {rows.map(r=>{
+      const corrected=r.action==='correct'
+      const deciding=confirm?.serial===r.serial && confirm.version===shared.value.version
+      const commit=action=>{setConfirm(null);void shared.decide(r.serial,action)}
+      return <article key={r.serial}>
+        <small>{new Date(r.time).toLocaleString()} · {corrected?'已恢复待复测':r.action==='pending'?'原记录显示通过':'已保留通过'}</small>
+        <details open={r.action==='pending'}>
+          <summary>对照题目与当时作答</summary>
+          <p>原错题</p><Prose text={r.question} passive/>
+          <p>旧版计作复测的题目</p><Prose text={r.alternate} passive/>
+          {r.answer&&<p className="quoted">{r.answer}</p>}
+          {deciding?<div className="actions">
+            <button className="primary" disabled={blocked} onClick={()=>commit(corrected?'undo':'correct')}>
+              {corrected?'确认恢复为通过':'确认恢复待复测'}</button>
+            <button onClick={()=>setConfirm(null)}>取消</button>
+          </div>:<div className="actions">
+            <button disabled={blocked} onClick={()=>setConfirm({serial:r.serial,version:shared.value.version})}>
+              {corrected?'撤销订正':'订正为待复测'}</button>
+            {r.action==='pending'&&<button disabled={blocked} onClick={()=>commit('keep')}>保留通过</button>}
+          </div>}
+        </details>
+      </article>
+    })}
+  </section>
 }
 
 const states={visited:'已学',current:'当前',upcoming:'待学'}

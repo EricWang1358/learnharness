@@ -26,6 +26,8 @@ export function RetestDialog({ initialSpace, initialGoal, close }: { initialSpac
 	const t = useUiText();
 	const w = useWorkspace()!;
 	const [space, setSpace] = useState(initialSpace);
+	const pending = Object.entries(w.pendingRetests).reduce((total, [course, count]) =>
+		!space || w.state?.courses[course]?.spaceId === space ? total + count : total, 0);
 	const [locked, setLocked] = useState(false);
 	const [offline, setOffline] = useState(false);
 	const [asking, setAsking] = useState(initialGoal !== undefined);
@@ -52,6 +54,9 @@ export function RetestDialog({ initialSpace, initialGoal, close }: { initialSpac
 				<button type="button" className="ds-icon" data-testid="retest-close" aria-label={t("关闭")} disabled={locked} onClick={close}><X size={18} /></button>
 			</Hint>
 		</header>
+		{pending > 0 && <small className="px-4 py-2" role="status" data-testid="retest-pending-sync">
+			{t("已保存到本机，{count} 条复测记录待同步。课堂会自动重试。").replace("{count}", String(pending))}
+		</small>}
 		<Board key={space} space={space || undefined} close={close} locked={locked} setLocked={setLocked} offline={offline}
 			asking={asking} goal={goal} setGoal={setGoal} />
 	</HostDialog>;
@@ -261,5 +266,5 @@ function Detail({ item, space, drafts, saved, preview, ...controls }: DetailProp
 	</div>;
 	if (preview) return <RetestPreview detail={detail} locked={controls.locked} {...preview} />;
 	return <RetestCard {...controls} space={space} detail={detail} drafts={drafts} reload={reload}
-		commit={result => { show({ ...detail, status: result.status, last: result.last }); saved(); }} />;
+		commit={result => { show({ ...detail, status: result.status, last: result.last, pendingRetests: result.pendingRetests }); saved(); }} />;
 }

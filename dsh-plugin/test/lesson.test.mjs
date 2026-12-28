@@ -97,6 +97,115 @@ test('retest interleaving survives replay, restores the exact pending draft key 
   }
 })
 
+const wrongAnswer=()=>[...rows(),user(17,actionText('作答',main,{picks:['A']})),teacher(18,'### 批改 · 需复习')]
+const localRetry=()=>user(19,actionText('复测',main))
+const newQuiz=teacher(24,'### 随堂题 · 简答\n正方形有几条边？')
+const retest=teacher(24,'### 复测题 · 简答\n求瞬时速度。')
+const reply=user(25,actionText('作答',{id:24,choices:[]},{thought:'4'}))
+const verdict=teacher(26,'### 批改 · 正确')
+const sharedId='a'.repeat(64)
+const sharedText='【跨端复测 #'+sharedId+'】请换个情境出题。'
+
+test('an unrelated question never clears a mistake, even after refusal, interruption or a delayed retest title',()=>{
+  const prefix=[...wrongAnswer(),localRetry()]
+  for(const tail of [
+    [newQuiz],
+    [teacher(20,'暂时无法复测。'),user(21,'继续学习。'),newQuiz],
+    [{...teacher(20,'正在复测。'),interrupted:true},newQuiz],
+    [{...teacher(20,'正在复测。'),interrupted:true},retest],
+    [teacher(20,'暂时无法复测。'),retest],
+    [user(21,'我们先学别的。'),retest],
+    [teacher(20,'### 课堂笔记\n先回顾。'),retest],
+  ]){
+    const result=project([...prefix,...tail,reply,verdict])
+    assert.deepEqual(result.missed.map(q=>q.id),[16])
+    assert.equal(result.questions[1].parent,undefined)
+    assert.equal(result.questions[1].status,'正确')
+  }
+  const wrong=project([...prefix,newQuiz,reply,teacher(26,'### 批改 · 需复习')])
+  assert.deepEqual(wrong.missed.map(q=>q.id),[16,24])
+})
+
+test('only an explicit retest can park a pending question, and an expired request never steals its draft',()=>{
+  const prior=pausedRetest()
+  for(const tail of [[newQuiz],[teacher(21,'无法复测。'),retest],[user(21,'先不复测。'),retest]]){
+    const state=project([...prior,...tail])
+    assert.equal(state.pending.id,19)
+    assert.equal(state.parked,undefined)
+    assert.equal(state.questions.length,2)
+  }
+  const again=user(23,prior.at(-1).text)
+  const recovered=project([...prior,teacher(21,'无法复测。'),again,retest,reply,verdict])
+  assert.equal(recovered.pending.id,19)
+  assert.equal(recovered.missed.length,0)
+  assert.equal(recovered.parked,undefined)
+})
+
+test('replacement requests only bind the chosen mistake and stale requests cannot claim another card',()=>{
+  const second=teacher(19,'### 随堂题 · 简答\n速度单位是什么？')
+  const prior=[...wrongAnswer(),second,user(20,actionText('我还不会',second))]
+  const choose=user(22,actionText('复测',{id:19,stem:'速度单位是什么？'}))
+  const completed=[...prior,user(21,localRetry().text),choose,retest,reply,verdict]
+  const state=project(completed)
+  assert.deepEqual(state.missed.map(q=>q.id),[16])
+  assert.equal(state.questions[2].parent,19)
+  for(const text of [choose.text,actionText('复测',main,{pendingId:999})]){
+    const stale=project([...completed,user(27,text),teacher(28,retest.text)])
+    assert.equal(stale.pending.parent,undefined)
+    assert.deepEqual(stale.missed.map(q=>q.id),[16])
+  }
+})
+
+test('shared retest tokens expire like local requests and can only identify one genuine response',()=>{
+  for(const prefix of [
+    [user(1,start),user(19,sharedText)],
+    [user(1,start.replace('怎么求斜率',sharedText))],
+  ]){
+    const detached=[]
+    const capture=item=>detached.push(item)
+    const valid=project([...prefix,retest,reply,verdict],capture)
+    assert.equal(valid.questions[0].sharedRetry,sharedId)
+    const ordinary=project([...prefix,newQuiz,reply,verdict],capture)
+    assert.equal(ordinary.questions[0].sharedRetry,undefined)
+    assert.deepEqual(detached,[])
+    const late=[...prefix,teacher(20,'找不到错题。'),user(21,'学点别的。'),retest,reply,verdict]
+    const recovered=project(late,capture)
+    assert.deepEqual(recovered,project(late))
+    assert.equal(recovered.questions[0].sharedRetry,undefined)
+    assert.deepEqual(detached,[{sharedRetry:sharedId,id:24}])
+    const nextId='b'.repeat(64)
+    const again=project([...prefix,user(22,sharedText.replace(sharedId,nextId)),retest],capture)
+    assert.equal(again.pending.sharedRetry,nextId)
+    assert.equal(detached.length,1)
+  }
+})
+
+test('real turn boundaries, hidden tool work and non-text user changes delimit retest ownership',()=>{
+  const event=(seq,type,data)=>({event:{seq,type,data}})
+  const request=event(19,'user/message',{source:{kind:'user'},content:localRetry().text})
+  const start=event(20,'turn/start',{turn:2})
+  const toolUpdate=event(21,'assistant/message',{message:{content:[{type:'text',text:'正在查阅进度。'},{type:'tool-call'}]}})
+  const end=event(22,'turn/end',{turn:2,reason:{kind:'completed'}})
+  const next=event(23,'turn/start',{turn:3})
+  const quiz=event(24,'assistant/message',{message:{content:retest.text}})
+  const replay=events=>project([...wrongAnswer(),...messages([...events,quiz]).rows,reply,verdict])
+  for(const events of [
+    [request,start,toolUpdate],[event(18,'turn/start',{turn:2}),request],[request,start],
+  ]){
+    assert.equal(replay(events).missed.length,0)
+  }
+  for(const events of [
+    [request,start,end,next],[request,start,toolUpdate,end,next],
+    [request,start,next],
+    [request,start,event(21,'assistant/message',{interrupted:true,message:{content:[]}})],
+    [request,start,event(21,'user/message',{source:{kind:'user'},content:[{type:'image'}]})],
+  ]){
+    const state=replay(events)
+    assert.equal(state.questions[1].parent,undefined)
+    assert.deepEqual(state.missed.map(q=>q.id),[16])
+  }
+})
+
 test('course binding requires an exact first-party instruction and JSON strings',()=>{
   assert.deepEqual(courseFromText(start.replaceAll('\n','\r\n')),{
     intent:'开课',course:'导数',directory:'DSHLearn/导数',topic:'怎么求斜率',

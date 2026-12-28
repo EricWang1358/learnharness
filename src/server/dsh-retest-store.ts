@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { Book } from "../../dsh-plugin/sync/store.mjs";
 import type { RetestAttempt, RetestOutcome } from "../core/dsh-workspace.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "../store/atomic-write.ts";
 import { CourseError, hashText, requireCourse, type CourseDirectory } from "./dsh-workspaces.ts";
-import { reviewIndex, useCourseBook } from "./dsh-sync-book.ts";
+import { reviewIndex, syncEnabled, useCourseBook } from "./dsh-sync-book.ts";
 
 type Attempts = Record<string, RetestAttempt>;
+type Journal = { attempts: Attempts; pending: string[]; superseded: string[] };
 const attemptFile = (directory: CourseDirectory, course: string) =>
 	path.join(/* turbopackIgnore: true */ directory.folder, "retest-" + hashText(course) + ".json");
 
@@ -19,26 +21,97 @@ function validAttempt(value: unknown): value is RetestAttempt {
 	return Number.isSafeInteger(a.time) && validOutcome(a.outcome) && validAnswer(a.answer);
 }
 
-/** Store only the latest retry per source occurrence. Questions, grades and
- * solutions always come from live session evidence, never from this file. */
-export function localRetests(directory: CourseDirectory, course: string): Attempts {
+/** One atomic file owns the latest attempt and its delivery marker. Old v1
+ * files have no receipts, so reconcile them against the book on first use. */
+export function retestJournal(directory: CourseDirectory, course: string): Journal {
 	const file = attemptFile(directory, course);
-	if (!fs.existsSync(file)) return {};
+	if (!fs.existsSync(file)) return { attempts: {}, pending: [], superseded: [] };
 	try {
 		const data = JSON.parse(fs.readFileSync(file, "utf8"));
 		if (data?.version === 1 && data.attempts && typeof data.attempts === "object" && !Array.isArray(data.attempts)
-			&& Object.entries(data.attempts).every(([id, a]) => validRetestId(id) && validAttempt(a))) return data.attempts;
+			&& Object.entries(data.attempts).every(([id, a]) => validRetestId(id) && validAttempt(a))) {
+			const pending = data.pending === undefined ? Object.keys(data.attempts) : data.pending;
+			const superseded = data.superseded === undefined ? [] : data.superseded;
+			const validKeys = (ids: unknown): ids is string[] => Array.isArray(ids) &&
+				ids.every(id => validRetestId(id) && Object.hasOwn(data.attempts, id));
+			if (validKeys(pending) && validKeys(superseded)) {
+				const waiting = new Set(pending);
+				if (!superseded.some(id => waiting.has(id))) return { attempts: data.attempts, pending: [...waiting], superseded };
+			}
+		}
 	} catch { /* Do not overwrite unreadable local answers. */ }
 	throw new CourseError("无法读取本课复测记录，原文件已保留。", 500);
 }
 
+function writeJournal(directory: CourseDirectory, course: string, journal: Journal) {
+	fs.mkdirSync(directory.folder, { recursive: true, mode: 0o700 });
+	writeFileAtomicSync(attemptFile(directory, course), JSON.stringify({ version: 1, ...journal }), { mode: 0o600 });
+}
+
+// Prefer newer evidence for display. Only book.review can decide whether
+// an earlier pass is final or still awaiting correction.
+function authoritative(local: RetestAttempt | undefined, shared: RetestAttempt) {
+	return !local || shared.time >= local.time || (shared.outcome === "independent" && local.outcome !== "independent");
+}
+
+export function localRetests(directory: CourseDirectory, course: string): Attempts {
+	const { attempts, superseded } = retestJournal(directory, course);
+	for (const id of superseded) delete attempts[id];
+	return attempts;
+}
+
 export function readRetests(directory: CourseDirectory, course: string): Attempts {
-	const result = localRetests(directory, course);
+	const attempts = localRetests(directory, course);
 	for (const [id, review] of Object.entries(reviewIndex(directory, course))) {
-		const local = result[id];
-		if (!local || (local.outcome !== "independent" && (review.outcome === "independent" || review.time >= local.time))) result[id] = review;
+		if (authoritative(attempts[id], review)) attempts[id] = review;
 	}
-	return result;
+	return attempts;
+}
+
+function sameAttempt(a: RetestAttempt, b: RetestAttempt) {
+	return a.time === b.time && a.outcome === b.outcome && a.answer === b.answer;
+}
+
+/** No chat export is needed. Book.review verifies the question in this
+ * course, rechecks for competing writes under lock and returns the winner.
+ * A crash before the second atomic write leaves a safe, idempotent retry. */
+export function deliverRetests(directory: CourseDirectory, course: string, journal: Journal, book: Book, key: string) {
+	const shared = book.reviews(key);
+	const delivered = new Set<string>();
+	for (const id of journal.pending) {
+		const attempt = journal.attempts[id]!;
+		try {
+			const previous = shared[id];
+			// Even two independent passes can differ. A later genuine pass
+			// supersedes a historical attribution still awaiting review.
+			if (!previous || previous.time < attempt.time) shared[id] = book.review(key, id, attempt);
+			delivered.add(id);
+		} catch (error) {
+			// Do not pay SQLite's busy timeout once per queued answer.
+			if ((error as { code?: string }).code === "ERR_SQLITE_ERROR") break;
+			// A temporarily missing question must not block the others.
+		}
+	}
+	if (delivered.size) {
+		// Another save might have superseded a pending answer while waiting
+		// for the library. Never clear its marker with an earlier receipt.
+		const current = retestJournal(directory, course);
+		const pending = current.pending.filter(id => {
+			const local = current.attempts[id]!;
+			if (!delivered.has(id) || !sameAttempt(local, journal.attempts[id]!)) return true;
+			// Retain the original local evidence, but never resurrect it on
+			// disconnect, nor copy a later withdrawn remote result locally.
+			if (!sameAttempt(local, shared[id]!)) current.superseded.push(id);
+			return false;
+		});
+		if (pending.length !== current.pending.length) writeJournal(directory, course, { ...current, pending });
+		journal.pending = pending;
+	}
+	return shared;
+}
+
+export function pendingRetestCount(directory: CourseDirectory, course: string) {
+	if (syncEnabled(directory) && directory.read().courses[course]?.spaceId) return retestJournal(directory, course).pending.length;
 }
 
 /** Synchronous read/check/replace on the desktop server. Replaying a save
@@ -47,19 +120,27 @@ export function saveRetest(directory: CourseDirectory, course: string, id: strin
 	const { outcome, answer, expected } = input;
 	requireCourse(validRetestId(id) && validOutcome(outcome) && validAnswer(answer)
 		&& (expected == null || Number.isSafeInteger(expected)), "复测结果无效。");
-	const attempts = readRetests(directory, course);
-	const last = attempts[id];
-	if (last?.outcome === outcome && last.answer === answer) return last;
-	requireCourse(last?.outcome !== "independent" && (expected === undefined || expected === (last?.time ?? null)),
-		"这道题的复测结果已更新，请刷新后重试。", 409);
-	const next = { time: Math.max(Date.now(), (last?.time ?? 0) + 1), outcome, ...(typeof answer === "string" && { answer }) };
-	const local = localRetests(directory, course);
-	local[id] = next;
-	fs.mkdirSync(directory.folder, { recursive: true, mode: 0o700 });
-	writeFileAtomicSync(attemptFile(directory, course), JSON.stringify({ version: 1, attempts: local }), { mode: 0o600 });
+	const journal = retestJournal(directory, course);
+	const shared = reviewIndex(directory, course)[id];
+	const local = journal.superseded.includes(id) ? undefined : journal.attempts[id];
+	const last = shared && authoritative(local, shared) ? shared : local;
+	let next: RetestAttempt;
+	if (last?.outcome === outcome && last.answer === answer) {
+		if (!journal.pending.includes(id)) return last;
+		next = last;
+	} else {
+		requireCourse(last?.outcome !== "independent" && (expected === undefined || expected === (last?.time ?? null)),
+			"这道题的复测结果已更新，请刷新后重试。", 409);
+		next = { time: Math.max(Date.now(), (last?.time ?? 0) + 1), outcome, ...(typeof answer === "string" && { answer }) };
+		journal.attempts[id] = next;
+		journal.superseded = journal.superseded.filter(key => key !== id);
+		if (!journal.pending.includes(id)) journal.pending.push(id);
+		writeJournal(directory, course, journal);
+	}
 	try {
-		return useCourseBook(directory, course, (book, key) => book.review(key, id, next)) ?? next;
-	} catch { /* The next successful export also carries any unsynced local reviews. */ }
+		const winner = useCourseBook(directory, course, (book, key) => deliverRetests(directory, course, journal, book, key)[id]);
+		if (winner && !journal.pending.includes(id)) return winner;
+	} catch { /* The durable marker remains until a later refresh confirms delivery. */ }
 	return next;
 }
 
