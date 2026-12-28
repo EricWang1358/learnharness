@@ -13,7 +13,7 @@
  * ready | submitted | streaming | error.
  */
 
-import { rememberDraft, restoreDraft } from "./dsh/drafts.ts";
+import { bindDraft, confirmDraft, desktopDraftsAvailable, draftCard, inheritDraftRevision, rememberDraft, restoreDraft, type ClassroomDraft, type DraftReview } from "./dsh/drafts.ts";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import {
@@ -66,7 +66,7 @@ import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src
 import { ClipboardImageDraft } from "./clipboard-images";
 import { diagnosticDisplayId, isDshAnswerId, type DshActivity, type DshLiveDraft, type DshTurnDiagnostic } from "../src/core/index.ts";
 
-type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
+type NativeQuestionDraft = ClassroomDraft & { clipboard?: ClipboardImageDraft };
 
 export interface PluginProblemAvailability { problemId: string; status: "available" | "unavailable" }
 export interface PluginProblemDraft { submission: PluginProblemSubmissionState; thinking: string }
@@ -584,9 +584,9 @@ export class SessionModel {
 		this.onFork = this.managedDshBeta ? undefined : opts.onFork;
 		this.chatId = opts.chatId;
 		this.base = copyImmutableData(opts.initialMessages);
-		if (!this.managedDshBeta && process.env.LH_RELEASE_PREFIX === "dsh-") {
+		if (!this.managedDshBeta && desktopDraftsAvailable()) {
 			const pending = pendingQuestionOf(this.base);
-			const draft = pending && restoreDraft(this.chatId, pending.key);
+			const draft = pending && restoreDraft(this.chatId, pending);
 			if (pending && draft) this.questionDrafts.set(pending.key, draft);
 		}
 		if (pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) { this.reconciliationValue = "syncing"; this.readyRef = false; }
@@ -1395,6 +1395,7 @@ export class SessionModel {
 		const subject = input.type === "answer" ? pendingQuestionOf(this.nativeHistory()) : null;
 		// A render-scoped answer must not move to another occurrence sharing
 		// its id. This identity is local only; the server's wire is unchanged.
+		if (subject && this.questionDrafts.get(subject.key)?.review) return refused();
 		if (input.type === "answer" && questionKey !== undefined &&
 			(subject?.key !== questionKey || subject.toolCallId !== input.toolCallId)) return refused();
 		const expectedKey = questionKey ?? (input.type === "answer" && subject?.toolCallId === input.toolCallId ? subject.key : undefined);
@@ -1424,7 +1425,7 @@ export class SessionModel {
 					return false;
 				}
 				const current = pendingQuestionOf(record.messages);
-				if (current?.toolCallId !== input.toolCallId || (expectedKey !== undefined && current.key !== expectedKey)) {
+				if (current?.toolCallId !== input.toolCallId || this.questionDrafts.get(current.key)?.review || (expectedKey !== undefined && current.key !== expectedKey)) {
 					// The call already resolved, or no longer owns the dock. Adopt
 					// truth, never POST that answer a second time.
 					this.setStatus("ready");
@@ -1457,6 +1458,7 @@ export class SessionModel {
 			const result = { ...newAnswerResult(input.toolCallId, tool, input.answer), id: localId() };
 			optimistic.push(result);
 			this.unconfirmedAnswers.set(result.id, expectedKey ?? input.toolCallId);
+			if (expectedKey) this.markSubmitted(expectedKey, input.answer.answeredAt);
 		}
 		if (optimistic.length > 0) this.mutate(() => {
 			this.tail = [...this.tail, ...optimistic];
@@ -1670,7 +1672,7 @@ export class SessionModel {
 	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string): Promise<void> {
 		if (!this.readyRef || pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) return;
 		const subject = pendingQuestionOf(this.nativeHistory());
-		if (!subject || subject.toolCallId !== toolCallId || (questionKey !== undefined && subject.key !== questionKey)) return;
+		if (!subject || this.questionDrafts.get(subject.key)?.review || subject.toolCallId !== toolCallId || (questionKey !== undefined && subject.key !== questionKey)) return;
 		const owner = this.consumeAbort;
 		const connection = this.connectionGeneration;
 		const key = JSON.stringify([subject.messageId, subject.contentIndex, toolCallId]);
@@ -1678,6 +1680,7 @@ export class SessionModel {
 		if (active?.key === key && active.owner === owner && active.connection === connection) return;
 		const attempt = { key, owner, connection };
 		this.questionDismissal = attempt;
+		this.markSubmitted(subject.key, answer.answeredAt);
 		const optimistic = { ...newAnswerResult(toolCallId, subject.tool, answer), id: localId() };
 		const previousError = this.errorValue;
 		const ownsView = () => this.questionDismissal === attempt && this.consumeAbort === owner && this.connectionGeneration === connection;
@@ -1759,14 +1762,31 @@ export class SessionModel {
 	}
 
 	/** Drafts outlive the dock. DSH also restores written answers in this window. */
-	questionDraft(questionKey: string): QuestionDraft | undefined {
+	questionDraft(questionKey: string): ClassroomDraft | undefined {
 		return this.questionDrafts.get(questionKey);
 	}
 
-	saveQuestionDraft(questionKey: string, draft: Partial<QuestionDraft>): void {
-		const value = { ...this.questionDrafts.get(questionKey), ...draft };
+	saveQuestionDraft(questionKey: string, { reviewed, ...draft }: Partial<QuestionDraft> & { reviewed?: DraftReview }): void {
+		const previous = this.questionDrafts.get(questionKey);
+		// Neither a mount effect, a stale dialog nor a delayed callback can
+		// replace an unconfirmed draft. Only its own review may resolve it.
+		if (previous?.review !== reviewed) return;
+		const value = { ...previous, ...draft };
+		if (reviewed) delete value.review;
+		delete value.submittedAt;
+		if (!this.managedDshBeta && desktopDraftsAvailable() && !value.card) {
+			const pending = pendingQuestionOf(this.nativeHistory());
+			if (pending?.key === questionKey) value.card = draftCard(pending);
+		}
 		this.questionDrafts.set(questionKey, value);
-		if (!this.managedDshBeta) rememberDraft(this.chatId, questionKey, value);
+		if (!this.managedDshBeta) rememberDraft(this.chatId, questionKey, value, previous);
+	}
+
+	private markSubmitted(key: string, answeredAt: string) {
+		const value = this.questionDrafts.get(key);
+		if (!value?.card || value.review) return;
+		value.submittedAt = answeredAt;
+		rememberDraft(this.chatId, key, value);
 	}
 
 	/** Same lifetime and question key as the existing in-memory form draft. */
@@ -1778,12 +1798,27 @@ export class SessionModel {
 	}
 
 	private forgetResolvedDrafts(record: readonly LhMessage[], livePendingKey?: string): void {
-		const pendingKey = pendingQuestionOf(record)?.key;
-		for (const key of this.questionDrafts.keys()) {
-			if (key !== pendingKey && key !== livePendingKey) {
-				this.questionDrafts.delete(key);
-				if (!this.managedDshBeta) rememberDraft(this.chatId, key);
+		const pending = pendingQuestionOf(record);
+		const pendingKey = pending?.key;
+		if (pending && !this.managedDshBeta && desktopDraftsAvailable()) {
+			const previous = this.questionDrafts.get(pending.key);
+			if (!previous) {
+				const restored = restoreDraft(this.chatId, pending);
+				if (restored) this.questionDrafts.set(pending.key, restored);
 			}
+			const card = previous?.card && draftCard(pending);
+			if (previous && card && JSON.stringify(previous.card) !== JSON.stringify(card)) {
+				const bound = bindDraft(card, previous, { live: true });
+				const next = bound.review ? bound : { ...previous, ...bound, review: undefined };
+				inheritDraftRevision(next, previous);
+				this.questionDrafts.set(pending.key, next);
+				if (!bound.review) rememberDraft(this.chatId, pending.key, next, previous);
+			}
+		}
+		for (const [key, draft] of this.questionDrafts) {
+			if (key === pendingKey || key === livePendingKey) continue;
+			if (draft.card && !confirmDraft(this.chatId, draft, record) && !pendingKey) continue;
+			this.questionDrafts.delete(key);
 		}
 		for (const [id, key] of this.unconfirmedAnswers) {
 			if (key !== pendingKey) this.unconfirmedAnswers.delete(id);

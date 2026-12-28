@@ -317,9 +317,13 @@ const lesson: LhMessage[] = [
 		arguments: { type: "check", nodeId: "node", question: "Explain the result", correctAnswer: "Fixture" } }] },
 ];
 
-for (const erase of [true, false]) test(erase
-	? "an explicitly erased offline answer stays empty on returning without losing the reading draft"
-	: "an untouched offline answer and reading draft restore verbatim", async t => {
+for (const scenario of ["erase", "keep", "replace"] as const) test({
+	erase: "an explicitly erased offline answer stays empty on returning without losing the reading draft",
+	keep: "an untouched offline answer and reading draft restore verbatim",
+	replace: "production Chat requires explicit restoration when an offline question is replaced",
+}[scenario], async t => {
+	const erase = scenario === "erase";
+	let displayLesson = lesson;
 	const previousPrefix = process.env.LH_RELEASE_PREFIX;
 	process.env.LH_RELEASE_PREFIX = "dsh-";
 	t.after(() => {
@@ -333,7 +337,7 @@ for (const erase of [true, false]) test(erase
 	const available = Promise.withResolvers<void>();
 	const notes = "  A separate reading note.\nKeep this text.  ";
 	const view = (present = true) => <WorkspaceProvider>{present ?
-		<Chat key={offlineCourse} chatId={offlineCourse} title="Synthetic offline draft" initialMessages={lesson} initialConfigured /> : <div>Another page</div>
+		<Chat key={offlineCourse} chatId={offlineCourse} title="Synthetic offline draft" initialMessages={displayLesson} initialConfigured /> : <div>Another page</div>
 	}</WorkspaceProvider>;
 	const f = await mountPluginChrome({ activate() {} }, view(), {
 		pathname: path,
@@ -379,7 +383,7 @@ for (const erase of [true, false]) test(erase
 					tasks: [], approvals: [], permissions: [], defaultPermissions: [], traces: {}, creator: {},
 				});
 			}
-			if (url === recordPath) return Response.json({ id: offlineCourse, messages: lesson, turnInFlight: false });
+			if (url === recordPath) return Response.json({ id: offlineCourse, messages: displayLesson, turnInFlight: false });
 			if (url === recordPath + "?view=stats") return Response.json({ turns: [] });
 			if (url === recordPath + "?view=coverage") return Response.json({ coverage: null });
 			if (url === recordPath + "?view=model") return Response.json(null);
@@ -419,14 +423,39 @@ for (const erase of [true, false]) test(erase
 		if (erase) await type(editor, "");
 		assert.equal(answer()?.textContent, erase ? "" : draft);
 		const recentlySaved = storage()?.form?.text;
+		const stored = () => window.sessionStorage.getItem("lh.dsh.answer." + offlineCourse);
+		const original = stored();
 		await f.render(view(false));
 		assert.equal(answer(), undefined);
+		if (scenario === "replace") {
+			displayLesson = structuredClone(lesson);
+			const current = displayLesson[2]!;
+			assert.equal(current.role, "assistant");
+			const call = current.content[1]!;
+			assert.equal(call.type, "toolCall");
+			call.arguments.question = "A replacement stem";
+		}
 		await f.render(view());
+		if (scenario === "replace") {
+			const revealReview = get("teach-check-reveal");
+			if (revealReview) await f.click(revealReview);
+			const review = get("draft-review");
+			assert.ok(review);
+			assert.ok(review.textContent?.includes("Explain the result"));
+			assert.ok(review.textContent?.includes("A replacement stem"));
+			assert.ok(review.textContent?.includes(notes.trim()));
+			assert.ok(!reading() && !answer());
+			assert.equal(stored(), original);
+			const restore = get("draft-text");
+			assert.ok(restore);
+			await f.click(restore);
+			assert.ok(!get("draft-review"));
+		}
 		const revealAfter = get("teach-check-reveal");
-		assert.ok(revealAfter);
+		if (scenario !== "replace") assert.ok(revealAfter);
 		assert.equal(reading()?.textContent, notes, "clearing or keeping the answer never clears the separate reading channel");
 		assert.equal(storage()?.readingThinking, notes);
-		await f.click(revealAfter);
+		if (revealAfter) await f.click(revealAfter);
 		assert.ok(answer());
 		assert.deepEqual(writes, []);
 		assert.deepEqual(unexpected, []);

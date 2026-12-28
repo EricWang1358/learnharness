@@ -972,6 +972,17 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"Your pasted images didn’t carry over. Paste them again to include them in your message.": "页面重新加载，未能保留截图。消息尚未发送，请重新粘贴图片。"
 	},
 	"en": {
+		"核对未提交的草稿": "Check your unsent draft",
+		"草稿有异常字段。已保留可读内容，请核对后再作答。": "Some draft fields are invalid. Check the recovered content before answering.",
+		"题目、选项或记录有变化。核对之前，原草稿会保留在此窗口。": "The question, choices or record may have changed. This window keeps the original draft until you decide.",
+		"原题": "Original question",
+		"原选择": "Original choices",
+		"当前题目": "Current question",
+		"核对后的选项": "Matching choices",
+		"确认清除旧草稿": "Confirm clearing the old draft",
+		"恢复核对后的选择": "Restore matching choices",
+		"仅恢复文字": "Restore text only",
+		"清除旧草稿": "Clear old draft",
 		"闪卡": "Flashcards",
 		"教学后台任务": "Teaching tasks",
 		"阅读思路": "Reading notes",
