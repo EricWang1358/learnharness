@@ -116,10 +116,11 @@ h1{font:900 32px/1.15 "Source Serif 4","Noto Serif SC","Songti SC","SimSun",seri
 .question-body{overflow:auto;max-height:55dvh;min-height:0;padding:12px 16px 0;overscroll-behavior:contain}
 .quiz-top,.answer-box label,.rail>div>span:first-child,.tagline{font:500 11px/16px var(--mono);color:var(--sub);letter-spacing:.55px}
 .quiz-top{margin-bottom:4px}
+.quiz-top [role=status]{color:var(--foreground)}
 .question-body>.prose,.record>.prose{font-weight:500;margin-bottom:12px}
 .choices{display:flex;flex-direction:column;gap:8px;padding-bottom:8px}
 .choices button,.record>div:has(>[data-answered-option-label]){justify-content:flex-start;gap:12px;font-weight:400;width:100%;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:transparent}
-.choices button[aria-checked=true],.choices button[aria-pressed=true],.record>.bg-accent{background:var(--accent);border-color:var(--foreground)}
+.choices button[aria-checked=true],.choices button[aria-pressed=true],.record>.bg-accent{background:var(--accent);border-color:var(--foreground);opacity:1}
 .choices button>span:first-child{display:flex;align-items:center;justify-content:center;font:500 10px/1 var(--mono);border:1px solid color-mix(in oklab,var(--sub) 40%,transparent);width:16px;height:16px;flex:none;color:color-mix(in oklab,var(--sub) 78%,transparent)}
 .choices .rounded-full{border-radius:999px}
 .choices .rounded-sm{border-radius:4px}
@@ -128,7 +129,7 @@ h1{font:900 32px/1.15 "Source Serif 4","Noto Serif SC","Songti SC","SimSun",seri
 .choices button>span+span{min-width:0}
 .choices .dont-know{border-style:dashed;font-size:13px;color:var(--sub);padding-block:7px}
 .choices .dont-know[aria-pressed=true]{color:var(--foreground)}
-.rail{padding:6px 0 14px}
+.rail{padding:6px 0 14px;border:0;margin:0;min-width:0}
 .rail>div,[data-testid=answered-confidence]{display:flex;align-items:center;gap:12px;height:18px}
 [data-testid=confidence-track]{position:relative;min-width:0;flex:1;height:16px}
 [data-testid=confidence-track]:has(:disabled){opacity:.4}
@@ -186,6 +187,7 @@ textarea::placeholder{color:var(--sub)}
 .ledger summary{color:var(--ds-muted);font-size:13px}
 .quoted{white-space:pre-wrap;background:var(--ds-side);padding:12px 14px;border-radius:10px;margin:10px 0}
 .discussion{width:clamp(325px,32vw,480px);background:var(--ds-side);border-left:1px solid var(--ds-line);display:flex;flex-direction:column;gap:14px;padding:0 16px 16px}
+.discussion[aria-modal=true]{position:absolute;inset:0 0 0 auto;width:min(410px,100%);z-index:4;box-shadow:-20px 0 40px #0002}
 .discussion .bar{border-bottom:1px solid var(--ds-line);min-height:60px;flex:none}
 .discussion h2{font-size:17px}
 .thread{display:flex;flex:1;flex-direction:column;gap:16px;overflow:auto;min-height:0}
@@ -207,7 +209,6 @@ textarea::placeholder{color:var(--sub)}
   aside{display:none;position:absolute;z-index:6;inset:0 auto 0 0;width:min(288px,88vw)}
   .show-side aside,.menu{display:flex}
   .show-side .scrim{display:block;position:absolute;inset:0;background:#0007;border-radius:0;z-index:5}
-  .discussion{position:absolute;inset:0 0 0 auto;width:min(410px,100%);z-index:4;box-shadow:-20px 0 40px #0002}
 }
 @container desk (max-width:620px){
   .desk>header{height:50px;padding:0 7px}

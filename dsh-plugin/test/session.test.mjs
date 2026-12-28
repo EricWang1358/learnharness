@@ -177,6 +177,27 @@ test('a new course uses one standard native DSH session with no private provider
   assert.deepEqual(app.calls.at(-1),['accepted','new'])
 })
 
+test('closing while the first prompt awaits confirmation keeps the accepted session without navigating back to it',async()=>{
+  const app=fixture({existing:false})
+  const started=Promise.withResolvers(),confirmation=Promise.withResolvers()
+  const prompt=app.binding.session.prompt
+  app.binding.session.prompt=async(...args)=>{
+    const result=await prompt(...args)
+    started.resolve()
+    await confirmation.promise
+    return result
+  }
+  const opening=app.start('开课')
+  await started.promise
+  app.view.closed=()=>true
+  confirmation.resolve()
+  await opening
+  assert.deepEqual(app.ws.sessionIds,['new'])
+  assert.deepEqual(app.calls.filter(c=>c[0]==='prompt'),[['prompt',intro,'queue']])
+  assert.deepEqual(app.calls.find(c=>c[0]==='rename'),['rename',lessonTitle('微积分')])
+  assert.equal(app.calls.some(c=>c[0]==='show' || c[0]==='accepted'),false)
+})
+
 test('unconfigured DSH opens setup, existing history stays readable, no prompt is issued',async()=>{
   for(const existing of [false,true]) {
     const {start,calls}=fixture({existing,route:null})
