@@ -120,7 +120,8 @@ export function createSync(ctx,base) {
       if(!history)return null
       // Return native question sequence numbers only to the verified owner.
       const passed=[]
-      if(snap && !sourceUnconfirmed)for(const item of snap.rows) {
+      // With no shared verdicts there is nothing to match against local questions.
+      if(snap && !sourceUnconfirmed && Object.keys(history.reviews).length)for(const item of snap.rows) {
         if(item.tag!=='question')continue
         const seq=snap.sequence.get(item.id)
         if(history.reviews[digest(snap.source+'/q/'+seq)]?.outcome==='independent')passed.push(seq)

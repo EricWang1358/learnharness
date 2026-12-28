@@ -1,6 +1,6 @@
 // The two hosts share this module. Never accept database paths, chat JSON,
 // model identities, executable tool calls or credentials from a browser.
-import {createHash, randomUUID} from 'node:crypto'
+import crypto, {randomUUID} from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,7 +10,11 @@ import {evidenceTimes,mergeEvidence,noteVersion} from './evidence.mjs'
 import {currentReviews, decideRepair, detectRepairs, ignoreOldVerdicts, recordProof, reconcileProofs, repairIndex, repairVersions,
   reviewChanges, reviewRule, sameJournal, withdrawn} from './review-repair.mjs'
 
-export const digest = value => createHash('sha256').update(value).digest('hex')
+// Sources, row IDs and question IDs are already whole strings or bytes.
+// Keep the same SHA-256 hex encoding on hosts without the one-shot API.
+export const digest = typeof crypto.hash==='function'
+  ? value=>crypto.hash('sha256',value,'hex')
+  : value=>crypto.createHash('sha256').update(value).digest('hex')
 const fold = value => process.platform === 'win32' ? value.toLowerCase() : value
 const check = value => { if (!value) throw new Error('课堂同步数据无效或位置已变更。') }
 const group = directory => fold(directory.replaceAll('\\','/'))
