@@ -57,12 +57,12 @@ function fixture(t: TestContext, initial: ChatRecord[] = []) {
 	return { root, directory, space, byId, chats, bridge, book, list };
 }
 
-test("Plugin to desktop: empty native shell, study plan and AI-selectable retake preserve the original evidence", t => {
+test("Plugin to desktop: empty native shell, study plan and AI-selectable retake preserve the original evidence", async t => {
 	const { root, directory, space, byId, chats, bridge, book, list } = fixture(t);
 	const snap = plugin();
 	const id = book(b => b.publish(snap));
-	assert.equal(bridge.refresh().added, 1);
-	assert.equal(bridge.refresh().added, 0);
+	assert.equal((await bridge.refresh()).added, 1);
+	assert.equal((await bridge.refresh()).added, 0);
 	assert.equal(byId.size, 1);
 	const [course, record] = Array.from(byId)[0]!;
 	assert.deepEqual(record.messages, []);
@@ -88,14 +88,14 @@ test("Plugin to desktop: empty native shell, study plan and AI-selectable retake
 	assert.equal(list("passed").total, 1);
 	assert.equal(list("passed").items[0]?.last?.answer, undefined, "list responses never expose review answers");
 	assert.equal(book(b => b.view(id)?.attempts[0]?.review?.outcome), "independent");
-	assert.equal(bridge.refresh().added, 0);
+	assert.equal((await bridge.refresh()).added, 0);
 	assert.deepEqual(fs.readdirSync(root), []);
 	assert.deepEqual(record.messages, []);
 	byId.delete(course);
-	assert.equal(bridge.refresh().added, 0, "A local deletion must not be re-created every poll");
+	assert.equal((await bridge.refresh()).added, 0, "A local deletion must not be re-created every poll");
 });
 
-test("The same notebook links both origins, cross-client retest is reflected, and names alone never merge lessons", t => {
+test("The same notebook links both origins, cross-client retest is reflected, and names alone never merge lessons", async t => {
 	const { root, directory, space, byId, bridge, book, list } = fixture(t, [cuedCheck, assistedPractice]);
 	const submitted = byId.get(cuedCheck.id)!.messages.find(m => m.id === "msg_teach_answer")!;
 	assert.equal(submitted.role, "toolResult");
@@ -107,7 +107,7 @@ test("The same notebook links both origins, cross-client retest is reflected, an
 	fs.writeFileSync(file, original);
 	directory.edit(index => { index.courses[cuedCheck.id]!.folder = "微积分"; });
 	const previous = structuredClone(byId);
-	const first = bridge.refresh();
+	const first = await bridge.refresh();
 	assert.equal(first.added, 0);
 	assert.equal(first.unavailable, 0);
 	const id = book(b => b.bySource(desktopSource(cuedCheck.id)))!;
@@ -121,12 +121,12 @@ test("The same notebook links both origins, cross-client retest is reflected, an
 	assert.ok(native);
 	const snap = plugin();
 	assert.equal(book(b => b.publish(snap)), id);
-	assert.equal(bridge.refresh().added, 0);
+	assert.equal((await bridge.refresh()).added, 0);
 	assert.ok(sharedHistory(directory, cuedCheck.id)?.rows.every(r => r.channel !== "desktop"));
 	book(b => b.review(id, native.id, { time: Date.now(), outcome: "independent" }, null));
 	assert.equal(list("passed").items[0]?.id, native.id);
 	assert.ok(list().items.some(r => r.id === snap.attempts[0]?.id));
-	assert.equal(bridge.refresh().added, 0);
+	assert.equal((await bridge.refresh()).added, 0);
 	assert.deepEqual(byId, previous);
 	assert.equal(fs.readFileSync(file, "utf8"), original);
 	assert.deepEqual(fs.readdirSync(folder), ["课堂笔记.md"]);
@@ -156,7 +156,7 @@ test("Hidden reasoning, drafts, untrusted native fields and pending side message
 	assert.doesNotMatch(body, /HIDDEN|DRAFT|PRIVATE|toolCallId|imageSnapshots|provider|usage/u);
 });
 
-test("An old managed note is readable without DSH, while arbitrary folders and other roots remain unbound", t => {
+test("An old managed note is readable without DSH, while arbitrary folders and other roots remain unbound", async t => {
 	const { root, bridge, directory, byId, book } = fixture(t);
 	const files = ["课程", "随手记"];
 	for (const folder of files) {
@@ -164,16 +164,16 @@ test("An old managed note is readable without DSH, while arbitrary folders and o
 		fs.mkdirSync(dir, { recursive: true });
 		fs.writeFileSync(join(dir, "课堂笔记.md"), folder === files[0] ? "<!-- DSHLearn:begin -->\n重点\n<!-- DSHLearn:end -->" : "不应同步");
 	}
-	assert.equal(bridge.refresh().added, 1);
+	assert.equal((await bridge.refresh()).added, 1);
 	assert.equal(book(b => b.list()).length, 1);
 	const course = Array.from(byId.keys())[0]!;
 	assert.equal(sharedHistory(directory, course)?.rows[0]?.tag, "note");
-	assert.equal(bridge.refresh().added, 0);
+	assert.equal((await bridge.refresh()).added, 0);
 	assert.equal(directory.read().courses[course]?.notes, false);
 	assert.deepEqual(fs.readdirSync(join(root, "DSHLearn", "课程")), ["课堂笔记.md"]);
 });
 
-test("desktop refresh reconciles older and equal-time files across restart without a new course or writes to the workspace", t => {
+test("desktop refresh reconciles older and equal-time files across restart without a new course or writes to the workspace", async t => {
 	const { root, bridge, directory, byId, chats } = fixture(t);
 	const where = join(root, "DSHLearn", "数学");
 	fs.mkdirSync(where, { recursive: true });
@@ -186,28 +186,28 @@ test("desktop refresh reconciles older and equal-time files across restart witho
 	const header = "<!-- learnharness:course:v1 -->\n### 学习进度\n";
 	update(note, "原始笔记", 100);
 	update(progress, header + "原始进度", 200);
-	const initial = bridge.refresh();
+	const initial = await bridge.refresh();
 	const course = [...byId.keys()][0]!;
 	assert.equal(initial.added, 1);
 	update(progress, header + "恢复的进度", 50);
-	const second = new ClassroomSync(directory, chats).refresh();
+	const second = await new ClassroomSync(directory, chats).refresh();
 	assert.notEqual(second.versions[course], initial.versions[course]);
 	assert.equal(sharedHistory(directory, course)?.progress, "恢复的进度");
 	assert.deepEqual(sharedHistory(directory, course)?.noteRecovery, { progress: "older" });
 	update(note, "同一时间的新笔记", 100);
-	const next = bridge.refresh();
+	const next = await bridge.refresh();
 	const view = sharedHistory(directory, course)!;
 	assert.equal(view.rows[0]?.text, "同一时间的新笔记");
 	assert.deepEqual(view.noteRecovery, { note: "same", progress: "older" });
 	assert.equal(next.versions[course], view.version);
-	assert.deepEqual(new ClassroomSync(directory, chats).refresh().versions, next.versions);
+	assert.deepEqual((await new ClassroomSync(directory, chats).refresh()).versions, next.versions);
 	assert.equal(byId.size, 1);
 	assert.equal(fs.readFileSync(progress, "utf8"), header + "恢复的进度");
 	assert.equal(fs.statSync(progress).mtimeMs, 50_000);
 	assert.deepEqual(fs.readdirSync(where).sort(), ["学习进度.md", "课堂笔记.md"].sort());
 });
 
-test("an unreadable source is partial, keeps its prior view and does not block a healthy notebook", t => {
+test("an unreadable source is partial, keeps its prior view and does not block a healthy notebook", async t => {
 	const { root, bridge, directory, byId } = fixture(t);
 	const add = (name: string) => {
 		const dir = join(root, "DSHLearn", name);
@@ -217,16 +217,16 @@ test("an unreadable source is partial, keeps its prior view and does not block a
 		return file;
 	};
 	const old = add("数学");
-	assert.equal(bridge.refresh().added, 1);
+	assert.equal((await bridge.refresh()).added, 1);
 	const course = [...byId.keys()][0]!;
 	fs.writeFileSync(old, Buffer.from([0xff]));
 	add("物理");
-	const partial = bridge.refresh();
+	const partial = await bridge.refresh();
 	assert.equal(partial.unavailable, 1);
 	assert.equal(partial.added, 1);
 	assert.equal(sharedHistory(directory, course)?.rows[0]?.text, "数学");
 	add("数学");
-	assert.equal(bridge.refresh().unavailable, 0);
+	assert.equal((await bridge.refresh()).unavailable, 0);
 	assert.equal(byId.size, 2);
 });
 
@@ -241,7 +241,7 @@ function desktopQuiz() {
 	return { record, call, saved: result.details as Record<string, unknown> };
 }
 
-test("desktop restart repairs a same-revision single-select projection and preserves the displayed options and attempt", t => {
+test("desktop restart repairs a same-revision single-select projection and preserves the displayed options and attempt", async t => {
 	const { record, call, saved } = desktopQuiz();
 	// A multi-select card can have just one correct option. 'check' is the
 	// teaching phase, and the learner did not choose any option.
@@ -255,7 +255,7 @@ test("desktop restart repairs a same-revision single-select projection and prese
 	const id = book(db => db.publish(old));
 	const before = book(db => db.view(id))!;
 	assert.equal(before.attempts[0]?.multiple, false);
-	assert.equal(bridge.refresh().unavailable, 0);
+	assert.equal((await bridge.refresh()).unavailable, 0);
 	const repaired = book(db => db.view(id))!;
 	assert.notEqual(repaired.version, before.version);
 	assert.equal(repaired.attempts.length, 1);
@@ -265,7 +265,7 @@ test("desktop restart repairs a same-revision single-select projection and prese
 	assert.deepEqual(selected, [attempt.question, attempt.context, attempt.topic, {
 		题型: "多选", 选项: ["The rates are independent", "The units convert in sequence"],
 	}]);
-	assert.equal(new ClassroomSync(directory, chats).refresh().unavailable, 0);
+	assert.equal((await new ClassroomSync(directory, chats).refresh()).unavailable, 0);
 	assert.equal(book(db => db.view(id))!.version, repaired.version);
 });
 
@@ -285,7 +285,7 @@ test("desktop quiz mode uses validated authoring or display keys, never a learne
 	assert.equal(desktopProjection(assistedPractice, "DSHLearn/微积分")!.attempts[0]?.multiple, undefined);
 });
 
-test("desktop refresh counts an interrupted progress restore only for a registered pair", t => {
+test("desktop refresh counts an interrupted progress restore only for a registered pair", async t => {
 	const { root, bridge, directory, byId, chats } = fixture(t);
 	const where = join(root, "DSHLearn", "数学");
 	const other = join(root, "DSHLearn", "随笔");
@@ -296,17 +296,17 @@ test("desktop refresh counts an interrupted progress restore only for a register
 	const progress = join(where, "学习进度.md");
 	const header = "<!-- learnharness:course:v1 -->\n### 学习进度\n";
 	fs.writeFileSync(progress, header + "原进度");
-	const first = bridge.refresh();
+	const first = await bridge.refresh();
 	assert.equal(first.added, 1);
 	assert.equal(first.unavailable, 0);
 	const course = [...byId.keys()][0]!;
 	fs.unlinkSync(progress);
-	const partial = new ClassroomSync(directory, chats).refresh();
+	const partial = await new ClassroomSync(directory, chats).refresh();
 	assert.equal(partial.unavailable, 1);
 	assert.deepEqual(partial.versions, first.versions);
 	assert.equal(sharedHistory(directory, course)?.progress, "原进度");
 	fs.writeFileSync(progress, header + "已补齐");
-	assert.equal(bridge.refresh().unavailable, 0);
+	assert.equal((await bridge.refresh()).unavailable, 0);
 	assert.equal(sharedHistory(directory, course)?.progress, "已补齐");
 	assert.equal(byId.size, 1);
 });

@@ -242,7 +242,7 @@ function publish(db, snap, target, root, receipt) {
     if(channel==='plugin'){
       const confirmed=confirmOffset(db,cached,snap)
       if(receipt)receipt.hash=confirmed
-    }
+    }else if(receipt)receipt.hash=cached.hash
     return cached.course
   }
   return change(db,()=>{
@@ -253,7 +253,7 @@ function publish(db, snap, target, root, receipt) {
     // inside the transaction, never a later publication from another host.
     if(receipt){
       const stored=lookup()
-      if(stored?.hash===hash)receipt.hash=confirmOffset(db,stored,snap)
+      if(stored?.hash===hash)receipt.hash=channel==='plugin'?confirmOffset(db,stored,snap):hash
     }
     return course
   },receipt?.batch)
@@ -538,6 +538,14 @@ export function withBook(root,callback,base=privateDirectory()){
       }),
       list:()=>catalog(db),
       publish:(snap,target)=>publish(db,snap,target,root),
+      desktopIndex:()=>new Map(db.prepare("SELECT id,course,hash FROM source WHERE channel='desktop'").all()
+        .map(({id,course,hash})=>[id,{course,hash}])),
+      publishDesktop:(snap,target)=>{
+        check(snap.channel==='desktop')
+        const receipt={}
+        const course=publish(db,snap,target,root,receipt)
+        return {course,hash:receipt.hash}
+      },
       checkPluginPage:items=>checkPluginPage(db,items),
       pluginMatches:(source,hash)=>!!(hash && pluginMatch(source,hash)),
       publishPlugin,

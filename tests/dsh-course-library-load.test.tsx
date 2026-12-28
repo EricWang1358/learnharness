@@ -370,3 +370,69 @@ for (const control of ["title", "icon"] as const) test(`legacy preview Back from
 	assert.deepEqual(previewReads, [latest.key]);
 	assert.deepEqual(navigation, []);
 });
+
+for (const language of ["zh", "en"] as const)
+	test("manual classroom verification follows a pending poll and can retry incomplete files in " + language, async t => {
+		const poll = deferred<Response>();
+		const full = deferred<Response>();
+		const calls: Record<string, unknown>[] = [];
+		const initial = { id: "ws", name: "Demo", root: "fixture:/demo", output: "DSHLearn" };
+		const snapshot = { spaces: [initial], active: initial.id, courses: {}, approvals: [], tasks: [], classroomSync: true };
+		const result = { added: 0, versions: {}, unavailable: 0 };
+		const { get, click, navigation } = await mount(t, language,
+			async kind => Response.json(kind === "chats" ? { chats: [] } : []), {
+				snapshot, post: async body => {
+					calls.push(body);
+					if (calls.length === 1) return poll.promise;
+					if (calls.length === 2) return full.promise;
+					if (calls.length === 3) return Response.json({ error: "private data" }, { status: 503 });
+					return Response.json(result);
+				},
+			});
+		const verify = '[data-testid="dsh-verify-files"]';
+		const text = () => get(libraryDialog)?.textContent ?? "";
+		assert.deepEqual(calls, [{ action: "sync-courses" }]);
+		assert.equal(get(verify)?.textContent, language === "zh" ? "核对文件" : "Check files");
+		const tab = async (shiftKey: boolean, ctrlKey = false) => act(async () => {
+			const event = Object.assign(new Event("keydown", { bubbles: true, cancelable: true }), { key: "Tab", shiftKey, ctrlKey });
+			document.activeElement?.dispatchEvent(event);
+		});
+		get(librarySearch)?.focus();
+		await tab(true, true);
+		assert.equal(document.activeElement, get(librarySearch));
+		await tab(true);
+		assert.equal(document.activeElement, get(libraryClose));
+		await tab(true);
+		assert.equal(document.activeElement, get(verify));
+		await tab(false);
+		assert.equal(document.activeElement, get(libraryClose));
+		await tab(true);
+		assert.equal(document.activeElement, get(verify));
+		await click(verify);
+		assert.equal(get(verify)?.hasAttribute("disabled"), false);
+		assert.equal(get(verify)?.getAttribute("aria-disabled"), "true");
+		assert.equal(document.activeElement, get(verify));
+		await click(verify);
+		await click(libraryClose);
+		await click('[data-testid="dsh-library"]');
+		assert.equal(get(verify)?.getAttribute("aria-disabled"), "true");
+		assert.equal(calls.length, 1);
+		await act(async () => { poll.resolve(Response.json(result)); });
+		assert.equal(calls.length, 2);
+		await act(async () => { full.resolve(Response.json({ ...result, unavailable: 1 })); });
+		assert.match(text(), /部分课程资料暂时无法同步|Some course materials could not sync/u);
+		assert.ok(get(libraryDialog + ' > p[role="alert"]'));
+		assert.equal(get(verify)?.hasAttribute("aria-disabled"), false);
+		await click(verify);
+		assert.match(text(), /暂时无法核对文件|Unable to check files/u);
+		assert.ok(!text().includes("private data"));
+		await click(verify);
+		assert.match(text(), /已核对课堂记录和笔记|Classroom records and notes checked/u);
+		assert.deepEqual(calls.slice(1), Array.from({ length: 3 }, () => ({ action: "sync-courses", verifyFiles: true })));
+		assert.deepEqual(navigation, []);
+	});
+
+test("workspaces that do not sync have no manual verification action", async t => {
+	const { get } = await mount(t, "zh", async kind => Response.json(kind === "chats" ? { chats: [] } : []));
+	assert.equal(get('[data-testid="dsh-verify-files"]'), null);
+});

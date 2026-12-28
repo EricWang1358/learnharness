@@ -85,7 +85,7 @@ async function handle(req: Request, b: Record<string, unknown>) {
 	}
 	requireCourse(!restartPending(), "应用即将重启，请稍后再试。", 409);
 	if (action === "sync-courses") {
-		const result = classroomSync().refresh();
+		const result = await classroomSync().refresh(false, b.verifyFiles === true);
 		if (result.added) changed();
 		return respond(result);
 	}
