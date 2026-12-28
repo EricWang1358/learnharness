@@ -1,0 +1,8 @@
+# The private Windows packager compares these inputs with pinned digests
+# and the reviewed Git tree. Keep those bytes on autocrlf checkouts too.
+/package-lock.json text eol=lf
+/runtime/dsh/package-lock.json text eol=lf
+/electron-builder.windows-private-beta.yml text eol=lf
+/electron/**/*.cjs text eol=lf
+/electron/**/*.cts text eol=lf
+/electron/**/*.json text eol=lf
