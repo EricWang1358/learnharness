@@ -62,6 +62,8 @@ export interface PluginHostDependencies {
 	downloadCommunityUpdate?: (listing: CommunityListing, release: CommunityRelease, signal: AbortSignal) => Promise<Buffer>;
 	/** In-process cadence only; the monotonic clock is injectable for tests. */
 	automaticUpdateClock?: { now(): number; schedule(run: () => void, delay: number): () => void };
+	/** Deadline for the promise returned by a backend's activate(). */
+	activationTimeoutMs?: number;
 }
 interface Instructions { agents: Set<PluginAgentKind>; text: string }
 interface Tools { agents: Set<PluginAgentKind>; create: PluginTools["create"] }
@@ -91,6 +93,7 @@ interface Activation {
 	questions: Map<string, QuestionDefinition>;
 	problems: Map<string, NativePluginProblemDefinition>;
 	ready: boolean;
+	starting?: Promise<void>;
 	pending?: Promise<PluginCleanup | void>;
 	lateCleanups: Set<Promise<void>>;
 }
@@ -99,14 +102,17 @@ interface Package {
 	rootDirectory: string;
 	directory: string;
 	files: Map<string, Buffer>;
+	/** Internal discovery witness. Never used as a loaded build revision. */
+	coreMetadata?: string;
 	activation?: Activation;
 	backend?: PluginBackendModule;
-	// Code admission may leave module caches even after cooperative disabling.
-	everActivated?: boolean;
+	/** Admission may leave module caches after disable. Its identity also
+	 * keeps a queued restore from retrying a newer, failed activation. */
+	lastAdmission?: symbol;
 	restart?: string;
 	blocked?: boolean;
 	contributionWarning?: string;
-	/** Per-package retirement gate, including a late activation and cleanup. */
+	/** Remains present through late activation and cleanup, even after the initial stop completes. */
 	retiring?: Promise<void>;
 }
 interface CatalogInstall { repository: string; revision: string; tree: string }
@@ -200,7 +206,7 @@ function pluginRoot(directory: string): void {
 	const stat = fs.lstatSync(directory);
 	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe plugin directory");
 }
-function snapshot(rootDirectory: string, id: string, appVersion: string, origin: "core" | "community"): Package {
+function snapshot(rootDirectory: string, id: string, appVersion: string, origin: "core" | "community", deferCore = false): Package {
 	pluginRoot(rootDirectory);
 	const directory = origin === "core" ? rootDirectory : path.join(/* turbopackIgnore: true */ rootDirectory, "dist");
 	if (!exists(directory)) throw new Error("Missing plugin build: expected dist/manifest.json. Build the plugin into dist/ or install a built package there.");
@@ -208,23 +214,32 @@ function snapshot(rootDirectory: string, id: string, appVersion: string, origin:
 	const files = new Map<string, Buffer>();
 	const manifestBytes = fs.readFileSync(/* turbopackIgnore: true */ regularFile(directory, "manifest.json"));
 	const manifest = Object.freeze(parsePluginManifest(JSON.parse(manifestBytes.toString("utf8")), id, appVersion));
+	// Keep the same sorted inventory and reject links even when the Core
+	// package has not been admitted yet. Only a full snapshot can be loaded.
+	const metadata = origin === "core" ? createHash("sha256").update(manifestBytes) : undefined;
+	const deferred = metadata && deferCore;
+	const entries = new Set([manifest.main, manifest.backend, manifest.styles].filter((entry): entry is string => !!entry));
 	function collect(relative: string): void {
 		for (const name of fs.readdirSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ directory, relative)).sort()) {
 			if (!safeSegment(name) || (!relative && name === "data")) continue;
 			const file = relative ? `${relative}/${name}` : name;
-			const stat = fs.lstatSync(path.join(directory, file));
+			const stat = fs.lstatSync(path.join(directory, file), { bigint: true });
 			if (stat.isSymbolicLink()) throw new Error(`Symlinks are not allowed in plugin package files: ${file}`);
 			if (stat.isDirectory()) {
 				if (file === "assets" || file.startsWith("assets/")) collect(file);
-			} else if (stat.isFile()) files.set(file, fs.readFileSync(/* turbopackIgnore: true */ regularFile(directory, file)));
-			else throw new Error(`Invalid plugin file: ${file}`);
+			} else if (stat.isFile()) {
+				metadata?.update(`\n${file}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`);
+				entries.delete(file);
+				if (!deferred) files.set(file, file === "manifest.json" ? manifestBytes : fs.readFileSync(/* turbopackIgnore: true */ regularFile(directory, file)));
+			} else throw new Error(`Invalid plugin file: ${file}`);
 		}
 	}
 	collect("");
-	for (const entry of [manifest.main, manifest.backend, manifest.styles]) if (entry && !files.has(entry)) throw new Error(`Missing plugin entry: ${entry}`);
+	for (const entry of entries) throw new Error(`Missing plugin entry: ${entry}`);
 	const hash = createHash("sha256");
 	for (const [file, bytes] of files) { hash.update(`${file.length}:${file}:${bytes.length}:`); hash.update(bytes); }
-	return { rootDirectory, directory, files, info: { id, origin, manifest, enabled: false, status: "disabled", revision: hash.digest("hex") } };
+	return { rootDirectory, directory, files, coreMetadata: metadata?.digest("hex"),
+		info: { id, origin, manifest, enabled: false, status: "disabled", revision: deferred ? "" : hash.digest("hex") } };
 }
 const mimeTypes: Record<string, string> = {
 	".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -250,7 +265,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	const clock = deps.automaticUpdateClock ?? automaticUpdateClock;
 	let nextAutomaticPass = 0, automaticPassRunning = false, bootUpdatesSettled = false;
 	let cancelAutomaticTimer: (() => void) | undefined;
-	let communityStartup: Promise<void> | undefined;
+	let coreStartup: Promise<void> | undefined, communityStartup: Promise<void> | undefined;
 	let catalogRecoveries = new Map<string, CatalogRecovery>();
 	let catalogRecoveryErrors: Record<string, string> = Object.create(null);
 	let bootstrapErrors: Record<string, string> = Object.create(null);
@@ -281,7 +296,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		const result = serial.then(fn); serial = result.catch(() => {}); return result;
 	};
 	const get = (id: string) => { const pkg = packages.get(id); if (!pkg) throw new PluginHostError(404, `Unknown plugin: ${id}`); return pkg; };
-	const live = (pkg: Package, activation: Activation) => !disposed && (pkg.info.origin === "core" || communityEnabled) && pkg.activation === activation && !activation.controller.signal.aborted;
+	const live = (pkg: Package, activation: Activation) => !disposed && pkg.info.enabled && packages.get(pkg.info.id) === pkg &&
+		(pkg.info.origin === "core" || communityEnabled) && pkg.activation === activation && !activation.controller.signal.aborted;
 
 	function invalidateActivation(pkg: Package, activation: Activation) {
 		pkg.activation = undefined; // Invalidate callbacks BEFORE abort listeners and cleanup run.
@@ -300,22 +316,23 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		}
 		return failures;
 	}
-	async function deactivate(pkg: Package): Promise<string[]> {
-		const activation = pkg.activation;
-		if (!activation) return [];
-		invalidateActivation(pkg, activation);
-		return runCleanups(activation);
-	}
-	/** Community teardown never holds the host-wide management queue. The
+	/** Teardown never holds the host-wide management queue. The
 	 * old generation is invalidated now; only its own successor waits. */
-	function stopCommunity(pkg: Package, failure?: string): Promise<void> {
-		if (pkg.retiring) return pkg.retiring;
+	function retire(pkg: Package, failure?: string): Promise<void> {
+		if (pkg.retiring) {
+			if (!pkg.info.enabled && !pkg.blocked) {
+				pkg.info.status = "disabled";
+				pkg.info.error = pkg.restart ?? "Previous activation is still stopping.";
+			}
+			return pkg.retiring;
+		}
 		const activation = pkg.activation;
 		if (!activation) {
 			delete pkg.contributionWarning;
 			if (!pkg.blocked) { pkg.info.status = "disabled"; pkg.info.error = pkg.restart; }
 			return Promise.resolve();
 		}
+		const gate = pkg.info.origin === "community" ? communityGeneration.signal : undefined;
 		let finish!: () => void;
 		const retirement = new Promise<void>(resolve => { finish = resolve; });
 		pkg.retiring = retirement;
@@ -328,36 +345,51 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			// An interrupted backend may return a cleanup after its signal aborts.
 			// It belongs to this retirement, not to a replacement generation.
 			if (activation.pending) {
+				// A non-cooperative activation cannot hold Off or disposal open.
+				// Keep the retirement gate until the real promise has settled.
+				finish();
 				try {
-					const late = await activation.pending;
+					// Rejection after cancellation is an activation outcome, not
+					// a cleanup error. A returned cleanup can still fail separately.
+					const late = await activation.pending.catch(() => undefined);
 					if (typeof late === "function") await late();
 				} catch (error) { failures.push(errorText(error)); }
 			}
 			while (activation.lateCleanups.size) await Promise.all([...activation.lateCleanups]);
 			delete pkg.retiring;
-			pkg.info.status = failure || failures.length || pkg.blocked ? "error" : "disabled";
-			pkg.info.error = [failure, ...failures.map(value => `Cleanup: ${value}`), pkg.restart, pkg.blocked ? pkg.info.error : undefined].filter(Boolean).join("; ") || undefined;
+			// A failure belongs to the opted-in generation that started it.
+			// Keep it terminal until Disable or a fresh Community opt-in.
+			const currentFailure = pkg.info.enabled && !gate?.aborted ? failure : undefined;
+			pkg.info.status = currentFailure || failures.length || pkg.blocked ? "error" : "disabled";
+			pkg.info.error = [currentFailure, ...failures.map(value => `Cleanup: ${value}`), pkg.restart, pkg.blocked ? pkg.info.error : undefined].filter(Boolean).join("; ") || undefined;
 			finish(); change();
 			// A fresh opt-in may have requested this package while its previous
 			// activation was stopping. Resume only that still-current choice.
-			if (!failure && !disposed && communityEnabled && pkg.info.enabled && !pkg.activation && !pkg.blocked && !pkg.restart && packages.get(pkg.info.id) === pkg) {
-				background(enqueue(async () => {
-					if (!disposed && communityEnabled && pkg.info.enabled && !pkg.activation && !pkg.retiring && !pkg.blocked && !pkg.restart) { await activate(pkg); change(); }
-				}));
+			if (!currentFailure && pkg.info.origin === "community" && !disposed && communityEnabled && pkg.info.enabled && packages.get(pkg.info.id) === pkg) {
+				background(resumeCommunity(communityGeneration.signal, new Set([pkg.info.id])));
 			}
 		})();
 		return retirement;
+	}
+	// Call inside the management queue, but await the returned work outside
+	// it. Concurrent opt-in, refresh and explicit Enable share one generation.
+	function startActivation(pkg: Package): Promise<void> {
+		if (pkg.activation) return pkg.activation.starting ?? Promise.resolve();
+		const task = activate(pkg).then(change);
+		const current = packages.get(pkg.info.id)?.activation;
+		if (current) current.starting = task;
+		return task;
 	}
 	async function activate(pkg: Package): Promise<void> {
 		assertOpen();
 		const gate = pkg.info.origin === "community" ? communityGeneration.signal : undefined;
 		if ((gate && (!communityEnabled || bootUpdateHolds.has(pkg.info.id))) || pkg.retiring) return;
-		if (!pkg.info.manifest || pkg.blocked || pkg.restart) {
+		if (!pkg.info.manifest || !pkg.info.revision || pkg.blocked || pkg.restart) {
 			pkg.info.status = "error";
 			return;
 		}
 		const manifest = pkg.info.manifest;
-		pkg.everActivated = true;
+		pkg.lastAdmission = Symbol();
 		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), ready: false, lateCleanups: new Set() };
 		pkg.activation = activation;
 		const requireLive = () => { if (!live(pkg, activation)) throw new Error("Plugin activation is no longer active"); };
@@ -466,49 +498,41 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					pkg.backend = loader.load(entry);
 					if (!pkg.backend || typeof pkg.backend.activate !== "function") throw new Error("Plugin backend must export activate(context)");
 				}
-				const pending = Promise.resolve(pkg.backend.activate(ctx));
-				if (gate) {
-					activation.pending = pending;
-					const interrupted = Symbol();
-					const signal = AbortSignal.any([gate, activation.controller.signal]);
-					let abort!: () => void;
-					const stop = new Promise<typeof interrupted>(resolve => { abort = () => resolve(interrupted); });
-					if (signal.aborted) abort(); else signal.addEventListener("abort", abort, { once: true });
-					let returned: PluginCleanup | void | typeof interrupted;
-					try { returned = await Promise.race([pending, stop]); }
-					finally { signal.removeEventListener("abort", abort); }
-					if (returned === interrupted || !live(pkg, activation)) {
-						if (pkg.activation === activation) void stopCommunity(pkg);
-						return;
-					}
-					delete activation.pending;
-					if (returned !== undefined) cleanup(returned);
-				} else {
-					const returned = await pending;
-					if (returned !== undefined) cleanup(returned);
+				// Publish the pending promise before entering plugin code. Even
+				// synchronous re-entrant Off must own its eventual cleanup.
+				const pending = activation.pending = Promise.resolve().then(() => { requireLive(); return pkg.backend!.activate(ctx); });
+				const interrupted = Symbol(), expired = Symbol();
+				const signal = gate ? AbortSignal.any([gate, activation.controller.signal]) : activation.controller.signal;
+				let abort!: () => void, timer!: ReturnType<typeof setTimeout>;
+				const stop = new Promise<typeof interrupted | typeof expired>(resolve => {
+					abort = () => resolve(interrupted);
+					timer = setTimeout(() => resolve(expired), deps.activationTimeoutMs ?? 30_000);
+				});
+				if (signal.aborted) abort(); else signal.addEventListener("abort", abort, { once: true });
+				let returned: PluginCleanup | void | typeof interrupted | typeof expired;
+				try { returned = await Promise.race([pending, stop]); }
+				finally { clearTimeout(timer); signal.removeEventListener("abort", abort); }
+				if (returned === interrupted || returned === expired || !live(pkg, activation)) {
+					if (pkg.activation === activation) void retire(pkg, returned === expired ? "Plugin activation timed out." : undefined);
+					return;
 				}
+				delete activation.pending;
+				if (returned !== undefined) cleanup(returned);
 			}
 			if (!live(pkg, activation)) {
-				if (pkg.activation === activation) {
-					if (gate) void stopCommunity(pkg);
-					else { await deactivate(pkg); pkg.info.status = "disabled"; }
-				}
+				if (pkg.activation === activation) void retire(pkg);
 				return;
 			}
 			activation.ready = true;
 			pkg.info.status = "active";
 			delete pkg.contributionWarning;
-			delete pkg.info.error;
+			// Refresh may have observed a different build during activate().
+			if (pkg.restart) pkg.info.error = pkg.restart;
+			else delete pkg.info.error;
 		} catch (e) {
 			if (pkg.activation !== activation) return;
-			if (gate) {
-				delete activation.pending; // The activation rejection is the error, not a second cleanup failure.
-				void stopCommunity(pkg, errorText(e));
-			} else {
-				const failures = await deactivate(pkg);
-				pkg.info.status = "error";
-				pkg.info.error = [errorText(e), ...failures.map(f => `Cleanup: ${f}`)].join("; ");
-			}
+			delete activation.pending; // The activation rejection is the error, not a second cleanup failure.
+			await retire(pkg, errorText(e));
 		}
 	}
 
@@ -524,9 +548,49 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	function requireCatalogRestart(pkg: Package, message: string) {
 		pkg.restart = message; pkg.info.error = message; pkg.info.restartRequired = true;
 	}
-	async function discover(state: State, resumeCommunity = true): Promise<void> {
+	function inspectPackage(id: string, state: State, installationErrors = { ...deps.installationErrors, ...bootstrapErrors }): Package {
+		const origin = coreIds.has(id) ? "core" : "community";
+		const root = path.join(/* turbopackIgnore: true */ origin === "core" ? core!.directory : directory, id);
+		const current = packages.get(id);
+		let candidate: Package;
+		try {
+			if (Object.hasOwn(installationErrors, id)) throw new Error(`Plugin startup failed: ${installationErrors[id]}`);
+			if (origin === "core") pluginRoot(core!.directory);
+			candidate = snapshot(root, id, deps.appVersion, origin, state.enabled[id] !== true && !current?.info.revision);
+		} catch (e) {
+			candidate = { rootDirectory: root, directory: origin === "core" ? root : path.join(/* turbopackIgnore: true */ root, "dist"), files: new Map(), info: { id, origin, enabled: false, status: "error", error: errorText(e), revision: "" }, blocked: true };
+		}
+		// An unbuilt/invalid package has never admitted executable code. Its
+		// first valid build is ordinary discovery, not a code reload.
+		if (current && !(current.blocked && !current.info.manifest)) {
+			if (Object.hasOwn(installationErrors, id)) {
+				current.blocked = true; current.info.status = "error";
+				current.info.error = candidate.info.error;
+				void retire(current);
+			} else if (candidate.info.error !== undefined || (current.info.revision
+				? candidate.info.revision !== current.info.revision : candidate.coreMetadata !== current.coreMetadata)) {
+				current.restart = `Restart required: plugin package changed${candidate.info.error ? ` (${candidate.info.error})` : ""}`;
+				current.info.error = [current.restart, current.contributionWarning].filter(Boolean).join("; ");
+			} else if (!current.info.revision && candidate.info.revision && !current.restart) {
+				// First admission pins the complete, verified bytes in place.
+				current.files = candidate.files;
+				current.info.revision = candidate.info.revision;
+			}
+			return current;
+		}
+		const install = state.catalog[id];
+		if (origin === "community" && candidate.info.revision && install?.revision === candidate.info.revision) candidate.info.repository = install.repository;
+		candidate.info.enabled = state.enabled[id] === true && (origin === "core" || communityEnabled);
+		if (origin === "community" && retiredCatalogIds.has(id)) {
+			requireCatalogRestart(candidate, "Restart required before enabling this reinstalled version");
+			candidate.info.enabled = false;
+		}
+		packages.set(id, candidate);
+		return candidate;
+	}
+	function discover(state: State, includeCommunity = true): Promise<void>[] {
 		const installationErrors = { ...deps.installationErrors, ...bootstrapErrors };
-		const failed = (id: string) => Object.hasOwn(installationErrors, id);
+		const work: Promise<void>[] = [];
 		const communityIds = fs.readdirSync(/* turbopackIgnore: true */ directory).filter(id => {
 			if (id.startsWith(COMMUNITY_STAGE_PREFIX)) return false;
 			const stat = fs.lstatSync(path.join(/* turbopackIgnore: true */ directory, id));
@@ -535,55 +599,43 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		conflicts = communityIds.filter(id => coreIds.has(id)).sort().map(id => ({ id, error: `Community package ${id} was skipped: this ID is reserved for a Core plugin. Its files were not changed.` }));
 		const ids = new Set([...communityIds.filter(id => !coreIds.has(id) && !retainedCatalogRoot(id, state)), ...coreIds, ...Object.keys(installationErrors).filter(id => !id.startsWith(COMMUNITY_STAGE_PREFIX))]);
 		for (const id of [...ids].sort()) {
-			const origin = coreIds.has(id) ? "core" : "community";
-			const root = path.join(/* turbopackIgnore: true */ origin === "core" ? core!.directory : directory, id);
-			let candidate: Package;
-			try {
-				if (failed(id)) throw new Error(`Plugin startup failed: ${installationErrors[id]}`);
-				if (origin === "core") pluginRoot(core!.directory);
-				candidate = snapshot(root, id, deps.appVersion, origin);
-			} catch (e) {
-				candidate = { rootDirectory: root, directory: origin === "core" ? root : path.join(/* turbopackIgnore: true */ root, "dist"), files: new Map(), info: { id, origin, enabled: false, status: "error", error: errorText(e), revision: "" }, blocked: true };
-			}
 			const current = packages.get(id);
-			// An unbuilt/invalid package has never admitted executable code. Its
-			// first valid build is ordinary discovery, not a code reload.
-			if (current && !(current.blocked && !current.info.manifest)) {
-				if (failed(id)) {
-					current.blocked = true; current.info.status = "error";
-					current.info.error = candidate.info.error;
-					if (current.info.origin === "community") void stopCommunity(current);
-					else await deactivate(current);
-				} else if (candidate.info.revision !== current.info.revision || candidate.info.error !== undefined) {
-					current.restart = `Restart required: plugin package changed${candidate.info.error ? ` (${candidate.info.error})` : ""}`;
-					current.info.error = [current.restart, current.contributionWarning].filter(Boolean).join("; ");
-				}
-				continue;
-			}
-			const install = state.catalog[id];
-			if (origin === "community" && candidate.info.revision && install?.revision === candidate.info.revision) candidate.info.repository = install.repository;
-			candidate.info.enabled = state.enabled[id] === true && (origin === "core" || communityEnabled);
-			if (origin === "community" && retiredCatalogIds.has(id)) {
-				requireCatalogRestart(candidate, "Restart required before enabling this reinstalled version");
-				candidate.info.enabled = false;
-			}
-			packages.set(id, candidate);
-			if (candidate.info.enabled && !candidate.blocked && (origin === "core" || resumeCommunity)) await activate(candidate);
+			const pkg = inspectPackage(id, state, installationErrors);
+			if (pkg !== current && pkg.info.enabled && !pkg.blocked && (pkg.info.origin === "core" || includeCommunity)) work.push(startActivation(pkg));
 		}
 		for (const [id, pkg] of packages) if (!ids.has(id)) {
 			pkg.restart = "Restart required: plugin package removed";
 			pkg.info.error = [pkg.restart, pkg.contributionWarning].filter(Boolean).join("; ");
 		}
+		return work;
 	}
-	async function resumeCommunity(state: State, only?: ReadonlyMap<string, string>) {
-		const gate = communityGeneration.signal;
-		for (const pkg of packages.values()) {
-			if (gate.aborted || !communityEnabled || disposed) break;
-			if (pkg.info.origin !== "community" || (only && !only.has(pkg.info.id)) || bootUpdateHolds.has(pkg.info.id) || state.enabled[pkg.info.id] !== true || pkg.activation || pkg.blocked || pkg.restart) continue;
-			pkg.info.enabled = true;
-			if (!pkg.retiring) await activate(pkg);
-			if (!gate.aborted) change();
+	async function resumeCommunity(gate: AbortSignal, only?: ReadonlySet<string>) {
+		const work: Promise<void>[] = [];
+		const scheduled = [...packages.values()].map(pkg => ({ pkg, lastAdmission: pkg.lastAdmission }));
+		for (const { pkg, lastAdmission } of scheduled) {
+			const { id, origin } = pkg.info;
+			if (origin !== "community" || (only && !only.has(id)) || bootUpdateHolds.has(id)) continue;
+			if (gate.aborted || disposed) break;
+			const admitted = await enqueue(async () => {
+				if (gate.aborted || disposed || !communityEnabled || packages.get(id) !== pkg || bootUpdateHolds.has(id) ||
+					pkg.activation || pkg.lastAdmission !== lastAdmission || pkg.blocked || pkg.restart) return;
+				const state = readState(stateFile);
+				if (!state.communityEnabled || state.enabled[id] !== true) return;
+				pkg.info.enabled = true;
+				if (pkg.retiring) return;
+				// The package may have changed since initial discovery or while
+				// waiting for an earlier opt-in or a pending update to settle.
+				inspectPackage(id, state);
+				return { done: startActivation(pkg) };
+			});
+			if (admitted) {
+				work.push(admitted.done);
+				// Give a concurrent Restricted-mode request a chance to fence
+				// later admissions without waiting for this backend to finish.
+				await new Promise<void>(resolve => setImmediate(resolve));
+			}
 		}
+		await Promise.all(work);
 	}
 	function background(task: Promise<void>) {
 		void task.catch(error => { if (!disposed) console.error("Community plugin lifecycle failed:", errorText(error)); });
@@ -615,7 +667,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		catalogRecoveryErrors = recovery.errors;
 		bootstrapErrors = { ...deps.recoverTaskRecords?.(), ...catalogRecoveryErrors };
 		communityEnabled = state.communityEnabled;
-		await discover(state, false);
+		coreStartup = Promise.all(discover(state, false)).then(() => {});
 		initialized = true;
 		if (communityEnabled) {
 			communityStartup = startCommunity(communityGeneration.signal);
@@ -642,7 +694,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		// Abort every generation before invoking any registered cleanup. Each
 		// package owns its retirement; a stuck cleanup cannot hold the queue.
 		for (const pkg of community) pkg.activation?.controller.abort();
-		const stopped = Promise.all(community.map(pkg => stopCommunity(pkg))).then(() => {});
+		const stopped = Promise.all(community.map(pkg => retire(pkg))).then(() => {});
 		try {
 			const state = readState(stateFile);
 			if (state.communityEnabled) { state.communityEnabled = false; writeState(stateFile, state); }
@@ -829,7 +881,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (!state.communityEnabled) return;
 			pkg = packages.get(id);
 			const install = pkg && attestedUpdate(pkg, state);
-			if (!pkg || !install || !matchesInstalled(metadata, install, pkg.info.manifest!.version) || pkg.everActivated) throw new Error("The installed catalog build changed");
+			if (!pkg || !install || !matchesInstalled(metadata, install, pkg.info.manifest!.version) || pkg.lastAdmission) throw new Error("The installed catalog build changed");
 			binding = metadata;
 			const listing = catalog.plugins.find(listing => listing.id === id && listing.repository === metadata.repository);
 			const release = listing?.releases.find(release => release.version === metadata.version && release.sha256 === metadata.sha256 && compatibleUpdate(release));
@@ -970,7 +1022,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		for (const id of pending.keys()) bootUpdateHolds.add(id);
 		// The feed request is outside the management queue. Off stays immediate,
 		// and packages without a staged artifact can start normally.
-		const resume = enqueue(async () => { if (!gate.aborted && !disposed) await resumeCommunity(readState(stateFile)); });
+		const resume = resumeCommunity(gate);
 		if (!pending.size) {
 			bootUpdatesSettled = true;
 			scheduleAutomaticPass();
@@ -990,8 +1042,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			bootUpdatesSettled = true;
 			scheduleAutomaticPass({ feed: catalog });
 			change();
-			await resumeCommunity(readState(stateFile), pending);
 		});
+		await Promise.all([resume, resumeCommunity(gate, new Set(pending.keys()))]);
 	}
 
 	function catalogAction(listing: CommunityListing, release: CommunityRelease): "Install" | "Update" | null {
@@ -1129,6 +1181,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 
 	return {
 		initialize: (options?: { backgroundCommunity: boolean }) => enqueue(initializeInternal)
+			.then(() => coreStartup)
 			.then(() => options?.backgroundCommunity ? undefined : communityStartup),
 		agentContributions,
 		resolveQuestionType(pluginId: string, typeId: string, contractVersion: number): PluginQuestionResolution {
@@ -1312,7 +1365,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				} catch (error) { throw new PluginHostError(500, `Could not uninstall the plugin build: ${errorText(error)}`); }
 				cancelOptIn(id);
 				failedReceiptWrites.delete(id);
-				if (pkg.everActivated || pkg.restart) retiredCatalogIds.add(id);
+				if (pkg.lastAdmission || pkg.restart) retiredCatalogIds.add(id);
 				packages.delete(id);
 				updateFailures.delete(id);
 				waitingUpdates.delete(id);
@@ -1338,11 +1391,9 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				scheduleAutomaticPass();
 				const gate = communityGeneration.signal;
 				resume = enqueue(async () => {
-					if (gate.aborted || disposed) return;
-					const current = readState(stateFile);
-					await discover(current, false);
-					if (!gate.aborted) await resumeCommunity(current);
-				});
+					if (gate.aborted || disposed) return [];
+					return discover(readState(stateFile), false);
+				}).then(async work => { await Promise.all([...work, resumeCommunity(gate)]); });
 				change();
 			});
 			if (resume) {
@@ -1351,43 +1402,35 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			}
 		},
 		setEnabled(id: string, enabled: boolean, options?: { background: boolean }): Promise<void> {
-			// Let a cooperative in-flight activation finish so queued teardown cannot deadlock.
-			if (!enabled) {
-				const activation = packages.get(id)?.activation;
-				if (activation && !activation.ready) activation.controller.abort();
-			}
-			let retirement: Promise<void> | undefined;
+			const offEpoch = communityOffEpoch;
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal();
 				if (!PLUGIN_ID_PATTERN.test(id) || typeof enabled !== "boolean") throw new PluginHostError(400, "Invalid plugin enable request");
 				const pkg = get(id), recoveryFailure = catalogRecoveryErrors[id];
 				if (enabled && recoveryFailure) throw new PluginHostError(409, recoveryFailure);
-				if (enabled && pkg.info.origin === "community" && (!communityEnabled || pkg.retiring)) throw new PluginHostError(409, pkg.retiring ? "A previous plugin activation is still stopping." : "Community plugins are off.");
+				if (enabled && pkg.retiring) throw new PluginHostError(409, "A previous plugin activation is still stopping.");
 				if (enabled && pkg.info.restartRequired) throw new PluginHostError(409, pkg.restart ?? "Restart required before enabling this build");
 				const state = readState(stateFile); // Recheck before overwriting externally changed state.
+				if (enabled && pkg.info.origin === "community" && (!communityEnabled || !state.communityEnabled || offEpoch !== communityOffEpoch)) throw new PluginHostError(409, "Community plugins are off.");
 				state.enabled[id] = enabled; writeState(stateFile, state);
-				if (enabled && pkg.activation?.ready) return;
 				pkg.info.enabled = enabled;
-				if (!enabled) {
-					if (pkg.info.origin === "community") retirement = stopCommunity(pkg);
-					else {
-						delete pkg.contributionWarning;
-						const failures = await deactivate(pkg);
-						pkg.info.status = failures.length || pkg.blocked ? "error" : "disabled";
-						pkg.info.error = failures.length ? `Cleanup: ${failures.join("; ")}` : pkg.restart ?? (pkg.blocked ? pkg.info.error : undefined);
-					}
-				} else {
-					// Discover edits BEFORE first native evaluation or reactivation.
-					await discover(state);
-					await activate(pkg);
-				}
+				// Revalidate just this package. Returning a promise inside the
+				// receipt releases serial before any backend wait or cleanup.
+				if (enabled) return { done: startActivation(pkg.activation ? pkg : inspectPackage(id, state)) };
+				const done = retire(pkg);
 				change();
-			}).then(() => {
-				if (retirement && options?.background) { background(retirement); return; }
-				return retirement;
+				return { done, inBackground: pkg.info.origin === "community" && options?.background };
+			}).then(({ done, inBackground }) => {
+				if (inBackground) { background(done); return; }
+				return done;
 			});
 		},
-		refresh: () => enqueue(async () => { assertOpen(); await initializeInternal(); await discover(readState(stateFile)); change(); }),
+		refresh: () => enqueue(async () => {
+			assertOpen(); await initializeInternal();
+			const work = discover(readState(stateFile));
+			change();
+			return work;
+		}).then(async work => { await Promise.all(work); }),
 		async call(id: string, operation: string, input?: unknown): Promise<unknown> {
 			assertOpen();
 			const pkg = get(id), activation = pkg.activation;
@@ -1437,12 +1480,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			communityGeneration.abort();
 			cancelAutomaticTimer?.(); cancelAutomaticTimer = undefined;
 			for (const pkg of packages.values()) pkg.activation?.controller.abort();
-			const stopped = [...packages.values()].filter(pkg => pkg.info.origin === "community").map(pkg => stopCommunity(pkg));
-			disposing = enqueue(async () => {
-				for (const pkg of packages.values()) {
-					if (pkg.info.origin === "core") { await deactivate(pkg); pkg.info.status = "disabled"; }
-				}
-			}).then(async () => { await Promise.all(stopped); });
+			const stopped = [...packages.values()].map(pkg => retire(pkg));
+			disposing = serial.then(async () => { await Promise.all(stopped); });
 			return disposing;
 		},
 	};
