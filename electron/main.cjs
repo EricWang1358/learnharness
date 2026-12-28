@@ -84,6 +84,8 @@ const dshRelease = packagedDsh && !dshMain;
 let splash;
 let mainTray;
 let quitting = false;
+let closeChecks;
+let closingEditors = false;
 const quickStart = dshRelease && /^\.dsh-quick-[a-zA-Z0-9]{6}$/.test(process.env.LH_DSH_QUICK_START) && process.env.LH_DSH_QUICK_START;
 const rolledBack = dshRelease && /^\d+\.\d+\.\d+$/.test(process.env.LH_DSH_ROLLED_BACK) && process.env.LH_DSH_ROLLED_BACK;
 delete process.env.LH_DSH_QUICK_START;
@@ -486,6 +488,22 @@ function createWindow(url, beforeLoad, { deferLoad = false } = {}) {
 	attachContextMenu(win, { Menu });
 
 	beforeLoad?.(win);
+	win.webContents.on("will-prevent-unload", () => {
+		// A last edit may have arrived after another window confirmed.
+		// Let the native veto stand and keep the server alive for a retry.
+		if (closingEditors) { quitting = false; closingEditors = false; }
+	});
+	let approvedClose = false;
+	win.on?.("close", event => {
+		// Main tray owns its hide/exit choice. Only a real exit needs our
+		// all-window check. Plain window closes check this document alone.
+		if (mainTray || quitting || approvedClose || event.defaultPrevented) return;
+		closeChecks?.protect(event, () => {
+			if (win.isDestroyed()) return;
+			approvedClose = true;
+			try { win.close(); } finally { approvedClose = false; }
+		}, win);
+	});
 	if (!deferLoad) void win.loadURL(url);
 	// Zoom truth reaches the renderer for EVERY load (reload, nav): the
 	// renderer's --lh-zoom must never go stale. The fallback catcher below
@@ -622,13 +640,23 @@ function checkForUpdates({ manual = false } = {}) {
 }
 
 function installUpdateNow() {
+	if (!autoUpdater) return;
+	// quitAndInstall can send window close events before app.before-quit.
+	// Those windows already acknowledged the save before the installer was
+	// verified. Never request a second save against a terminated server.
+	const approved = closeChecks?.watching();
+	if (approved) quitting = true;
 	// Kill the server BEFORE the quit-and-install (see block comment).
 	try {
 		killServer();
 	} catch {
 		/* already dead */
 	}
-	autoUpdater?.quitAndInstall();
+	try { autoUpdater.quitAndInstall(); }
+	catch (error) {
+		if (approved) quitting = false;
+		throw error;
+	}
 }
 
 function setupAutoUpdater(origin) {
@@ -688,9 +716,16 @@ function setupAutoUpdater(origin) {
 				if (!response.ok) throw new Error("Cannot confirm classroom state");
 				return (await response.json()).idle === true;
 			},
-			quit: () => app.quit(),
+			quit: () => {
+				// The helper is already armed. If a final native unload veto
+				// delays exit, keep the editor and server usable until will-quit.
+				closingEditors = !!closeChecks?.watching();
+				quitting = true;
+				app.quit();
+			},
 		});
-		dshUpdateFlow = require("./dsh-update-flow.cjs").createDshUpdateFlow(autoUpdater, reportUpdateStatus, log, installUpdateNow, quick);
+		dshUpdateFlow = require("./dsh-update-flow.cjs").createDshUpdateFlow(autoUpdater, reportUpdateStatus, log, installUpdateNow, quick,
+			undefined, () => closeChecks?.prepareUpdate() ?? true);
 		if (rolledBack) reportUpdateStatus("error", rolledBack, null, { requiresConfirmation: true, failed: "install", errorCode: "DSH_QUICK_ROLLBACK" });
 		else reportUpdateStatus("idle", null, null, { requiresConfirmation: true });
 		return;
@@ -861,7 +896,12 @@ async function startDesktop() {
 	});
 
 	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", () => { quitting = true; killServer(); });
+	app.on("before-quit", event => {
+		if (!quitting && closeChecks?.protect(event, () => { closingEditors = true; quitting = true; app.quit(); })) return;
+		quitting = true;
+		if (!closingEditors) killServer();
+	});
+	app.on("will-quit", () => { if (closingEditors) killServer(); });
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 
@@ -954,6 +994,9 @@ async function startDesktop() {
 	}
 
 	registerUIPreferences({ ipcMain, BrowserWindow, trustedAppWindows, origin: new URL(url).origin, profile: app.getPath("userData") });
+	closeChecks = require("./window-close-checks.cjs").registerWindowCloseChecks({
+		ipcMain, BrowserWindow, trustedAppWindows, origin: new URL(url).origin,
+	});
 
 	if (dshDesktop && desktopAPISecret && !devUrl) {
 		const workspace = require("./dsh-workspace.cjs");
@@ -1025,7 +1068,7 @@ async function startDesktop() {
 			return;
 		}
 		if (dshDesktop) void dshUpdateFlow?.installReady(ticket);
-		else installUpdateNow();
+		else if (!closeChecks.protect(null, installUpdateNow)) installUpdateNow();
 	});
 	if (dshMain && app.isPackaged) {
 		try {
@@ -1086,6 +1129,7 @@ async function startDesktop() {
 					electron, win: firstWindow, origin: new URL(url).origin,
 					getIcons: () => require("./dsh-tray-icons.cjs").trayIcons(electron),
 					getColors: () => chromeColors(appearance), isQuitting: () => quitting,
+					hasCloseChecks: () => closeChecks.watching(),
 				});
 			} catch (error) {
 				// An unavailable tray must never leave startup with an invisible window.

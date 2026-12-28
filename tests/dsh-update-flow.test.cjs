@@ -16,7 +16,7 @@ function manifest(version) {
 	return { version, path, sha512, files: [{ url: path, size: body.length, sha512 }] };
 }
 
-async function fixture(t, real = false, quick, request) {
+async function fixture(t, real = false, quick, request, prepareClose) {
 	const dir = await mkdtemp(join(tmpdir(), "lh-consent-"));
 	t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 4 }));
 	const info = manifest("1.0.2");
@@ -50,8 +50,99 @@ async function fixture(t, real = false, quick, request) {
 	};
 	const states = [];
 	const flow = createDshUpdateFlow(updater, (status, version, progress, details) =>
-		states.push({ status, version, progress, ...details }), () => {}, () => calls.installs++, quick, request);
+		states.push({ status, version, progress, ...details }), () => {}, () => calls.installs++, quick, request, prepareClose);
 	return { updater, flow, file, pending, info, calls, states, latest: () => states.at(-1), active: () => transfer };
+}
+
+test("an unsaved editor blocks quick restart before reservation and arm, preserving the download", async t => {
+	const actions = [];
+	let ready = false;
+	const quick = {
+		offer: () => ({ quick: true, quickSize: 12 }),
+		prepare: async () => ({ verify: async () => actions.push("verify"), arm: async () => actions.push("arm"), dispose() {} }),
+		idle: async () => { actions.push("reserve"); return true; }, quit: () => actions.push("quit"),
+	};
+	const f = await fixture(t, true, quick, undefined, async () => { actions.push("save"); return ready; });
+	await f.flow.check(); await f.flow.download(f.latest().ticket);
+	await f.flow.installReady(f.latest().ticket);
+	assert.equal(f.latest().status, "downloaded");
+	assert.deepEqual(actions, ["save"]);
+	ready = true;
+	await f.flow.installReady(f.latest().ticket);
+	assert.deepEqual(actions.slice(1), ["save", "verify", "reserve", "arm", "quit"]);
+});
+
+test("full installer stays downloaded when a draft blocks restart and is rechecked on retry", async t => {
+	let ready = false;
+	const f = await fixture(t, true, undefined, undefined, async () => ready);
+	await writeFile(join(f.pending, "update-info.json"), JSON.stringify({ fileName: f.info.path, sha512 }));
+	await writeFile(f.file, body);
+	await f.flow.check();
+	await f.flow.installReady(f.latest().ticket);
+	assert.equal(f.latest().status, "downloaded");
+	assert.equal(f.calls.installs, 0);
+	ready = true;
+	await writeFile(f.file, body.toUpperCase());
+	await f.flow.installReady(f.latest().ticket);
+	assert.equal(f.latest().failed, "install");
+	assert.equal(f.calls.installs, 0);
+});
+
+for (const quickRoute of [true, false]) {
+	test(`${quickRoute ? "quick" : "full"} restart cannot use stale editor approval after verification or reservation`, async t => {
+		const actions = [];
+		let active = false, staleAt = "verify";
+		const quick = {
+			offer: () => ({ quick: true, quickSize: 12 }),
+			prepare: async () => ({
+				async verify() {
+					actions.push("verify");
+					if (staleAt === "verify") active = false;
+				},
+				async arm() { actions.push("arm"); }, dispose() { assert.fail("retain the staged update"); },
+			}),
+			async idle() {
+				actions.push("reserve");
+				if (staleAt === "reserve") active = false;
+				return true;
+			},
+			quit: () => actions.push("quit"),
+		};
+		const f = await fixture(t, true, quick, undefined, async () => {
+			assert.equal(active, false);
+			actions.push("save");
+			active = true;
+			return {
+				current() {
+					if (!quickRoute && staleAt === "verify") queueMicrotask(() => { active = false; });
+					return active;
+				},
+				release() { actions.push("release"); active = false; },
+			};
+		});
+		if (!quickRoute) {
+			await writeFile(join(f.pending, "update-info.json"), JSON.stringify({ fileName: f.info.path, sha512 }));
+			await writeFile(f.file, body);
+		}
+		await f.flow.check();
+		if (quickRoute) await f.flow.download(f.latest().ticket);
+		const beforeReservation = quickRoute ? ["save", "verify"] : ["save"];
+		await f.flow.installReady(f.latest().ticket);
+		assert.deepEqual(actions.splice(0), [...beforeReservation, "release"]);
+		assert.equal(f.latest().status, "downloaded");
+		staleAt = "reserve";
+		const ticket = f.latest().ticket;
+		await f.flow.installReady(ticket);
+		assert.equal(f.latest().status, "downloaded");
+		assert.equal(f.calls.installs, 0);
+		assert.deepEqual(actions.splice(0), [...beforeReservation, "reserve", "release"]);
+		staleAt = "";
+		await f.flow.installReady(ticket);
+		assert.deepEqual(actions, [], "a spent click cannot retry installation");
+		await f.flow.installReady(f.latest().ticket);
+		assert.deepEqual(actions, [...beforeReservation, "reserve", ...(quickRoute ? ["arm", "quit"] : []), "release"]);
+		assert.equal(f.calls.installs, quickRoute ? 0 : 1);
+	});
 }
 
 function blockmap(first, second, sizes = [10, body.length - 10]) {

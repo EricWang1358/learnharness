@@ -90,7 +90,7 @@ declare global {
 			chooseAttachmentFolder?: () => Promise<string | null>;
 			/** Open only the app-owned community plugins directory. */
 			openPluginsFolder?: () => Promise<void>;
-
+			onPrepareClose?: (save: (invalidate?: () => void) => Promise<boolean>, revocable?: boolean) => () => void;
 			selectWorkspace?: () => Promise<string | null>;
 			openWorkspaceFolder?: (space: string, at?: string) => Promise<void>;
 			openHtmlPreview?: (ticket: string, filename: string, html: string) => Promise<void>;

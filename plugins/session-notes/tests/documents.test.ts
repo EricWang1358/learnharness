@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { appendParagraph, createDocuments, type DocumentState } from "../src/documents.ts";
+import { appendParagraph, createDocuments, REPLY_TIMEOUT_MS, type DocumentState } from "../src/documents.ts";
 import type { NoteSnapshot, SaveResult } from "../src/storage.ts";
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -116,6 +116,79 @@ test("activation abort does not flush a newer draft or begin a second write afte
   hold.resolve(); await accepted;
   f.advance(500); f.open.flushPending(); await turn();
   assert.deepEqual(f.writes, [{ id: "teach", text: "accepted before abort", expected: null }]);
+});
+
+test("explicit disable at 80 ms saves other edits arriving while waiting", async () => {
+  const f = fixture(), first = f.mount("teach"), other = f.mount("practice"); await turn();
+  const held = deferred<void>();
+  f.setSave(() => held.promise);
+  first.note.edit("v2"); f.advance(80);
+  const checking = f.open.prepareDisable();
+  assert.deepEqual(f.writes, [{ id: "teach", text: "v2", expected: null }]);
+  first.note.edit("v3"); other.note.edit("another session");
+  held.resolve();
+  const result = await checking;
+  assert.deepEqual(result.drafts, []);
+  assert.equal(result.confirm(), true);
+  assert.deepEqual(f.writes.slice(1), [
+    { id: "teach", text: "v3", expected: "1" },
+    { id: "practice", text: "another session", expected: null },
+  ]);
+  f.scope.abort(); f.advance(500); await turn();
+  assert.equal(f.writes.length, 3);
+});
+
+test("disable joins an accepted save and a later edit invalidates its confirmation", async () => {
+  const f = fixture(), panel = f.mount("teach"); await turn();
+  const held = deferred<void>();
+  f.setSave(() => held.promise);
+  panel.note.edit("submitted"); f.advance(500);
+  panel.note.edit("second");
+  const checking = f.open.prepareDisable();
+  held.resolve();
+  const result = await checking;
+  assert.deepEqual(f.writes.map(row => row.text), ["submitted", "second"]);
+  panel.note.edit("late");
+  assert.equal(result.confirm(), false);
+  assert.equal(panel.state().dirty, true);
+});
+
+test("an unread append stays recoverable without blocking a healthy note or authorizing a later discard", async () => {
+  const f = fixture(), panel = f.mount("teach"); await turn();
+  f.setRead(async () => { throw new Error("offline"); });
+  await assert.rejects(f.open("missing").append("selected"), /offline/);
+  panel.note.edit("healthy");
+  const result = await f.open.prepareDisable();
+  assert.deepEqual(f.writes, [{ id: "teach", text: "healthy", expected: null }]);
+  assert.equal(result.drafts.length, 1);
+  assert.equal(result.drafts[0]!.additionsOnly, true);
+  assert.equal(result.drafts[0]!.text, "selected");
+  assert.equal(result.confirm(), true);
+  await assert.rejects(f.open("missing").append("later"), /offline/);
+  assert.equal(result.confirm(), false);
+  f.setRead(async () => ({ text: "stored", revision: "base" }));
+  assert.deepEqual((await f.open.prepareDisable(true)).drafts, []);
+  assert.deepEqual(f.writes[1], { id: "missing", text: "stored\n\nselected\n\nlater", expected: "base" });
+});
+
+test("a timed-out save keeps the text and revision for retry and ignores the late reply", async () => {
+  const f = fixture(), held = deferred<void>();
+  f.snapshots.set("teach", { text: "saved", revision: "base" });
+  const panel = f.mount("teach"); await turn();
+  f.setSave(async () => { await held.promise; throw new Error("late failure"); });
+  panel.note.edit("pending");
+  const checking = f.open.prepareDisable();
+  f.advance(REPLY_TIMEOUT_MS);
+  const result = await checking;
+  assert.equal(result.drafts[0]!.timedOut, true);
+  assert.equal(result.drafts[0]!.text, "pending");
+  assert.equal(panel.state().dirty, true);
+  f.setSave(undefined);
+  assert.deepEqual((await f.open.prepareDisable(true)).drafts, []);
+  assert.deepEqual(f.writes.map(row => row.expected), ["base", "base"]);
+  held.resolve(); await turn();
+  assert.equal(panel.state().error, null);
+  assert.equal(panel.state().dirty, false);
 });
 
 test("a selection is ordered with in-flight autosave and the following edit, not overwritten by either", async () => {

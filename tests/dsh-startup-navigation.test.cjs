@@ -22,7 +22,7 @@ const fakePage=fakeURL+"/chat/new";
 async function run(mode, { lock = { held: false }, name = "learnharness-dsh", notes, hasData=false, argv=[], env={} } = {}) {
  const trace = [], lines = [], windows = [];
  const handlers = new Map(), claims=[];
- const simulateUpdater = mode === "aborted-replacement";
+ const simulateUpdater = mode === "aborted-replacement" || mode === "quick-veto";
  const quickUpdater = {offer:denied("release lookup"),prepare:denied("update download")};
  let navigationObservers = 0, fakeCreateCount = 0, pendingLoad, applicationMenu;
  const app=Object.assign(new EventEmitter(),{
@@ -153,6 +153,7 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh", no
   "./desktop-api.cjs":{desktopAPIHeaders:denied("actual request headers")},
   "./desktop-entry.cjs":{repointDesktopEntries:denied("desktop file")},
   "./ui-preferences.cjs":{registerUIPreferences:nop},
+  "./window-close-checks.cjs":require("../electron/window-close-checks.cjs"),
   "./web-subscription-browser.cjs":{openWebSubscriptionBrowser:denied("browser account")},
   "./appearance-chrome.cjs":{normalizeAppearance:()=>({mode:"system"}),themeSourceFor:()=>"system",serverDataDir:()=>profileRoot,readAppearance:()=>({mode:"system"}),chromeColors:()=>({color:"#333"})},
   "./dsh-runtime.cjs":{bundledDsh:()=>({})},
@@ -170,10 +171,12 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh", no
   "./dsh-quick-update.cjs":{createQuickUpdater(options){
    assert.equal(options.exe,"fixture-only.exe");
    assert.equal(typeof options.idle,"function");
+   quickUpdater.quit=options.quit;
    return quickUpdater;
   }},
-  "./dsh-update-flow.cjs":{createDshUpdateFlow(_updater,_report,_log,_install,quick){
+  "./dsh-update-flow.cjs":{createDshUpdateFlow(_updater,_report,_log,_install,quick,_request,prepareClose){
    assert.equal(quick,quickUpdater);
+   quickUpdater.prepareClose=prepareClose;
    return {check:()=>trace.push("mock startup check")};
   }},
   "./dsh-highlights.cjs":{
@@ -214,6 +217,33 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh", no
  });
  vm.runInContext("(function(){\n"+mainSource+"\nglobalThis.inspectFixture=()=>trustedAppWindows.size;\n})();",sandbox,{filename:"fixture/electron/main.cjs"});
  await new Promise(setImmediate);
+ if (mode==="quick-veto") {
+  const win=windows[0], sender=win.webContents, senderFrame=sender.mainFrame={url:fakePage};
+  win.isVisible=()=>true;
+  const event={sender,senderFrame};
+  let ready=true;
+  sender.send=(channel,ticket)=>{
+   if(channel!=="lh:close:prepare")return;
+   trace.push("draft check");
+   electron.ipcMain.emit("lh:close:result",event,ticket,ready);
+  };
+  electron.ipcMain.emit("lh:close:watch",event,true);
+  const approval=await quickUpdater.prepareClose();
+  assert.ok(approval.current());
+  quickUpdater.quit();
+  approval.release();
+  sender.emit("will-prevent-unload");
+  const quit=async()=>{
+   app.emit("before-quit",{preventDefault(){trace.push("pause");}});
+   await new Promise(setImmediate);
+  };
+  ready=false;
+  await quit();
+  ready=true;
+  await quit();
+  assert.equal(trace.includes("child-cleanup"),false);
+  app.emit("will-quit");
+ }
  if (mode==="tray-unavailable") {
   windows[0].emit("close",{preventDefault(){trace.push("close prevented");}});
   const exit=applicationMenu[0].submenu.at(-1);
@@ -275,6 +305,12 @@ async function run(mode, { lock = { held: false }, name = "learnharness-dsh", no
  }
  return result;
 }
+
+test("a native veto after quick-update arm keeps the server and retries the draft check on ordinary quit",async()=>{
+ const {trace}=await run("quick-veto");
+ assert.deepEqual(trace.filter(step=>["draft check","quit","pause","child-cleanup"].includes(step)),
+  ["draft check","quit","draft check","pause","draft check","pause","quit","child-cleanup"]);
+});
 
 test("only a trusted first Release window can claim offline highlights after an upgrade",async()=>{
  const notes={version:"1.0.7",zh:["从知识点开练"],en:["Practice a topic"]};

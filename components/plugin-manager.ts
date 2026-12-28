@@ -94,6 +94,7 @@ interface Lifecycle {
 	revision: string;
 	controller: AbortController;
 	cleanups: Set<PluginCleanup>;
+	beforeDisable?: { prepare: () => Promise<false | (() => boolean)>; signal: AbortSignal; closing: boolean };
 	/** Activation and every cooperative mount/cleanup must settle before reuse. */
 	activation: Promise<void>;
 	tasks: Set<Promise<void>>;
@@ -129,6 +130,7 @@ export interface PluginHost {
 	pathname(): string;
 	navigate(path: string): void;
 	openSettings?(pluginId: string): void;
+	onPrepareClose?(save: (invalidate?: () => void) => Promise<boolean>, revocable?: boolean): () => void;
 	createUi?(options: { signal: AbortSignal; pluginId?: string; onError: (error: unknown) => void }): import("@/src/core/plugin-ui").PluginUi;
 	openRegisteredSidePanel?(source: RegisteredSidePanelSource, target?: PluginSurfaceTarget): ReturnType<PluginSidePanelRegistration["open"]>;
 	pruneSidePanelIntents?(keep: (pluginId: string, panelId: string) => boolean): void;
@@ -296,6 +298,7 @@ export class PluginFrontendManager {
 		if (this.lives.get(life.id) === life) this.lives.delete(life.id);
 		if (life.teardown) return life.teardown;
 		life.controller.abort();
+		life.beforeDisable = undefined;
 		life.views.clear(); life.sidePanels.clear(); life.pageWindows.clear(); life.actions.clear(); life.placements.clear(); life.topBarItems.clear(); life.actionBusy.clear(); life.settings = undefined;
 		life.selectionActions.clear(); life.selectionBusy.clear();
 		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.submissionInterceptors.clear();
@@ -485,6 +488,30 @@ export class PluginFrontendManager {
 		const context: PluginFrontendContext = {
 			manifest, signal: life.controller.signal,
 			cleanup: cleanup => { this.addCleanup(life, cleanup); },
+			registerBeforeDisable: info.origin === "core" ? (prepare, beforeClose) => {
+				if (!this.current(life)) return () => {};
+				if (typeof prepare !== "function" || life.beforeDisable) throw new Error("Expected one disable handler per plugin");
+				const lifetime = new AbortController();
+				life.beforeDisable = { prepare, signal: AbortSignal.any([life.controller.signal, lifetime.signal]), closing: false };
+				const guard = life.beforeDisable;
+				const { signal } = guard;
+				if (beforeClose && this.host.onPrepareClose) {
+					const off = this.host.onPrepareClose(async invalidate => {
+						if (signal.aborted || guard.closing || this.pending.has(life.id)) return false;
+						guard.closing = true;
+						try {
+							const ready = await beforeClose(invalidate);
+							return ready === true && !signal.aborted;
+						} finally { guard.closing = false; }
+					}, true);
+					signal.addEventListener("abort", () => off(), { once: true });
+				}
+				return () => {
+					if (lifetime.signal.aborted) return;
+					life.beforeDisable = undefined;
+					lifetime.abort();
+				};
+			} : undefined,
 			registerView: view => register(life.views, view, "mount"),
 			registerSidePanel: (panel: PluginRegisteredSidePanel) => {
 				const inert = { dispose() {} };
@@ -748,11 +775,29 @@ export class PluginFrontendManager {
 		}
 	}
 	async setEnabled(id: string, enabled: boolean) {
-		if (this.disposed || this.pending.has(id)) return;
-		this.pending.add(id); this.mutations++; this.requestGeneration++;
-		if (!enabled) this.reconcile(this.infos.map(info => info.id === id ? { ...info, enabled: false, status: "disabled" } : info), false);
-		this.publish({ error: undefined });
+		if (this.disposed || this.pending.has(id) || this.lives.get(id)?.beforeDisable?.closing) return;
+		this.pending.add(id);
+		const guard = !enabled && this.lives.get(id)?.beforeDisable;
+		let mutating = false;
 		try {
+			if (guard) {
+				// Only this toggle is busy while a learner reviews drafts. Server
+				// truth and forced shutdown must still supersede this activation.
+				this.publish({ error: undefined });
+				if (guard.signal.aborted) return;
+				let cancel!: () => void;
+				const cancelled = new Promise<false>(resolve => { cancel = () => resolve(false); });
+				guard.signal.addEventListener("abort", cancel, { once: true });
+				try {
+					const confirm = await Promise.race([guard.prepare(), cancelled]);
+					if (!confirm || guard.signal.aborted || confirm() !== true || guard.signal.aborted) return;
+				} finally { guard.signal.removeEventListener("abort", cancel); }
+			}
+			// No await between the final check and invalidation.
+			mutating = true;
+			this.mutations++; this.requestGeneration++;
+			if (!enabled) this.reconcile(this.infos.map(info => info.id === id ? { ...info, enabled: false, status: "disabled" } : info), false);
+			this.publish({ error: undefined });
 			await this.json(`/api/plugins/${encodeURIComponent(id)}`, {
 				method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
 			});
@@ -760,10 +805,14 @@ export class PluginFrontendManager {
 				this.host.pruneSidePanelIntents?.(pluginId => pluginId !== id);
 				this.host.prunePageWindowIntents?.(pluginId => pluginId !== id);
 			}
-		} catch (error) { this.publish({ error: message(error) }); }
+		} catch (error) {
+			if (mutating || (guard && !guard.signal.aborted)) this.publish({ error: message(error) });
+		}
 		finally {
-			this.requestGeneration++; this.pending.delete(id); this.mutations--;
-			this.publish(); await this.reload(false);
+			this.pending.delete(id);
+			if (mutating) { this.requestGeneration++; this.mutations--; }
+			this.publish();
+			if (mutating) await this.reload(false);
 		}
 	}
 	async setCommunityEnabled(enabled: boolean) {

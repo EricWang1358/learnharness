@@ -79,6 +79,9 @@ test("a second frontend retains its editable dirty draft across close/reopen wit
   const offAgain = openSecond("teach").observe(state => { snapshot = state; });
   assert.equal(snapshot?.text, "second window\n\nselected passage");
   assert.equal(snapshot?.dirty, true);
+  const blocked = await openSecond.prepareDisable();
+  assert.equal(blocked.drafts[0]!.conflict, true);
+  assert.equal((await openSecond.prepareDisable(true)).drafts[0]!.conflict, true);
   assert.equal((await store.read("teach")).text, "first window");
   await second.loadSaved("wrong draft");
   assert.equal(snapshot?.dirty, true, "discard only the draft confirmed by the user");

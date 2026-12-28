@@ -36,7 +36,7 @@ function closePreference(profile) {
 	};
 }
 
-function installMainTray({ electron, win, origin, getIcons, getColors, isQuitting }) {
+function installMainTray({ electron, win, origin, getIcons, getColors, isQuitting, hasCloseChecks = () => false }) {
 	const { app, ipcMain, BrowserWindow, dialog, Tray, Menu } = electron;
 	const preference = closePreference(app.getPath("userData"));
 	const title = app.getName();
@@ -153,7 +153,9 @@ function installMainTray({ electron, win, origin, getIcons, getColors, isQuittin
 				failure = "无法隐藏主窗口。";
 				win.hide();
 			} else {
-				dispose();
+				// A pending editor check can still cancel before-quit. Keep the
+				// tray and its restore action alive until approval in that case.
+				if (!hasCloseChecks()) dispose();
 				app.quit();
 			}
 		} catch {
@@ -165,6 +167,8 @@ function installMainTray({ electron, win, origin, getIcons, getColors, isQuittin
 	function close(event) {
 		if (!active()) return;
 		event.preventDefault();
+		// A cancelled editor check can reveal a previously hidden window.
+		if (tray && win.isVisible()) removeTray();
 		if (!tray) void decide(false);
 	}
 	function querySessionEnd() {
@@ -175,6 +179,9 @@ function installMainTray({ electron, win, origin, getIcons, getColors, isQuittin
 		pending = null;
 		setImmediate(() => { querying = false; });
 	}
+	function beforeQuit(event) {
+		if (!event?.defaultPrevented && !hasCloseChecks()) dispose();
+	}
 	function dispose() {
 		if (disposed) return;
 		disposed = true;
@@ -184,7 +191,7 @@ function installMainTray({ electron, win, origin, getIcons, getColors, isQuittin
 		win.removeListener("closed", dispose);
 		win.removeListener("query-session-end", querySessionEnd);
 		win.removeListener("session-end", dispose);
-		app.removeListener("before-quit", dispose);
+		app.removeListener("before-quit", beforeQuit);
 		ipcMain.removeHandler("lh:main-close:get");
 		ipcMain.removeHandler("lh:main-close:set");
 		removeTray();
@@ -193,7 +200,7 @@ function installMainTray({ electron, win, origin, getIcons, getColors, isQuittin
 	win.once("closed", dispose);
 	win.on("query-session-end", querySessionEnd);
 	win.once("session-end", dispose);
-	app.once("before-quit", dispose);
+	app.on("before-quit", beforeQuit);
 	return { restore, requestExit, dispose };
 }
 
