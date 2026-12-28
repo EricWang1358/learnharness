@@ -2,9 +2,9 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {courseFromText, initialRequest, messages} from '../src/lesson.js'
 import {validBinding,validRoot} from '../src/course-files.js'
-import {digest,withBook,workspaceKey} from './store.mjs'
+import {digest,exerciseVersion,withBook,workspaceKey} from './store.mjs'
 import {createCatalog} from './catalog.mjs'
-import {activeSharedReview,pluginSource} from './plugin.mjs'
+import {activeSharedReview,lessonProjection,pluginSource} from './plugin.mjs'
 import {createSessionProjections} from './session-projections.mjs'
 import {teacherContext} from './context.mjs'
 
@@ -116,17 +116,36 @@ export function createSync(ctx,base) {
         try{book.refreshNotes(id,directory)}catch{notesUnavailable=true}
         if(!sourceUnconfirmed && !notesUnavailable && payload.version && book.version(id)===payload.version)return {unchanged:true}
       }
-      const history=book.view(id,snap?.source)
+      const owner=!sourceUnconfirmed && snap?.attempts.some(q=>q.review) ? confirmedHash(snap) : undefined
+      const history=book.view(id,snap?.source,owner)
       if(!history)return null
       // Return native question sequence numbers only to the verified owner.
       const passed=[]
-      // With no shared verdicts there is nothing to match against local questions.
-      if(snap && !sourceUnconfirmed && Object.keys(history.reviews).length)for(const item of snap.rows) {
-        if(item.tag!=='question')continue
-        const seq=snap.sequence.get(item.id)
-        if(history.reviews[digest(snap.source+'/q/'+seq)]?.outcome==='independent')passed.push(seq)
+      const {reopened:withdrawals,...visible}=history
+      const revoked=new Set(withdrawals?.map(q=>q.id))
+      const reopened=[],cards=[]
+      if(snap && !sourceUnconfirmed && (revoked.size || Object.keys(history.reviews).length)){
+        const active=new Map(snap.attempts.map(q=>[q.id,q]))
+        for(const seq of snap.sequence.values()){
+          const id=digest(snap.source+'/q/'+seq)
+          const q=active.get(id)
+          if(!q)continue
+          if(history.reviews[id]?.outcome==='independent')passed.push(seq)
+          else if(revoked.has(id))reopened.push({seq,id})
+          else continue
+          cards.push([seq,q.question,q.options??[],!!q.multiple,!!q.review])
+        }
       }
-      return {...history,passed,...(notesUnavailable && {notesUnavailable}),...(sourceUnconfirmed && {sourceUnconfirmed}),
+      // Bind the overlay to the host's exercises, not just a journal offset.
+      // Older Web views can compare the exact matched cards instead of a
+      // digest. Include no unrelated exercises, answers or grade text.
+      if(cards.length){
+        cards.sort((a,b)=>a[0]-b[0])
+        visible.gradeStamp=digest(JSON.stringify(cards))
+        if(payload.includeGradeCards===true)visible.gradeCards=cards
+      }
+      if(reopened.length)visible.reopened=reopened
+      return {...visible,passed,...(notesUnavailable && {notesUnavailable}),...(sourceUnconfirmed && {sourceUnconfirmed}),
         ...(snap && !sourceUnconfirmed && {corrections:book.corrections(id)})}
     })
   }
@@ -179,14 +198,25 @@ export function createSync(ctx,base) {
       const previous=delivered.get(session)
       const action=/^【(先问老师|作答|我还不会|跳过|复测) #(\d+)】/u.exec(prompt)
       const follow=previous?.retest && action?.[1]
-      let history
+      let history,events
       try {
         history=read(root,book=>{
           const id=book.byPath(directory)
-          return id ? book.view(id,pluginSource(session.header.id)) : undefined
+          return id ? book.view(id,pluginSource(session.header.id),true) : undefined
         })
       } catch {
         if(!retest && !follow)return decision
+      }
+      // A local pass is part of the teacher's original transcript. Supply
+      // the correction only while the same exercise is still open here.
+      if(history?.reopened?.length){
+        events=await session.readEvents()
+        const live=lessonProjection(session.header.id,events)
+        if(signal.aborted || member(registry,session)!==root)return decision
+        if(live?.directory===directory){
+          const versions=new Set(live.attempts.filter(q=>q.review).map(exerciseVersion))
+          for(const q of history.reopened)if(versions.has(exerciseVersion(q)))history.attempts.push(q)
+        }
       }
       const context=teacherContext(history)
       // Mark this version seen even for unavailable retests. Never append
@@ -203,7 +233,7 @@ export function createSync(ctx,base) {
         }
         // Before injecting changed history, also cover cold hosts, free
         // text answers and children of a previously shared card.
-        const events=await session.readEvents()
+        events??=await session.readEvents()
         if(signal.aborted || member(registry,session)!==root)return decision
         if(activeSharedReview(events,action && Number(action[2]))){
           delivered.set(session,{version,retest:!action || ['先问老师','复测'].includes(action[1])})

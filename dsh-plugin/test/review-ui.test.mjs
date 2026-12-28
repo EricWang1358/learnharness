@@ -104,7 +104,7 @@ test('shipped classroom previews without writing, confirms, undoes and keeps ver
   assert.equal(grade(),'复测通过')
   await click('保留通过')
   assert.doesNotMatch(preview.textContent,/待核对/u)
-  const request={api:'/api',method:'learnharness/sync',action:'review-decision',courseId:'course',
+  const request={api:'/api',method:'learnharness/sync',action:'review-decision',courseId:'course',includeGradeCards:true,
     workspaceId:'ws',workspacePath:workspace.path,sessionId:'s',directory:'DSHLearn/数学'}
   assert.deepEqual(calls.slice(1),[
     {...request,version:'v1',serial:7,decision:'correct'},

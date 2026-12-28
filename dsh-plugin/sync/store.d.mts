@@ -27,7 +27,7 @@ export interface Book {
   checkPluginPage(items: { snap: Submission; hash?: string }[]): ("new" | "confirmed" | "stored")[];
   batchPlugins(run: (batch: Pick<Book, "publishPlugin"> & { afterCommit(fn: () => void): void }) => void): void;
   version(id: string): string | undefined;
-  view(id: string, exclude?: string): History | undefined;
+  view(id: string, exclude?: string, owner?: string | true): (History & { reopened?: Attempt[] }) | undefined;
   review(id: string, key: string, value: Review, expected?: number | null): Review;
 }
 export function digest(value: string): string;
