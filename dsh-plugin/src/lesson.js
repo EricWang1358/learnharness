@@ -273,6 +273,16 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
   const added=checkpoint?rows.slice(offset).map(row=>({...row})):rows
   const saved=resumeLesson(prior)
   const {questions,transcript,notes,map}=saved
+  // Keep the open failures for each original together. On resume these
+  // must point at the copies, never at a previous render's question cards.
+  const failures=new Map()
+  function rememberFailure(q){
+    const root=q.parent??q.id
+    const group=failures.get(root)
+    if(group)group.push(q)
+    else failures.set(root,[q])
+  }
+  for(const q of questions)if(q.status==='待复测' && !q.passed)rememberFailure(q)
   // A question may remain ungraded for many turns. Only the specific
   // user event requesting a grade can authorize a reply to resolve it.
   let {pending,awaiting,gradeRequest,helped,parked,hintFor,ask=false,takingNotes=false,request,legacyShared}=saved
@@ -340,6 +350,7 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
         awaiting = kind === '作答' ? target : undefined
         if(awaiting)gradeRequest={source:row.id,target}
         helped = kind === '我还不会' ? target : undefined
+        if(helped)rememberFailure(helped)
         pending = undefined
         if (!awaiting && parked) restore()
       }
@@ -388,10 +399,10 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
       target.status = result.passed ? '正确' : '待复测'
       target.gradedAt = row.time
       target.feedback = row.text.slice(result.index).split(/\n(?=#{1,6} )/u,1)[0].trim()
-      if (result.passed && target.parent) {
-        for (const q of questions) {
-          if ((q.id === target.parent || q.parent === target.parent) && q.status === '待复测') q.passed = true
-        }
+      if (!result.passed) rememberFailure(target)
+      else if (target.parent) {
+        for (const q of failures.get(target.parent) ?? []) q.passed = true
+        failures.delete(target.parent)
       }
       // A teacher may have issued another card instead of grading the
       // retest. Completing that active card resumes the original draft.

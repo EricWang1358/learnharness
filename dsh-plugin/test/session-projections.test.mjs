@@ -384,3 +384,29 @@ test('A full catalog page reuses identical evicted projections, retaining review
   try{assert.equal(updated.prepare('SELECT question FROM review_queue WHERE source=?').get(snap.source).question,edited.reviews[0].id)}
   finally{updated.close()}
 })
+
+test('a shared retry chain keeps the parent key and the first successful variation after a rewrite',()=>{
+  const shared='a'.repeat(64)
+  const retry='### 复测题 · 简答\n1+1？'
+  const fail='### 批改 · 需复习'
+  const pass='### 批改 · 正确'
+  const events=[user(0,start),user(1,'【跨端复测 #'+shared+'】'),teacher(2,retry),
+    user(3,'【作答 #2】\n思路：甲'),teacher(4,fail),
+    user(5,'【复测 #2】'),teacher(6,retry),user(7,'【作答 #6】\n思路：乙'),teacher(8,fail),
+    user(9,'【复测 #6】'),teacher(10,retry),user(11,'【作答 #10】\n思路：丙'),teacher(12,pass)]
+  const cached=createLessonProjector()
+  const snap=cached('s',events.slice(0,9))
+  assert.deepEqual(snap.reviews.map(r=>r.review.outcome),['incorrect','incorrect'])
+  const last=cached('s',events)
+  assert.deepEqual(last,project(events))
+  assert.deepEqual(last.reviews.map(r=>[r.id,r.review.time,r.review.outcome]),[
+    [shared,104,'incorrect'],[shared,108,'incorrect'],[shared,112,'independent'],
+  ])
+  assert.equal(last.attempts.length,0)
+  events[8]=teacher(8,pass)
+  const revised=cached('s',events)
+  assert.deepEqual(revised,project(events))
+  assert.deepEqual(revised.reviews.map(r=>r.review.time),[104,108])
+  assert.equal(revised.attempts.length,1)
+  assert.equal(last.reviews[1].review.outcome,'incorrect')
+})

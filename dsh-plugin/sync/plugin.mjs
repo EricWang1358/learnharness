@@ -7,8 +7,8 @@ import {digest} from './store.mjs'
 export const pluginSource=id=>digest('plugin/'+id)
 const clock=value=>Number.isSafeInteger(value)&&value>=0 ? value : 0
 
-function originalRetry(state,q){
-  return q?.sharedRetry || (q?.parent && state.questions.find(r=>r.id===q.parent)?.sharedRetry)
+function originalRetry(state,q,byId){
+  return q?.sharedRetry || (q?.parent && (byId ? byId.get(q.parent) : state.questions.find(r=>r.id===q.parent))?.sharedRetry)
 }
 
 // A new variation refers to its root card. Reuse the same attribution
@@ -150,9 +150,16 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
     ids?.set(seq,hash)
     return hash
   }
+  // A later reply can close an earlier original or variation. Index the
+  // first match in journal order, including roots shared from another client.
+  const byId=new Map(),firstPass=new Map()
+  for(const q of state.questions){
+    if(!byId.has(q.id))byId.set(q.id,q)
+    if(q.parent && q.status==='正确' && !firstPass.has(q.parent))firstPass.set(q.parent,q)
+  }
   const legacyReviews=[],ignoredReviews=[]
   for(const q of state.questions) {
-    const original=originalRetry(state,q)
+    const original=originalRetry(state,q,byId)
     const old=ignored.get(q.id)
     if(old && (original || (q.parent && old.review.outcome==='independent'))){
       const review={...old.review}
@@ -173,7 +180,7 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
     }
     if(Number.isFinite(confidence) && confidence>=0 && confidence<=100)attempt.confidence=confidence
     if(q.passed){
-      const pass=state.questions.find(r=>r.parent===(q.parent||q.id) && r.status==='正确')
+      const pass=firstPass.get(q.parent||q.id)
       if(pass)attempt.review={time:clock(pass.gradedAt)||clock(pass.time),outcome:'independent',answer:learnerText(pass.answer)}
     }
     if(grade!=='ungraded' && grade!=='skipped'){
