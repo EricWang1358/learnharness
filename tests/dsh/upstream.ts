@@ -62,7 +62,7 @@ export function localDeepSeekPatch(endpoint: string) {
 }
 
 /** A private model endpoint. Undefined holds a request open for cancellation tests. */
-export async function tutorFixture(t: TestContext, reply: (attempt: number) => Response, stop?: () => Promise<void> | undefined) {
+export async function tutorFixture(t: TestContext, reply: (attempt: number, messages: unknown[]) => Response, stop?: () => Promise<void> | undefined) {
 	const home = await mkdtemp(join(tmpdir(), "lh-dsh-"));
 	const requests: {
 		model: string;
@@ -78,10 +78,11 @@ export async function tutorFixture(t: TestContext, reply: (attempt: number) => R
 	const upstream = createServer(async (req, res) => {
 		let body = "";
 		for await (const chunk of req.setEncoding("utf8")) body += chunk;
-		requests.push(JSON.parse(body));
+		const request: typeof requests[number] = JSON.parse(body);
+		requests.push(request);
 		const bearer = req.headers.authorization;
 		auth.push(bearer === "Bearer fixture-router" ? "router" : bearer === "Bearer fixture-go" ? "go" : "other");
-		const response = reply(requests.length);
+		const response = reply(requests.length, request.messages);
 		if (response === undefined) return;
 		if (typeof response === "object" && "stream" in response) {
 			res.writeHead(200, { "Content-Type": "text/event-stream" });
