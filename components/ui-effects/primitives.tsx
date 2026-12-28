@@ -938,7 +938,9 @@ function useGridPresence(open: boolean, enabled: boolean, durationMs = 220) {
 		const timer = setTimeout(() => setRendered(false), durationMs);
 		return () => clearTimeout(timer);
 	}, [open, animate, durationMs]);
-	return { rendered: animate ? rendered : open, shown: animate ? shown : open };
+	// Retain the exiting DOM for animation, but make it inert in the same
+	// commit that collapses the trigger, before any effects or focus work.
+	return { rendered: animate ? rendered : open, shown: open && (!animate || shown) };
 }
 
 /* ===== 11. Expandable Panel (cu-expandable-card) ===== */
