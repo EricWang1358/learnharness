@@ -12,6 +12,7 @@ export interface Book {
   refreshNotes(id: string, directory: string): void;
   reviews(id: string): Record<string, Review>;
   reviewState(id: string, local: Record<string, Review>, bindings?: Record<string, string>): { reviews: Record<string, Review>; revoked: string[] };
+  retestSnapshot(id: string, exclude: string): { questions: Attempt[]; resolve(local: Record<string, Review>, bindings?: Record<string, string>): ReturnType<Book["reviewState"]> };
   deliverReview(id: string, key: string, value: Review, binding?: string): Review | undefined;
   corrections(id: string): { serial: number; action: "pending" | "correct" | "undo" | "keep";
     time: number; question: string; alternate: string; answer?: string }[];

@@ -3,8 +3,8 @@ import path from "node:path";
 import { validReview, type Book } from "../../dsh-plugin/sync/store.mjs";
 import type { RetestAttempt, RetestOutcome } from "../core/dsh-workspace.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "../store/atomic-write.ts";
-import { CourseError, hashText, requireCourse, type CourseDirectory } from "./dsh-workspaces.ts";
-import { reviewState, syncEnabled, useCourseBook } from "./dsh-sync-book.ts";
+import { CourseError, hashText, requireCourse, type CourseDirectory, type SpaceIndex } from "./dsh-workspaces.ts";
+import { reviewState, sharedRetestSnapshot, syncEnabled, useCourseBook } from "./dsh-sync-book.ts";
 
 type Attempts = Record<string, RetestAttempt>;
 type Journal = {
@@ -83,7 +83,10 @@ export function localRetests(directory: CourseDirectory, course: string): Attemp
 // A correction applies only to the exact withdrawn result, including
 // locally delivered v1 copies which no longer have a pending marker.
 function resolveRetests(directory: CourseDirectory, course: string, journal: Journal) {
-	const shared = reviewState(directory, course, journal.attempts, journal.bindings);
+	return mergeRetests(journal, reviewState(directory, course, journal.attempts, journal.bindings));
+}
+
+function mergeRetests(journal: Journal, shared: ReturnType<typeof reviewState>) {
 	const hidden = new Set([...journal.superseded, ...(shared?.revoked ?? [])]);
 	const attempts = { ...journal.attempts };
 	for (const id of hidden) delete attempts[id];
@@ -106,12 +109,31 @@ function retainedFor(journal: Journal, id: string, hidden: Set<string>, last?: R
 	return [...rows, local];
 }
 
-export function retestHistory(directory: CourseDirectory, course: string, id: string) {
-	const journal = loadJournal(directory, course, true);
-	const { attempts, hidden } = resolveRetests(directory, course, journal);
-	const last = attempts[id];
-	const retained = retainedFor(journal, id, hidden, last);
-	return { last, retained: retained.map(({ time, outcome, answer }) => ({ time, outcome, ...(answer !== undefined && { answer }) })) };
+/** One request-local snapshot per course. Keep the journal lazy so a
+ * damaged unrelated answer file does not block an unrelated filter. */
+export function retestReader(directory: CourseDirectory, course: string, index: SpaceIndex) {
+	let snapshot: ReturnType<typeof sharedRetestSnapshot> | null;
+	const source = () => {
+		if (snapshot === undefined) snapshot = sharedRetestSnapshot(directory, course, index) ?? null;
+		return snapshot;
+	};
+	const resolve = () => {
+		const journal = loadJournal(directory, course, true);
+		const shared = snapshot === undefined
+			? reviewState(directory, course, journal.attempts, journal.bindings, index)
+			: snapshot?.resolve(journal.attempts, journal.bindings);
+		return { journal, ...mergeRetests(journal, shared) };
+	};
+	return {
+		questions: () => source()?.questions ?? [],
+		read() { source(); return resolve().attempts; },
+		history(id: string) {
+			const { journal, attempts, hidden } = resolve();
+			const last = attempts[id];
+			const retained = retainedFor(journal, id, hidden, last);
+			return { last, retained: retained.map(({ time, outcome, answer }) => ({ time, outcome, ...(answer !== undefined && { answer }) })) };
+		},
+	};
 }
 
 function sameAttempt(a: RetestAttempt, b: RetestAttempt) {

@@ -8,8 +8,7 @@ import { isSnapshotId, type ProblemAttachment } from "../core/practice-problems.
 import { isCorrect, normalizeOptions, resolveCorrect } from "../core/question-core.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
 import { parseExplainInput, parseQuizInput } from "../core/tool-parts.ts";
-import { pendingRetestCount, readRetests, retestHistory, saveRetest, validRetestId } from "./dsh-retest-store.ts";
-import { sharedAttempts } from "./dsh-sync-book.ts";
+import { pendingRetestCount, retestReader, saveRetest, validRetestId } from "./dsh-retest-store.ts";
 import type { Attempt } from "../../dsh-plugin/sync/schema.mjs";
 import { exerciseVersion } from "../../dsh-plugin/sync/store.mjs";
 import { CourseError, hashText, requireCourse, spaceById, validId, type CourseDirectory } from "./dsh-workspaces.ts";
@@ -95,11 +94,11 @@ export function* closedQuestions(record: ChatRecord, includeCorrect = false,
 	}
 }
 
-function* occurrences(record: ChatRecord, directory: CourseDirectory): Generator<Occurrence> {
+function* occurrences(record: ChatRecord, questions: () => readonly Attempt[]): Generator<Occurrence> {
 	for (const row of closedQuestions(record)) {
 		if (row.reason) yield { ...row, reason: row.reason };
 	}
-	for (const q of sharedAttempts(directory, record.id)) {
+	for (const q of questions()) {
 		if (q.grade === "correct" || q.grade === "ungraded") continue;
 		const reason = q.grade === "weak" ? "weakEvidence" : q.grade === "assisted" ? "solvedWithHints" :
 			q.grade === "unknown" ? "dontKnow" : q.grade === "skipped" ? "skipped" : "incorrect";
@@ -255,7 +254,7 @@ function retestScope(directory: CourseDirectory, space: unknown) {
 	const allows = (id: unknown): id is string => validId(id) && !index.courses[id]?.retestBatch
 		&& (space == null || index.courses[id]?.spaceId === space);
 	return {
-		allows,
+		index, allows,
 		courses: (chats: Sources) => new Set((space == null ? chats.listChats().map(chat => chat.id) : Object.keys(index.courses)).filter(allows)),
 	};
 }
@@ -278,8 +277,9 @@ function filteredRetests(directory: CourseDirectory, chats: Sources, input: Reco
 		if (!record || record.id !== course || typeof record.title !== "string") continue;
 		const title = record.title.toLowerCase();
 		const remaining = terms.filter(term => !title.includes(term));
-		let attempts: ReturnType<typeof readRetests> | undefined;
-		for (const row of occurrences(record, directory)) {
+		const reader = retestReader(directory, course, scope.index);
+		let attempts: ReturnType<typeof reader.read> | undefined;
+		for (const row of occurrences(record, reader.questions)) {
 			const time = row.result.atMs ?? row.pose.atMs;
 			if (from !== undefined && (time == null || time < from)) continue;
 			if (until !== undefined && (time == null || time >= until)) continue;
@@ -290,7 +290,7 @@ function filteredRetests(directory: CourseDirectory, chats: Sources, input: Reco
 			const parsed = deferPreview ? null : parsePracticeOptions(row.question);
 			let format = missingTerms.length ? questionType(record, row, parsed) : "";
 			if (!missingTerms.every(term => format.includes(term))) continue;
-			attempts ??= readRetests(directory, course);
+			attempts ??= reader.read();
 			const last = attempts[row.id];
 			const value = item(record, row, last && { time: last.time, outcome: last.outcome }, parsed, deferPreview);
 			counts[value.status]++;
@@ -343,8 +343,9 @@ export function getRetestBatch(directory: CourseDirectory, chats: Sources, refs:
 	for (const [course, positions] of grouped) {
 		const record = chats.getChat(course);
 		requireCourse(record && record.id === course, missing, 404);
-		const attempts = readRetests(directory, course);
-		for (const row of occurrences(record, directory)) {
+		const reader = retestReader(directory, course, scope.index);
+		const attempts = reader.read();
+		for (const row of occurrences(record, reader.questions)) {
 			const position = positions.get(row.id);
 			if (position === undefined) continue;
 			requireCourse(row.kind !== "plugin", "插件题仅支持预览，无法加入练习。");
@@ -415,11 +416,12 @@ export function retestRequest(directory: CourseDirectory, chats: Sources, input:
 	requireCourse(scope.allows(course) && validRetestId(id), missing, 404);
 	const record = chats.getChat(course);
 	requireCourse(record && record.id === course, missing, 404);
-	for (const row of occurrences(record, directory)) {
+	const reader = retestReader(directory, course, scope.index);
+	for (const row of occurrences(record, reader.questions)) {
 		if (row.id !== id) continue;
 		const questionVersion = row.shared && exerciseVersion(row.shared);
 		if (action === "retest-detail") {
-			const { last, retained } = retestHistory(directory, course, id);
+			const { last, retained } = reader.history(id);
 			return { ...detail(record, row, last), ...(retained.length && { retained }), ...(questionVersion && { questionVersion }) };
 		}
 		requireCourse(input.questionVersion === undefined || input.questionVersion === questionVersion,

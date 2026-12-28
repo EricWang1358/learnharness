@@ -440,16 +440,42 @@ function catalog(db,only) {
   return [...map.values()].sort((a,b)=>b.updated-a.updated || a.id.localeCompare(b.id))
 }
 
+function courseParts(db,id,exclude) {
+  const parts=db.prepare('SELECT s.id,s.id AS source,s.rowid AS written,s.course,c.directory,s.channel,s.updated,s.body '+
+    'FROM source s JOIN course c ON c.id=s.course WHERE s.course=? AND s.id<>? ORDER BY s.updated,s.id').all(id,exclude||'')
+  return visibleNotes(db,parts)
+}
+
+// The desktop retest picker needs exercise evidence, not a rendered
+// transcript or a catalog version. Parse each visible source once.
+function retestQuestions(db,id,exclude) {
+  const all=[]
+  for(const part of courseParts(db,id,exclude)){
+    const {attempts}=JSON.parse(part.body)
+    for(const attempt of attempts)all.push(attempt)
+  }
+  return all
+}
+
+function resolveReviewState(repairs,reviews,questions,local,bindings) {
+  const revoked=new Set()
+  for(const [key,entry] of repairs)if(withdrawn(entry,local[key]))revoked.add(key)
+  if(bindings)for(const attempt of questions){
+    const expected=bindings[attempt.id]
+    if(expected && expected!==exerciseVersion(attempt))revoked.add(attempt.id)
+  }
+  return {reviews,revoked:[...revoked]}
+}
+
 function contents(db,id,exclude) {
   const rows=[], attempts=[], mastery=[]
   const winners={}
   const noteRecovery={}
-  const parts=db.prepare('SELECT s.id,s.id AS source,s.rowid AS written,s.course,c.directory,s.channel,s.updated,s.body '+
-    'FROM source s JOIN course c ON c.id=s.course WHERE s.course=? AND s.id<>? ORDER BY s.updated,s.id').all(id,exclude||'')
+  const parts=courseParts(db,id,exclude)
   const repairs=repairIndex(db,id)
   const damaged=new Set()
   const reviews=currentReviews(db,id,repairs,damaged)
-  for(const part of visibleNotes(db,parts)) {
+  for(const part of parts) {
     const x=JSON.parse(part.body)
     if(part.channel==='notes')for(const key of ['note','progress']){
       const flag=x.noteFiles?.[key]?.recovery
@@ -544,15 +570,22 @@ export function withBook(root,callback,base=privateDirectory()){
         try{
           const repairs=repairIndex(db,id)
           const reviews=Object.fromEntries(currentReviews(db,id,repairs))
-          const revoked=new Set()
-          for(const [key,entry] of repairs)if(withdrawn(entry,local[key]))revoked.add(key)
-          if(bindings){
-            for(const attempt of contents(db,id).attempts){
-              const expected=bindings[attempt.id]
-              if(expected && expected!==exerciseVersion(attempt))revoked.add(attempt.id)
-            }
-          }
-          return {reviews,revoked:[...revoked]}
+          return resolveReviewState(repairs,reviews,bindings?retestQuestions(db,id):[],local,bindings)
+        }finally{db.exec('COMMIT')}
+      },
+      // Both the exercise and its latest result must come from one read
+      // snapshot. The resolver uses only captured values after COMMIT.
+      retestSnapshot:(id,exclude)=>{
+        db.exec('BEGIN')
+        try{
+          const repairs=repairIndex(db,id)
+          const reviews=Object.fromEntries(currentReviews(db,id,repairs))
+          // Bindings are only issued for foreign questions. The local
+          // desktop question ID already includes the complete exercise.
+          const questions=retestQuestions(db,id,exclude)
+          for(const attempt of questions)delete attempt.review
+          questions.sort((a,b)=>a.time-b.time)
+          return {questions,resolve:(local,bindings)=>resolveReviewState(repairs,reviews,questions,local,bindings)}
         }finally{db.exec('COMMIT')}
       },
       // A local retry may be older than a provisional plugin pass. The
