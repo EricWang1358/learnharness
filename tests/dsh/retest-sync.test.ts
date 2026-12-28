@@ -365,3 +365,83 @@ test("a newer source without an exercise edit can still accept a queued answer",
 	assert.equal(result.pendingRetests[course], undefined);
 	assert.equal(book(b => b.reviews(key)[first]?.answer), "完成");
 });
+
+// Old writers can leave one bad clock alongside usable evidence. Avoid
+// crediting the suspect result and never rewrite a partially readable file.
+for (const time of [-1, Number.MAX_SAFE_INTEGER, 1.5]) {
+	test("an invalid v1 clock cannot pass an exercise or erase the next answer at " + time, async t => {
+		const { file, course, first, second, legacy, directory, passed, bridge, save, book, key } = await fixture(t);
+		const valid = { time: 0, outcome: "assisted", answer: "尚待复测" } satisfies RetestAttempt;
+		legacy({ [first]: { time, outcome: "independent", answer: "未核实" }, [second]: valid });
+		const before = fs.readFileSync(file);
+		assert.equal(passed().total, 0);
+		assert.deepEqual(readRetests(directory, course), { [second]: valid });
+		assert.ok((await bridge.refresh()).unavailable > 0);
+		assert.throws(() => save(first), /无法读取本课复测记录/u);
+		assert.deepEqual(fs.readFileSync(file), before);
+		assert.deepEqual(book(b => b.reviews(key)), {});
+	});
+}
+
+for (const time of [8640000000000000, Number.MAX_SAFE_INTEGER]) {
+	test("an unrepresentable successor leaves the original journal intact at " + time, async t => {
+		const { first, file, legacy, request, course } = await fixture(t);
+		legacy({ [first]: { time, outcome: "incorrect", answer: "原记录" } });
+		const before = fs.readFileSync(file);
+		assert.throws(() => request({ action: "retest-record", course, id: first, outcome: "assisted", answer: "修改", expected: time }),
+			/原文件已保留/u);
+		assert.deepEqual(fs.readFileSync(file), before);
+	});
+}
+
+test("unreadable local history is not projected and does not clear a healthy attempt", async t => {
+	const { file, first, second, request, course, passed, save, bridge } = await fixture(t);
+	const valid = { time: 0, outcome: "independent" };
+	const content = JSON.stringify({ version: 1, attempts: { [first]: valid, [second]: { outcome: "independent" } },
+		retained: { [first]: [{ time: -1, outcome: "independent" }, { time: 0, outcome: "skipped" }] } });
+	fs.writeFileSync(file, content);
+	const detail = request({ action: "retest-detail", course, id: first }) as import("../../src/core/dsh-workspace.ts").RetestDetail;
+	assert.deepEqual(detail.last, valid);
+	assert.deepEqual(detail.retained, [{ time: 0, outcome: "skipped" }]);
+	assert.equal(passed().total, 1);
+	assert.ok((await bridge.refresh()).unavailable > 0);
+	assert.throws(() => save(second), /原文件已保留/u);
+	assert.equal(fs.readFileSync(file, "utf8"), content);
+});
+
+for (const [problem, value] of Object.entries({
+	negative: JSON.stringify({ time: -1, outcome: "independent" }),
+	missing: JSON.stringify({ outcome: "independent" }),
+	answer: JSON.stringify({ time: 20, outcome: "independent", answer: [] }),
+	mismatch: JSON.stringify({ time: 21, outcome: "independent" }),
+	invalid: "{",
+})) {
+	test("damaged shared evidence cannot acknowledge a pending answer or hide its neighbor — " + problem, async t => {
+		const { directory, root, course, first, second, key, book, legacy, bridge, passed, file } = await fixture(t);
+		const good = { time: 20, outcome: "independent" } satisfies RetestAttempt;
+		const local = { time: 30, outcome: "assisted", answer: "本机原答" } satisfies RetestAttempt;
+		book(b => b.review(key, second, good));
+		const db = new DatabaseSync(join(directory.syncRoot!, workspaceKey(root) + ".sqlite"));
+		try {
+			db.prepare("INSERT INTO review VALUES(?,?,?,?)").run(key, first, 20, value);
+			legacy({ [first]: local });
+			const before = fs.readFileSync(file);
+			assert.equal(passed().total, 1);
+			assert.deepEqual(readRetests(directory, course), { [first]: local, [second]: good });
+			const blocked = await bridge.refresh();
+			assert.ok(blocked.unavailable > 0);
+			assert.equal(blocked.pendingRetests[course], 1);
+			assert.deepEqual(fs.readFileSync(file), before);
+			assert.equal(db.prepare("SELECT value FROM review WHERE course=? AND question=?").get(key, first)?.value, value);
+			const version = book(b => b.version(key));
+			db.prepare("UPDATE review SET value=? WHERE course=? AND question=?")
+				.run(JSON.stringify({ time: 20, outcome: "incorrect" }), key, first);
+			assert.notEqual(book(b => b.version(key)), version);
+			assert.deepEqual((await bridge.refresh()).pendingRetests, {});
+			assert.deepEqual(book(b => b.reviews(key)), { [first]: local, [second]: good });
+			const receipt = fs.readFileSync(file);
+			assert.deepEqual((await bridge.refresh()).pendingRetests, {});
+			assert.deepEqual(fs.readFileSync(file), receipt);
+		} finally { db.close(); }
+	});
+}

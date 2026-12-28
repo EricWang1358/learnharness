@@ -9,7 +9,9 @@ import {noteSections} from './sections.mjs'
 import {checkPluginPage,linkReviews,needsReviewLinks,queuedReview,unresolvedJournal} from './review-links.mjs'
 import {evidenceTimes,mergeEvidence,noteVersion} from './evidence.mjs'
 import {currentReviews, decideRepair, detectRepairs, ignoreOldVerdicts, recordProof, reconcileProofs, repairIndex, repairVersions,
-  reviewChanges, reviewRule, sameJournal, withdrawn} from './review-repair.mjs'
+  reviewChanges, reviewRule, sameJournal, withdrawn, validReview, storedReview} from './review-repair.mjs'
+import {indexReviewWrites,reviewVersions} from './review-versions.mjs'
+export {validReview}
 
 // Sources, row IDs and question IDs are already whole strings or bytes.
 // Keep the same SHA-256 hex encoding on hosts without the one-shot API.
@@ -72,16 +74,19 @@ function database(root, base) {
     db.exec('PRAGMA busy_timeout=1250; PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;')
     const version=db.prepare('PRAGMA user_version').get().user_version
     check(version===0 || version===1)
-    if (!version) db.exec([
-      'BEGIN IMMEDIATE',
-      'CREATE TABLE IF NOT EXISTS course (id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL)',
-      'CREATE TABLE IF NOT EXISTS alias (dir TEXT PRIMARY KEY, course TEXT NOT NULL REFERENCES course(id))',
-      'CREATE TABLE IF NOT EXISTS source (id TEXT PRIMARY KEY, course TEXT NOT NULL REFERENCES course(id), channel TEXT NOT NULL, revision INTEGER NOT NULL, updated INTEGER NOT NULL, hash TEXT NOT NULL, body TEXT NOT NULL)',
-      'CREATE INDEX IF NOT EXISTS course_sources ON source(course)',
-      'CREATE TABLE IF NOT EXISTS review (course TEXT NOT NULL REFERENCES course(id), question TEXT NOT NULL, time INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY(course,question))',
-      'PRAGMA user_version=1',
-      'COMMIT',
-    ].join(';'))
+    if (!version) {
+      db.exec([
+        'BEGIN IMMEDIATE',
+        'CREATE TABLE IF NOT EXISTS course (id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL)',
+        'CREATE TABLE IF NOT EXISTS alias (dir TEXT PRIMARY KEY, course TEXT NOT NULL REFERENCES course(id))',
+        'CREATE TABLE IF NOT EXISTS source (id TEXT PRIMARY KEY, course TEXT NOT NULL REFERENCES course(id), channel TEXT NOT NULL, revision INTEGER NOT NULL, updated INTEGER NOT NULL, hash TEXT NOT NULL, body TEXT NOT NULL)',
+        'CREATE INDEX IF NOT EXISTS course_sources ON source(course)',
+        'CREATE TABLE IF NOT EXISTS review (course TEXT NOT NULL REFERENCES course(id), question TEXT NOT NULL, time INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY(course,question))',
+        'PRAGMA user_version=1',
+      ].join(';'))
+      indexReviewWrites(db)
+      db.exec('COMMIT')
+    }
     return db
   } catch(error){ db.close();throw error }
 }
@@ -99,14 +104,14 @@ function change(db,fn,withinBatch=false){
 }
 
 function validateReview(key,value) {
-  check(validId(key) && asTime(value.time) && ['independent','assisted','skipped','incorrect'].includes(value.outcome))
-  check(value.answer===undefined || (typeof value.answer==='string' && value.answer.length<=32000))
+  check(validId(key) && validReview(value))
 }
 
 function saveReview(db, course, key, value, expected, replay=false, origin) {
   validateReview(key,value)
-  const old=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,key)
-  const stored=old && JSON.parse(old.value)
+  const stored=storedReview(db,course,key)
+  // An unreadable winner must never acknowledge or replace a local retry.
+  check(stored!==null)
   const rule=reviewRule(db,course,key,value,stored)
   if(rule.ignore) {
     if(replay)return
@@ -120,6 +125,7 @@ function saveReview(db, course, key, value, expected, replay=false, origin) {
     return prior
   }
   if (expected!==undefined && (prior?.time??null)!==expected) throw new Error('复测记录已更新，请刷新。')
+  indexReviewWrites(db)
   db.prepare('INSERT OR REPLACE INTO review(course,question,time,value) VALUES(?,?,?,?)').run(course,key,value.time,JSON.stringify(value))
   recordProof(db,course,key,value,origin,true,prior)
   return value
@@ -400,6 +406,14 @@ function visibleNotes(db,parts){
   return parts.filter(part=>part.channel!=='notes'||selected.get(part.course)===part)
 }
 
+// Read the revision and the bytes it certifies in one SQLite snapshot.
+// A view, decision or batch may already own the surrounding transaction.
+function readCatalog(db,only) {
+  if(db.isTransaction)return catalog(db,only)
+  db.exec('BEGIN')
+  try{return catalog(db,only)}finally{db.exec('COMMIT')}
+}
+
 function catalog(db,only) {
   const values=only?[only]:[]
   const rows=db.prepare('SELECT c.*,s.course,s.id AS source,s.rowid AS written,s.channel,s.hash,s.updated FROM course c JOIN source s ON s.course=c.id '+
@@ -412,12 +426,11 @@ function catalog(db,only) {
     if(!info.channels.includes(channel)) info.channels.push(channel)
     map.set(id,info)
   }
-  for (const {course,time,question} of db.prepare('SELECT course,time,question FROM review '+
-    (only?'WHERE course=? ':'')+'ORDER BY question').all(...values)){
+  for(const {course,updated,hash} of reviewVersions(db,only)){
     const row=map.get(course)
     if(!row)continue
-    row.version+=question+time
-    row.updated=Math.max(time,row.updated)
+    row.version+=hash
+    row.updated=Math.max(updated,row.updated)
   }
   for(const {course,serial} of repairVersions(db,only)){
     const item=map.get(course)
@@ -434,7 +447,8 @@ function contents(db,id,exclude) {
   const parts=db.prepare('SELECT s.id,s.id AS source,s.rowid AS written,s.course,c.directory,s.channel,s.updated,s.body '+
     'FROM source s JOIN course c ON c.id=s.course WHERE s.course=? AND s.id<>? ORDER BY s.updated,s.id').all(id,exclude||'')
   const repairs=repairIndex(db,id)
-  const reviews=currentReviews(db,id,repairs)
+  const damaged=new Set()
+  const reviews=currentReviews(db,id,repairs,damaged)
   for(const part of visibleNotes(db,parts)) {
     const x=JSON.parse(part.body)
     if(part.channel==='notes')for(const key of ['note','progress']){
@@ -443,11 +457,13 @@ function contents(db,id,exclude) {
     }
     for(const row of x.rows) rows.push({...row,channel:part.channel})
     for(const attempt of x.attempts) {
-      if(withdrawn(repairs.get(attempt.id),attempt.review))delete attempt.review
+      // The shared winner has already resolved time ties, corrections
+      // and alternate proofs. An embedded v1 copy is only a fallback.
       const review=reviews.get(attempt.id)
-      const newer=review && (!attempt.review || (attempt.review.outcome!=='independent' &&
-        (review.outcome==='independent'||review.time>=attempt.review.time)))
-      attempts.push({...attempt,channel:part.channel,...(newer && {review})})
+      if(review)attempt.review=review
+      else if(attempt.review!==undefined && (damaged.has(attempt.id) || !validReview(attempt.review) ||
+        withdrawn(repairs.get(attempt.id),attempt.review)))delete attempt.review
+      attempts.push({...attempt,channel:part.channel})
     }
     for(const m of x.mastery) mastery.push(m)
     mergeEvidence(winners,part,x)
@@ -553,7 +569,7 @@ export function withBook(root,callback,base=privateDirectory()){
         check(validId(id) && version && catalog(db,id)[0]?.version===version)
         decideRepair(db,id,serial,decision)
       }),
-      list:()=>catalog(db),
+      list:()=>readCatalog(db),
       publish:(snap,target)=>publish(db,snap,target,root),
       desktopIndex:()=>new Map(db.prepare("SELECT id,course,hash FROM source WHERE channel='desktop'").all()
         .map(({id,course,hash})=>[id,{course,hash}])),
@@ -574,7 +590,7 @@ export function withBook(root,callback,base=privateDirectory()){
         }))
         for(const confirm of receipts)confirm()
       },
-      version:id=>catalog(db,id)[0]?.version,
+      version:id=>readCatalog(db,id)[0]?.version,
       view:(id,exclude)=>{
         if(!validId(id))return
         db.exec('BEGIN')

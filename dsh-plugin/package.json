@@ -32,7 +32,7 @@
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
-  "files": ["index.js", "client.js", "skill", "cordis.patch.yml", "locale/*.json", "icon.svg", "NOTICE.md", "LICENSE", "src", "sync", "bench/refresh.mjs", "bench/review-links.mjs", "build.mjs"],
+  "files": ["index.js", "client.js", "skill", "cordis.patch.yml", "locale/*.json", "icon.svg", "NOTICE.md", "LICENSE", "src", "sync", "bench/refresh.mjs", "bench/review-links.mjs", "bench/review-versions.mjs", "build.mjs"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
