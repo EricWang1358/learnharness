@@ -5,18 +5,18 @@ import type { Summary } from "../../dsh-plugin/sync/schema.mjs";
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import type { LearningSpace } from "../core/dsh-workspace.ts";
 import { creatorHistory } from "./dsh-interlude.ts";
-import { localRetests } from "./dsh-retest-store.ts";
-import { desktopSource, syncEnabled } from "./dsh-sync-book.ts";
+import { deliverRetests, retestJournal } from "./dsh-retest-store.ts";
+import { boundCourse, desktopSource, syncEnabled } from "./dsh-sync-book.ts";
 import { desktopProjection } from "./dsh-sync-projection.ts";
 import { stores } from "./stores.ts";
-import { courses, folderTitle, hashText, resolveMember, validId, type CourseDirectory, type CourseEntry } from "./dsh-workspaces.ts";
+import { courses, folderTitle, resolveMember, validId, type CourseDirectory, type CourseEntry } from "./dsh-workspaces.ts";
 
 type Source = {
 	getChat(id: string): ChatRecord | null;
 	createChat(title: string, kind?: "practice"): ChatRecord;
 	deleteChat(id: string): boolean;
 };
-type Result = { versions: Record<string, string>; added: number; unavailable: number };
+type Result = { versions: Record<string, string>; added: number; unavailable: number; pendingRetests: Record<string, number> };
 type HostCourse = [string, CourseEntry];
 
 function location(space: LearningSpace, id: string, prefs: CourseEntry, title: string) {
@@ -46,7 +46,7 @@ export class ClassroomSync {
 		if (known && prefs.syncId && known !== prefs.syncId) return;
 		const file = (dir: string, name: string) => path.join(/* turbopackIgnore: true */ this.directory.folder, dir, name + ".json");
 		const chat = signature(file("../chats", course));
-		const token = JSON.stringify([chat, signature(file("creator", course)), signature(file(".", "retest-" + hashText(course))),
+		const token = JSON.stringify([chat, signature(file("creator", course)),
 			space.root, space.output, prefs.folder, prefs.syncDirectory, prefs.syncId]);
 		if (chat && id && this.published.get(course) === token) return id;
 		const record = this.chats.getChat(course);
@@ -56,7 +56,7 @@ export class ClassroomSync {
 		if (id && alias && alias !== id) return id;
 		if (!record.messages.length && !record.tree?.nodes.length && !record.sideChats?.length) return id ?? alias;
 		const side = this.directory === courses ? creatorHistory(course) : [];
-		const submission = desktopProjection(record, address, localRetests(this.directory, course), side);
+		const submission = desktopProjection(record, address, {}, side);
 		if (!submission) return id;
 		// Replaying a saved question in a practice batch cannot add it back
 		// into the mistake picker. Its result belongs to the original source.
@@ -101,12 +101,23 @@ export class ClassroomSync {
 	/** Run once after startup and on focus/settle. All operations are local;
 	 * even an entirely archived DSH workspace can receive its library. */
 	refresh(exportOnly = false): Result {
-		const result: Result = { versions: {}, added: 0, unavailable: 0 };
+		const result: Result = { versions: {}, added: 0, unavailable: 0, pendingRetests: {} };
 		if (!syncEnabled(this.directory)) return result;
 		const index = this.directory.read();
 		for (const space of index.spaces) {
-			if (Object.values(index.moving ?? {}).some(m => m.space === space.id)) continue;
 			const entries = Object.entries(index.courses).filter(([id, prefs]) => prefs.spaceId === space.id && validId(id));
+			// Count local work even if opening the shared book fails. Avoid
+			// retaining answers between refreshes or sending them to the UI.
+			const waiting = new Map<string, ReturnType<typeof retestJournal>>();
+			for (const [id] of entries) {
+				try {
+					const journal = retestJournal(this.directory, id);
+					if (!journal.pending.length) continue;
+					waiting.set(id, journal);
+					result.pendingRetests[id] = journal.pending.length;
+				} catch { result.unavailable++; }
+			}
+			if (Object.values(index.moving ?? {}).some(m => m.space === space.id)) continue;
 			try {
 				const incoming = withBook(space.root, book => {
 					const mapped = new Map<string, string>();
@@ -117,6 +128,18 @@ export class ClassroomSync {
 							if (key) mapped.set(key, id);
 						} catch { result.unavailable++; }
 						if (prefs.syncId) mapped.set(prefs.syncId, id);
+						const journal = waiting.get(id);
+						if (!journal) continue;
+						// Imported shells have no desktop transcript. Only the
+						// registered identity may receive their queued answers.
+						try {
+							const key = boundCourse(book, id, prefs);
+							if (key) deliverRetests(this.directory, id, journal, book, key);
+							if (journal.pending.length) {
+								result.pendingRetests[id] = journal.pending.length;
+								result.unavailable++;
+							} else delete result.pendingRetests[id];
+						} catch { result.unavailable++; }
 					}
 					for (const output of new Set([space.output, "DSHLearn"])) {
 						try {

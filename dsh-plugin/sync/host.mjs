@@ -92,7 +92,7 @@ export function createSync(ctx,base) {
         return book.list().filter(c=>output==='DSHLearn' || c.directory.startsWith(output+'/'))
       })
     }
-    requireValue(action==='view' && typeof directory==='string' &&
+    requireValue((action==='view'||action==='review-decision') && typeof directory==='string' &&
       validBinding({course:directory.split('/').at(-1),topic:'',directory}))
     const snap=sessionId ? await fromSession(ws,root,sessionId) : undefined
     requireValue(!sessionId || snap?.directory===directory)
@@ -100,7 +100,10 @@ export function createSync(ctx,base) {
     return read(root,book=>{
       const id=snap ? book.publish(snap) : book.byPath(directory)
       if(!id)return null
-      if(payload.version && book.version(id)===payload.version)return {unchanged:true}
+      if(action==='review-decision'){
+        requireValue(snap && payload.courseId===id && isId(payload.version))
+        book.decide(id,payload.version,payload.serial,payload.decision)
+      }else if(payload.version && book.version(id)===payload.version)return {unchanged:true}
       const history=book.view(id,snap?.source)
       if(!history)return null
       // Return native question sequence numbers only to the verified owner.
@@ -110,7 +113,7 @@ export function createSync(ctx,base) {
         const seq=snap.sequence.get(item.id)
         if(history.reviews[digest(snap.source+'/q/'+seq)]?.outcome==='independent')passed.push(seq)
       }
-      return {...history,passed}
+      return {...history,passed,...(snap && {corrections:book.corrections(id)})}
     })
   }
 

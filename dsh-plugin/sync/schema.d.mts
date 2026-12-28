@@ -20,6 +20,11 @@ export type Content = {
   rows: Row[]; attempts: Attempt[]; mastery: Mastery[]; plan?: Plan; progress?: string;
 };
 export type Submission = Content & {
+  /** Host-only replay hints. Never sent to the teacher or the renderer. */
+  projection?: 2;
+  detached?: { original: string; attempt: string }[];
+  /** Last explicit evidence for each field. Zero denotes unknown legacy time. */
+  planTime?: number; progressTime?: number;
   channel: Channel; source: string; directory: string; title: string;
   kind?: "teach" | "practice"; revision: number; updated: number;
   reviews?: { id: string; review: Review }[];

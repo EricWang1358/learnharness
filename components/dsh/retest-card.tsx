@@ -118,6 +118,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	const record = (outcome: RetestOutcome, revise = false) => guarded(async () => {
 		const result = await workspaceRequest<RetestItem>({ ...coordinates, action: "retest-record", outcome,
 			answer: outcome === "skipped" ? undefined : response || undefined, expected: detail.last?.time ?? null });
+		if (result.pendingRetests !== undefined) w.reportRetestSync(result.course, result.pendingRetests);
 		commit(result);
 		patch({ time: result.last?.time, stage: revise ? "revise" : "done", helped: !!assisted || revise });
 	});
@@ -162,6 +163,8 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 			})} /> : <>
 				<div className="ds-retest-mode">
 					<span>{t("原题重做")}</span>
+					{detail.pendingRetests !== undefined && !w.pendingRetests[detail.course] &&
+						<span role="status" data-testid="retest-synced">{t("复测记录已同步")}</span>}
 					{!reading && thinkFirst && <span>{t("先思考后看选项")}</span>}
 					{showDraft && <button className="ds-link" data-testid="retest-variant" disabled={locked} onClick={changeProblem}>
 						<Shuffle size={14} />{t("换个条件")}</button>}

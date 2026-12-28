@@ -147,6 +147,7 @@ jobs:
             package-lock.json
             plugins/*/package-lock.json
             runtime/dsh/package-lock.json
+            dsh-plugin/package-lock.json
       - name: Install locked application and DSH trees in parallel
         if: env.CI_SCOPE != 'docs'
         shell: bash
@@ -168,6 +169,12 @@ jobs:
         run: npm --prefix runtime/dsh run typecheck
       - if: env.CI_SCOPE != 'docs'
         run: npm test --prefix runtime/dsh
+      - name: Verify shipped DSH classroom and lesson replay
+        if: env.CI_SCOPE != 'docs'
+        working-directory: dsh-plugin
+        run: |
+          npm ci
+          npm test
       - name: Classroom and plugin integration
         if: env.CI_SCOPE != 'docs'
         run: node --import tsx --test --test-concurrency=2 tests/dsh/*.test.ts

@@ -52,12 +52,29 @@ export function desktopProjection(record: ChatRecord, directory: string,
 		snap.rows.push({ id: hashText(source + "/" + key), time, who, text, tag });
 	};
 	const tree = record.tree;
+	let progressTime = 0;
 	if (tree?.nodes.length) {
 		const status = derivePlanStatusesLh(tree, record.messages);
 		snap.plan = {
 			nodes: tree.nodes.map(({ id, title, summary }) => ({ id, title, summary, status: derivedNodeStatus(status, id) })),
 			edges: tree.edges.map(({ from, to }) => ({ from, to })),
 		};
+		// Successful rewrites date the map. Only a change in the current
+		// node moves its position, not every follow-up on that same node.
+		let authored = 0, current: string | undefined;
+		for (const message of record.messages) {
+			if (message.role === "toolResult" && message.toolName === "plan_init" && !message.isError &&
+				(message.details as { ok?: unknown } | undefined)?.ok === true) {
+				authored = Math.max(authored, stamp(message.timestamp));
+			}
+		}
+		const ids = new Set(tree.nodes.map(node => node.id));
+		for (const event of projected.events) {
+			if (event.kind !== "question" || !event.nodeId || !ids.has(event.nodeId) || current === event.nodeId) continue;
+			current = event.nodeId;
+			progressTime = Math.max(progressTime, stamp(event.atMs));
+		}
+		if (authored || progressTime) snap.planTime = Math.max(authored, progressTime);
 	}
 	const order = new Map<string, string[]>();
 	const feedback = new Map<string, string>();
@@ -77,6 +94,7 @@ export function desktopProjection(record: ChatRecord, directory: string,
 		const a: Attempt = { id, time, question, topic, context: pose.context, grade: outcome,
 			answer: response, options, multiple: pose.questionType === "multiple", confidence, feedback: explanation };
 		snap.attempts.push(a);
+		if (outcome !== "skipped") progressTime = Math.max(progressTime, time);
 		feedback.set(position(result), joined(verdicts[outcome], explanation));
 		if (outcome !== "skipped" && outcome !== "ungraded") snap.mastery.push({ name: topic, time, confidence,
 			correct: outcome === "unknown" ? null : outcome !== "incorrect", ...(outcome === "unknown" && { dontKnow: true }),
@@ -120,5 +138,6 @@ export function desktopProjection(record: ChatRecord, directory: string,
 	const answered = snap.attempts.filter(q => q.grade !== "skipped").length;
 	snap.progress = [current && "当前学习「" + current.title + "」",
 		visited && "已学 " + visited + " 个计划节点", answered && "已作答 " + answered + " 题"].filter(Boolean).join(" · ") || undefined;
+	if (snap.progress && progressTime) snap.progressTime = progressTime;
 	return snap;
 }

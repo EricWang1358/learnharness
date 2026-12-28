@@ -152,6 +152,8 @@ export type RetestItem = {
 	status: RetestStatus;
 	kind: "quiz" | "explain" | "practice" | "plugin";
 	last?: RetestAttempt;
+	/** Unconfirmed local reviews for this course, returned on a sync-enabled save. */
+	pendingRetests?: number;
 };
 export type RetestRef = Pick<RetestItem, "course" | "id">;
 export type RetestCandidate = Pick<RetestItem, "id" | "course" | "kind" | "preview" | "time"> & { format?: string };

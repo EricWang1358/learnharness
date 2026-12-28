@@ -31,6 +31,7 @@ export function initialRequest(events) {
 
 export function messages(entries) {
   const rows = [], seen = new Set(), streams = new Map()
+  let turn, replyTo = null
   for (const { event: e } of entries) {
     if (!e?.data) continue
     const {data, seq, time} = e
@@ -42,15 +43,37 @@ export function messages(entries) {
       continue
     }
     if (e.type === 'assistant/message' || e.type === 'assistant/attempt') streams.delete(data.attemptId)
-    if (e.type === 'turn/end') streams.clear()
+    // The initiating user event can precede turn/start. A second turn or a
+    // matching end closes its reply window even when no text was committed.
+    if (e.type === 'turn/start') {
+      if (turn != null && data.turn !== turn) replyTo = null
+      turn = data.turn ?? seq
+    }
+    if (e.type === 'turn/end') {
+      streams.clear()
+      if (turn == null || data.turn == null || turn === data.turn) {
+        turn = undefined
+        replyTo = null
+      }
+    }
     if (seen.has(seq)) continue
     const who = e.type === 'user/message' && data.source?.kind === 'user' ? 'user'
       : e.type === 'assistant/message' ? 'teacher' : null
     if (!who) continue
-    const text = visible(who === 'user' ? data.content : data.message?.content)
+    if (who === 'user') replyTo = seq
+    else if (data.interrupted) replyTo = null
+    const content = who === 'user' ? data.content : data.message?.content
+    const text = visible(content)
     if (!text) continue
     seen.add(seq)
-    rows.push({id:seq, who, text, time, interrupted:!!data.interrupted})
+    const row = {id:seq, who, text, time, interrupted:!!data.interrupted}
+    if (who === 'teacher') {
+      row.replyTo = turn != null && data.turn != null && turn !== data.turn ? null : replyTo
+      // A tool preamble is not the teacher's final response. Keep only that
+      // distinction, never the tool's name, arguments or result.
+      if (Array.isArray(content) && content.some(p=>p?.type==='tool-call')) row.continues = true
+    }
+    rows.push(row)
   }
   return {rows, streaming:[...streams.values()].at(-1) || ''}
 }
@@ -183,27 +206,29 @@ export function actionText(kind, question, {picks=[], thought='', confidence=50,
   throw new Error('未知的课堂操作')
 }
 
-export function project(rows) {
+export function project(rows, onDetachedReview) {
   const questions = [], transcript = [], notes = [], map = new Map()
-  let sharedRetry
-  let pending, grading, retry, nativeAnswer, helped, parkRequest, parked, hintFor, ask = false
+  let pending, grading, nativeAnswer, helped, parked, hintFor, ask = false
+  let request, legacyShared
   for (const row of rows) {
     const copy = {...row}
     transcript.push(copy)
     if (row.who === 'user') {
       hintFor = undefined
+      request = undefined
       const meta = courseFromText(row.text)
       if (meta) {
         copy.start = meta
-        sharedRetry = /^【跨端复测 #([a-f0-9]{64})】/u.exec(meta.topic)?.[1]
-        continue
+        legacyShared = undefined
       }
-      const shared = /^【跨端复测 #([a-f0-9]{64})】/u.exec(row.text)
+      const shared = /^【跨端复测 #([a-f0-9]{64})】/u.exec(meta?.topic ?? row.text)
       if (shared && !pending && !grading && !parked) {
-        sharedRetry = shared[1]
+        request = {source:row.id, sharedRetry:shared[1]}
+        if (onDetachedReview) legacyShared = shared[1]
         ask = false
         continue
       }
+      if (meta) continue
       const cmd = /^【(作答|先问老师|复测|跳过|我还不会|转为题卡) #(\d+)】/u.exec(row.text)
       if (!cmd) {
         nativeAnswer = pending && !row.text.startsWith('【') ? row : undefined
@@ -219,16 +244,14 @@ export function project(rows) {
         const q = origin && extractQuestion(origin.text,true)
         if (q && !target) add(origin,q)
         ask = true
-      } else if (kind === '复测' && target && !parked) {
+      } else if (kind === '复测') {
+        if (!target || target.status !== '待复测' || target.passed || parked || grading) continue
         const pause = /^【复测 #\d+】 先保留未答题 #(\d+)，/u.exec(row.text)
-        if (pending && (!pause || Number(pause[1]) !== pending.id || pending === target ||
-          target.status !== '待复测' || target.passed || pending.parent)) continue
-        parkRequest = pending
-        retry = target.parent || target.id
-        grading = null
+        const pauseId = pause ? Number(pause[1]) : undefined
+        if (pauseId !== pending?.id || pending?.parent) continue
+        request = {source:row.id, parent:target.parent ?? target.id, park:pending}
         ask = false
       } else if (target && target === pending) {
-        if (parkRequest) { parkRequest = undefined; retry = undefined }
         if (kind === '先问老师') {
           copy.hintFor = hintFor = pending.id
           ask = true
@@ -247,7 +270,12 @@ export function project(rows) {
       continue
     }
     if (hintFor != null) copy.hintFor = hintFor
+    // Historical visible-only rows have no replyTo. Accept their immediate
+    // reply, but never infer a retest from a later answer or a generic quiz.
+    if (row.interrupted || (row.replyTo !== undefined && row.replyTo !== request?.source)) request = undefined
     if (row.interrupted) continue
+    const response = request
+    if (!row.continues) request = undefined
     const masked = teachingText(row.text)
     const result = gradeHeader.exec(masked)
     if (helped) {
@@ -280,24 +308,26 @@ export function project(rows) {
       continue
     }
     const quiz = extractQuestion(row.text,false,masked)
-    // Only park the question once the teacher actually supplies a replacement.
-    // A rejected send, tool update or a text-only response leaves the draft usable.
-    if (quiz && parkRequest && pending === parkRequest && !ask && !parked) {
+    const retest = quiz?.kind === '复测题' ? response : undefined
+    if (quiz) request = undefined
+    if (retest?.park && pending === retest.park && !ask && !parked) {
       parked = pending
       parked.status = '稍后作答'
-      pending = parkRequest = undefined
+      pending = undefined
     }
     if (!quiz && !result && !pending && !grading && /[?？]|下列|请[回选写判简解计算说明]|^A[.、．]/mu.test(masked)) copy.canPractice = true
-    if (quiz && !pending && !ask) add(copy,quiz)
+    if (quiz && !pending && !ask) add(copy,quiz,retest)
   }
-  function add(row,q) {
-    pending = {...q,id:row.id,time:row.time,status:'待回答',parent:retry}
-    if (sharedRetry && q.kind === '复测题') pending.sharedRetry = sharedRetry
-    sharedRetry = undefined
+  function add(row,q,retest) {
+    pending = {...q,id:row.id,time:row.time,status:'待回答',parent:retest?.parent}
+    if (retest?.sharedRetry) pending.sharedRetry = retest.sharedRetry
+    // Older clients consumed the token on the next card regardless of turns.
+    // Report that possible historical link for audit only, never for scoring.
+    if (legacyShared && !retest && q.kind === '复测题') onDetachedReview?.({sharedRetry:legacyShared,id:row.id})
+    legacyShared = undefined
     row.question = pending
     questions.push(pending)
     map.set(row.id,pending)
-    retry = undefined
     grading = undefined
     ask = false
   }
