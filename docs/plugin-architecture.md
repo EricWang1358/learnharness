@@ -57,9 +57,20 @@ and survive app updates. Turning Restricted mode on fences live community execut
 before saving the choice and immediately notifies every connected window, even during
 other management requests. If saving fails, the process remains fenced and Settings
 reports that restart may resume the previously saved mode, with a retry to persist Off.
-Community teardown is per-package: retiring activation/cleanup gates only that
-package's next activation or removal, not other packages or host management.
-An ordinary activation still in progress remains serialized by the lifecycle queue.
+The management queue serializes persisted choices, catalog publication, package
+validation and admission. Each package owns its asynchronous activation and cleanup.
+Repeated Enable joins an existing activation. A slow backend leaves other packages
+free to start or stop. Saved community choices enter in discovery order, yielding
+between admissions. Each admission rechecks the current package, saved choice,
+community generation and any pending update hold. Off can cancel remaining starts.
+
+The host gives a backend's activation promise 30 seconds by default. On timeout
+the host reports a package error, revokes registrations and aborts its signal.
+Disable and disposal can also interrupt activation. The host collects a late
+cleanup once and keeps that package unavailable for reactivation or removal until
+its previous activation and cleanup actually settle. An uncooperative promise can
+therefore leave that package waiting until restart. Backends still share the Node
+event loop. A timer cannot preempt synchronous code that blocks the entire process.
 
 Code/data locations are explicit:
 
@@ -101,6 +112,17 @@ Refresh discovers manual folders/first builds; admitted code changes require a s
 restart. There is no hot replacement, separate development registration, runtime npm
 installation or root-manifest fallback. Build cleanup must
 never reach sibling data or follow symlinked/misplaced data inside build output.
+
+For a disabled Core package with no loaded build, discovery reads the manifest
+once and inspects the sorted file inventory, entry types and link metadata. The
+loaded revision stays empty. The host checks for changes using the manifest bytes,
+file identities, sizes and modification and change times. This preliminary check
+can detect a changed installation but cannot prove equality of unread asset bytes.
+At first admission the host reads the entire package, computes the content revision
+and pins its bytes before evaluating the backend or serving frontend assets.
+Once pinned, the revision survives disable and refresh. A changed build keeps
+the previous snapshot and a restart warning. Community snapshots and catalog
+provenance checks continue to use full contents, including for disabled builds.
 
 The website repository owns the public community catalog and its pinned release metadata.
 Browse reads `https://learnharness.ai/community-plugins.json` (schema version 1);
