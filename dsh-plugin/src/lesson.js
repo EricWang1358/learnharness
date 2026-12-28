@@ -143,6 +143,10 @@ const noteHeader = /^[ \t]{0,3}(?:#{1,6}[ \t]*|\*\*|【)(?:\*\*)?(?:课堂笔记
 const option = /^\s*(?:[-*]\s+)?(?:\*\*)?[(（]?([A-H])(?:[.．、:：)）]|\*\*[.．、:：)）])[ \t]*(?:\*\*)?[ \t]*(.+)$/u
 const stop = /^[ \t]{0,3}(?:#{1,6}[ \t]*|\*\*)?(?:参考答案|答案|正确选项|解析|提示|解答)(?:[：:\s]|$)/mu
 
+export function containsGrade(text) {
+  return gradeHeader.test(text)
+}
+
 export function extractQuestion(text, manual = false, masked = teachingText(text)) {
   const header = quizHeader.exec(masked)
   if (!header && !manual) return

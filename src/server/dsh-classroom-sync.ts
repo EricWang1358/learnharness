@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { scanNotes, withBook, type Book } from "../../dsh-plugin/sync/store.mjs";
+import { withBook, type Book } from "../../dsh-plugin/sync/store.mjs";
 import type { Summary } from "../../dsh-plugin/sync/schema.mjs";
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import type { LearningSpace } from "../core/dsh-workspace.ts";
@@ -143,7 +143,16 @@ export class ClassroomSync {
 					}
 					for (const output of new Set([space.output, "DSHLearn"])) {
 						try {
-							for (const note of scanNotes(space.root, output)) book.publish(note);
+							for (const note of book.scanNotes(output, () => { result.unavailable++; })) {
+								try { book.publish(note); }
+								catch (error) {
+									result.unavailable++;
+									// A failed file verification is local to this source. A busy
+									// database, however, cannot accept the rest of this batch.
+									const code = (error as { errcode?: number })?.errcode;
+									if (code === 5 || code === 6) break;
+								}
+							}
 						} catch { result.unavailable++; }
 					}
 					// Also reserve removed native bindings. Deleting a local session must

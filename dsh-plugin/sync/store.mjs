@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {validBinding, validRoot} from '../src/course-files.js'
 import {noteSections} from './sections.mjs'
-import {evidenceTimes,mergeEvidence} from './evidence.mjs'
+import {evidenceTimes,mergeEvidence,noteVersion} from './evidence.mjs'
 import {currentReviews, decideRepair, detectRepairs, repairIndex, repairVersions,
   reviewChanges, reviewRule, sameJournal, withdrawn} from './review-repair.mjs'
 
@@ -103,7 +103,41 @@ function saveReview(db, course, key, value, expected, replay=false) {
   return value
 }
 
-function publish(db, snap, target) {
+function serialize(snap,previous,saved) {
+  const {directory,title,kind,rows,attempts,mastery,plan,progress,projection,noteFiles,reviews}=snap
+  const payload=JSON.stringify({rows,attempts,mastery,plan,progress,projection,noteFiles,...evidenceTimes(snap,previous,saved)})
+  check(Buffer.byteLength(payload)<=64*1024*1024)
+  return {payload,hash:digest(JSON.stringify([directory,title,kind,payload,reviews]))}
+}
+
+function publishNotes(db,root,snap) {
+  const {source,directory,noteFiles}=snap
+  check(source===digest('notes/'+group(directory)))
+  const lookup=()=>db.prepare('SELECT course,channel,hash,revision,updated,body FROM source WHERE id=?').get(source)
+  const cached=lookup()
+  if(cached && cached.channel==='notes' && noteFiles){
+    const old=JSON.parse(cached.body).noteFiles
+    if(old && old.note.hash===noteFiles.note.hash && old.progress?.hash===noteFiles.progress?.hash)return cached.course
+  }
+  return change(db,()=>{
+    // The scan can have been waiting for another publisher. Resolve the
+    // course again under the writer lock and commit only what is on disk now.
+    const folder=noteFolder(root,directory)
+    const verified=folder && readNotes(folder,directory)
+    check(verified && verified.source===source)
+    const previous=lookup(), saved=previous && JSON.parse(previous.body)
+    // A paired course can briefly look like a standalone notebook while
+    // its progress file is being restored. Keep the last confirmed pair.
+    if(saved && !verified.noteFiles.progress){
+      check(!saved.noteFiles?.progress && !saved.plan && saved.progress===undefined && !saved.mastery.length)
+    }
+    const fresh=noteVersion(verified,previous,saved)
+    const {payload,hash}=serialize(fresh,previous,saved)
+    return put(db,fresh,payload,hash)
+  })
+}
+
+function publish(db, snap, target, root) {
   const {source, channel, directory, title, kind='teach', updated, revision, rows, attempts, mastery, plan, progress, reviews=[]}=snap
   check(channels.includes(channel) && validId(source) && directoryOK(directory) && typeof title==='string' && title.length>0 &&
     title.length<=512 && ['teach','practice'].includes(kind) && asTime(updated) && asTime(revision))
@@ -111,24 +145,23 @@ function publish(db, snap, target) {
     rows.every(r=>typeof r.text==='string' && asTime(r.time) && ['user','teacher'].includes(r.who)) &&
     attempts.every(q=>validId(q.id) && typeof q.question==='string' && asTime(q.time)))
   check([snap.planTime,snap.progressTime].every(n=>n===undefined || asTime(n)))
-  const projection=channel==='plugin' && snap.projection===2 ? 2 : undefined
-  const compare=(plan || progress) && (channel==='notes' || (plan && snap.planTime==null) ||
-    (progress && snap.progressTime==null))
-  const lookup=()=>db.prepare('SELECT course,channel,hash'+(compare?',updated,body':'')+' FROM source WHERE id=?').get(source)
-  function serialize(previous) {
-    const payload=JSON.stringify({rows,attempts,mastery,plan,progress,projection,...evidenceTimes(snap,previous)})
-    check(Buffer.byteLength(payload)<=64*1024*1024)
-    return {payload,hash:digest(JSON.stringify([directory,title,kind,payload,reviews]))}
+  if(channel==='notes'){
+    check(target===undefined)
+    return publishNotes(db,root,snap)
   }
+  const projection=channel==='plugin' && snap.projection===2 ? 2 : undefined
+  const compare=(plan && snap.planTime==null) || (progress && snap.progressTime==null)
+  const lookup=()=>db.prepare('SELECT course,channel,hash'+(compare?',updated,body':'')+' FROM source WHERE id=?').get(source)
+  const submission={...snap,kind,reviews,projection,noteFiles:undefined}
   // Idle refreshes are common in both hosts. Avoid blocking the other
   // writer for unchanged snapshots. Re-check all bindings under the lock.
   const cached=lookup()
-  const serialized=serialize(cached)
+  const serialized=serialize(submission,cached)
   if(cached && cached.hash===serialized.hash && cached.channel===channel && (!target || cached.course===target))return cached.course
   return change(db,()=>{
     const current=compare && lookup()
-    const {payload,hash}=compare && current?.hash!==cached?.hash ? serialize(current) : serialized
-    return put(db,{...snap,kind,reviews,projection},payload,hash,target)
+    const {payload,hash}=compare && current?.hash!==cached?.hash ? serialize(submission,current) : serialized
+    return put(db,submission,payload,hash,target)
   })
 }
 
@@ -200,11 +233,16 @@ function catalog(db,only) {
 function contents(db,id,exclude) {
   const rows=[], attempts=[], mastery=[]
   const winners={}
+  const noteRecovery={}
   const parts=db.prepare('SELECT id,channel,updated,body FROM source WHERE course=? AND id<>? ORDER BY updated,id').all(id,exclude||'')
   const repairs=repairIndex(db,id)
   const reviews=currentReviews(db,id,repairs)
   for(const part of parts) {
     const x=JSON.parse(part.body)
+    if(part.channel==='notes')for(const key of ['note','progress']){
+      const flag=x.noteFiles?.[key]?.recovery
+      if(flag==='older' || (flag==='same' && !noteRecovery[key]))noteRecovery[key]=flag
+    }
     for(const row of x.rows) rows.push({...row,channel:part.channel})
     for(const attempt of x.attempts) {
       if(withdrawn(repairs.get(attempt.id),attempt.review))delete attempt.review
@@ -226,16 +264,35 @@ function contents(db,id,exclude) {
   }
   const plan=hasPlan?winners.plan.value:undefined, progress=hasProgress?winners.progress.value:undefined
   const byTime=(a,b)=>a.time-b.time
-  return {rows:rows.sort(byTime),attempts:attempts.sort(byTime),mastery:mastery.sort(byTime),plan,progress,reviews:Object.fromEntries(reviews)}
+  return {rows:rows.sort(byTime),attempts:attempts.sort(byTime),mastery:mastery.sort(byTime),plan,progress,
+    ...(Object.keys(noteRecovery).length && {noteRecovery}),reviews:Object.fromEntries(reviews)}
 }
 
 export function withBook(root,callback,base=privateDirectory()){
   const db=database(root,base)
   const byPath=directory=>db.prepare('SELECT course FROM alias WHERE dir=?').get(group(directory))?.course
   const bySource=source=>db.prepare('SELECT course FROM source WHERE id=?').get(source)?.course
+  let noteQuery
+  const registeredNote=directory=>{
+    noteQuery??=db.prepare("SELECT c.id,c.directory FROM source s JOIN course c ON c.id=s.course WHERE s.id=? AND s.channel='notes'")
+    return noteQuery.get(digest('notes/'+group(directory)))
+  }
   try {
     return callback({
       byPath,bySource,
+      scanNotes:(output,onFailure)=>scanNotes(root,output,onFailure,registeredNote),
+      refreshNotes:(id,directory)=>{
+        // A lesson can be opened directly without first loading the
+        // catalog. Check only its previously verified notebook, never an
+        // unregistered path or every other course on each foreground poll.
+        check(validId(id) && directoryOK(directory))
+        const owner=registeredNote(directory)
+        if(owner?.id!==id || group(owner.directory)!==group(directory))return
+        const folder=noteFolder(root,directory)
+        const snap=folder && readNotes(folder,directory)
+        check(snap)
+        publishNotes(db,root,snap)
+      },
       reviews:id=>Object.fromEntries(currentReviews(db,id)),
       corrections:id=>reviewChanges(db,id),
       decide:(id,version,serial,decision)=>change(db,()=>{
@@ -243,7 +300,7 @@ export function withBook(root,callback,base=privateDirectory()){
         decideRepair(db,id,serial,decision)
       }),
       list:()=>catalog(db),
-      publish:(snap,target)=>publish(db,snap,target),
+      publish:(snap,target)=>publish(db,snap,target,root),
       version:id=>catalog(db,id)[0]?.version,
       view:(id,exclude)=>{
         if(!validId(id))return
@@ -261,47 +318,78 @@ export function withBook(root,callback,base=privateDirectory()){
   } finally {db.close()}
 }
 
-// An independent lesson may have notes but no progress file. Only a managed
-// block or a valid paired file qualifies. Nothing is created in the workspace.
-export function scanNotes(root,output='DSHLearn') {
-  workspaceKey(root)
-  check(validRoot(output))
+function noteFolder(root,relative) {
   let dir=root
-  for(const part of output.split('/')){
+  for(const part of relative.split('/')){
     dir=path.join(/* turbopackIgnore: true */ dir,part)
-    if(!fs.existsSync(dir))return []
-    const stat=fs.lstatSync(dir)
+    const stat=fs.lstatSync(dir,{throwIfNoEntry:false})
+    if(!stat)return
     check(stat.isDirectory() && !stat.isSymbolicLink() && !path.relative(fs.realpathSync.native(dir),dir))
   }
+  return dir
+}
+
+// An independent lesson may have notes but no progress file. Only a managed
+// block or a valid paired file qualifies. Nothing is created in the workspace.
+function readNotes(folder,directory,registeredNote) {
+  const files=['课堂笔记.md','学习进度.md'].map(name=>path.join(/* turbopackIgnore: true */ folder,name))
+  const stats=files.map(file=>fs.lstatSync(file,{throwIfNoEntry:false}))
+  // During a partial restore a paired notebook can look exactly like an
+  // unrelated folder. Check only the source binding, not its stored body.
+  // A directory retained as an alias after a rename is no longer expected.
+  const owner=(!stats[0] || !stats[1]) && registeredNote?.(directory)
+  if(owner && group(owner.directory)!==group(directory))return
+  if(!stats[0] && !stats[1] && !owner)return
+  const read=i=>{
+    const stat=stats[i]
+    check(stat?.isFile() && stat.nlink===1 && stat.size<=2*1024*1024 && !stat.isSymbolicLink())
+    const bytes=fs.readFileSync(files[i])
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+    check(!text.includes('\0') && bytes.length===stat.size)
+    return {text,time:Math.max(0,Math.trunc(stat.mtimeMs)),hash:digest(bytes)}
+  }
+  const note=read(0)
+  const progress=stats[1] && read(1)
+  if(progress)check(/^<!-- learnharness:course:v1 -->(?:\r?\n|$)/u.test(progress.text))
+  else if(!/<!-- DSHLearn:begin -->[\s\S]*?<!-- DSHLearn:end -->/u.test(note.text)){
+    check(!owner)
+    return
+  }
+  // Detect replacement or edits during this read. Busy files are reported
+  // to the caller and will be scanned again on the next refresh.
+  for(const [i,file] of files.entries()){
+    const after=fs.lstatSync(file,{throwIfNoEntry:false})
+    check(['dev','ino','size','mtimeMs','ctimeMs','nlink'].every(key=>stats[i]?.[key]===after?.[key]))
+  }
+  const stamp=Math.max(note.time,progress?.time||0)
+  const source=digest('notes/'+group(directory)), title=directory.split('/').at(-1)
+  const parsed=noteSections(progress?.text.replace(/^<!-- learnharness:course:v1 -->\r?\n?/u,'')||'')
+  const visible=note.text.replace(/<!-- DSHLearn:(?:begin|end) -->/gu,'').trim()
+  const fileInfo=({hash,time})=>({hash,time})
+  return {source,channel:'notes',directory,title,revision:stamp,updated:stamp,
+    noteFiles:{note:fileInfo(note),progress:progress && fileInfo(progress)},
+    rows:visible?[{id:source,who:'teacher',time:note.time,text:visible,tag:'note'}]:[],
+    plan:parsed.plan,progress:parsed.progress,attempts:[],
+    ...(parsed.plan && {planTime:progress.time}),...(parsed.progress && {progressTime:progress.time}),
+    mastery:parsed.detail?[{time:progress.time,name:title,correct:null,detail:parsed.detail}]:[]}
+}
+
+export function scanNotes(root,output='DSHLearn',onFailure,registeredNote) {
+  workspaceKey(root)
+  check(validRoot(output))
+  const dir=noteFolder(root,output)
+  if(!dir)return []
   const result=[]
-  for(const candidate of fs.readdirSync(dir,{withFileTypes:true})){
+  // Learner directories exist only at runtime, outside the packaged app.
+  for(const candidate of fs.readdirSync(/* turbopackIgnore: true */ dir,{withFileTypes:true})){
     const directory=output+'/'+candidate.name
     if(!candidate.isDirectory() || candidate.isSymbolicLink() || !directoryOK(directory))continue
     const folder=path.join(/* turbopackIgnore: true */ dir,candidate.name)
     try {
       check(!path.relative(fs.realpathSync.native(folder),folder))
-      const read=name=>{
-        const target=path.join(/* turbopackIgnore: true */ folder,name)
-        const stat=fs.lstatSync(target)
-        check(stat.isFile() && stat.nlink===1 && stat.size<=2*1024*1024 && !stat.isSymbolicLink())
-        const text=new TextDecoder('utf-8',{fatal:true}).decode(fs.readFileSync(target))
-        check(!text.includes('\0'))
-        return {text,time:Math.trunc(stat.mtimeMs)}
-      }
-      const note=read('课堂笔记.md')
-      const progress=fs.existsSync(path.join(/* turbopackIgnore: true */ folder,'学习进度.md')) ? read('学习进度.md') : null
-      if(progress ? !/^<!-- learnharness:course:v1 -->(?:\r?\n|$)/u.test(progress.text) :
-        !/<!-- DSHLearn:begin -->[\s\S]*?<!-- DSHLearn:end -->/u.test(note.text))continue
-      const stamp=Math.max(note.time,progress?.time||0)
-      const source=digest('notes/'+group(directory))
-      const parsed=noteSections(progress?.text.replace(/^<!-- learnharness:course:v1 -->\r?\n?/u,'')||'')
-      const visible=note.text.replace(/<!-- DSHLearn:(?:begin|end) -->/gu,'').trim()
-      result.push({source,channel:'notes',directory,title:candidate.name,revision:stamp,updated:stamp,plan:parsed.plan,
-        rows:visible?[{id:source,who:'teacher',time:note.time,text:visible,tag:'note'}]:[],
-        progress:parsed.progress,attempts:[],
-        ...(parsed.plan && {planTime:progress.time}),...(parsed.progress && {progressTime:progress.time}),
-        mastery:parsed.detail?[{time:progress.time,name:candidate.name,correct:null,detail:parsed.detail}]:[]})
-    } catch { /* Not a safe or readable existing course. */ }
+      const snapshot=readNotes(folder,directory,registeredNote)
+      if(snapshot)result.push(snapshot)
+    } catch { onFailure?.() }
   }
   return result
 }

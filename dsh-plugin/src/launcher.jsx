@@ -1,7 +1,8 @@
 import {notesFile,progressFile,validSegment,validRoot,validate,isExpectedAbsolutePath,hasCourseMarker,courseFiles} from './course-files.js'
 import React from 'react'
 import {createStudio} from './studio.jsx'
-import {discoverLocalCourses, hasSync, localCourses} from './sync.js'
+import {hasSync, localCourses} from './sync.js'
+import {courseCatalog} from './catalog.js'
 import {recent, startClass, identifyActiveLesson, refreshLessonTitles, desktopSurface} from './session.js'
 
 export default function createClassroom(require) {
@@ -336,6 +337,9 @@ export default function createClassroom(require) {
       const [inline, setInline] = useState(desktop)
       const [page, setPage] = useState(1)
       const activeRoot = output.trim()
+      const catalog=useMemo(()=>syncCourses && courseCatalog(syncCourses,
+        {workspaceId:workspace.workspaceId,path:workspace.path},activeRoot),
+        [syncCourses,workspace.workspaceId,workspace.path,activeRoot])
       const selectedItem = mode === 'courses' && scan.courses.find(item=>(item.directory || item.course)===selectedCourse)
       const activeCourse = mode === 'courses' ? selectedItem?.course || '' : name.trim()
       const activeIntent = mode === 'new' ? '开课' : intent
@@ -390,25 +394,16 @@ export default function createClassroom(require) {
 
         setScan({ status: 'loading', courses: [], incomplete: false, reasons: [], message: '' })
         let running=false
-        const refresh = (initial=false) => Promise.resolve()
-          .then(async () => {
-            running=true
-            if(syncCourses){
-              try {
-                const entries=await discoverLocalCourses(syncCourses,workspace,activeRoot,initial?JSON.parse(lessonIds):[],controller.signal)
-                const courses=entries.map(item=>({...item,course:item.directory.split('/').at(-1)}))
-                return {status:'ready',courses,reasons:[],incomplete:false}
-              }catch(error){
-                if(controller.signal.aborted || !scanSessionId || !initial)throw error
-              }
-            }
-            return scanCoursesRef.current(scanSessionId, workspace.path, activeRoot, controller.signal, page)
-          })
-          .then(result => {
+        const refresh = async (initial=false) => {
+          if(running || controller.signal.aborted)return
+          running=true
+          const files=()=>scanCoursesRef.current(scanSessionId,workspace.path,activeRoot,controller.signal,page)
+          try {
+            const result=catalog ? await catalog(initial?JSON.parse(lessonIds):undefined,controller.signal,
+              initial && scanSessionId ? files : undefined) : await files()
             if (controller.signal.aborted || scanSeq.current !== seq) return
             setScan(old=>JSON.stringify(old)===JSON.stringify(result)?old:result)
-          })
-          .catch(error => {
+          }catch(error){
             if (controller.signal.aborted || scanSeq.current !== seq || !initial) return
             setScan({
               status: 'error',
@@ -417,21 +412,26 @@ export default function createClassroom(require) {
               reasons: [],
               message: searchErrorMessage(error),
             })
-          })
-
-          .finally(()=>{running=false})
+          }finally{running=false}
+        }
 
         void refresh(true)
         const onFocus=()=>{if(!running&&!lockedRef.current&&!document.hidden)void refresh()}
         const timer=syncCourses && setInterval(onFocus,15000)
-        if(syncCourses)window.addEventListener('focus',onFocus)
+        if(syncCourses){
+          window.addEventListener('focus',onFocus)
+          document.addEventListener('visibilitychange',onFocus)
+        }
         return () => {
           if(timer)clearInterval(timer)
-          if(syncCourses)window.removeEventListener('focus',onFocus)
+          if(syncCourses){
+            window.removeEventListener('focus',onFocus)
+            document.removeEventListener('visibilitychange',onFocus)
+          }
           scanSeq.current += 1
           controller.abort()
         }
-      }, [mode, workspace.workspaceId, workspace.path, scanSessionId, activeRoot, refreshTick, page, syncCourses, syncCourses && lessonIds])
+      }, [mode, workspace.workspaceId, workspace.path, scanSessionId, activeRoot, refreshTick, page, catalog, syncCourses, syncCourses && lessonIds])
 
       function resetCourseSelection() {
         setSelectedCourse('')
@@ -704,7 +704,8 @@ export default function createClassroom(require) {
                     }, '手动填写')))
               : h('div', null,
                 scan.incomplete && h('p', { role: 'status', className: 'lh-notice' },
-                  `部分结果：${scan.reasons.join('，')}。可刷新重试或手动填写。`),
+                  `部分结果：${scan.reasons.join('，')}。`,
+                  scan.autoRetry?'回到前台或下次刷新时会自动重试。':'可刷新重试或手动填写。'),
                 scan.courses.length === 0
                   ? h('div', { role: 'status', className: 'lh-state' },
                     h('p', null, scan.incomplete

@@ -6,6 +6,25 @@ import {digest} from './store.mjs'
 export const pluginSource=id=>digest('plugin/'+id)
 const clock=value=>Number.isSafeInteger(value)&&value>=0 ? value : 0
 
+function originalRetry(state,q){
+  return q?.sharedRetry || (q?.parent && state.questions.find(r=>r.id===q.parent)?.sharedRetry)
+}
+
+// A new variation refers to its root card. Reuse the same attribution
+// when deciding what the teacher may see and when saving the outcome.
+export function activeSharedReview(events,target){
+  const first=initialRequest(events)
+  if(!first)return false
+  const state=project(lessonRows(events,first.seq))
+  return !!(originalRetry(state,state.pending) || originalRetry(state,state.grading) ||
+    (target!=null && originalRetry(state,state.questions.find(q=>q.id===target))))
+}
+
+function lessonRows(events,start){
+  return messages(events.filter(e=>e.seq>=start &&
+    (e.type==='user/message'||e.type==='assistant/message'||e.type==='turn/start'||e.type==='turn/end')).map(event=>({event}))).rows
+}
+
 // Require the actual initial user request. A title, a course folder, and a
 // later mention of the skill in an ordinary DSH session confer no binding.
 export function lessonProjection(id,events) {
@@ -13,8 +32,7 @@ export function lessonProjection(id,events) {
   const meta=opening?.meta
   if(!validBinding(meta))return
   // Omit live chunks, pre-lesson output and all tool payloads.
-  const {rows}=messages(events.filter(e=>e.seq>=opening.seq &&
-    (e.type==='user/message'||e.type==='assistant/message'||e.type==='turn/start'||e.type==='turn/end')).map(event=>({event})))
+  const rows=lessonRows(events,opening.seq)
   const first=rows[0]
   if(!first||first.who!=='user')return
   const detached=[]
@@ -69,7 +87,7 @@ export function lessonProjection(id,events) {
     }
     // Keep retry dialogue and its mastery evidence, but don't manufacture a
     // second unresolved question for the very same mistake.
-    const original=q.sharedRetry || (q.parent && state.questions.find(r=>r.id===q.parent)?.sharedRetry)
+    const original=originalRetry(state,q)
     if (original && grade!=='ungraded'){
       snap.reviews.push({id:original,review:{time,answer,outcome:grade==='correct'?'independent':
         grade==='skipped'?'skipped':helped?'assisted':'incorrect'}})

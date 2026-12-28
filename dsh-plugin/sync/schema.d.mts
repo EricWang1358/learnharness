@@ -33,4 +33,6 @@ export type Summary = {
   id: string; title: string; directory: string; updated: number; kind: "teach" | "practice";
   channels: Channel[]; version: string;
 };
-export type History = Content & Summary & { reviews: Record<string, Review> };
+/** Verified file content changed with an earlier or unchanged timestamp. */
+export type NoteRecovery = Partial<Record<"note" | "progress", "older" | "same">>;
+export type History = Content & Summary & { reviews: Record<string, Review>; noteRecovery?: NoteRecovery };

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, History } from "lucide-react";
 import { HostMarkdown } from "@/components/host-markdown";
 import type { History as SharedClassroom } from "@/dsh-plugin/sync/schema.mjs";
+import { noteRecoveryNotice } from "@/dsh-plugin/sync/notice.mjs";
 import { useWorkspace, workspaceRequest } from "./workspace";
 
 const status = { current: "当前", visited: "已学", upcoming: "待学" };
@@ -29,6 +30,7 @@ export function SyncedHistory({ course, space, version, initial }: {
 		{history === null ? "暂时无法读取本机同步记录，原会话仍可使用。" : "正在读取同步学习记录…"}
 	</p> : null;
 	const { rows, mastery, progress, attempts, plan } = history;
+	const notice = noteRecoveryNotice(history.noteRecovery);
 	const chat = rows.filter(row => row.tag !== "note");
 	const missed = attempts.filter(a => !["correct", "skipped", "ungraded"].includes(a.grade) && a.review?.outcome !== "independent");
 	const current = plan?.nodes.find(n => n.status === "current");
@@ -40,6 +42,7 @@ export function SyncedHistory({ course, space, version, initial }: {
 			<span className="min-w-0 flex-1 truncate">{rows.length} 条{current && " · " + current.title}</span>
 			<ChevronDown aria-hidden className={open ? "size-4 rotate-180" : "size-4"} />
 		</button>
+		{notice && <p role="status" className="mt-2 text-muted-foreground">{notice}</p>}
 		{open && <div className="mt-4 space-y-4 [overflow-wrap:anywhere]">
 			{progress && <div><h3 className="mb-1 font-medium">学习进度</h3><HostMarkdown text={progress} passiveLinks /></div>}
 			{plan && <details open={initial}>

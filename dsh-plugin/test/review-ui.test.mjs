@@ -54,7 +54,8 @@ test('shipped classroom previews without writing, confirms, undoes and keeps ver
   }
   const first={serial:7,action:'pending',time:1000,question:'2+3？',alternate:'正方形有几条边？',answer:'四条'}
   const other={...first,serial:8,question:'3+6？',alternate:'三角形有几条边？',answer:'三条'}
-  let value={id:'course',version:'v1',rows:[],mastery:[],passed:[2],corrections:[first,other]}
+  let value={id:'course',version:'v1',rows:[],mastery:[],passed:[2],corrections:[first,other],
+    noteRecovery:{note:'same',progress:'older'}}
   async function call(api,method,payload){
     calls.push({api,method,...payload})
     if(payload.action==='review-decision'){
@@ -86,6 +87,8 @@ test('shipped classroom previews without writing, confirms, undoes and keeps ver
   }
   const grade=()=>root.querySelector('.record [data-grade]').textContent
   await click('查看学习记录')
+  assert.match([...root.querySelectorAll('p[role=status]')].map(p=>p.textContent).join(' '),
+    /课堂笔记文件的修改时间未变.*学习进度文件的修改时间比上次更早.*已核对/u)
   const preview=root.querySelector('[aria-label="核对历史复测"]')
   for(const text of [first.question,first.alternate,first.answer])assert.ok(preview.textContent.includes(text))
   assert.equal(grade(),'复测通过')

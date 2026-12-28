@@ -168,6 +168,16 @@ function questionInput(record: ChatRecord, pose: SessionEvidenceEvent) {
 	return block?.type === "toolCall" ? block.arguments : undefined;
 }
 
+/** The teaching phase (predict/check) and the learner's picks do not
+ * describe selection mode. Legacy snapshots can prove multi-select with
+ * a validated key, but a lone correct option cannot prove single-select. */
+export function quizSelectionMode(record: ChatRecord, row: Pick<Occurrence, "pose" | "result" | "kind">): boolean | undefined {
+	if (row.kind !== "quiz") return;
+	const quiz = quizFields(questionInput(record, row.pose), savedResult(record, row.result), row.result);
+	if (quiz.multiple) return true;
+	return row.pose.options?.length ? false : undefined;
+}
+
 function questionFields(record: ChatRecord, row: Omit<Occurrence, "reason">): RetestQuestion {
 	const { pose, result, question, kind } = row;
 	if (row.shared) return { kind, question, context: pose.context, options: row.shared.options, multiple: row.shared.multiple };
@@ -206,11 +216,8 @@ function detail(record: ChatRecord, row: Occurrence, last?: RetestAttempt): Rete
 function questionType(record: ChatRecord, row: Omit<Occurrence, "reason">, parsed: ReturnType<typeof parsePracticeOptions>) {
 	if (row.shared) return row.shared.options?.length ? row.shared.multiple ? "多选题" : "单选题" : "简答题";
 	if (row.kind === "quiz") {
-		const quiz = quizFields(questionInput(record, row.pose), savedResult(record, row.result), row.result);
-		if (quiz.multiple) return "多选题";
-		// Legacy snapshots can preserve choices without the original input.
-		// In that case a missing multi-select flag is not evidence of single select.
-		return row.pose.options?.length ? "单选题" : "";
+		const multiple = quizSelectionMode(record, row);
+		return multiple === undefined ? "" : multiple ? "多选题" : "单选题";
 	}
 	if (row.kind === "plugin") return "";
 	// Booklet titles often include a separate label such as "第 5 题 · 中等·简答题".
