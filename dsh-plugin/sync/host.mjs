@@ -2,8 +2,9 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {courseFromText, initialRequest, messages} from '../src/lesson.js'
 import {validBinding,validRoot} from '../src/course-files.js'
-import {digest,withBook,scanNotes,workspaceKey} from './store.mjs'
-import {lessonProjection,pluginSource} from './plugin.mjs'
+import {digest,withBook,workspaceKey} from './store.mjs'
+import {createCatalog} from './catalog.mjs'
+import {activeSharedReview,lessonProjection,pluginSource} from './plugin.mjs'
 import {teacherContext} from './context.mjs'
 
 const endpoint='learnharness/sync'
@@ -26,8 +27,7 @@ function rootOf(registry,payload) {
   requireValue(ws && ws.id===payload.workspaceId)
   const root=location(registry,ws)
   requireValue(same(root,payload.workspacePath))
-  workspaceKey(root)
-  return {ws,root}
+  return {ws,root,key:workspaceKey(root)}
 }
 
 function member(registry,session) {
@@ -59,7 +59,9 @@ export function createSync(ctx,base) {
     if(!isId(id)||!own(registry,ws,id))return
     const live=ctx.get('sessions')?.get(id)
     const handle=live || await ctx.get('sessionPersistence')?.open(id,'read')
-    if(!handle)return
+    // A missing read handle is a transient failure for a registered id.
+    // It is not evidence that this was an ordinary, non-classroom session.
+    requireValue(handle)
     try {
       if(handle.header?.id!==id || member(registry,handle)!==root)return
       const events=live?await live.readEvents():(await handle.read()).events
@@ -70,26 +72,20 @@ export function createSync(ctx,base) {
     } finally { if(!live)await handle.close() }
   }
 
+  const catalog=createCatalog(read,fromSession)
   async function request(payload) {
-    const {root,ws}=rootOf(registry,payload)
+    const {root,ws,key}=rootOf(registry,payload)
     const {action,output='DSHLearn',sessionIds=[],directory,sessionId}=payload
     if(action==='list'){
       requireValue(typeof output==='string' && validRoot(output) && Array.isArray(sessionIds) && sessionIds.length<=250)
-      const snapshots=[]
-      for(const id of new Set(sessionIds)){
-        try {
-          const snap=await fromSession(ws,root,id)
-          if(snap)snapshots.push(snap)
-        } catch { /* An unavailable native journal cannot block other courses. */ }
-      }
-      requireValue(rootOf(registry,payload).root===root)
-      let notes=[]
-      try{notes=scanNotes(root,output)}catch{ /* unsafe output, still list private courses */ }
-      return read(root,book=>{
-        for(const snap of [...snapshots,...notes]) {
-          try {book.publish(snap)}catch{ /* a single bad source is isolated */ }
-        }
-        return book.list().filter(c=>output==='DSHLearn' || c.directory.startsWith(output+'/'))
+      return catalog({
+        scope:JSON.stringify([payload.workspaceId,key,output]),root,output,sessionIds,diagnostics:payload.diagnostics===true,
+        confirm:()=>requireValue(rootOf(registry,payload).key===key),
+        owner(id){
+          const current=registry.get(payload.workspaceId)
+          if(current?.id===payload.workspaceId && location(registry,current)===root &&
+            isId(id) && own(registry,current,id))return current
+        },
       })
     }
     requireValue((action==='view'||action==='review-decision') && typeof directory==='string' &&
@@ -100,10 +96,14 @@ export function createSync(ctx,base) {
     return read(root,book=>{
       const id=snap ? book.publish(snap) : book.byPath(directory)
       if(!id)return null
+      let notesUnavailable=false
       if(action==='review-decision'){
         requireValue(snap && payload.courseId===id && isId(payload.version))
         book.decide(id,payload.version,payload.serial,payload.decision)
-      }else if(payload.version && book.version(id)===payload.version)return {unchanged:true}
+      }else{
+        try{book.refreshNotes(id,directory)}catch{notesUnavailable=true}
+        if(!notesUnavailable && payload.version && book.version(id)===payload.version)return {unchanged:true}
+      }
       const history=book.view(id,snap?.source)
       if(!history)return null
       // Return native question sequence numbers only to the verified owner.
@@ -113,7 +113,7 @@ export function createSync(ctx,base) {
         const seq=snap.sequence.get(item.id)
         if(history.reviews[digest(snap.source+'/q/'+seq)]?.outcome==='independent')passed.push(seq)
       }
-      return {...history,passed,...(snap && {corrections:book.corrections(id)})}
+      return {...history,passed,...(notesUnavailable && {notesUnavailable}),...(snap && {corrections:book.corrections(id)})}
     })
   }
 
@@ -155,21 +155,46 @@ export function createSync(ctx,base) {
       if(signal.aborted || member(registry,session)!==root)return decision
       const input=decision.messages.findLast(m=>m.source.kind==='user')
       const prompt=messages([{event:{type:'user/message',seq:0,data:input}}]).rows[0]?.text||''
-      const selected=/^【跨端复测 #([a-f0-9]{64})】/u.exec(courseFromText(prompt)?.topic || prompt)?.[1]
-      const history=read(root,book=>{
-        const id=book.byPath(directory)
-        return id ? book.view(id,pluginSource(session.header.id)) : undefined
-      })
+      const topic=courseFromText(prompt)?.topic ?? prompt
+      const retest=topic.startsWith('【跨端复测')
+      const selected=/^【跨端复测 #([a-f0-9]{64})】/u.exec(topic)?.[1] ?? ''
+      const previous=delivered.get(session)
+      const action=/^【(先问老师|作答|我还不会|跳过|复测) #(\d+)】/u.exec(prompt)
+      const follow=previous?.retest && action?.[1]
+      let history
+      try {
+        history=read(root,book=>{
+          const id=book.byPath(directory)
+          return id ? book.view(id,pluginSource(session.header.id)) : undefined
+        })
+      } catch {
+        if(!retest && !follow)return decision
+      }
       const context=teacherContext(history)
-      if(!context)return decision
-      // The conversation already carries the last reminder. Only a real
-      // foreign change, a new session or an explicit retest needs another.
-      const version=digest(context)
-      const same=delivered.get(session)===version
-      if(same && !selected)return decision
-      const text=selected?teacherContext(history,selected,same):context
+      // Mark this version seen even for unavailable retests. Never append
+      // the same history's answers to a retry or the very next learner step.
+      const version=history?digest(context):null
+      if(!retest){
+        if(!context && !follow)return decision
+        // Even a new foreign snapshot may repeat old answers. Advance the
+        // baseline silently during help/submission or on recovery from a
+        // missing book (null version). Asking for help keeps the card open.
+        if(follow || previous?.version===null || previous?.version===version){
+          delivered.set(session,{version,retest:follow==='先问老师' || follow==='复测'})
+          return decision
+        }
+        // Before injecting changed history, also cover cold hosts, free
+        // text answers and children of a previously shared card.
+        const events=await session.readEvents()
+        if(signal.aborted || member(registry,session)!==root)return decision
+        if(activeSharedReview(events,action && Number(action[2]))){
+          delivered.set(session,{version,retest:!action || ['先问老师','复测'].includes(action[1])})
+          return decision
+        }
+      }
+      const text=retest?teacherContext(history,selected):context
       if(text){
-        delivered.set(session,version)
+        delivered.set(session,{version,retest})
         return {...decision,messages:[...decision.messages,userMessage(text)]}
       }
     } catch { /* A missing book must not prevent teaching. */ }

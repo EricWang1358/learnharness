@@ -3,7 +3,7 @@ import type { ChatRecord } from "../core/contracts/chat.ts";
 import { derivePlanStatusesLh, derivedNodeStatus } from "../core/contracts/plan.ts";
 import type { CreatorTurn, RetestAttempt } from "../core/dsh-workspace.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
-import { closedQuestions } from "./dsh-retest.ts";
+import { closedQuestions, quizSelectionMode } from "./dsh-retest.ts";
 import { desktopSource } from "./dsh-sync-book.ts";
 import { hashText } from "./dsh-workspaces.ts";
 
@@ -92,7 +92,7 @@ export function desktopProjection(record: ChatRecord, directory: string,
 		const explanation = joined(result.kind === "outcome" ? result.text : undefined, result.dismissed ? undefined : result.revealText);
 		const confidence = result.confidence;
 		const a: Attempt = { id, time, question, topic, context: pose.context, grade: outcome,
-			answer: response, options, multiple: pose.questionType === "multiple", confidence, feedback: explanation };
+			answer: response, options, multiple: quizSelectionMode(record, item), confidence, feedback: explanation };
 		snap.attempts.push(a);
 		if (outcome !== "skipped") progressTime = Math.max(progressTime, time);
 		feedback.set(position(result), joined(verdicts[outcome], explanation));

@@ -172,3 +172,141 @@ test("An old managed note is readable without DSH, while arbitrary folders and o
 	assert.equal(directory.read().courses[course]?.notes, false);
 	assert.deepEqual(fs.readdirSync(join(root, "DSHLearn", "课程")), ["课堂笔记.md"]);
 });
+
+test("desktop refresh reconciles older and equal-time files across restart without a new course or writes to the workspace", t => {
+	const { root, bridge, directory, byId, chats } = fixture(t);
+	const where = join(root, "DSHLearn", "数学");
+	fs.mkdirSync(where, { recursive: true });
+	const note = join(where, "课堂笔记.md");
+	const progress = join(where, "学习进度.md");
+	const update = (file: string, text: string, stamp: number) => {
+		fs.writeFileSync(file, text);
+		fs.utimesSync(file, stamp, stamp);
+	};
+	const header = "<!-- learnharness:course:v1 -->\n### 学习进度\n";
+	update(note, "原始笔记", 100);
+	update(progress, header + "原始进度", 200);
+	const initial = bridge.refresh();
+	const course = [...byId.keys()][0]!;
+	assert.equal(initial.added, 1);
+	update(progress, header + "恢复的进度", 50);
+	const second = new ClassroomSync(directory, chats).refresh();
+	assert.notEqual(second.versions[course], initial.versions[course]);
+	assert.equal(sharedHistory(directory, course)?.progress, "恢复的进度");
+	assert.deepEqual(sharedHistory(directory, course)?.noteRecovery, { progress: "older" });
+	update(note, "同一时间的新笔记", 100);
+	const next = bridge.refresh();
+	const view = sharedHistory(directory, course)!;
+	assert.equal(view.rows[0]?.text, "同一时间的新笔记");
+	assert.deepEqual(view.noteRecovery, { note: "same", progress: "older" });
+	assert.equal(next.versions[course], view.version);
+	assert.deepEqual(new ClassroomSync(directory, chats).refresh().versions, next.versions);
+	assert.equal(byId.size, 1);
+	assert.equal(fs.readFileSync(progress, "utf8"), header + "恢复的进度");
+	assert.equal(fs.statSync(progress).mtimeMs, 50_000);
+	assert.deepEqual(fs.readdirSync(where).sort(), ["学习进度.md", "课堂笔记.md"].sort());
+});
+
+test("an unreadable source is partial, keeps its prior view and does not block a healthy notebook", t => {
+	const { root, bridge, directory, byId } = fixture(t);
+	const add = (name: string) => {
+		const dir = join(root, "DSHLearn", name);
+		fs.mkdirSync(dir, { recursive: true });
+		const file = join(dir, "课堂笔记.md");
+		fs.writeFileSync(file, "<!-- DSHLearn:begin -->\n" + name + "\n<!-- DSHLearn:end -->");
+		return file;
+	};
+	const old = add("数学");
+	assert.equal(bridge.refresh().added, 1);
+	const course = [...byId.keys()][0]!;
+	fs.writeFileSync(old, Buffer.from([0xff]));
+	add("物理");
+	const partial = bridge.refresh();
+	assert.equal(partial.unavailable, 1);
+	assert.equal(partial.added, 1);
+	assert.equal(sharedHistory(directory, course)?.rows[0]?.text, "数学");
+	add("数学");
+	assert.equal(bridge.refresh().unavailable, 0);
+	assert.equal(byId.size, 2);
+});
+
+function desktopQuiz() {
+	const record = structuredClone(cuedCheck);
+	const pose = record.messages.find(m => m.id === "msg_teach_pose")!;
+	assert.equal(pose.role, "assistant");
+	const call = pose.content[0]!;
+	assert.equal(call.type, "toolCall");
+	const result = record.messages.find(m => m.id === "msg_teach_answer")!;
+	assert.equal(result.role, "toolResult");
+	return { record, call, saved: result.details as Record<string, unknown> };
+}
+
+test("desktop restart repairs a same-revision single-select projection and preserves the displayed options and attempt", t => {
+	const { record, call, saved } = desktopQuiz();
+	// A multi-select card can have just one correct option. 'check' is the
+	// teaching phase, and the learner did not choose any option.
+	call.arguments.multiSelect = true;
+	Object.assign(saved, { dontKnow: true, answers: [], correct: undefined, optionOrder: undefined });
+	const { directory, chats, bridge, book } = fixture(t, [record]);
+	directory.edit(index => { index.courses[record.id]!.folder = "微积分"; });
+	const old = desktopProjection(record, "DSHLearn/微积分")!;
+	const attempt = old.attempts[0]!;
+	attempt.multiple = false;
+	const id = book(db => db.publish(old));
+	const before = book(db => db.view(id))!;
+	assert.equal(before.attempts[0]?.multiple, false);
+	assert.equal(bridge.refresh().unavailable, 0);
+	const repaired = book(db => db.view(id))!;
+	assert.notEqual(repaired.version, before.version);
+	assert.equal(repaired.attempts.length, 1);
+	assert.equal(repaired.attempts[0]?.id, attempt.id);
+	assert.equal(repaired.attempts[0]?.multiple, true);
+	const selected = JSON.parse(teacherContext(repaired, attempt.id).split("\n").at(-1)!).本轮选中复测题;
+	assert.deepEqual(selected, [attempt.question, attempt.context, attempt.topic, {
+		题型: "多选", 选项: ["The rates are independent", "The units convert in sequence"],
+	}]);
+	assert.equal(new ClassroomSync(directory, chats).refresh().unavailable, 0);
+	assert.equal(book(db => db.view(id))!.version, repaired.version);
+});
+
+test("desktop quiz mode uses validated authoring or display keys, never a learner's selected answers", () => {
+	const { record, call, saved } = desktopQuiz();
+	const read = () => desktopProjection(record, "DSHLearn/微积分")!.attempts[0]!;
+	saved.answers = saved.options;
+	assert.equal(read().multiple, false);
+	call.arguments = {};
+	assert.equal(read().multiple, undefined, "one correct option alone does not prove single-select");
+	saved.correctIndices = [1, 2];
+	assert.equal(read().multiple, true);
+	for (const indices of [[1, 1], [1, 3], []]) {
+		saved.correctIndices = indices;
+		assert.equal(read().multiple, undefined);
+	}
+	assert.equal(desktopProjection(assistedPractice, "DSHLearn/微积分")!.attempts[0]?.multiple, undefined);
+});
+
+test("desktop refresh counts an interrupted progress restore only for a registered pair", t => {
+	const { root, bridge, directory, byId, chats } = fixture(t);
+	const where = join(root, "DSHLearn", "数学");
+	const other = join(root, "DSHLearn", "随笔");
+	for (const folder of [where, other]) {
+		fs.mkdirSync(folder, { recursive: true });
+		fs.writeFileSync(join(folder, "课堂笔记.md"), "普通笔记");
+	}
+	const progress = join(where, "学习进度.md");
+	const header = "<!-- learnharness:course:v1 -->\n### 学习进度\n";
+	fs.writeFileSync(progress, header + "原进度");
+	const first = bridge.refresh();
+	assert.equal(first.added, 1);
+	assert.equal(first.unavailable, 0);
+	const course = [...byId.keys()][0]!;
+	fs.unlinkSync(progress);
+	const partial = new ClassroomSync(directory, chats).refresh();
+	assert.equal(partial.unavailable, 1);
+	assert.deepEqual(partial.versions, first.versions);
+	assert.equal(sharedHistory(directory, course)?.progress, "原进度");
+	fs.writeFileSync(progress, header + "已补齐");
+	assert.equal(bridge.refresh().unavailable, 0);
+	assert.equal(sharedHistory(directory, course)?.progress, "已补齐");
+	assert.equal(byId.size, 1);
+});

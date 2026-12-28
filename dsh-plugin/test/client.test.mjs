@@ -75,6 +75,7 @@ function mount(t, {
   search,
   read,
   sync,
+  sessions,
   version = '0.3.0-rc.4',
   workspaceFiles,
   onCreate,
@@ -111,6 +112,7 @@ function mount(t, {
     modelDirectories: { directoryFor() { return { store: {getSnapshot:()=>({routable:true})} } } },
     workspaces: { list: { getSnapshot: () => state } },
     sessions: {
+      ...(sessions && {list:{getSnapshot:()=>sessions,subscribe:()=>()=>{}}}),
       async create(options) { calls.push(['create', { ...options }]); onCreate?.('new', options); return 'new' },
       async using(id, { source, signal }, run) {
         calls.push(['retain', id, source])
@@ -262,6 +264,44 @@ test('a workspace with every session archived can show desktop and practice cour
   assert.equal(app.get('.lh-selected-head code').textContent,'DSHLearn/代数-abc/')
   app.clickRow('桌面课堂')
   assert.equal(app.get('.lh-selected-head code').textContent,'课本/代数/')
+  assert.deepEqual(app.calls,[])
+  assert.deepEqual(app.fileCalls,[])
+})
+
+test('shipped catalog distinguishes partial from empty, retries the missed session on foreground and keeps the last good list', async t=>{
+  const requests=[]
+  const course={id:'1',title:'解析几何',directory:'DSHLearn/解析几何',channels:['plugin'],kind:'teach'}
+  const values=[
+    {courses:[],failures:[{kind:'session',id:'existing',retryable:true}],retryIds:['existing']},
+    {courses:[course],failures:[],retryIds:[]},
+    {courses:[],failures:[{kind:'catalog',retryable:true}],retryIds:[]},
+    {courses:[course],failures:[],retryIds:[]},
+  ]
+  const app=mount(t,{sessions:{byId:{existing:{id:'existing',title:'学习课堂 · 几何'}}},
+    sync:async(_api,_method,params)=>{
+      requests.push(params)
+      return {ok:true,value:values.shift()}
+    }})
+  const tick=()=>act(async()=>{app.document.dispatchEvent(new app.window.Event('visibilitychange'))})
+  const notice=()=>app.get('[aria-label="已有课程"] .lh-notice')
+  const entries=()=>app.all('[aria-label="课程列表"] button')
+  app.pick('alpha')
+  await flush()
+  assert.match(notice().textContent,/部分结果.*1 个会话待同步.*自动重试/u)
+  assert.doesNotMatch(app.document.body.textContent,/还没有已标记的课程/u)
+  assert.equal(entries().length,0)
+  await tick()
+  assert.equal(notice(),null)
+  assert.equal(entries().length,1)
+  app.clickRow('解析几何')
+  await tick()
+  assert.match(notice().textContent,/本机课程库暂不可用/u)
+  assert.equal(entries().length,1)
+  assert.equal(entries()[0].getAttribute('aria-pressed'),'true')
+  await tick()
+  assert.equal(notice(),null)
+  assert.deepEqual(requests.map(r=>[...r.sessionIds]),[['existing'],['existing'],[],[]])
+  assert.ok(requests.every(r=>r.diagnostics===true))
   assert.deepEqual(app.calls,[])
   assert.deepEqual(app.fileCalls,[])
 })

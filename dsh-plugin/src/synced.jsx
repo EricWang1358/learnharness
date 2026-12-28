@@ -2,6 +2,7 @@ import React, {useEffect,useState} from 'react'
 import {RotateCcw} from 'lucide-react'
 import {hasSync, localCourses, sharedQuestion} from './sync.js'
 import {Prose} from './prose.jsx'
+import {noteRecoveryNotice} from '../sync/notice.mjs'
 
 export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,refresh){
   const [saved,setSaved]=useState()
@@ -21,7 +22,9 @@ export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,ref
         const value=await localCourses(ctx,workspace,{action:'view',directory:meta.directory,
           sessionId:committed?sessionId:undefined,version,...decision},signal)
         if(!signal.aborted && stamp===generation && !value?.unchanged){
-          version=value?.version
+          // A successful retry must also clear an earlier file warning
+          // when the verified contents and therefore version did not change.
+          version=value?.notesUnavailable?undefined:value?.version
           // Pin the decision to exactly the course version the learner saw.
           const decide=(serial,choice)=>load({action:'review-decision',serial,decision:choice,
             version:value.version,courseId:value.id})
@@ -94,11 +97,15 @@ export function SharedLesson({value,expanded=false}){
   const [open,setOpen]=useState(expanded)
   if(!value)return null
   const {rows,progress,plan,mastery}=value
-  if(!rows.length && !progress && !plan && !mastery.length)return null
+  const notice=value.notesUnavailable?'课程文件暂时无法核对，保留上次同步的记录。下次刷新会自动重试。':
+    noteRecoveryNotice(value.noteRecovery)
+  if(!rows.length && !progress && !plan && !mastery.length && !notice)return null
   const current=plan?.nodes.find(n=>n.status==='current')
   const chat=rows.filter(r=>r.tag!=='note')
   const notes=rows.filter(r=>r.tag==='note')
-  return <details className="shared-lesson" open={open} onToggle={e=>{if(e.target===e.currentTarget)setOpen(e.currentTarget.open)}}>
+  return <>
+  {notice&&<p className="hint" role="status">{notice}</p>}
+  <details className="shared-lesson" open={open} onToggle={e=>{if(e.target===e.currentTarget)setOpen(e.currentTarget.open)}}>
     <summary>同步学习记录 · {rows.length} 条{current?'　'+current.title:''}</summary>
     {open&&<>
       {progress&&<section><h3>学习进度</h3><Prose text={progress} passive/></section>}
@@ -116,7 +123,7 @@ export function SharedLesson({value,expanded=false}){
         {r.who==='user'?<p className="quoted">{r.text}</p>:<Prose text={r.text} passive/>}
       </section>)}
     </>}
-  </details>
+  </details></>
 }
 
 export function SharedAttempts({items,review,disabled,retry}){
