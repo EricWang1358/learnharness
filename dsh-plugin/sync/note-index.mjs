@@ -26,6 +26,15 @@ function signature(stats,started){
   return parts.join('|')
 }
 
+// The Main host can avoid opening a stable empty chat as well as a
+// complete transcript. An absent chat is never a cacheable answer.
+export async function inspectNativeFiles(chat,side){
+  const started=BigInt(Date.now())
+  const files=await Promise.all([stat(chat),stat(side)])
+  if(!files[0] || files.some(s=>s && (!s.isFile() || s.isSymbolicLink() || s.nlink!==1n)))return null
+  return signature(files,started)
+}
+
 async function probe(folder){
   const started=BigInt(Date.now())
   // No bytes are opened here. A changed or previously unseen identity is

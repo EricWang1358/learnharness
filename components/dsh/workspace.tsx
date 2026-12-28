@@ -27,9 +27,13 @@ export type Birth = { mode?: DshMode; permission?: AccessLevel; space?: string |
 type Payload = Record<string, unknown>;
 type Feedback = { text: string; error: boolean; course?: string };
 type EntryRefusal = { course: string; space: string; text: string };
+type CheckResult = "ready" | "partial" | "failed";
+type FileCheck = { roots: string; status: "checking" | CheckResult; revision: number };
 type Workspace = {
 	state?: WorkspaceView; space?: LearningSpace; current?: string;
 	sharedVersions?: Record<string, string>;
+	verifyFiles?: () => Promise<CheckResult>;
+	fileCheck?: FileCheck;
 	pendingRetests: Record<string, number>;
 	reportRetestSync: (course: string, count: number) => void;
 	draft: Birth; setDraft: (v: Birth) => void;
@@ -147,21 +151,28 @@ function Desktop({ children }: { children: ReactNode }) {
 	useServerEvent("turn-started", schedule);
 	useServerEvent("turn-settled", schedule);
 	useServerResync(schedule);
+	const [fileCheck, setFileCheck] = useState<FileCheck>();
+	const verify = useRef<Workspace["verifyFiles"]>(undefined);
+	const verifyFiles = useCallback(() => verify.current?.() ?? Promise.resolve("failed" as const), []);
 	// Reconcile on opening a workspace, on return from DSH, and during
 	// side-by-side use. Never reset a selected course, prompt or draft.
 	const roots = state?.classroomSync && state.spaces.map(s => [s.id, s.root, s.output].join("\0")).join("\n");
+	// Verification belongs to the workspace, including while its library
+	// is closed. A return to a previous root requires a fresh check.
+	if (fileCheck && fileCheck.roots !== roots) setFileCheck(undefined);
 	useEffect(() => {
 		if (!roots) return;
 		const controller = new AbortController();
-		let pending = false;
-		async function sync() {
-			if (pending || document.hidden || controller.signal.aborted) return;
-			pending = true;
+		type Check = Promise<CheckResult>;
+		let pending: Check | undefined;
+		let manual: Check | undefined;
+		async function refresh(full: boolean): Check {
+			if (controller.signal.aborted) return "failed";
 			const before = receipt.current;
 			try {
 				const result = await workspaceRequest<{ versions: Record<string, string>; added: number; unavailable: number; pendingRetests?: Record<string, number> }>(
-					{ action: "sync-courses" }, controller.signal);
-				if (controller.signal.aborted || !result.versions) return;
+					{ action: "sync-courses", ...(full && { verifyFiles: true }) }, controller.signal);
+				if (controller.signal.aborted || !result.versions) return "failed";
 				// A save response received during this poll has fresher counts.
 				const counts = result.pendingRetests;
 				if (counts && before === receipt.current) {
@@ -172,14 +183,30 @@ function Desktop({ children }: { children: ReactNode }) {
 					return JSON.stringify(old) === JSON.stringify(next) ? old : next;
 				});
 				if (result.added) schedule();
-			} catch { /* Offline workspaces retry on the next focus. */ }
-			finally { pending = false; }
+				return result.unavailable ? "partial" : "ready";
+			} catch { return "failed"; }
 		}
-		void sync();
+		// A manual verification requested during a poll must run after
+		// it, even when the poll found no metadata changes.
+		verify.current = () => manual ??= (async () => {
+			setFileCheck(old => ({ roots, status: "checking", revision: old?.revision ?? 0 }));
+			await pending;
+			const status = await refresh(true);
+			if (!controller.signal.aborted) {
+				setFileCheck(old => ({ roots, status, revision: (old?.revision ?? 0) + Number(status !== "failed") }));
+			}
+			return status;
+		})().finally(() => { manual = undefined; });
+		function sync() {
+			if (pending || manual || document.hidden || controller.signal.aborted) return;
+			pending = refresh(false).finally(() => { pending = undefined; });
+		}
+		sync();
 		const timer = window.setInterval(sync, 12000);
 		document.addEventListener("visibilitychange", sync);
 		window.addEventListener("focus", sync);
 		return () => {
+			verify.current = undefined;
 			controller.abort();
 			window.clearInterval(timer);
 			document.removeEventListener("visibilitychange", sync);
@@ -294,12 +321,13 @@ function Desktop({ children }: { children: ReactNode }) {
 	);
 	const contextValue = useMemo<Workspace>(() => ({
 		state, space: activeSpace, current, sharedVersions, pendingRetests, reportRetestSync,
+		verifyFiles: roots ? verifyFiles : undefined, fileCheck,
 		reload, act, notice, pick, openFolder, openNative, show, closePanelIfCurrent, library, manage, draft, setDraft, graphSpace, setGraphSpace,
 		panel: visiblePanel,
 		permissionCommand, attachReference, reference, openRetest,
 		native: nativeHandle,
 	}), [
-		state, activeSpace, current, sharedVersions, pendingRetests, reportRetestSync,
+		state, activeSpace, current, sharedVersions, pendingRetests, reportRetestSync, roots, verifyFiles, fileCheck,
 		reload, act, notice, pick, openFolder, openNative, closePanelIfCurrent, library, draft, graphSpace,
 		visiblePanel, permissionCommand, attachReference, reference, openRetest, nativeHandle,
 	]);

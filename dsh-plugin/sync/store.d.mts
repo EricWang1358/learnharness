@@ -15,6 +15,8 @@ export interface Book {
     time: number; question: string; alternate: string; answer?: string }[];
   decide(id: string, version: string, serial: number, decision: "correct" | "keep" | "undo"): void;
   publish(snap: Submission, target?: string): string;
+  desktopIndex(): Map<string, { course: string; hash: string }>;
+  publishDesktop(snap: Submission, target?: string): { course: string; hash?: string };
   publishPlugin(snap: Submission, previousHash?: string, replacedHash?: string): { course: string; hash?: string };
   pluginMatches(source: string, hash?: string): boolean;
   checkPluginPage(items: { snap: Submission; hash?: string }[]): ("new" | "confirmed" | "stored")[];

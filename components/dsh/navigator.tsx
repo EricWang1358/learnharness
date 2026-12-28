@@ -113,6 +113,8 @@ function Library({ selected }: { selected: string }) {
 	const [err, setActionError] = useState<{ action: "preview" | "assign"; detail: string }>();
 	const setError = (detail: string) => setActionError(detail ? { action: "preview", detail } : undefined);
 	const [refresh, bump] = useState(0);
+	const check = w.fileCheck?.status;
+	const verified = w.fileCheck?.revision ?? 0;
 	useEffect(() => () => { previewIntent.current++; }, []);
 	useLayoutEffect(() => {
 		if (!legacyView) return;
@@ -149,7 +151,7 @@ function Library({ selected }: { selected: string }) {
 			setLoadState("ready");
 		}).catch(() => { if (live) setLoadState("error"); });
 		return () => { live = false; };
-	}, [refresh]);
+	}, [refresh, verified]);
 	const spaces = w.state?.spaces;
 	const workspaceById = useMemo(() => {
 		const index = new Map<string, NonNullable<typeof spaces>[number]>();
@@ -239,10 +241,30 @@ function Library({ selected }: { selected: string }) {
 		: err ? [uiText(err.action === "assign" ? "无法完成所选课程的归入，请重试。" : "无法预览这节旧课，请重试。"), uiText(err.detail)].filter(Boolean).join(" ")
 		: "";
 	return <HostDialog open aria-label={uiText("全局课程")} onClose={() => { close(); return busy ? "blocked" : "closed"; }}
-		backdropProps={{ className: "ds-shade" }} frame={<div className="ds ds-library settings-dialog-pop" data-testid="dsh-library-dialog" />}>
+		backdropProps={{ className: "ds-shade" }} frame={<div className="ds ds-library settings-dialog-pop" data-testid="dsh-library-dialog"
+			onKeyDown={event => {
+				// The host reserves native Tab. Traverse only this foreground
+				// dialog and leave picker portals and modified keys alone.
+				if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
+				const frame = event.currentTarget;
+				const top = layers.getTopLayer();
+				if (top?.kind !== "modal" || !top.rootRef.current?.contains(frame) || !(event.target instanceof HTMLElement) || !frame.contains(event.target)) return;
+				const fields = Array.from(frame.querySelectorAll<HTMLElement>("button, input, [tabindex]"))
+					.filter(node => !node.hasAttribute("disabled") && node.getAttribute("tabindex") !== "-1" && layers.isElementEligible(node));
+				if (!fields.length) return;
+				event.preventDefault();
+				event.stopPropagation();
+				const index = fields.indexOf(event.target);
+				const next = index < 0 ? (event.shiftKey ? -1 : 0) : index + (event.shiftKey ? -1 : 1);
+				fields[(next + fields.length) % fields.length]?.focus();
+			}} />}>
 		<header className="ds-head"><h2>{preview ? preview.title : uiText("全局课程")}</h2>
+			{!preview && w.verifyFiles && <Hint side="bottom" label={uiText("重新读取所有工作区的课堂记录和笔记")}>
+				<button type="button" className="ds-button" data-testid="dsh-verify-files" disabled={busy} aria-disabled={check === "checking" || undefined}
+					onClick={() => { if (!busy && check !== "checking") void w.verifyFiles?.(); }}>{uiText(check === "checking" ? "正在核对…" : "核对文件")}</button>
+			</Hint>}
 			{preview && <button ref={backRef} className="ds-button" onClick={back}><ArrowLeft size={15} />{uiText("返回")}</button>}
-			<Hint label={uiText("关闭")} binding="escape" side="left">
+			<Hint label={uiText("关闭")} binding="escape" side="top">
 				<button className="ds-icon" aria-label={uiText("关闭全局课程")} disabled={busy} onClick={close}><X size={18} /></button>
 			</Hint>
 		</header>
@@ -254,6 +276,10 @@ function Library({ selected }: { selected: string }) {
 					...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.name, hint: s.root })),
 				]} />
 			</div>
+			{check && w.verifyFiles && <p className="ds-pad" role={check === "failed" || check === "partial" ? "alert" : "status"}>
+				{uiText(check === "failed" ? "暂时无法核对文件，请稍后重试。" : check === "partial" ? "部分课程资料暂时无法同步。请检查笔记和学习进度是否齐全。"
+					: check === "ready" ? "已核对课堂记录和笔记。" : "正在核对所有工作区的课程文件…")}
+			</p>}
 			<div className="ds-scroll lh-panel-enter">
 				{loadState === "error" && <div className="ds-error">
 					<p role="alert">{uiText("无法读取课程。")}</p>
