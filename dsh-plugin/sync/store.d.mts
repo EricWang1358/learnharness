@@ -1,5 +1,7 @@
 import type { Attempt, History, Review, Submission, Summary } from "./schema.mjs";
 
+export function validReview(value: unknown): value is Review;
+
 export interface Book {
   byPath(directory: string): string | undefined;
   bySource(source: string): string | undefined;

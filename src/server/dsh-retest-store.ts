@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Book } from "../../dsh-plugin/sync/store.mjs";
+import { validReview, type Book } from "../../dsh-plugin/sync/store.mjs";
 import type { RetestAttempt, RetestOutcome } from "../core/dsh-workspace.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "../store/atomic-write.ts";
 import { CourseError, hashText, requireCourse, type CourseDirectory } from "./dsh-workspaces.ts";
@@ -22,21 +22,22 @@ export const validRetestId = (id: unknown): id is string => typeof id === "strin
 const validOutcome = (value: unknown): value is RetestOutcome =>
 	value === "independent" || value === "assisted" || value === "incorrect" || value === "skipped";
 const validAnswer = (value: unknown) => value === undefined || (typeof value === "string" && value.length <= 32000);
-function validAttempt(value: unknown): value is RetestAttempt {
-	if (!value || typeof value !== "object") return false;
-	const a = value as Partial<RetestAttempt>;
-	return Number.isSafeInteger(a.time) && validOutcome(a.outcome) && validAnswer(a.answer);
-}
 
 /** One atomic file owns the latest attempt and its delivery marker. Old v1
  * files have no receipts, so reconcile them against the book on first use. */
 export function retestJournal(directory: CourseDirectory, course: string): Journal {
+	return loadJournal(directory, course, false);
+}
+
+// Reads can still show healthy neighboring answers. Writes, including
+// delivery receipts, require the entire original journal to be valid.
+function loadJournal(directory: CourseDirectory, course: string, readOnly: boolean): Journal {
 	const file = attemptFile(directory, course);
 	if (!fs.existsSync(file)) return { attempts: {}, pending: [], superseded: [] };
 	try {
 		const data = JSON.parse(fs.readFileSync(file, "utf8"));
 		if (data?.version === 1 && data.attempts && typeof data.attempts === "object" && !Array.isArray(data.attempts)
-			&& Object.entries(data.attempts).every(([id, a]) => validRetestId(id) && validAttempt(a))) {
+			&& Object.entries(data.attempts).every(([id, a]) => validRetestId(id) && (readOnly || validReview(a)))) {
 			const pending = data.pending === undefined ? Object.keys(data.attempts) : data.pending;
 			const superseded = data.superseded === undefined ? [] : data.superseded;
 			const validKeys = (ids: unknown): ids is string[] => Array.isArray(ids) &&
@@ -45,12 +46,17 @@ export function retestJournal(directory: CourseDirectory, course: string): Journ
 				const waiting = new Set(pending);
 				const retained = data.retained;
 				const validHistory = retained === undefined || (retained && typeof retained === "object" && !Array.isArray(retained)
-					&& Object.entries(retained).every(([id, rows]) => validRetestId(id) && Array.isArray(rows) && rows.every(validAttempt)));
+					&& Object.entries(retained).every(([id, rows]) => validRetestId(id) && Array.isArray(rows) && (readOnly || rows.every(validReview))));
 				const bindings = data.bindings;
 				const validBindings = bindings === undefined || (bindings && typeof bindings === "object" && !Array.isArray(bindings)
 					&& Object.entries(bindings).every(([id, stamp]) => Object.hasOwn(data.attempts, id) && validRetestId(stamp)));
-				if (validBindings && validHistory && !superseded.some(id => waiting.has(id)))
+				if (validBindings && validHistory && !superseded.some(id => waiting.has(id))) {
+					if (readOnly) {
+						for (const [id, value] of Object.entries(data.attempts)) if (!validReview(value)) delete data.attempts[id];
+						if (retained) for (const id of Object.keys(retained)) retained[id] = retained[id].filter(validReview);
+					}
 					return { attempts: data.attempts, pending: [...waiting], superseded, ...(retained && { retained }), ...(bindings && { bindings }) };
+				}
 			}
 		}
 	} catch { /* Do not overwrite unreadable local answers. */ }
@@ -69,7 +75,7 @@ function authoritative(local: RetestAttempt | undefined, shared: RetestAttempt) 
 }
 
 export function localRetests(directory: CourseDirectory, course: string): Attempts {
-	const { attempts, superseded } = retestJournal(directory, course);
+	const { attempts, superseded } = loadJournal(directory, course, true);
 	for (const id of superseded) delete attempts[id];
 	return attempts;
 }
@@ -88,7 +94,7 @@ function resolveRetests(directory: CourseDirectory, course: string, journal: Jou
 }
 
 export function readRetests(directory: CourseDirectory, course: string): Attempts {
-	return resolveRetests(directory, course, retestJournal(directory, course)).attempts;
+	return resolveRetests(directory, course, loadJournal(directory, course, true)).attempts;
 }
 
 // An old superseded marker does not establish the identity of the current
@@ -101,7 +107,7 @@ function retainedFor(journal: Journal, id: string, hidden: Set<string>, last?: R
 }
 
 export function retestHistory(directory: CourseDirectory, course: string, id: string) {
-	const journal = retestJournal(directory, course);
+	const journal = loadJournal(directory, course, true);
 	const { attempts, hidden } = resolveRetests(directory, course, journal);
 	const last = attempts[id];
 	const retained = retainedFor(journal, id, hidden, last);
@@ -161,7 +167,7 @@ export function pendingRetestCount(directory: CourseDirectory, course: string) {
 export function saveRetest(directory: CourseDirectory, course: string, id: string, input: Record<string, unknown>, binding?: string): RetestAttempt {
 	const { outcome, answer, expected } = input;
 	requireCourse(validRetestId(id) && validOutcome(outcome) && validAnswer(answer)
-		&& (expected == null || Number.isSafeInteger(expected)), "复测结果无效。");
+		&& (expected == null || (typeof expected === "number" && expected >= 0 && Number.isSafeInteger(expected))), "复测结果无效。");
 	const journal = retestJournal(directory, course);
 	const { attempts, hidden } = resolveRetests(directory, course, journal);
 	const last = attempts[id];
@@ -173,6 +179,7 @@ export function saveRetest(directory: CourseDirectory, course: string, id: strin
 		requireCourse(last?.outcome !== "independent" && (expected === undefined || expected === (last?.time ?? null)),
 			"这道题的复测结果已更新，请刷新后重试。", 409);
 		next = { time: Math.max(Date.now(), (last?.time ?? 0) + 1), outcome, ...(typeof answer === "string" && { answer }) };
+		requireCourse(validReview(next), "无法生成有效的复测时间，原文件已保留。", 409);
 		const retained = retainedFor(journal, id, hidden, last);
 		if (retained.length) (journal.retained ??= {})[id] = retained;
 		if (binding) (journal.bindings ??= {})[id] = binding;

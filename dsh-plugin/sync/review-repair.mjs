@@ -1,6 +1,30 @@
 // A v1 review may be the only surviving evidence of an actual retest.
 // Never withdraw it just because a newer parser didn't produce a pass.
 // The journal is additive to v1 and created only for a verifiable mismatch.
+// Both v1 hosts use millisecond timestamps. Zero is valid legacy evidence.
+// A number outside the Date range cannot be displayed or safely advanced.
+export function validReview(value) {
+  return !!value && typeof value==='object' && Number.isSafeInteger(value.time) &&
+    value.time>=0 && value.time<=8640000000000000 &&
+    ['independent','assisted','skipped','incorrect'].includes(value.outcome) &&
+    (value.answer===undefined || (typeof value.answer==='string' && value.answer.length<=32000))
+}
+
+// A missing row is eligible for a new review. A damaged row is not. Read
+// the redundant clock as text so one oversized v1 integer cannot break
+// every other course before the JS validator gets to inspect it.
+export function decodeReview({stamp,value}) {
+  try{
+    const review=JSON.parse(value)
+    if(validReview(review) && String(review.time)===stamp)return review
+  }catch{ /* Keep the original bytes for recovery. */ }
+  return null
+}
+export function storedReview(db,course,key) {
+  const row=db.prepare('SELECT CAST(time AS TEXT) AS stamp,value FROM review WHERE course=? AND question=?').get(course,key)
+  return row && decodeReview(row)
+}
+
 const exists=db=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_repair'").get()
 const identical=(a,b)=>!!a && !!b && a.outcome===b.outcome && a.time===b.time && a.answer===b.answer
 const same=(a,b)=>a?.outcome==='independent' && identical(a,b)
@@ -79,7 +103,7 @@ export function reconcileProofs(db,course,snap,previousHash,hash,restore) {
     if(keep || state!=='winner')continue
     const decision=latest(db,course,question)
     if(decision && same(JSON.parse(decision.evidence).prior,prior))continue
-    const removed=db.prepare('DELETE FROM review WHERE course=? AND question=? AND value=?').run(course,question,value)
+    const removed=db.prepare('DELETE FROM review WHERE course=? AND question=? AND value=? AND time=?').run(course,question,value,prior.time)
     if(removed.changes)retired.push(question)
   }
   for(const question of retired){
@@ -104,8 +128,7 @@ export function ignoreOldVerdicts(db,course,previous,snap,verifiedShared) {
     if(shared ? !verifiedShared : !same(before.get(id),review))continue
     if(identical(fresh.get(id),review) || snap.reviews.some(r=>r.id===id && identical(r.review,review)))continue
     if(latest(db,course,id))continue
-    const row=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,id)
-    if(!row || !identical(JSON.parse(row.value),review))continue
+    if(!identical(storedReview(db,course,id),review))continue
     // Older clients offer a manual decision only if evidence.prior matches
     // the review. Keep parser exclusions outside that decision protocol.
     append(db,course,id,'ignored',{ignored:review,source:snap.source,verdict})
@@ -136,9 +159,8 @@ export function detectRepairs(db,course,previous,snap,allAttempts) {
     // attribution via saveReview before this transaction becomes visible.
     const protectedPass=v=>v?.outcome==='independent' && v.time<=alternate.time
     if(protectedPass(original.review) || snap.reviews?.some(r=>r.id===original.id && protectedPass(r.review)))return
-    const row=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,original.id)
-    if(!row)return
-    const prior=JSON.parse(row.value)
+    const prior=storedReview(db,course,original.id)
+    if(!prior)return
     if((review && !same(prior,review)) || !same(prior,{...alternate,outcome:'independent'}) ||
       latest(db,course,original.id))return
     append(db,course,original.id,'pending',{prior,question:describe(original),alternate:describe(alternate),
@@ -173,11 +195,12 @@ export function repairIndex(db,course) {
 export const withdrawn=(entry,value)=>entry?.action==='ignored' ? identical(value,entry.evidence.ignored) :
   entry?.action==='correct' && same(value,entry.evidence.prior)
 
-export function currentReviews(db,course,repairs=repairIndex(db,course)) {
+export function currentReviews(db,course,repairs=repairIndex(db,course),damaged) {
   const result=new Map()
-  for(const {question,value} of db.prepare('SELECT question,value FROM review WHERE course=?').all(course)){
-    const review=JSON.parse(value)
-    if(!withdrawn(repairs.get(question),review))result.set(question,review)
+  for(const row of db.prepare('SELECT question,CAST(time AS TEXT) AS stamp,value FROM review WHERE course=?').iterate(course)){
+    const review=decodeReview(row)
+    if(!review)damaged?.add(row.question)
+    else if(!withdrawn(repairs.get(row.question),review))result.set(row.question,review)
   }
   return result
 }
@@ -187,9 +210,9 @@ export function reviewChanges(db,course) {
   for(const [key,{serial,action,evidence}] of repairIndex(db,course)){
     if(action==='ignored')continue
     const {prior,question,alternate}=evidence
-    const row=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,key)
+    const row=storedReview(db,course,key)
     // A subsequent real review supersedes the preview and makes undo obsolete.
-    if(row ? !same(JSON.parse(row.value),prior) : action!=='correct')continue
+    if(row===null || (row ? !same(row,prior) : action!=='correct'))continue
     changes.push({serial,action,question,alternate,time:prior.time,answer:prior.answer})
   }
   return changes
