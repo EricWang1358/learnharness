@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { FileJson, FileText, Smartphone, X } from "lucide-react";
 import {
-	STUDY_PACK_LIMITS as LIMITS, StudyPackError, type RetestQuestion, type RetestRef,
+	STUDY_PACK_LIMITS as LIMITS, StudyPackError, retestKey, type RetestQuestion, type RetestRef,
 } from "@/src/core";
 import { readPortableFile } from "../../integrations/dsh-go-learnh/editor/portable.js";
 import { readReviewFile } from "../../integrations/dsh-go-learnh/editor/review-file.js";
@@ -17,7 +17,7 @@ import { Hint } from "@/components/ui/hint";
 type Preview = { title: string; matches: ReviewMatch[]; missing: number };
 
 export function RetestMobileReturn({ space, items, close, onPick }: {
-	space?: string; items: RetestRef[]; close: () => void; onPick: (ids: Set<string>) => void;
+	space?: string; items: RetestRef[]; close: () => void; onPick: (keys: Set<string>) => void;
 }) {
 	const t = useUiText();
 	const english = useUiLanguage() === "en";
@@ -112,7 +112,7 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 				data-testid="mobile-unanswered" /><span>{t("也选中未作答的 {count} 题").replace("{count}", String(left))}</span></label>}
 			{!!selected.length && <>
 				<ul className="ds-mobile-matches" tabIndex={0}>{selected.map(row =>
-					<li key={row.id}><small>#{row.position} · {t(row.label)}</small><span>{row.prompt}</span></li>)}</ul>
+					<li key={retestKey(row)}><small>#{row.position} · {t(row.label)}</small><span>{row.prompt}</span></li>)}</ul>
 				<p>{t("将替换当前勾选，可再调整。不会改写复测记录。")}</p>
 			</>}
 		</div> : <div className="ds-mobile-content">
@@ -150,7 +150,7 @@ export function RetestMobileReturn({ space, items, close, onPick }: {
 			{preview ? <>
 				<button type="button" className="ds-button" onClick={() => show(undefined)}>{t("修改清单")}</button>
 				<button type="button" className="ds-button primary" data-testid="mobile-pick" disabled={!selected.length}
-					onClick={() => onPick(new Set(selected.map(row => row.id)))}>
+					onClick={() => onPick(new Set(selected.map(retestKey)))}>
 					{t("确认选中 {count} 题").replace("{count}", String(selected.length))}
 				</button>
 			</> : <button type="button" className="ds-button primary" data-testid="mobile-match"

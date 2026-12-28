@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import type { TextRequest, TextResult } from "../../src/core/contracts/dsh-classroom.ts";
 import type { RetestDetail, RetestPage } from "../../src/core/dsh-workspace.ts";
+import { retestKey, selectedRetests } from "../../src/core/retest-ref.ts";
 import { orderRetest, suggestRetest } from "../../src/server/dsh-retest-order.ts";
 import { CourseDirectory, CourseError } from "../../src/server/dsh-workspaces.ts";
 import { assistedPractice } from "../helpers/session-query-fixtures.ts";
@@ -25,6 +26,19 @@ function item(i: number, preview = "同一段题干"): RetestDetail {
 	};
 }
 const two = [item(1), item(2)];
+
+test("a suggestion picks one exact course copy and keeps the local revision out of the teacher request", async () => {
+	const version = "e".repeat(64);
+	const copies = ["a", "b"].map(course => ({ ...item(1), course, questionVersion: version }));
+	const plan = await suggestRetest(copies, "one", active, "en", teacher(async input => {
+		assert.ok(!JSON.stringify(input.turns).includes(version));
+		return { outcome: "done", text: JSON.stringify({ scope: "One match.", ids: [2] }) };
+	}));
+	assert.deepEqual(plan.items, [{ id: copies[1]!.id, course: "b", questionVersion: version }]);
+	const keys = new Set(plan.items.map(retestKey));
+	assert.deepEqual(selectedRetests(copies, keys), [copies[1]]);
+	assert.deepEqual(selectedRetests([{ ...copies[1]!, questionVersion: "changed" }], keys), []);
+});
 
 test("ordering preserves all 42 originals with one tool-free call using only numbered previews", async () => {
 	const items = Array.from({ length: 42 }, (_, i) => item(i));

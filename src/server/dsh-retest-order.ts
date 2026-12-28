@@ -1,3 +1,4 @@
+import { retestRef } from "../core/retest-ref.ts";
 import { randomUUID } from "node:crypto";
 import type { TextRequest, TextResult } from "../core/contracts/dsh-classroom.ts";
 import type { RetestCandidate, RetestDetail, RetestProposal } from "../core/dsh-workspace.ts";
@@ -139,5 +140,5 @@ export async function suggestRetest(items: RetestCandidate[], goal: string, sign
 	if (!scope || !response || Object.keys(response).length !== 2 || !validIds(response.ids, items.length))
 		throw new CourseError("AI 返回的选题结果无效，请重试或手动选题。", 502);
 	const selected = new Set(response.ids);
-	return { scope, items: items.flatMap(({ id, course }, i) => selected.has(i + 1) ? [{ id, course }] : []) };
+	return { scope, items: items.flatMap((item, i) => selected.has(i + 1) ? [retestRef(item)] : []) };
 }

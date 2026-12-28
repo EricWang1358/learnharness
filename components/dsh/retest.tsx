@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ListChecks, LoaderCircle, Search, WandSparkles, X } from "lucide-react";
-import type { RetestBatch, RetestDetail, RetestPage, RetestReason, RetestRef, RetestStatus } from "@/src/core";
+import { retestKey, selectedRetests, type RetestBatch, type RetestDetail, type RetestPage, type RetestReason, type RetestRef, type RetestStatus } from "@/src/core";
 import { HostDialog } from "../host-dialog";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { DshPicker } from "./picker";
@@ -26,6 +26,9 @@ export function RetestDialog({ initialSpace, initialGoal, close }: { initialSpac
 	const t = useUiText();
 	const w = useWorkspace()!;
 	const [space, setSpace] = useState(initialSpace);
+	// A scope change resets the selection and filters, not unsent work.
+	// Drafts are isolated by course, exercise and version for this dialog.
+	const [drafts] = useState(() => new Map<string, RetestDraft>());
 	let pending = 0, unavailable = 0;
 	for (const [course, status] of Object.entries(w.retestSync)) {
 		if (space && w.state?.courses[course]?.spaceId !== space) continue;
@@ -64,19 +67,25 @@ export function RetestDialog({ initialSpace, initialGoal, close }: { initialSpac
 		{unavailable > 0 && <small className="ds-error px-4 py-2" role="status" data-testid="retest-unavailable-sync">
 			{t("{count} 门课的本机复测记录无法核验。原文件已保留，请先备份并检查记录。").replace("{count}", String(unavailable))}
 		</small>}
-		<Board key={space} space={space || undefined} close={close} locked={locked} setLocked={setLocked} offline={offline}
+		<Board key={space} drafts={drafts} space={space || undefined} close={close} locked={locked} setLocked={setLocked} offline={offline}
 			asking={asking} goal={goal} setGoal={setGoal} />
 	</HostDialog>;
 }
 
 type Controls = { space?: string; close: () => void; locked: boolean; setLocked: (locked: boolean) => void };
 
-function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal }: Controls & {
-	offline: boolean; asking: boolean; goal: string; setGoal: (value: string) => void;
+function Board({ space, drafts, close, locked, setLocked, offline, asking, goal, setGoal }: Controls & {
+	drafts: Map<string, RetestDraft>; offline: boolean; asking: boolean; goal: string; setGoal: (value: string) => void;
 }) {
 	const t = useUiText();
 	const language = useUiLanguage();
-	const { retestSync } = useWorkspace()!;
+	const { retestSync, state } = useWorkspace()!;
+	const names = new Map(state?.spaces.map(s => [s.id, s.name]));
+	const label = ({ course }: RetestRef, title: string) => {
+		const source = state?.courses[course]?.spaceId;
+		const name = !space && source && names.get(source);
+		return name ? name + " · " + title : title;
+	};
 	const [status, select] = useState<RetestStatus>("pending");
 	const [offset, paginate] = useState(0);
 	const [query, filter] = useState("");
@@ -88,9 +97,10 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 	const [order, arrange] = useState<RetestBatch["order"]>("list");
 	const [plan, setPlan] = useState<Suggestion>();
 	const [returning, setReturning] = useState(false);
-	const toggle = (id: string) => pick(previous => {
+	const toggle = (item: RetestRef) => pick(previous => {
+		const key = retestKey(item);
 		const changed = new Set(previous);
-		if (changed.has(id)) changed.delete(id); else changed.add(id);
+		if (changed.has(key)) changed.delete(key); else changed.add(key);
 		return changed;
 	});
 	const [page, setPage] = useState<RetestPage>();
@@ -99,7 +109,6 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 	const [current, open] = useState<RetestRef & { title?: string }>();
 	const pane = useRef<HTMLDivElement>(null);
 	const [focusAnswer, requestFocus] = useState(1);
-	const [drafts] = useState(() => new Map<string, RetestDraft>());
 	const refreshList = useCallback(() => { setPage(undefined); setPlan(undefined); reload(n => n + 1); }, []);
 	const move = (position = 0, tab = status, searching = false) => {
 		// Pagination retains checked rows. A new filter defines a new set,
@@ -116,7 +125,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 	const suggest = (result?: Suggestion) => {
 		setPlan(result);
 		if (result?.items.length) {
-			pick(new Set(result.items.map(item => item.id)));
+			pick(new Set(result.items.map(retestKey)));
 			open(result.items[0]);
 		}
 	};
@@ -131,24 +140,30 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 				}
 				fail("");
 				setPage(result);
-				pick(previous => previous.size ? new Set(result.selectable.filter(item => previous.has(item.id)).map(item => item.id)) : previous);
+				pick(previous => previous.size ? new Set(result.selectable.map(retestKey).filter(key => previous.has(key))) : previous);
 				// Keep the comparison visible even after a pass removes the
 				// current item from this filter. Never advance on a save.
-				open(previous => previous ?? result.items[0]);
+				open(previous => {
+					if (!previous) return result.items[0];
+					// Explicit refresh can replace the same numbered exercise.
+					// Keep the old draft under its original version.
+					return result.items.find(row => row.course === previous.course && row.id === previous.id) ?? previous;
+				});
 			}).catch(e => { if (alive) fail(errorText(e)); });
 		}, query ? 180 : 0);
 		return () => { alive = false; window.clearTimeout(timer); };
 	}, [space, status, query, from, to, offset, refresh]);
 	const items = page?.items ?? [];
 	const selectable = page?.selectable ?? [];
-	const selected = selectable.filter(item => selection.has(item.id));
+	const selected = selectedRetests(selectable, selection);
 	const all = !!selected.length && selected.length === selectable.length;
 	const filtered = !!(query || from || to);
-	const index = items.findIndex(item => item.id === current?.id);
-	const next = items.slice(index + 1).find(item => item.id !== current?.id);
+	const active = current && retestKey(current);
+	const index = items.findIndex(item => retestKey(item) === active);
+	const next = items.slice(index + 1).find(item => retestKey(item) !== active);
 	const more = !!page && offset + items.length < page.total;
-	const after = next ?? (!more ? items.find(item => item.id !== current?.id) : undefined);
-	const title = current?.title ?? items[index]?.title ?? t("推荐原题");
+	const after = next ?? (!more ? items.find(item => retestKey(item) !== active) : undefined);
+	const title = current && label(current, current.title ?? items[index]?.title ?? t("推荐原题"));
 	const empty = <div className="ds-retest-empty" role="status">
 		{!page && !error ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={22} /> : <>
 			<ListChecks size={32} /><h3>{t(error ? "题单暂时无法读取" : filtered ? "试试其他关键词或日期" : status === "pending" ? "暂时没有待复测的题" : "这一栏暂时没有题目。")}</h3>
@@ -184,7 +199,7 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 				{!offline && <label>
 					<input type="checkbox" data-testid="retest-all" checked={all} disabled={locked || !selectable.length}
 						ref={node => { if (node) node.indeterminate = !all && !!selected.length; }}
-						onChange={e => pick(new Set(e.target.checked ? selectable.map(item => item.id) : []))} />
+						onChange={e => pick(new Set(e.target.checked ? selectable.map(retestKey) : []))} />
 					{t("全选搜索结果")} ({selectable.length})
 				</label>}
 				{!offline && <button type="button" className="ds-link" data-testid="retest-phone-return"
@@ -201,21 +216,21 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 				{error ? <div className="ds-retest-notice"><p className="ds-error" role="alert">{t(error)}</p>
 					<button className="ds-button" onClick={() => { fail(""); refreshList(); }}>{t("重试")}</button></div>
 					: !page ? <p role="status">{t("读取中…")}</p> : !items.length ? <p>{t(filtered ? "没有匹配的题目。" : "这一栏暂时没有题目。")}</p>
-						: items.map(item => <div className="ds-retest-row" key={item.id} data-selected={!offline && selection.has(item.id)}>
-							{!offline && <label><input type="checkbox" data-retest-select={item.id} aria-label={t("选择题目") + " " + item.preview}
-								checked={selection.has(item.id)} disabled={locked || item.kind === "plugin"}
-								onChange={() => { toggle(item.id); choose(item); }} /></label>}
-							<button data-retest-id={item.id} aria-current={current?.id === item.id}
+						: items.map(item => <div className="ds-retest-row" key={retestKey(item)} data-selected={!offline && selection.has(retestKey(item))}>
+							{!offline && <label><input type="checkbox" data-retest-select={item.id} aria-label={t("选择题目") + " " + label(item, item.preview)}
+								checked={selection.has(retestKey(item))} disabled={locked || item.kind === "plugin"}
+								onChange={() => { toggle(item); choose(item); }} /></label>}
+							<button data-retest-id={item.id} aria-current={active === retestKey(item)}
 							data-state={item.status} disabled={locked} onClick={() => choose(item)}>
 							<small>{item.status === "passed" && <Check size={13} />}
 								{t(item.last?.outcome === "assisted" ? "借助提示或订正" : item.last?.outcome === "incorrect" ? "仍需复测"
 									: item.status === "pending" ? reasons[item.reason] : statuses[item.status])}
 								{item.time != null && <time>{new Date(item.time).toLocaleDateString(language === "en" ? "en" : "zh-CN", { month: "short", day: "numeric" })}</time>}
 							</small>
-							<strong>{item.preview}</strong><span title={item.title}>
+							<strong>{item.preview}</strong><span title={label(item, item.title)}>
 								{retestSync[item.course] === "unavailable" ? t("本课需检查") + " · "
 									: typeof retestSync[item.course] === "number" && retestSync[item.course] ? t("本课待同步") + " · " : ""}
-								{item.title}
+								{label(item, item.title)}
 							</span>
 						</button></div>)}
 			</div>
@@ -233,23 +248,23 @@ function Board({ space, close, locked, setLocked, offline, asking, goal, setGoal
 			<div className="ds-retest-body" ref={pane}>
 				{asking && <RetestAdvisor key={JSON.stringify([status, query, from, to])} filters={{ space, status, query, from, to }} selectable={selectable}
 					goal={goal} setGoal={setGoal} plan={plan} suggest={suggest} locked={locked} setLocked={setLocked}
-					selection={selection} toggle={toggle} current={current?.id} preview={choose} refresh={refreshList} />}
+					selection={selection} toggle={toggle} current={active} label={label} preview={choose} refresh={refreshList} />}
 				{current ? <>
 					<header><span title={title}>{title}</span></header>
-					<Detail key={current.id} item={current} space={space} close={close} drafts={drafts} saved={refreshList}
-						locked={locked} setLocked={setLocked} focusAnswer={0} preview={{ selected: selection.has(current.id), toggle: () => toggle(current.id) }} />
+					<Detail key={active} item={current} space={space} close={close} drafts={drafts} saved={refreshList}
+						locked={locked} setLocked={setLocked} focusAnswer={0} preview={{ selected: selection.has(retestKey(current)), toggle: () => toggle(current) }} />
 				</> : empty}
 			</div>
 			{current && <RetestLaunch space={space} items={selected} order={order} arrange={arrange} clear={() => pick(new Set())}
 				close={close} locked={locked} setLocked={setLocked} confirm={!!plan?.items.length} />}
-		</section> : current ? <Detail key={current.id} item={current} space={space} close={close} drafts={drafts}
+		</section> : current ? <Detail key={active} item={current} space={space} close={close} drafts={drafts}
 			locked={locked} setLocked={setLocked} saved={refreshList} focusAnswer={focusAnswer}
 			next={after || more ? () => after ? choose(after) : move(offset + limit) : undefined} /> : empty}
 		{returning && <RetestMobileReturn items={selectable} space={space} close={() => setReturning(false)}
-			onPick={ids => {
-				pick(ids);
+			onPick={keys => {
+				pick(keys);
 				setPlan(undefined);
-				open(selectable.find(item => ids.has(item.id)));
+				open(selectable.find(item => keys.has(retestKey(item))));
 				setReturning(false);
 			}} />}
 	</div>;
@@ -266,17 +281,17 @@ function Detail({ item, space, drafts, saved, preview, ...controls }: DetailProp
 	const [request, refresh] = useState(0);
 	useEffect(() => {
 		let alive = true;
-		void workspaceRequest<RetestDetail>({ action: "retest-detail", space, course: item.course, id: item.id })
+		void workspaceRequest<RetestDetail>({ action: "retest-detail", space, course: item.course, id: item.id, questionVersion: item.questionVersion })
 			.then(d => { if (alive) show(d); })
 			.catch(e => { if (alive) fail(errorText(e)); });
 		return () => { alive = false; };
-	}, [item.course, item.id, space, request]);
+	}, [item.course, item.id, item.questionVersion, space, request]);
 	const reload = () => { show(undefined); fail(""); refresh(n => n + 1); saved(); };
 	if (!detail) return <div className="ds-retest-empty">
 		{error ? <><p role="alert">{t(error)}</p><button className="ds-button" onClick={reload}>{t("重新读取")}</button></>
 			: <p role="status">{t("读取中…")}</p>}
 	</div>;
 	if (preview) return <RetestPreview detail={detail} locked={controls.locked} {...preview} />;
-	return <RetestCard key={detail.questionVersion ?? detail.id} {...controls} space={space} detail={detail} drafts={drafts} reload={reload}
+	return <RetestCard key={retestKey(detail)} {...controls} space={space} detail={detail} drafts={drafts} reload={reload}
 		commit={result => { show({ ...detail, status: result.status, last: result.last, pendingRetests: result.pendingRetests }); saved(); }} />;
 }

@@ -1,5 +1,5 @@
 import {
-	STUDY_PACK_FORMAT, STUDY_PACK_VERSION, normalizeStudyPack, practicePreview, readStudyReview, StudyPackError,
+	STUDY_PACK_FORMAT, STUDY_PACK_VERSION, retestRef, normalizeStudyPack, practicePreview, readStudyReview, StudyPackError,
 	type RetestQuestion, type RetestRef, type StudyMaterial, type StudyPack, type StudyQuestion,
 } from "@/src/core";
 import { reviewLine } from "../../integrations/dsh-go-learnh/editor/review-file.js";
@@ -47,7 +47,7 @@ export async function phoneReview(pack: StudyPack, text: string): Promise<PhoneS
 	return result;
 }
 
-export type ReviewMatch = { id: string; position: number; prompt: string; label: string; remaining: boolean };
+export type ReviewMatch = RetestRef & { position: number; prompt: string; label: string; remaining: boolean };
 
 /** Rebuild each normalized question from a current, scoped retest. A title,
  * page index or a phrase from the prompt is not enough to identify a course.
@@ -87,7 +87,7 @@ export function matchPhoneReview(pack: StudyPack, statuses: PhoneStatus[], refs:
 				continue;
 			}
 		}
-		matches.push({ id: refs[pos]!.id, position: i + 1, label: states[state], prompt: practicePreview(q.prompt), remaining: state === "remaining" });
+		matches.push({ ...retestRef(refs[pos]!), position: i + 1, label: states[state], prompt: practicePreview(q.prompt), remaining: state === "remaining" });
 	}
 	return matches;
 }

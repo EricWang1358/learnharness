@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, PencilLine, WandSparkles } from "lucide-react";
-import type { RetestCandidate, RetestRef, RetestStatus } from "@/src/core";
+import { retestKey, type RetestCandidate, type RetestRef, type RetestStatus } from "@/src/core";
 import { selectedModelUnavailable, useModelSetup } from "../setup-cta";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { errorText, workspaceRequest } from "./workspace";
@@ -14,12 +14,13 @@ type Props = {
 	goal: string; setGoal: (text: string) => void;
 	plan?: Suggestion; suggest: (plan?: Suggestion) => void;
 	locked: boolean; setLocked: (state: boolean) => void;
-	selection: Set<string>; toggle: (id: string) => void;
+	selection: Set<string>; toggle: (item: RetestRef) => void;
+	label: (item: RetestRef, title: string) => string;
 	current?: string; preview: (item: RetestCandidate) => void;
 	refresh: () => void;
 };
 
-export function RetestAdvisor({ filters, goal, setGoal, selectable, plan, suggest, locked, setLocked, selection, toggle, current, preview, refresh }: Props) {
+export function RetestAdvisor({ filters, goal, setGoal, selectable, plan, suggest, locked, setLocked, selection, toggle, current, label, preview, refresh }: Props) {
 	const t = useUiText();
 	const language = useUiLanguage() === "en" ? "en" : "zh";
 	const { catalog, zeroKeys } = useModelSetup(false);
@@ -61,11 +62,11 @@ export function RetestAdvisor({ filters, goal, setGoal, selectable, plan, sugges
 		</div>
 		<p data-testid="retest-scope" role="status">{plan.scope}</p>
 		<div className="ds-retest-suggestions" aria-label={t("推荐原题")} role="group">
-			{plan.items.map(item => <div key={item.id}>
-				<input type="checkbox" aria-label={t("选择题目") + " " + item.preview}
-					checked={selection.has(item.id)} disabled={locked} onChange={() => toggle(item.id)} />
-				<button type="button" aria-current={current === item.id} title={item.preview}
-					onClick={() => preview(item)} disabled={locked}>{item.preview}</button>
+			{plan.items.map(item => <div key={retestKey(item)}>
+				<input type="checkbox" aria-label={t("选择题目") + " " + label(item, item.preview)}
+					checked={selection.has(retestKey(item))} disabled={locked} onChange={() => toggle(item)} />
+				<button type="button" aria-current={current === retestKey(item)} title={label(item, item.preview)}
+					onClick={() => preview(item)} disabled={locked}>{label(item, item.preview)}</button>
 			</div>)}
 		</div>
 		<small>{t("点题目预览原题。可取消勾选或补选其他题，按最终勾选开练。")}</small>

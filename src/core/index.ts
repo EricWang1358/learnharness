@@ -56,6 +56,7 @@ export type { DshClarification, DshReply, DshPanel, DshProviderModel, DshRetryPo
 export type { DshActivity, DshLiveDraft, DshTurnDiagnostic } from "./contracts/dsh-classroom.ts";
 export { diagnosticDisplayId, DSH_RETRY_IMAGE_WARNING, isDshAnswerId } from "./dsh-diagnostic.ts";
 export * from "./dsh-workspace.ts";
+export * from "./retest-ref.ts";
 // The phone, standalone editor and desktop all validate the same portable
 // file. This module is pure. Do not import the DSH-go storage or host adapter.
 export {
