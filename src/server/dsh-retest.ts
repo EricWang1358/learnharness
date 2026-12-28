@@ -8,9 +8,10 @@ import { isSnapshotId, type ProblemAttachment } from "../core/practice-problems.
 import { isCorrect, normalizeOptions, resolveCorrect } from "../core/question-core.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
 import { parseExplainInput, parseQuizInput } from "../core/tool-parts.ts";
-import { pendingRetestCount, readRetests, saveRetest, validRetestId } from "./dsh-retest-store.ts";
+import { pendingRetestCount, readRetests, retestHistory, saveRetest, validRetestId } from "./dsh-retest-store.ts";
 import { sharedAttempts } from "./dsh-sync-book.ts";
 import type { Attempt } from "../../dsh-plugin/sync/schema.mjs";
+import { exerciseVersion } from "../../dsh-plugin/sync/store.mjs";
 import { CourseError, hashText, requireCourse, spaceById, validId, type CourseDirectory } from "./dsh-workspaces.ts";
 
 type Sources = { listChats(): { id: string }[]; getChat(id: string): ChatRecord | null };
@@ -416,8 +417,14 @@ export function retestRequest(directory: CourseDirectory, chats: Sources, input:
 	requireCourse(record && record.id === course, missing, 404);
 	for (const row of occurrences(record, directory)) {
 		if (row.id !== id) continue;
-		if (action === "retest-detail") return detail(record, row, readRetests(directory, course)[id]);
-		const saved = item(record, row, saveRetest(directory, course, id, input));
+		const questionVersion = row.shared && exerciseVersion(row.shared);
+		if (action === "retest-detail") {
+			const { last, retained } = retestHistory(directory, course, id);
+			return { ...detail(record, row, last), ...(retained.length && { retained }), ...(questionVersion && { questionVersion }) };
+		}
+		requireCourse(input.questionVersion === undefined || input.questionVersion === questionVersion,
+			"复测题目已变化，请刷新后重试。", 409);
+		const saved = item(record, row, saveRetest(directory, course, id, input, questionVersion));
 		const pending = pendingRetestCount(directory, course);
 		if (pending !== undefined) saved.pendingRetests = pending;
 		return saved;

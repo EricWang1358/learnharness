@@ -24,6 +24,11 @@ const asTime = value => Number.isSafeInteger(value) && value >= 0
 const validId = value => typeof value === 'string' && /^[a-f0-9-]{32,64}$/u.test(value)
 const channels = ['desktop','plugin','notes']
 
+// Bind submissions to the exercise shown, not its surrounding dialogue,
+// grading, file date or sequence alone. Keep the original v1 ID unchanged.
+export const exerciseVersion=({id,question,context,options,multiple})=>
+  digest(JSON.stringify([id,question,context,options,multiple]))
+
 export function workspaceKey(root) {
   check(typeof root === 'string' && path.isAbsolute(root) && !/^[\\/]{2}/u.test(root) && path.dirname(root) !== root)
   const resolved = fs.realpathSync.native(root)
@@ -302,8 +307,7 @@ function put(db, snap, payload, hash, target, replacedHash) {
         let uncertain
         for(const prior of previous.attempts){
           const next=incoming.get(prior.id)
-          if(next && next.question===prior.question && next.multiple===prior.multiple &&
-            JSON.stringify(next.options)===JSON.stringify(prior.options))continue
+          if(next && exerciseVersion(next)===exerciseVersion(prior))continue
           if(reviewed.get(old.course,prior.id) || queuedReview(db,old.course,prior.id))return old.course
           uncertain??=unresolvedJournal(db,old.course,source,body=>sourceHash(snap,body,[]))
           if(uncertain)return old.course
@@ -502,6 +506,31 @@ export function withBook(root,callback,base=privateDirectory()){
         publishNotes(db,root,snap)
       },
       reviews:id=>Object.fromEntries(currentReviews(db,id)),
+      reviewState:(id,local,bindings)=>{
+        db.exec('BEGIN')
+        try{
+          const repairs=repairIndex(db,id)
+          const reviews=Object.fromEntries(currentReviews(db,id,repairs))
+          const revoked=new Set()
+          for(const [key,entry] of repairs)if(withdrawn(entry,local[key]))revoked.add(key)
+          if(bindings){
+            for(const attempt of contents(db,id).attempts){
+              const expected=bindings[attempt.id]
+              if(expected && expected!==exerciseVersion(attempt))revoked.add(attempt.id)
+            }
+          }
+          return {reviews,revoked:[...revoked]}
+        }finally{db.exec('COMMIT')}
+      },
+      // A local retry may be older than a provisional plugin pass. The
+      // losing attempt is still real evidence if that pass is withdrawn.
+      // A proven correction acknowledges the delivery without replaying it.
+      deliverReview:(id,key,value,binding)=>change(db,()=>{
+        const attempt=contents(db,id).attempts.find(q=>q.id===key)
+        check(attempt)
+        if(binding && binding!==exerciseVersion(attempt))return
+        return saveReview(db,id,key,value,undefined,true)??currentReviews(db,id).get(key)
+      }),
       corrections:id=>reviewChanges(db,id),
       decide:(id,version,serial,decision)=>change(db,()=>{
         check(validId(id) && version && catalog(db,id)[0]?.version===version)

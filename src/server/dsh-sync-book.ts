@@ -43,8 +43,8 @@ export function sharedAttempts(directory: CourseDirectory, course: string, index
 	return sharedHistory(directory, course, index)?.attempts ?? [];
 }
 
-export function reviewIndex(directory: CourseDirectory, course: string): Record<string, Review> {
+export function reviewState(directory: CourseDirectory, course: string, local: Record<string, Review>, bindings?: Record<string, string>) {
 	try {
-		return useCourseBook(directory, course, (book, id) => book.reviews(id)) ?? {};
-	} catch { return {}; }
+		return useCourseBook(directory, course, (book, id) => book.reviewState(id, local, bindings));
+	} catch { return; } // Preserve local work while the shared drive is offline.
 }
