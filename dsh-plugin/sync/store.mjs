@@ -216,23 +216,40 @@ function confirmOffset(db,old,snap) {
   return old.hash
 }
 
-function publish(db, snap, target, root, receipt) {
-  const {source, channel, directory, title, kind='teach', updated, revision, rows, attempts, mastery, plan, progress, reviews=[]}=snap
+function normalizeSubmission(snap) {
+  const {source, channel, directory, title, kind='teach', updated, revision, rows, attempts, mastery, reviews=[]}=snap
   check(channels.includes(channel) && validId(source) && directoryOK(directory) && typeof title==='string' && title.length>0 &&
     title.length<=512 && ['teach','practice'].includes(kind) && asTime(updated) && asTime(revision))
   check(Array.isArray(rows) && Array.isArray(attempts) && Array.isArray(mastery) &&
     rows.every(r=>typeof r.text==='string' && asTime(r.time) && ['user','teacher'].includes(r.who)) &&
     attempts.every(q=>validId(q.id) && typeof q.question==='string' && asTime(q.time)))
   check([snap.planTime,snap.progressTime].every(n=>n===undefined || asTime(n)))
+  if(channel==='notes')return snap
+  const projection=channel==='plugin' && [2,3].includes(snap.projection) ? snap.projection : undefined
+  for(const entry of reviews)validateReview(entry.id,entry.review)
+  return {...snap,kind,reviews,projection,noteFiles:undefined}
+}
+
+const needsPrevious=snap=>(snap.plan && snap.planTime==null) || (snap.progress && snap.progressTime==null)
+
+// An evicted snapshot may still have a committed receipt. Only reuse it
+// when the exact publication (including shared reviews) can be reproduced
+// without consulting the previous row. A miss takes the normal write path.
+export function pluginReplayMatches(snap,hash){
+  if(snap.channel!=='plugin' || snap.projection!==3 || needsPrevious(snap))return false
+  try{return serialize(normalizeSubmission(snap)).hash===hash}
+  catch{return false} // Publish will report a per-session validation failure.
+}
+
+function publish(db, snap, target, root, receipt) {
+  const submission=normalizeSubmission(snap)
+  const {source,channel}=submission
   if(channel==='notes'){
     check(target===undefined)
     return publishNotes(db,root,snap)
   }
-  const projection=channel==='plugin' && [2,3].includes(snap.projection) ? snap.projection : undefined
-  for(const entry of reviews)validateReview(entry.id,entry.review)
-  const compare=(plan && snap.planTime==null) || (progress && snap.progressTime==null)
+  const compare=needsPrevious(snap)
   const lookup=()=>db.prepare('SELECT course,channel,hash,revision'+(compare?',updated,body':'')+' FROM source WHERE id=?').get(source)
-  const submission={...snap,kind,reviews,projection,noteFiles:undefined}
   // Idle refreshes are common in both hosts. Avoid blocking the other
   // writer for unchanged snapshots. Re-check all bindings under the lock.
   const cached=lookup()

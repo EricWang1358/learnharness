@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
+import {createCatalog} from '../sync/catalog.mjs'
 import {createSync} from '../sync/host.mjs'
 import {createLessonProjector,lessonProjection} from '../sync/plugin.mjs'
 import {createSessionProjections} from '../sync/session-projections.mjs'
@@ -319,4 +320,67 @@ test('A restored older projection still runs the teaching upgrade before an unch
   assert.notEqual(fixed.version,previous.version)
   assert.equal(fixed.version,first.version)
   assert.deepEqual(await view(fixed.version),{unchanged:true})
+})
+
+test('A full catalog page reuses identical evicted projections, retaining review checks and offset fences',async t=>{
+  const {book,live,database}=fixture(t)
+  const root=live.header.cwd
+  const remote=id=>[user(0,start.replace('运算','【跨端复测 #'+id.repeat(64)+'】')),
+    teacher(1,'### 复测题 · 简答\n3+3？'),user(2,'【作答 #1】\n思路：6'),teacher(3,'### 批改 · 正确')]
+  const sessionIds=Array.from({length:64},(_,i)=>'session-'+i)
+  const first=sessionIds[0]
+  const lessons=new Map(sessionIds.map(id=>[id,remote('a')]))
+  const {load,publishPlugin,confirmedHash}=createSessionProjections()
+  const publications=[]
+  let reads=0
+  const catalog=createCatalog((_,run)=>book(run),
+    (_,root,id)=>load(root,id,async()=>{reads++;return structuredClone(lessons.get(id))}),
+    (tx,snap)=>{publications.push(snap.source);return publishPlugin(tx,snap)},confirmedHash)
+  const scan=async()=>{
+    publications.length=reads=0
+    const result=await catalog({scope:'page',root,sessionIds,output:'DSHLearn',diagnostics:true,
+      owner:()=>true,confirm(){}})
+    assert.equal(reads,sessionIds.length)
+    return result.failures
+  }
+  const snap=lessonProjection(first,lessons.get(first))
+  assert.equal(snap.reviews.length,1)
+  assert.deepEqual(await scan(),[])
+  assert.equal(publications.length,64)
+  assert.deepEqual(await scan(),[])
+  assert.equal(publications.length,0)
+
+  // A missing link receipt must still send the affected item through repair.
+  const db=database()
+  try{assert.equal(db.prepare('DELETE FROM review_links WHERE source=?').run(snap.source).changes,1)}
+  finally{db.close()}
+  assert.deepEqual(await scan(),[])
+  assert.deepEqual(publications,[snap.source])
+  assert.deepEqual(await scan(),[])
+  assert.equal(publications.length,0)
+
+  // Native offsets survive invisible events. A shorter read cannot claim a
+  // newer database row even when the visible projection and its hash match.
+  const extra={type:'assistant/live-chunk',seq:4,data:{}}
+  const latest=[...lessons.get(first),extra]
+  book(b=>b.publish(lessonProjection(first,latest)))
+  assert.deepEqual(await scan(),[{kind:'session',id:first,retryable:false}])
+  assert.deepEqual(publications,[snap.source])
+  lessons.set(first,latest)
+  assert.deepEqual(await scan(),[])
+  assert.deepEqual(publications,[snap.source])
+  assert.deepEqual(await scan(),[])
+  assert.equal(publications.length,0)
+
+  // The displayed rows hide the original question ID. A same-offset edit
+  // must go through the normal replacement and correction rules.
+  lessons.set(first,[...remote('b'),extra])
+  const edited=lessonProjection(first,lessons.get(first))
+  assert.deepEqual(edited.rows,snap.rows)
+  assert.notDeepEqual(edited.reviews,snap.reviews)
+  assert.deepEqual(await scan(),[])
+  assert.deepEqual(publications,[snap.source])
+  const updated=database()
+  try{assert.equal(updated.prepare('SELECT question FROM review_queue WHERE source=?').get(snap.source).question,edited.reviews[0].id)}
+  finally{updated.close()}
 })

@@ -79,7 +79,7 @@ async function scan(state,{root,output,sessionIds,diagnostics,owner,confirm,sign
       // path before the first new course encounters a competing writer.
       const existing=[],fresh=[]
       read(root,book=>{
-        const states=book.checkPluginPage(snapshots.map(({snap})=>({snap,hash:confirmedHash(snap)})))
+        const states=book.checkPluginPage(snapshots.map(({snap})=>({snap,hash:confirmedHash(snap,{replay:true})})))
         for(const [i,item] of snapshots.entries()){
           if(states[i]==='confirmed')pending.delete(item.id)
           else if(states[i]==='stored')existing.push(item)

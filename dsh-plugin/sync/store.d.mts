@@ -26,6 +26,7 @@ export interface Book {
   review(id: string, key: string, value: Review, expected?: number | null): Review;
 }
 export function digest(value: string): string;
+export function pluginReplayMatches(snap: Submission, hash: string): boolean;
 export function exerciseVersion(attempt: Attempt): string;
 export function workspaceKey(root: string): string;
 export function noteSource(directory: string): string;
