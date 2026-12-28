@@ -3,7 +3,8 @@ import React, {useState, useEffect, useSyncExternalStore, useMemo, useRef, useLa
 import {ArrowUp, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardCheck, Download, ExternalLink, FileText, Folder, FolderOpen, FolderPlus, History, LibraryBig, NotebookPen, PanelLeft, Plus, Search, Square, X, Moon, Sun, ListChecks, RotateCcw, LoaderCircle, GraduationCap} from 'lucide-react'
 import {LhMark} from '../../components/lh-mark.tsx'
 import {Question, Discussion, Record, submitKey} from './question.jsx'
-import {actionText, classroomStatus, confidenceStops, learnerText, isSlash, lessonTitle, messages, notebook, project} from './lesson.js'
+import {actionText, classroomStatus, learnerText, isSlash, lessonTitle, messages, notebook, project} from './lesson.js'
+import {createReceipts,openDraft,withSubmissionDeadline} from './draft.js'
 import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, originalLesson, desktopSurface, markUnverified} from './session.js'
 import {Prose} from './prose.jsx'
 import {SharedLesson, SharedAttempts, ReviewCorrections, useSharedLesson} from './synced.jsx'
@@ -19,6 +20,7 @@ const defaultTheme = () => readCache('learnharness-theme')==='light'?'light':'da
 // The secondary page owns only a React root. All I/O continues through the original client.
 export function createStudio(ctx, require, Library) {
   const views = new Set()
+  const receipts=createReceipts()
   function dispose() {for (const view of [...views]) view.discard()}
   window.addEventListener?.('pagehide',dispose)
   return {
@@ -55,71 +57,119 @@ export function createStudio(ctx, require, Library) {
       rootElement.className='lh-root'
       shadow.append(style,rootElement)
       const root=createRoot(rootElement)
-      let disposed=false, hold=null, activeId=null, generation=0, dismiss
+      let disposed=false, hold=null, activeId=null, generation=0, dismiss, pending
+      function cancelSwitch(){
+        const old=pending
+        pending=null
+        old?.controller.abort()
+        old?.candidate?.release()
+      }
       const view={
-        get id(){return activeId},
+        get id(){return disposed?undefined:activeId??pending?.id},
+        cancelSwitch,
+        show:info=>show(info),
         onClose(callback){if(disposed) callback();else dismiss=callback},
-        closed(){return disposed || !!popup?.closed},
+        closed(){return disposed || !!popup?.closed || dialog?.open===false},
         focus(){try {popup?.focus()}catch{}},
         discard(){
           if(disposed) return
           disposed=true
+          cancelSwitch()
           views.delete(view)
           dismiss?.()
           popup?.removeEventListener('pagehide',view.discard)
           dialog?.removeEventListener('cancel',view.discard)
+          dialog?.removeEventListener('close',view.discard)
           root.unmount()
           hold?.release()
           dialog?.close()
           dialog?.remove()
           if(popup && !popup.closed) popup.close()
         },
-        show(info) {
-          if(view.closed()) return
-          const duplicate=[...views].find(v=>v!==view && v.id===info.sessionId && !v.closed())
-          if(duplicate) {duplicate.focus();if(!activeId)view.discard();return}
-          const next=ctx.sessions.retain(info.sessionId,{source:'learnharness'})
+      }
+      async function show(info,target) {
+        if(view.closed())return
+        // A click takes precedence immediately, even when it just returns
+        // to this lesson, focuses another window or ultimately fails.
+        cancelSwitch()
+        const id=target??info.sessionId
+        if(target && id===activeId)return
+        const intent={id,controller:new AbortController()}
+        pending=intent
+        const {signal}=intent.controller
+        const current=()=>pending===intent && !view.closed()
+        const duplicate=()=>{
+          const other=[...views].find(v=>v!==view && v.id===id && !v.closed())
+          if(!other)return false
+          other.focus()
+          if(!activeId)view.discard()
+          return true
+        }
+        const back=()=>{
+          if(view.closed() || (activeId && activeId!==id))return
+          cancelSwitch()
+          ctx.uiWorkspace.openSession(id)
+          if(dialog) view.discard()
+          else window.focus()
+        }
+        try {
+          if(target && !stillOwned(ctx,info.workspace,id))throw Error('课程已移出当前工作区。')
+          if(duplicate())return
+          if(target){
+            const meta=await ctx.sessions.using(id,{source:'learnharness',signal},ref=>{
+              if(current() && stillOwned(ctx,info.workspace,id))return originalLesson(ref.binding,signal)
+            })
+            if(!current())return
+            if(!meta || !stillOwned(ctx,info.workspace,id))throw Error('无法确认原课，请从 DSH 核对。')
+            info={...info,sessionId:id,meta,action:null,initial:'',topic:'',models:ctx.modelDirectories.directoryFor(id)}
+          }
+          // Keep the displayed binding until the actual retained session is
+          // ready. Some hosts finish an earlier request despite its abort.
+          const next=intent.candidate=ctx.sessions.retain(id,{source:'learnharness'})
+          const binding=await next.ready
+          if(!current())return
+          if(target){
+            if(!stillOwned(ctx,info.workspace,id))throw Error('课程已移出当前工作区。')
+            const confirmed=await originalLesson(binding,signal)
+            if(!current())return
+            if(confirmed?.directory!==info.meta.directory || confirmed.topic!==info.meta.topic ||
+                confirmed.intent!==info.meta.intent || !stillOwned(ctx,info.workspace,id))
+              throw Error('无法确认原课，请从 DSH 核对。')
+          }
+          const state=binding.session.getSnapshot()
+          if(state.openState!=='open'||state.removed)throw Error('会话未能就绪，请检查 DSH 连接。')
+          if(duplicate())return
+          if(target)ctx.uiWorkspace.openSession(id)
+          if(!current())return
           const stamp=++generation
           const previous=hold
           hold=next
-          activeId=info.sessionId
+          intent.candidate=null
+          activeId=id
           previous?.release()
           docTitle(info.meta.course)
-          const back=()=>{
-            ctx.uiWorkspace.openSession(activeId)
-            if(dialog) view.discard()
-            else window.focus()
+          const switchTo=nextId=>generation===stamp && show(info,nextId)
+          root.render(<Boundary key={id+stamp} go={back} close={view.discard}>
+            <Study {...info} binding={binding} Library={Library} view={view} receipts={receipts} close={view.discard} go={back} switchTo={switchTo} embedded={!!dialog}/>
+          </Boundary>)
+          view.focus()
+        } catch(error) {
+          if(!current())return
+          if(target)throw error
+          hold?.release()
+          hold=activeId=null
+          root.render(<Wait error go={back} close={view.discard}/>)
+        } finally {
+          if(pending===intent){
+            pending=null
+            intent.candidate?.release()
           }
-          const fail=()=>{
-            if(!view.closed() && generation===stamp) root.render(<Wait error go={back} close={view.discard}/>)
-          }
-          void next.ready.then(binding=>{
-            if(view.closed() || generation!==stamp) return
-            if(binding.session.getSnapshot().openState!=='open') return fail()
-            root.render(<Boundary key={activeId+stamp} go={back} close={view.discard}>
-              <Study {...info} binding={binding} Library={Library} view={view} close={view.discard} go={back} switchTo={switchTo} embedded={!!dialog}/>
-            </Boundary>)
-            view.focus()
-          }).catch(fail)
-          async function switchTo(id) {
-            if(id===activeId) return
-            if(!stillOwned(ctx,info.workspace,id)) throw Error('课程已移出当前工作区。')
-            const old=[...views].find(v=>v!==view && v.id===id && !v.closed())
-            if(old){old.focus();return}
-            const controller=new AbortController()
-            await ctx.sessions.using(id,{source:'learnharness',signal:controller.signal},async ref=>{
-              const meta=await originalLesson(ref.binding,controller.signal)
-              if(!meta || !stillOwned(ctx,info.workspace,id)) throw Error('无法确认原课，请从 DSH 核对。')
-              if(view.closed() || generation!==stamp) return
-              view.show({...info,sessionId:id,meta,action:null,initial:'',topic:'',models:ctx.modelDirectories.directoryFor(id)})
-              ctx.uiWorkspace.openSession(id)
-            })
-          }
-        },
+        }
       }
       function docTitle(name){if(popup) doc.title=name+' · 学习课堂'}
       popup?.addEventListener('pagehide',view.discard)
       dialog?.addEventListener('cancel',view.discard)
+      dialog?.addEventListener('close',view.discard)
       views.add(view)
       root.render(<Wait close={view.discard}/>)
       return view
@@ -263,12 +313,22 @@ function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,sha
   </div></main>
 }
 
-const freshDraft=()=>({picks:[],dontKnow:false,thought:'',confidence:50,question:''})
-function loadDraft(key) {
-  const d=readCache(key)
-  return Array.isArray(d?.picks)&&confidenceStops.includes(d.confidence)&&typeof d.thought==='string'&&typeof d.question==='string'?d:freshDraft()
+function useDiscussionOverlay(study,open) {
+  const [narrow,setNarrow]=useState(false)
+  useLayoutEffect(()=>{
+    if(!open)return
+    // The client can render into a different window than the host.
+    const media=study.current.ownerDocument.defaultView?.matchMedia?.('(max-width:920px)')
+    if(!media)return
+    const sync=()=>setNarrow(media.matches)
+    sync()
+    media.addEventListener('change',sync)
+    return ()=>media.removeEventListener('change',sync)
+  },[open])
+  return open&&narrow
 }
-function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded}) {
+
+function Study({ctx,binding,Library,view,receipts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded}) {
   const {session,eventSource}=binding
   const native=useStore(session)
   const history=useStore(eventSource)
@@ -301,7 +361,9 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
   const [tab,setTab]=useState(action==='错题复测'?'review':action==='整理课堂笔记'?'notes':'class')
   const [sidebar,setSidebar]=useState(false)
   const [error,setError]=useState('')
-  const [sending,setSending]=useState(false)
+  const [sending,setSending]=useState(null)
+  const lessonKey=JSON.stringify([workspace.workspaceId,workspace.path,sessionId])
+  const receipt=useSyncExternalStore(receipts.subscribe,()=>receipts.get(lessonKey))
   const [asking,setAsking]=useState(false)
   const [unstarted,setSetup]=useState(initial)
   const setup=rows.length?'':unstarted
@@ -310,20 +372,22 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
   const [following,setFollowing]=useState(false)
   const [unavailable,setUnavailable]=useState(false)
   const [waiting,setWaiting]=useState(false)
-  const [noteWarning,setNoteWarning]=useState('')
-  const liveDraft=useRef()
-  const lock=useRef(false)
+  const lock=useRef(null)
   const lifetime=useRef(null)
   const draftKey=JSON.stringify(['lh-draft-v1',workspace.workspaceId,workspace.path,sessionId,pending?.id??'chat'])
-  const [data,setData]=useState(()=>({key:draftKey,draft:loadDraft(draftKey)}))
-  const draft=data.key===draftKey?data.draft:loadDraft(draftKey)
-  liveDraft.current=draft
+  const slot=useMemo(()=>openDraft(draftKey),[draftKey])
+  const ticket=useSyncExternalStore(slot.subscribe,slot.getSnapshot)
+  const accepted=receipt?.key===draftKey
+  const draft=accepted?receipt.ticket.value:ticket.value
+  const frozen=accepted || sending?.answerKey===draftKey
   function update(change) {
-    const current={...draft,...change}
-    liveDraft.current=current
-    setData({key:draftKey,draft:current})
-    if(!writeCache(draftKey,current))setNoteWarning('浏览器无法暂存草稿，请在关闭前保存。')
+    if(!frozen && lock.current?.answerKey!==draftKey)slot.edit(change)
   }
+  // Queue acknowledgement and journal delivery can arrive in either order.
+  // Only retire the original answer once both agree, even across a card change.
+  useEffect(()=>{
+    if(!history.hasMore)receipts.reconcile(lessonKey,receipt,state.questions)
+  },[receipts,lessonKey,receipt,state.questions,history.hasMore])
   useEffect(()=>{
     const controller=new AbortController()
     lifetime.current=controller
@@ -351,8 +415,8 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
     void session.loadOlder().catch(()=>setUnavailable(true))
   },[native.loadingOlder,history.hasMore,history.entries[0]?.event?.seq,native.historyLoadStatus])
 
-  const busy=sending||following||native.running||!!native.pendingSubmissions.length||native.awaitingFirstTurn
-  const blocked=!!(busy || !owned || native.openState!=='open'||native.removed||history.hasMore||
+  const busy=!!sending||following||native.running||!!native.pendingSubmissions.length||native.awaitingFirstTurn
+  const blocked=!!(busy || accepted || !owned || native.openState!=='open'||native.removed||history.hasMore||
     model.routable!==true||model.status==='selecting'||model.pending)
   const room=useMemo(()=>ws&&owned?recent(ctx,ws,spaces.archivedSessionIds):[],[ws,owned,spaces.archivedSessionIds,sessionList])
   const spaceTitle=workspace.title==='default-workspace'?'默认工作区':workspace.title||workspace.path
@@ -360,21 +424,28 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
   function retry(text) {
     if(!setup)return send(text)
     const next=setup.replace(/^本次主题：.*$/mu,'本次主题：'+JSON.stringify(text))
-    return send(next,undefined,true)
+    return send(next,undefined,{firstRetry:true})
   }
-  async function send(text,question,firstRetry=false) {
-    if(lock.current || blocked || !text.trim())return
+  async function send(text,question,{firstRetry=false,chat=false}={}) {
+    if(lock.current || blocked || !text.trim() || slot.getSnapshot()!==ticket || receipts.get(lessonKey)?.key===draftKey)return
     const supplement=/^【补充批改 #(\d+)】/u.exec(text)
+    const asked=question && text.startsWith('【先问老师 #')
+    const answer=question && !asked
     if(text!==setup && !firstRetry && isSlash(text)) {setError('课堂内容含有独立的斜杠指令，请删去该指令或在 DSH 会话中直接使用。');return}
-    lock.current=true
-    setSending(true)
+    const flight={answerKey:answer?draftKey:null}
+    lock.current=flight
+    setSending(flight)
     setError('')
-    const signal=lifetime.current.signal
+    const parent=lifetime.current.signal
+    const current=()=>!parent.aborted && !view.closed() && view.id===sessionId
     const before=eventSource.getSnapshot()
-    const commit=async()=>{
+    const commit=async signal=>{
+      if(!current())return
       await checkSkill(ctx,sessionId,signal,description)
+      signal.throwIfAborted()
       await waitForModel(models,signal)
       signal.throwIfAborted()
+      if(!current())return
       if (!stillOwned(ctx,workspace,sessionId)) throw Error('工作区已变更，请从原工作区重新进入。')
       const live=session.getSnapshot()
       const latest=eventSource.getSnapshot()
@@ -387,38 +458,34 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
         (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
       checkModel(models.store.getSnapshot(),model.current)
       const response=await session.prompt([{type:'text',text}], 'queue',signal)
-      if(!response.ok || response.value?.accepted!==true) throw Error('未能确认发送结果，请先查看 DSH 原会话，避免重复提交。')
+      signal.throwIfAborted()
+      if(!response?.ok || response.value?.accepted!==true) throw Error('未能确认发送结果，请先查看 DSH 原会话，避免重复提交。')
+      return true
+    }
+    const deliver=()=>withSubmissionDeadline(parent,commit)
+    try {
+      const confirmed=window.navigator?.locks?.request?
+        await window.navigator.locks.request('lh-send:'+sessionId,{ifAvailable:true},held=>{
+          if(!held)throw Error('另一窗口正在提交本课，请稍候。')
+          return deliver()
+        }):await deliver()
+      if(!confirmed || !current() || !stillOwned(ctx,workspace,sessionId))return
       if(setup && (text===setup || firstRetry)) {
         remember(workspace,meta,sessionId)
         void session.rename(lessonTitle(meta.course)).catch(()=>{})
         setSetup('')
       }
-      const asked=text.startsWith('【先问老师 #')
-      if(asked && liveDraft.current?.question===draft.question) {
-        const current={...liveDraft.current,question:''}
-        setData({key:draftKey,draft:current})
-        writeCache(draftKey,current)
-      } else if(!asked && !supplement && (question || (text===draft.thought.trim() && liveDraft.current===draft))) {
-        writeCache(draftKey,undefined)
-        setData({key:draftKey,draft:freshDraft()})
-      }
+      if(answer)receipts.accept(lessonKey,{key:draftKey,id:question.id,text,slot,ticket})
+      else if(asked||chat)slot.finish(ticket,asked?'question':'chat')
       if(!asked)setAsking(false)
       setFollowing(true)
       if(!text.startsWith('【整理课堂笔记】'))setTab('class')
-    }
-    try {
-      if(window.navigator?.locks?.request) {
-        await window.navigator.locks.request('lh-send:'+sessionId,{ifAvailable:true},held=>{
-          if(!held)throw Error('另一窗口正在提交本课，请稍候。')
-          return commit()
-        })
-      } else await commit()
-    } catch(e) {if(!signal.aborted)setError(e.message||'发送失败，请检查 DSH 连接。')}
-    finally {lock.current=false;setSending(false)}
+    } catch(e) {if(current())setError(e?.message||'发送失败，请检查 DSH 连接。')}
+    finally {lock.current=null;if(current())setSending(null)}
   }
   function submit(e) {
     e.preventDefault()
-    if(!blocked&&!pending)void send(setup||draft.thought.trim())
+    if(!blocked&&!pending)void send(setup||draft.thought.trim(),undefined,{chat:!setup})
   }
   async function stop() {
     try{const r=await session.cancel();if(!r.ok) throw Error()}catch{setError('请在 DSH 原会话中检查停止状态。')}
@@ -431,7 +498,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
     a.click()
     setTimeout(()=>URL.revokeObjectURL(url),15000)
   }
-  function navigate(next){setTab(next);setSidebar(false);setAsking(false)}
+  function navigate(next){if(view.id===sessionId)view.cancelSwitch();setTab(next);setSidebar(false);setAsking(false)}
   const changes=async id=>{
     navigate('class')
     try { await switchTo(id) } catch(e){setError(e.message)}
@@ -443,15 +510,18 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
     native.historyLoadStatus==='error'||unavailable?'较早的记录未读全，请从原会话重开课堂。':
     history.hasMore?'正在恢复课堂记录…':
     approval?'DSH 正在等待你确认操作。请先查看命令和目标目录，再决定是否允许。':
-    failure||noteWarning)
+    failure||ticket.warning)
   const navigation=[
     ['library',LibraryBig,'全局课程'],['review',ListChecks,'错题复测',state.missed.length+misses.length],
     ['new',Plus,'新建课程'],['notes',NotebookPen,'课堂笔记'],['history',History,'学习记录',state.questions.length+attempts.length],
   ]
   const tools=[['class',GraduationCap,'课堂'],['review',ListChecks,'错题复测'],['history',History,'学习记录']]
-  return <div className={['study',sidebar?'show-side':'',folded?'folded':'',asking?'asking':''].join(' ')} data-tone={theme}>
-    {sidebar&&<button className="scrim" onClick={()=>setSidebar(false)} aria-label="关闭课程菜单"/>}
-    <aside>
+  const study=useRef(null)
+  const discussing=!!pending&&asking&&tab==='class'
+  const modal=useDiscussionOverlay(study,discussing)
+  return <div ref={study} className={['study',sidebar?'show-side':'',folded?'folded':'',asking?'asking':''].join(' ')} data-tone={theme}>
+    {sidebar&&<button inert={modal} className="scrim" onClick={()=>setSidebar(false)} aria-label="关闭课程菜单"/>}
+    <aside inert={modal}>
       <div className="brand">
         <button aria-label="回到本课" onClick={()=>navigate('class')}><LhMark className="logo"/></button>
         <span>DSH <b>学习</b></span>
@@ -479,7 +549,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
         <button onClick={()=>{const next=theme==='dark'?'light':'dark';setTheme(next);writeCache('learnharness-theme',next)}} title="切换明暗主题" aria-label="切换明暗主题">{theme==='light'?<Moon/>:<Sun/>}{theme==='light'?'深色模式':'浅色模式'}</button>
       </div>
     </aside>
-    <div className="desk">
+    <div className="desk" inert={modal}>
       <header>
         <button className="menu" aria-label="课程菜单" onClick={()=>{setSidebar(true);setFolded(false)}}><PanelLeft/></button>
         <h1>{shared?.value?.title || meta.course}</h1>
@@ -510,7 +580,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
           {pending&&state.ungraded.length>0&&<div className="waiting-note" role="status">有 {state.ungraded.length} 道题待批改。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
           {shared?.value?.corrections?.some(r=>r.action==='pending')&&
             <div className="waiting-note" role="status">有历史复测需要核对。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
-          {pending?<Question key={pending.id} q={pending} draft={draft} update={update} blocked={blocked} send={send}
+          {pending?<Question key={pending.id} q={pending} draft={draft} update={update} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
             <>
             {!busy&&!setup&&rows.length>0&&<div className="shortcuts">
@@ -540,7 +610,7 @@ function Study({ctx,binding,Library,view,workspace,sessionId,meta,models,descrip
           shared={shared} attempts={attempts} misses={misses} retry={retry} canRetry={!blocked&&!pending&&!state.awaiting&&!state.parked}
           download={download} busy={busy&&!approval} go={go}/>}
     </div>
-    {pending&&asking&&tab==='class'&&<Discussion q={pending} draft={draft} update={update} send={send} blocked={blocked}
+    {discussing&&<Discussion modal={modal} q={pending} draft={draft} update={update} send={send} blocked={blocked}
       close={()=>setAsking(false)} state={state} streaming={streaming} busy={busy} running={native.running} stop={stop} go={go}/>}
   </div>
 }

@@ -4,6 +4,7 @@ import {ConfidenceControl, ConfidenceReadout, confidenceForKey} from '../../comp
 import {QuestionOptionRow, QuestionOptionMark, AnsweredOptionRow} from '../../components/question-option-presentation.tsx'
 import {actionText, resultLabel} from './lesson.js'
 import {Prose} from './prose.jsx'
+import {answerSelection} from './answer-selection.js'
 
 export function submitKey(e, submit) {
   if (e.key==='Enter' && (!e.shiftKey || e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && e.keyCode!==229) {
@@ -18,16 +19,24 @@ function label(q) {
   return title+(q.multiple?' · 多选':' · 单选')
 }
 
-export function Question({q,draft,update,blocked,send,asking,setAsking,running,stop}) {
+export function Question({q,draft,update,blocked,send,asking,setAsking,running,stop,frozen=false,accepted=false}) {
   const {picks,confidence,dontKnow,thought}=draft
   const [skip,setSkip]=useState(false)
   const dock=useRef()
+  const askButton=useRef(null)
+  const wasAsking=useRef(false)
+  useLayoutEffect(()=>{
+    // Wait for the background to stop being inert before restoring focus.
+    if(wasAsking.current&&!asking)askButton.current?.focus()
+    wasAsking.current=asking
+  },[asking])
   // A saved selection may predate the corrected question mode. Keep it in
   // the draft until the learner explicitly replaces or clears it.
-  const conflict=picks.length>0 && (dontKnow || (!q.multiple && picks.length>1) ||
+  const conflict=picks.length>0 && (dontKnow || new Set(picks).size!==picks.length || (!q.multiple && picks.length>1) ||
     picks.some(letter=>!q.choices.some(c=>c.letter===letter)))
-  const canSubmit=!blocked && !asking && !conflict && (dontKnow || (q.choices.length?picks.length>0:!!thought.trim()))
+  const canSubmit=!blocked && !frozen && !asking && !conflict && (dontKnow || (q.choices.length?picks.length>0:!!thought.trim()))
   const choose=letter=>{
+    if(frozen)return
     if (!letter) return update({picks:[],dontKnow:!dontKnow})
     const next=q.multiple && !conflict ? picks.includes(letter)?picks.filter(v=>v!==letter):[...picks,letter] : [letter]
     update({picks:next,dontKnow:false})
@@ -38,7 +47,7 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
   }
   // Mirror the desktop question dock's shortcuts in this shadow tree only.
   function moveConfidence(e) {
-    if(dontKnow) return
+    if(frozen||dontKnow) return
     const next=confidenceForKey(confidence,e.key)
     if(next===undefined)return
     e.preventDefault()
@@ -47,7 +56,7 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
   useEffect(()=>{
     const host=dock.current.getRootNode(), doc=dock.current.ownerDocument
     function key(e) {
-      if(asking || skip || e.defaultPrevented || e.isComposing || e.keyCode===229 ||
+      if(frozen || asking || skip || e.defaultPrevented || e.isComposing || e.keyCode===229 ||
         e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
       const el=e.composedPath()[0]
       const inside=el.getRootNode?.()===host
@@ -70,37 +79,37 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
   })
   return <section ref={dock} className="quiz" data-testid="question-dock" aria-label="待回答题卡">
     <div className="question-body">
-      <div className="quiz-top">{label(q)}</div>
+      <div className="quiz-top">{label(q)}{frozen&&<span role="status">{accepted?' · 已接收，等待课堂记录更新':' · 正在确认提交…'}</span>}</div>
       {conflict&&<div role="alert" className="notice">
         <span>旧草稿选了 {picks.map(v=>typeof v==='string'&&/^[A-H]$/u.test(v)?v:'无效选项').join('、')}。
           {!q.choices.length?'本题需文字作答，请清除旧选项。':q.multiple?'请重新选择。':'本题为单选，请重新选择一项。'}</span>
-        <button type="button" onClick={()=>update({picks:[],dontKnow:false})}>清除旧选项</button>
+        <button type="button" disabled={frozen} onClick={()=>update({picks:[],dontKnow:false})}>清除旧选项</button>
       </div>}
       <Prose text={q.stem}/>
       <div className="choices" role={q.multiple||!q.choices.length?'group':'radiogroup'} aria-label="选项">
         {q.choices.map((c,i)=><QuestionOptionRow key={c.letter} multiple={q.multiple} selected={!conflict&&picks.includes(c.letter)}
-          data-kbdrow={i} letter={c.letter} aria-label={c.letter+' '+c.text} onClick={()=>choose(c.letter)}>
+          disabled={frozen} data-kbdrow={i} letter={c.letter} aria-label={c.letter+' '+c.text} onClick={()=>choose(c.letter)}>
           <Prose text={c.text} passive/>
         </QuestionOptionRow>)}
-        <button className="dont-know" type="button" data-kbdrow={q.choices.length} aria-pressed={!!dontKnow} onClick={()=>choose()}>
+        <button className="dont-know" disabled={frozen} type="button" data-kbdrow={q.choices.length} aria-pressed={!!dontKnow} onClick={()=>choose()}>
           <QuestionOptionMark multiple={false} selected={dontKnow}/>我还不会
         </button>
       </div>
-      <div className="rail">
+      <fieldset className="rail" disabled={frozen}>
         <ConfidenceControl label="把握度" ariaLabel="你有多大把握选对了" value={confidence} disabled={dontKnow}
-          onChange={value=>update({confidence:value})} onKeyDown={moveConfidence}/>
-      </div>
+          onChange={value=>{if(!frozen)update({confidence:value})}} onKeyDown={moveConfidence}/>
+      </fieldset>
     </div>
     <form onSubmit={submit}>
       <div className="answer-box">
         <label htmlFor="lh-answer">{q.choices.length?'你的思路':'你的回答'}</label>
         <textarea rows="1" id="lh-answer" maxLength={8000} placeholder={q.choices.length?'你是怎么想的？':'写下你的回答…'}
-          value={thought} onChange={e=>update({thought:e.target.value})} onKeyDown={e=>submitKey(e,submit)}/>
+          value={thought} readOnly={frozen} onChange={e=>{if(!frozen)update({thought:e.target.value})}} onKeyDown={e=>submitKey(e,submit)}/>
         <div className="quiz-actions">
-          {skip?<><button type="button" className="danger" disabled={blocked} onClick={()=>void send(actionText('跳过',q),q)}>确认跳过</button>
-            <button type="button" onClick={()=>setSkip(false)}>取消</button></>:<>
-            <button type="button" onClick={()=>setAsking(!asking)}>{asking?'继续答题':'先问老师'}</button>
-            <button type="button" disabled={blocked||asking} onClick={()=>setSkip(true)}>跳过本题</button></>}
+          {skip?<><button type="button" className="danger" disabled={blocked||frozen} onClick={()=>void send(actionText('跳过',q),q)}>确认跳过</button>
+            <button type="button" disabled={frozen} onClick={()=>setSkip(false)}>取消</button></>:<>
+            <button ref={askButton} type="button" disabled={frozen} onClick={()=>setAsking(!asking)}>{asking?'继续答题':'先问老师'}</button>
+            <button type="button" disabled={blocked||frozen||asking} onClick={()=>setSkip(true)}>跳过本题</button></>}
           <span>↵ 提交 · ⇧↵ 换行</span>
           {running?<button type="button" className="stop" onClick={stop}><Square/>停止</button>:
             <button type="submit" className="primary" disabled={!canSubmit}>提交答案</button>}
@@ -110,17 +119,40 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
   </section>
 }
 
-export function Discussion({q,draft,update,send,blocked,close,state,streaming,busy,running,stop,go}) {
+export function Discussion({q,draft,update,send,blocked,close,state,streaming,busy,running,stop,go,modal}) {
   const end=useRef(null)
+  const panel=useRef(null)
+  const field=useRef(null)
+  const canSend=!blocked&&!!draft.question.trim()
   const turns=state.transcript.filter(row=>row.hintFor===q.id)
   useLayoutEffect(()=>{if(end.current)end.current.scrollTop=end.current.scrollHeight},[turns.length,streaming])
+  useLayoutEffect(()=>{
+    // A resize can cover the focused classroom. A running turn can also
+    // disable or replace the focused send button inside this shadow root.
+    if(!modal)return
+    const el=panel.current,active=el.getRootNode().activeElement
+    if(!el.contains(active)||active.disabled)field.current.focus()
+  },[modal,canSend,busy,running])
+  function key(e) {
+    if(e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229)return
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();return}
+    if(!modal||e.key!=='Tab'||e.ctrlKey||e.metaKey||e.altKey)return
+    // Preserve native tab order through the conversation (including links).
+    // Only wrap at the edges, accounting for disabled or replaced controls.
+    const controls=e.currentTarget.querySelectorAll('button:not(:disabled),textarea,a[href]')
+    const first=controls[0],last=controls[controls.length-1]
+    if(e.target===(e.shiftKey?first:last)){
+      e.preventDefault()
+      const next=e.shiftKey?last:first
+      next.focus()
+    }
+  }
   function submit(e) {
     e.preventDefault()
-    if(!blocked&&draft.question.trim())void send(actionText('先问老师',q,{thought:draft.question}),q)
+    if(canSend)void send(actionText('先问老师',q,{thought:draft.question}),q)
   }
-  return <section className="discussion" aria-label="先问老师" onKeyDown={e=>{
-    if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();close()}
-  }}>
+  return <section ref={panel} className="discussion" aria-label="先问老师" role={modal?'dialog':'region'}
+    aria-modal={modal||undefined} onKeyDown={key}>
     <div className="bar"><h2>先问老师</h2><button aria-label="关闭追问" onClick={close}><X/></button></div>
     <p className="hint">原题和草稿已保留。可以继续问老师，这里的消息不算作答。</p>
     <div className="thread" ref={end}>
@@ -130,26 +162,31 @@ export function Discussion({q,draft,update,send,blocked,close,state,streaming,bu
       {busy&&!streaming&&<div className="progress" role="status"><LoaderCircle className="spin"/>老师正在回复…</div>}
     </div>
     <form onSubmit={submit}>
-      <textarea autoFocus rows="3" aria-label="问主老师" maxLength={8000} placeholder="哪里没想明白？"
+      <textarea ref={field} autoFocus rows="3" aria-label="问主老师" maxLength={8000} placeholder="哪里没想明白？"
         value={draft.question} onChange={e=>update({question:e.target.value})} onKeyDown={e=>submitKey(e,submit)}/>
       <div className="actions">
         <button type="button" onClick={close}>继续答题</button>
         {busy&&<button type="button" onClick={go}>查看 DSH</button>}
         {running?<button type="button" className="stop" onClick={stop}>停止</button>:
-          <button className="primary" disabled={blocked||!draft.question.trim()}>发送追问</button>}
+          <button className="primary" disabled={!canSend}>发送追问</button>}
       </div>
     </form>
   </section>
 }
 
 export function Record({q}) {
+  const selected=answerSelection(q)
   return <div className="record">
     <div className="tagline"><span>{label(q)}</span><b data-grade={q.passed?'正确':q.status}>{resultLabel(q)}</b></div>
     <Prose text={q.stem}/>
     {q.choices.map(c=><AnsweredOptionRow key={c.letter} letter={c.letter}
-      selected={q.answer?.includes(c.letter+'. '+c.text)||false}>
+      selected={selected?.has(c.letter)??false}>
       <Prose text={c.text}/>
     </AnsweredOptionRow>)}
+    {selected===null&&<details>
+      <summary>无法确认所选项，查看原始作答</summary>
+      <p className="quoted">{q.answer}</p>
+    </details>}
     {q.confidence&&<ConfidenceReadout data-testid="answered-confidence" value={Number(q.confidence)}/>}
   </div>
 }
