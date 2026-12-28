@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, readFile, readdir, symlink } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { launch as launchBrowser, type ElementHandle, type Page } from "puppeteer-core";
+import { localize, type UiLanguage } from "../../components/ui-messages.ts";
 import { host, prepareIsolatedApp } from "../fixtures/windows-private-beta-native-markdown/app.ts";
 import { nativeFixture } from "../fixtures/windows-private-beta-native-markdown/worker.mjs";
 import { feedback, model, note, noteName, plan, q1, secondFeedback, transfer } from "./tree-lesson.ts";
@@ -24,7 +25,7 @@ async function localPort() {
 	return address.port;
 }
 
-async function shot(page: Page, name: string) {
+async function screenshot(page: Page, name: string) {
 	if (!shots) return;
 	await mkdir(shots, { recursive: true });
 	await page.evaluate(async () => { await document.fonts.ready; });
@@ -48,16 +49,27 @@ async function clickText(page: Page, selector: string, label: string) {
 		.find(node => node.innerText.includes(text) && !node.matches(":disabled") && node.getClientRects().length > 0), {}, selector, label);
 	const element = handle.asElement() as ElementHandle<HTMLElement> | null;
 	assert.ok(element);
-	await element.click();
-	await handle.dispose();
+	try { await element.asLocator().click(); }
+	finally { await handle.dispose(); }
 }
 
 // This checks the compiled Next.js UI on a disposable test origin. It does
 // not load Electron, operate any user profile or claim desktop acceptance.
-test("Windows standalone classroom renders one lesson through the original question and save controls", {
-	skip: !nativeFixture || !chrome || !built || process.version !== "v26.15.0", timeout: 165_000,
-}, async t => {
-	const app = await prepareIsolatedApp(t, serverCopy);
+const options = { skip: !nativeFixture || !chrome || !built || process.version !== "v26.15.0", timeout: 165_000 };
+test("Windows standalone classroom renders one lesson through the original question and save controls", options,
+	t => exerciseLesson(t, "zh"));
+test("Windows standalone classroom in English reveals a check after the passage and saves the original note", options,
+	t => exerciseLesson(t, "en"));
+
+async function exerciseLesson(t: TestContext, language: UiLanguage) {
+	const passage = language === "en" ? "计算树高时沿最长路径数边，不要把起点也算成一条边。" : undefined;
+	const app = await prepareIsolatedApp(t, serverCopy, passage);
+	const shot = (page: Page, name: string) => screenshot(page, language === "en" ? "en-" + name : name);
+	if (language === "en") {
+		const root = join(app.profile.root, "data");
+		await mkdir(root, { recursive: true });
+		await writeFile(join(root, "settings.json"), JSON.stringify({ general: { uiLanguage: language } }), { flag: "wx" });
+	}
 	for (const entry of await readdir(resolve(built!), { withFileTypes: true })) {
 		const src = join(resolve(built!), entry.name), target = join(app.standalone, entry.name);
 		if (entry.isDirectory()) await symlink(src, target, "junction");
@@ -114,7 +126,6 @@ test("Windows standalone classroom renders one lesson through the original quest
 				if (url.searchParams.get("view") === "markdown" && response.headers()["x-learnharness-note"] === "original") original = true;
 			});
 			const hasText = (text: string) => page.waitForFunction(want => document.body.innerText.includes(want), {}, text);
-			const clickButton = (text: string) => clickText(page, "button", text);
 			const submit = async (label: string) => {
 				await clickText(page, '[data-testid="question-dock"] [data-kbdrow]', label);
 				await page.locator('[data-testid="question-dock"] button[type="submit"]:not(:disabled)').click();
@@ -123,7 +134,15 @@ test("Windows standalone classroom renders one lesson through the original quest
 				phase = "draft";
 				await page.goto(origin + "/__fixture__");
 				await Promise.all([page.waitForNavigation(), page.click("a")]);
-				await page.waitForSelector('[aria-label="DSH model"]:not(:disabled)');
+				// The isolated profile uses the product's UI language, independently of Chrome.
+				// Only localize controls. Model IDs, lesson content and persisted text stay literal.
+				const lang = await page.evaluate(() => document.documentElement.lang);
+				assert.equal(lang, language === "zh" ? "zh-CN" : "en");
+				const uiText = (text: string) => localize(text, language);
+				const aria = (text: string) => `[aria-label=${JSON.stringify(uiText(text))}]`;
+				const clickButton = (text: string) => clickText(page, "button", uiText(text));
+				const picker = aria("DSH model");
+				await page.waitForSelector(picker + ":not(:disabled)");
 				const field = '[data-testid="composer"] [role="textbox"]';
 				await page.locator(field).click();
 				const opening = "二叉树入门 · 先诊断我的理解";
@@ -133,17 +152,18 @@ test("Windows standalone classroom renders one lesson through the original quest
 				await page.setViewport({ width: 800, height: 720 });
 				phase = "open sidebar";
 				await waitForSidebar(page, false);
-				await page.click('[aria-label="Open sidebar"][aria-hidden="false"]');
+				await page.click(aria("Open sidebar") + '[aria-hidden="false"]');
 				await waitForSidebar(page, true);
 				await shot(page, "01-sidebar");
 				phase = "close sidebar";
-				await page.click('aside[aria-hidden="false"] [aria-label="Close sidebar"]');
+				await page.click('aside[aria-hidden="false"] ' + aria("Close sidebar"));
 				await waitForSidebar(page, false);
 				assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 				await shot(page, "01-narrow");
 				await page.setViewport({ width: 1360, height: 880 });
+				await waitForSidebar(page, true);
 				phase = "model";
-				await page.click('[aria-label="DSH model"]');
+				await page.click(picker);
 				await page.waitForSelector('[data-testid="model-option-tutor"]');
 				await shot(page, "02-model");
 				phase = "unconfigured";
@@ -151,7 +171,7 @@ test("Windows standalone classroom renders one lesson through the original quest
 				await page.waitForSelector('[data-testid="dsh-model-menu"]', { hidden: true });
 				const rejected = page.waitForResponse(r =>
 					new URL(r.url()).pathname === "/api/chats" && r.request().method() === "POST");
-				await page.locator('[aria-label="Send"]:not(:disabled)').click();
+				await page.locator(aria("Send") + ":not(:disabled)").click();
 				const missing = await rejected;
 				assert.equal(missing.status(), 503);
 				assert.equal((await missing.json()).code, "dsh_native_settings_required");
@@ -161,12 +181,12 @@ test("Windows standalone classroom renders one lesson through the original quest
 				assert.ok(await page.$eval(field, (node, text) => node.textContent?.includes(text), opening));
 				assert.equal(app.requests.length, 0);
 				phase = "reasoning effort";
-				await page.click('[aria-label="DSH model"]');
+				await page.click(picker);
 				await page.waitForSelector('[data-testid="model-option-deepseek-flash"]');
 				await page.click('[data-testid="model-option-deepseek-flash"]');
 				await page.waitForSelector('[data-testid="thinking-option-low"]');
 				assert.deepEqual(await page.$$eval('[data-testid^="thinking-option-"]', nodes =>
-					nodes.map(node => node.querySelector("span")?.textContent)), ["off", "low", "high", "max"]);
+					nodes.map(node => node.querySelector("span")?.textContent)), ["off", "low", "high", "max"].map(uiText));
 				await page.click('[data-testid="thinking-option-low"]');
 				await page.waitForSelector('[data-testid="thinking-option-low"][aria-pressed="true"]');
 				assert.equal((await page.$$('[data-testid^="thinking-option-"][aria-pressed="true"]')).length, 1);
@@ -176,17 +196,17 @@ test("Windows standalone classroom renders one lesson through the original quest
 				assert.ok(await page.$eval(field, (node, text) => node.textContent?.includes(text), opening));
 				assert.equal(app.requests.length, 0);
 				phase = "reopen saved effort";
-				await page.click('[aria-label="DSH model"]');
+				await page.click(picker);
 				await page.locator('[data-testid="model-option-deepseek-flash"]').click();
 				await page.waitForSelector('[data-testid="thinking-option-low"][aria-pressed="true"]');
 				await shot(page, "02-thinking");
 				await page.click('[data-testid="thinking-option-max"]');
 				await clickButton("Cancel");
 				await page.waitForSelector('[data-testid="dsh-model-menu"]', { hidden: true });
-				await page.click('[aria-label="Refresh"]');
+				await page.click(aria("Refresh"));
 				await hasText("deepseek-official / deepseek-flash (low)");
 				phase = "local classroom model";
-				await page.click('[aria-label="DSH model"]');
+				await page.click(picker);
 				await page.waitForSelector('[data-testid="model-option-tutor"]');
 				await page.click('[data-testid="model-option-tutor"]');
 				await clickButton("Save model");
@@ -194,7 +214,7 @@ test("Windows standalone classroom renders one lesson through the original quest
 				assert.ok(await page.$eval(field, (node, text) => node.textContent?.includes(text), opening));
 				assert.equal(app.requests.length, 0);
 				phase = "diagnosis";
-				await page.locator('[aria-label="Send"]:not(:disabled)').click();
+				await page.locator(aria("Send") + ":not(:disabled)").click();
 				await hasText(q1.question);
 				const lesson = new URL(page.url()).pathname;
 				assert.match(lesson, /^\/chat\/chat_[a-z0-9]+_[a-f0-9]{8}$/u);
@@ -203,11 +223,24 @@ test("Windows standalone classroom renders one lesson through the original quest
 				phase = "first answer";
 				await submit(q1.options[1]!.label);
 				await hasText(feedback);
-				await page.waitForSelector('[data-testid="teach-check-reveal"]', { visible: true });
+				const reveal = '[data-testid="teach-check-reveal"]';
+				const noPassage = '[data-testid="missing-passage"]';
+				if (passage) {
+					await hasText(passage);
+					await page.waitForSelector(reveal, { visible: true });
+					assert.equal((await page.$$(noPassage)).length, 0);
+				} else {
+					await page.waitForSelector(noPassage, { visible: true });
+					assert.equal(await page.$eval(noPassage, node => node.textContent),
+						uiText("This check has no accompanying explanation. You can answer directly."));
+					await page.waitForSelector('[data-testid="question-dock"] [data-kbdrow]', { visible: true });
+					assert.equal((await page.$$(reveal)).length, 0);
+				}
+				assert.equal(app.requests.length, 3);
 				assert.equal(await page.evaluate(text => document.body.innerText.split(text).length - 1, feedback), 1);
 				await shot(page, "04-feedback");
 				phase = "next question";
-				await page.locator('[data-testid="teach-check-reveal"]').click();
+				if (passage) await page.locator(reveal).click();
 				await hasText(transfer.question);
 				await page.setViewport({ width: 800, height: 720 });
 				await page.waitForSelector('[data-testid="question-dock"] [data-kbdrow]', { visible: true });
@@ -221,13 +254,18 @@ test("Windows standalone classroom renders one lesson through the original quest
 				await submit(transfer.options[0]!.label);
 				await hasText(secondFeedback);
 				await page.setViewport({ width: 1360, height: 880 });
+				await waitForSidebar(page, true);
 				assert.equal(new URL(page.url()).pathname, lesson);
 				phase = "save";
 				await clickButton("Save lesson note");
-				await clickButton("Cancel");
+				const confirmation = '[role="group"]' + aria("Save lesson note");
+				await page.waitForSelector(confirmation, { visible: true });
+				await clickText(page, confirmation + " button", uiText("Cancel"));
+				await page.waitForSelector(confirmation, { hidden: true });
 				await assert.rejects(readFile(file), { code: "ENOENT" });
 				assert.equal(app.requests.length, 5);
 				await clickButton("Save lesson note");
+				await page.waitForSelector(confirmation, { visible: true });
 				await shot(page, "05-confirm");
 				await clickButton("Confirm save");
 				phase = "native retry";
@@ -236,7 +274,7 @@ test("Windows standalone classroom renders one lesson through the original quest
 				await page.waitForSelector('[data-testid="dsh-retry"]', { hidden: true });
 				phase = "preview";
 				await clickButton("View Markdown");
-				const preview = '[aria-label="Saved Markdown preview"]';
+				const preview = aria("Saved Markdown preview");
 				await page.waitForSelector(preview, { visible: true });
 				assert.equal(await page.$eval(preview, node => node.textContent), note);
 				assert.equal(original, true);
@@ -260,4 +298,4 @@ test("Windows standalone classroom renders one lesson through the original quest
 		if (child.connected) child.disconnect();
 		await ended;
 	}
-});
+}
