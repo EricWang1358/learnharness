@@ -142,7 +142,16 @@ describe("keyboard toggles and setting changes", () => {
 	it("Toggle all Why opens every card; each card's own Why button still works", async () => {
 		const cards = (count: number) => Array.from({ length: count }, (_, i) => <AnsweredCard key={i} answer={quizAnswer(`Reason ${i}.`)} />);
 		const view = await mount({ why: false }, cards(2));
-		const shown = () => [...view.host.querySelectorAll('[data-testid="tucked-explanation"]')].map((card) => card.textContent?.includes("Why: ") ?? false);
+		const shown = () => [...view.host.querySelectorAll('[data-testid="tucked-explanation"]')].map((card) => {
+			const open = card.querySelector("button")?.getAttribute("aria-expanded");
+			assert.ok(open === "true" || open === "false");
+			const explanation = card.querySelector("button")?.nextElementSibling;
+			if (open === "true") assert.ok(explanation?.textContent?.includes("Why: "));
+			// During the closing transition the panel remains mounted but
+			// must already be hidden from assistive technology and focus.
+			else if (explanation) assert.ok(explanation.matches('[aria-hidden="true"][inert]'));
+			return open === "true";
+		});
 		const click = (i: number) => act(async () => view.host.querySelectorAll<HTMLButtonElement>('[data-testid="tucked-explanation"] > button')[i]!.click());
 		try {
 			assert.deepEqual(shown(), [false, false]);

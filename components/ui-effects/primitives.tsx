@@ -47,6 +47,9 @@ function subscribeReducedMotion(onChange: () => void): () => void {
 }
 
 function getReducedMotionSnapshot(): boolean {
+	// A non-visual renderer may expose a document without a frame clock.
+	// Use the immediate path so disclosures cannot stay hidden or inert.
+	if (typeof requestAnimationFrame !== "function" || typeof cancelAnimationFrame !== "function") return true;
 	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
 	return Boolean(window.matchMedia("(prefers-reduced-motion: reduce)")?.matches);
 }

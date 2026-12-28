@@ -957,7 +957,16 @@ it("picker-only native clearance tracks real pane position through resize, scrol
 		left = 144; window.dispatchEvent(new f.dom.window.Event("resize"));
 		assert.equal(header.style.getPropertyValue("--lh-header-left"), "144px");
 		left = 72; zoom(); assert.equal(header.style.getPropertyValue("--lh-header-left"), "72px");
-		left = 0; window.dispatchEvent(new f.dom.window.Event("scroll"));
+		// Only a scroll on an ancestor can move the header. Linkedom needs
+		// bubbling to deliver the event to the window capture listener.
+		const scroll = (target: Element) => target.dispatchEvent(new f.dom.window.Event("scroll", { bubbles: true }));
+		const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+		left = 0; scroll(document.querySelector("#transcript")!);
+		await nextFrame();
+		assert.equal(header.style.getPropertyValue("--lh-header-left"), "72px", "unrelated transcript scrolling is ignored");
+		scroll(header.parentElement!);
+		assert.equal(header.style.getPropertyValue("--lh-header-left"), "72px", "ancestor scroll is batched until the next frame");
+		await nextFrame();
 		assert.equal(header.style.getPropertyValue("--lh-header-left"), "0px");
 		assert.equal(header.querySelector('[aria-label="Open sidebar"]'), null);
 		const css = fs.readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");

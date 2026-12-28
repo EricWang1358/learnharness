@@ -27,7 +27,8 @@ const theme = "@theme { --spacing: 0.25rem; --color-primary: #123456; --color-pr
 it("custom defaults retain native primary colors, a transparent fixed border, focus geometry and disabled policy without automatic hover", async () => {
 	const { button } = render({ variant: "custom" }); const tokens = classes(button);
 	for (const token of ["border", "border-transparent", "bg-primary", "text-primary-foreground", "focus-visible:border-ring", "focus-visible:ring-[3px]", "focus-visible:ring-ring/50", "disabled:pointer-events-none", "disabled:opacity-50"]) assert.ok(tokens.includes(token), token);
-	assert.equal(tokens.some(token => /^(?:hover|active):/.test(token)), false, "no invented state hue calculations");
+	assert.deepEqual(tokens.filter(token => /^(?:hover|active):/.test(token)), ["active:scale-[0.98]"], "press feedback must not introduce a hover or active color");
+	assert.ok(tokens.includes("motion-reduce:active:scale-100"));
 	assert.deepEqual(variables(button), {}); assert.equal(button.hasAttribute("style"), false); assert.equal(button.hasAttribute("colors"), false);
 	assert.equal(button.dataset.variant, "custom"); assert.equal(button.dataset.slot, "button");
 	const compiler = await compile(theme); const css = compiler.build(tokens);
