@@ -286,3 +286,113 @@ test('a full review cache keeps this page’s hits when the next course arrives'
   assert.deepEqual(page(),extended)
   assert.deepEqual(page(),extended)
 })
+
+// The legacy course-only revision schema must remain readable on upgrade.
+// Reproduce the exact previous SQL here, independent of the new definitions.
+function courseOnly(db){
+  db.exec('CREATE TABLE review_stamp(course TEXT PRIMARY KEY,revision TEXT NOT NULL)')
+  const put=who=>'INSERT INTO review_stamp(course,revision) VALUES('+who+'.course,hex(randomblob(16))) '+
+    'ON CONFLICT(course) DO UPDATE SET revision=excluded.revision;'
+  for(const op of ['INSERT','DELETE','UPDATE']){
+    db.exec('CREATE TRIGGER review_stamp_'+op.toLowerCase()+' AFTER '+op+' ON review BEGIN '+
+      (op==='INSERT'?'':put('OLD'))+(op==='DELETE'?'':put('NEW'))+' END')
+  }
+}
+
+test('a known course-only index upgrades with the first actual write and rolls back on refusal',t=>{
+  const {book,id,key,db}=fixture(t)
+  unindexed(db)
+  courseOnly(db)
+  const original={time:401,outcome:'assisted',answer:'旧答'}
+  db.prepare('INSERT INTO review VALUES(?,?,?,?)').run(id,key,401,JSON.stringify(original))
+  const schema=()=>db.prepare("SELECT name,sql FROM sqlite_schema WHERE name GLOB 'review_stamp*' ORDER BY name").all()
+  const before=schema()
+  const stamp=()=>db.prepare('SELECT revision FROM review_stamp WHERE course=?').get(id).revision
+  const revision=stamp()
+  const version=book(b=>b.version(id))
+  assert.deepEqual(book(b=>b.review(id,key,original)),original)
+  assert.deepEqual(schema(),before)
+  assert.throws(()=>indexReviewWrites(db),/transaction/u)
+  db.exec("CREATE TRIGGER reject_retry AFTER INSERT ON review BEGIN SELECT raise(ABORT,'fixture'); END")
+  const newer={time:402,outcome:'incorrect',answer:'待复习'}
+  assert.throws(()=>book(b=>b.review(id,key,newer)),/fixture/u)
+  assert.deepEqual(schema(),before)
+  assert.equal(stamp(),revision)
+  db.exec('DROP TRIGGER reject_retry')
+  assert.deepEqual(book(b=>b.review(id,key,newer)),newer)
+  assert.equal(db.prepare('SELECT prior FROM review_stamp').get().prior,revision)
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,1)
+  assert.notEqual(book(b=>b.version(id)),version)
+  db.prepare('UPDATE review SET time=?,value=?').run(401,JSON.stringify(original))
+  assert.equal(book(b=>b.version(id)),version)
+})
+
+test('one legacy edit revisits only its range, and all layouts reproduce the direct version',t=>{
+  const books=Array.from({length:3},()=>{
+    const db=new DatabaseSync(':memory:')
+    t.after(()=>db.close())
+    db.exec('PRAGMA trusted_schema=OFF; CREATE TABLE review(course TEXT,question TEXT,time INTEGER,value TEXT,PRIMARY KEY(course,question))')
+    return db
+  })
+  const [,legacy,tracked]=books
+  courseOnly(legacy)
+  tracked.exec('BEGIN')
+  indexReviewWrites(tracked)
+  tracked.exec('COMMIT')
+  const key=i=>(i%16).toString(16)+i.toString(16).padStart(63,'0')
+  const encode=(text,time=90)=>JSON.stringify({time,outcome:'incorrect',answer:'题'.repeat(512)+text})
+  for(const db of books){
+    const put=db.prepare("INSERT INTO review VALUES('main',?,?,?)")
+    for(let i=0;i<128;i++)put.run(key(i),90,encode('甲'))
+  }
+  let reads=0
+  const prepare=tracked.prepare.bind(tracked)
+  tracked.prepare=sql=>{
+    const statement=prepare(sql)
+    if(sql.includes('CAST(value AS BLOB)')){
+      const iterate=statement.iterate.bind(statement)
+      statement.iterate=function*(...args){for(const row of iterate(...args)){reads++;yield row}}
+    }
+    return statement
+  }
+  const run=(sql,...args)=>{for(const db of books)db.prepare(sql).run(...args)}
+  const read=expected=>{
+    reads=0
+    const [direct,coarse,local]=books.map(db=>Array.from(reviewVersions(db)))
+    assert.deepEqual(local,direct)
+    assert.deepEqual(coarse,direct)
+    assert.equal(reads,expected)
+    return direct[0]
+  }
+  const first=read(128)
+  read(0)
+  const edit='UPDATE review SET value=? WHERE question=?'
+  run(edit,encode('乙'),key(0))
+  assert.notEqual(read(8).hash,first.hash)
+  run(edit,encode('甲'),key(0))
+  assert.deepEqual(read(8),first)
+  run(edit,encode('丙'),key(2))
+  run(edit,encode('丁'),key(7))
+  read(128)
+  run('UPDATE review SET question=? WHERE question=?',key(136),key(7))
+  read(128)
+  run('UPDATE review SET time=500,value=? WHERE question=?',encode('高',500),key(15))
+  assert.equal(read(8).updated,500)
+  run('DELETE FROM review WHERE question=?',key(15))
+  assert.equal(read(7).updated,90)
+  assert.equal(tracked.prepare('SELECT count(*) AS n FROM review_stamp').get().n,1)
+})
+
+test('unknown auxiliary schemas cannot be mistaken for an absent or upgradeable index',t=>{
+  const {book,id,key,db}=fixture(t)
+  unindexed(db)
+  db.exec("CREATE TABLE Review_Stamp(note TEXT); INSERT INTO Review_Stamp VALUES('untouched')")
+  const before=db.prepare('PRAGMA schema_version').get().schema_version
+  const value={time:150,outcome:'assisted',answer:'原文'}
+  assert.deepEqual(book(b=>b.review(id,key,value)),value)
+  const first=book(b=>b.version(id))
+  db.prepare('UPDATE review SET value=?').run(JSON.stringify({...value,answer:'修正'}))
+  assert.notEqual(book(b=>b.version(id)),first)
+  assert.equal(db.prepare('PRAGMA schema_version').get().schema_version,before)
+  assert.equal(db.prepare('SELECT note FROM Review_Stamp').get().note,'untouched')
+})
