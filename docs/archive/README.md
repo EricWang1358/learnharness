@@ -6,6 +6,7 @@ For current guidance, start with the [documentation index](../README.md), [archi
 
 | Document | Historical context |
 | --- | --- |
+| [DSH classroom plugin and desktop retest review](dsh-plugin-review-2026-12-28.md) | 2026-12-28 Chinese engineering assessment, compatibility checks, [paired measurements](dsh-plugin-review-2026-12-28.csv) and merged changes. |
 | [Vision and plans](vision.md) | Begun 2026-08-22; owner-authored product direction mixed with evolving implementation plans. |
 | [Build plan v1](plan.md) | 2026-08-22 implementation waves and observations. |
 | [Architecture, 2026-09-08](architecture-2026-09-08.md) | Pre-audit architecture, superseded in September. Its supersession notes are also historical. |
