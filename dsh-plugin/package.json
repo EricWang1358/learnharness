@@ -18,6 +18,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "bench": "node bench/refresh.mjs",
     "test": "node build.mjs --check && node --test test/*.test.mjs"
   },
   "devDependencies": {
@@ -31,7 +32,7 @@
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
-  "files": ["index.js", "client.js", "skill", "cordis.patch.yml", "locale/*.json", "icon.svg", "NOTICE.md", "LICENSE", "src", "sync", "build.mjs"],
+  "files": ["index.js", "client.js", "skill", "cordis.patch.yml", "locale/*.json", "icon.svg", "NOTICE.md", "LICENSE", "src", "sync", "bench/refresh.mjs", "build.mjs"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {

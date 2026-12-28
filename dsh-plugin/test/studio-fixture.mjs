@@ -20,7 +20,7 @@ function store(value){
 
 // The real shipped studio and its shadow DOM. The native host deliberately
 // completes reads and retained bindings after their caller has cancelled.
-export async function fixture(t,{timers={}}={}){
+export async function fixture(t,{timers={},connection}={}){
   const {window,document}=parseHTML('<!doctype html><html><body></body></html>')
   Object.defineProperty(document,'compatMode',{value:'CSS1Compat'})
   const create=document.createElement.bind(document)
@@ -78,6 +78,7 @@ export async function fixture(t,{timers={}}={}){
   }
   const models={store:store({routable:true,status:'ready',groups:[],current:{provider:'test',model:'offline'}}),load:async()=>{}}
   const ctx={
+    connection,
     effect:install=>{const dispose=install();if(dispose)cleanup.push(dispose)},
     sidebarRightTabs:{register(){}},
     slots:{inject:(_,fn)=>fn(),register:spec=>{if(spec.name==='main')main=spec.inject()}},

@@ -7,13 +7,14 @@ import path from 'node:path'
 import {validBinding, validRoot} from '../src/course-files.js'
 import {noteSections} from './sections.mjs'
 import {evidenceTimes,mergeEvidence,noteVersion} from './evidence.mjs'
-import {currentReviews, decideRepair, detectRepairs, ignoreOldVerdicts, repairIndex, repairVersions,
+import {currentReviews, decideRepair, detectRepairs, ignoreOldVerdicts, recordProof, reconcileProofs, repairIndex, repairVersions,
   reviewChanges, reviewRule, sameJournal, withdrawn} from './review-repair.mjs'
 
 export const digest = value => createHash('sha256').update(value).digest('hex')
 const fold = value => process.platform === 'win32' ? value.toLowerCase() : value
 const check = value => { if (!value) throw new Error('课堂同步数据无效或位置已变更。') }
 const group = directory => fold(directory.replaceAll('\\','/'))
+export const noteSource=directory=>digest('notes/'+group(directory))
 const asTime = value => Number.isSafeInteger(value) && value >= 0
 const validId = value => typeof value === 'string' && /^[a-f0-9-]{32,64}$/u.test(value)
 const channels = ['desktop','plugin','notes']
@@ -75,16 +76,19 @@ function database(root, base) {
   } catch(error){ db.close();throw error }
 }
 
-function change(db,fn){
-  db.exec('BEGIN IMMEDIATE')
+function change(db,fn,withinBatch=false){
+  db.exec(withinBatch?'SAVEPOINT item':'BEGIN IMMEDIATE')
   try {
     const result=fn()
-    db.exec('COMMIT')
+    db.exec(withinBatch?'RELEASE item':'COMMIT')
     return result
-  } catch(error) { db.exec('ROLLBACK');throw error }
+  } catch(error) {
+    db.exec(withinBatch?'ROLLBACK TO item; RELEASE item':'ROLLBACK')
+    throw error
+  }
 }
 
-function saveReview(db, course, key, value, expected, replay=false) {
+function saveReview(db, course, key, value, expected, replay=false, origin) {
   check(validId(key) && asTime(value.time) && ['independent','assisted','skipped','incorrect'].includes(value.outcome))
   check(value.answer===undefined || (typeof value.answer==='string' && value.answer.length<=32000))
   const old=db.prepare('SELECT value FROM review WHERE course=? AND question=?').get(course,key)
@@ -97,9 +101,13 @@ function saveReview(db, course, key, value, expected, replay=false) {
   }
   const prior=rule.obsolete?undefined:stored
   if (prior && !rule.confirmed && (prior.outcome==='independent' || prior.time>=value.time ||
-    (prior.outcome===value.outcome && prior.answer===value.answer))) return prior
+    (prior.outcome===value.outcome && prior.answer===value.answer))){
+    recordProof(db,course,key,value,origin,false)
+    return prior
+  }
   if (expected!==undefined && (prior?.time??null)!==expected) throw new Error('复测记录已更新，请刷新。')
   db.prepare('INSERT OR REPLACE INTO review(course,question,time,value) VALUES(?,?,?,?)').run(course,key,value.time,JSON.stringify(value))
+  recordProof(db,course,key,value,origin,true,prior)
   return value
 }
 
@@ -112,22 +120,36 @@ function serialize(snap,previous,saved) {
   return {payload,hash:sourceHash(snap,payload,reviews)}
 }
 
-function publishNotes(db,root,snap) {
+function matchesNotes(cached,noteFiles){
+  if(cached?.channel!=='notes'||!noteFiles)return false
+  const old=JSON.parse(cached.body).noteFiles
+  return old && old.note.hash===noteFiles.note.hash && old.progress?.hash===noteFiles.progress?.hash
+}
+
+function publishNotes(db,root,snap,batch=false) {
   const {source,directory,noteFiles}=snap
-  check(source===digest('notes/'+group(directory)))
-  const lookup=()=>db.prepare('SELECT course,channel,hash,revision,updated,body FROM source WHERE id=?').get(source)
+  check(source===noteSource(directory))
+  const lookup=(key=source)=>db.prepare('SELECT course,channel,hash,revision,updated,body FROM source WHERE id=?').get(key)
   const cached=lookup()
-  if(cached && cached.channel==='notes' && noteFiles){
-    const old=JSON.parse(cached.body).noteFiles
-    if(old && old.note.hash===noteFiles.note.hash && old.progress?.hash===noteFiles.progress?.hash)return cached.course
-  }
-  return change(db,()=>{
+  if(matchesNotes(cached,noteFiles))return cached.course
+  function commit(){
     // The scan can have been waiting for another publisher. Resolve the
     // course again under the writer lock and commit only what is on disk now.
+    const owner=db.prepare('SELECT c.id,c.directory FROM alias a JOIN course c ON c.id=a.course WHERE a.dir=?').get(group(directory))
+    check(!owner || group(owner.directory)===group(directory))
     const folder=noteFolder(root,directory)
     const verified=folder && readNotes(folder,directory)
     check(verified && verified.source===source)
-    const previous=lookup(), saved=previous && JSON.parse(previous.body)
+    let previous=lookup()
+    if(!previous && owner){
+      // A registered move can change the path before either file arrives.
+      // Carry the same visible notebook across that first publication so
+      // a partial copy cannot erase progress or redate unchanged evidence.
+      const parts=db.prepare("SELECT id AS source,rowid AS written,course,channel,? AS directory FROM source WHERE course=? AND channel='notes'").all(directory,owner.id)
+      const [prior]=visibleNotes(db,parts)
+      if(prior)previous=lookup(prior.source)
+    }
+    const saved=previous && JSON.parse(previous.body)
     // A paired course can briefly look like a standalone notebook while
     // its progress file is being restored. Keep the last confirmed pair.
     if(saved && !verified.noteFiles.progress){
@@ -136,10 +158,51 @@ function publishNotes(db,root,snap) {
     const fresh=noteVersion(verified,previous,saved)
     const {payload,hash}=serialize(fresh,previous,saved)
     return put(db,fresh,payload,hash)
-  })
+  }
+  return change(db,commit,batch)
 }
 
-function publish(db, snap, target, root) {
+// Open a write transaction only for actual changes. One broken or partially
+// restored pair must not roll back the other notebooks in the same batch.
+function publishNoteBatch(db,root,directories,registeredNote){
+  const results=new Map(),changed=[]
+  const lookup=db.prepare('SELECT channel,hash,body FROM source WHERE id=?')
+  const stamp=db.prepare("SELECT hash FROM source WHERE id=? AND channel='notes'")
+  for(const directory of directories){
+    check(directoryOK(directory))
+    try{
+      const folder=noteFolder(root,directory)
+      check(folder)
+      const snap=readNotes(folder,directory,registeredNote)
+      if(!snap){results.set(directory,null);continue}
+      const old=lookup.get(snap.source)
+      if(matchesNotes(old,snap.noteFiles))results.set(directory,old.hash)
+      else changed.push(snap)
+    }catch{ /* Absent results must be retried, never acknowledged. */ }
+  }
+  if(changed.length)change(db,()=>{
+    for(const snap of changed){
+      try{
+        publishNotes(db,root,snap,true)
+        results.set(snap.directory,stamp.get(snap.source).hash)
+      }catch{ /* The failed notebook has its own savepoint. */ }
+    }
+  })
+  return results
+}
+
+// The public digest intentionally ignores invisible native events. They
+// still advance the journal high-water mark. Record that fact without
+// rewriting the payload or invalidating an unchanged classroom view.
+function confirmOffset(db,old,snap) {
+  if(old.revision>snap.revision)return
+  if(old.revision<snap.revision)check(db.prepare(
+    "UPDATE source SET revision=? WHERE id=? AND channel='plugin' AND hash=? AND revision<?"
+  ).run(snap.revision,snap.source,old.hash,snap.revision).changes===1)
+  return old.hash
+}
+
+function publish(db, snap, target, root, receipt) {
   const {source, channel, directory, title, kind='teach', updated, revision, rows, attempts, mastery, plan, progress, reviews=[]}=snap
   check(channels.includes(channel) && validId(source) && directoryOK(directory) && typeof title==='string' && title.length>0 &&
     title.length<=512 && ['teach','practice'].includes(kind) && asTime(updated) && asTime(revision))
@@ -153,21 +216,34 @@ function publish(db, snap, target, root) {
   }
   const projection=channel==='plugin' && [2,3].includes(snap.projection) ? snap.projection : undefined
   const compare=(plan && snap.planTime==null) || (progress && snap.progressTime==null)
-  const lookup=()=>db.prepare('SELECT course,channel,hash'+(compare?',updated,body':'')+' FROM source WHERE id=?').get(source)
+  const lookup=()=>db.prepare('SELECT course,channel,hash,revision'+(compare?',updated,body':'')+' FROM source WHERE id=?').get(source)
   const submission={...snap,kind,reviews,projection,noteFiles:undefined}
   // Idle refreshes are common in both hosts. Avoid blocking the other
   // writer for unchanged snapshots. Re-check all bindings under the lock.
   const cached=lookup()
   const serialized=serialize(submission,cached)
-  if(cached && cached.hash===serialized.hash && cached.channel===channel && (!target || cached.course===target))return cached.course
+  if(cached && cached.hash===serialized.hash && cached.channel===channel && (!target || cached.course===target)){
+    if(channel==='plugin'){
+      const confirmed=confirmOffset(db,cached,snap)
+      if(receipt)receipt.hash=confirmed
+    }
+    return cached.course
+  }
   return change(db,()=>{
     const current=compare && lookup()
     const {payload,hash}=compare && current?.hash!==cached?.hash ? serialize(submission,current) : serialized
-    return put(db,submission,payload,hash,target)
-  })
+    const course=put(db,submission,payload,hash,target,receipt?.replacedHash)
+    // A stale writer may have been rejected. Only attest this exact input,
+    // inside the transaction, never a later publication from another host.
+    if(receipt){
+      const stored=lookup()
+      if(stored?.hash===hash)receipt.hash=confirmOffset(db,stored,snap)
+    }
+    return course
+  },receipt?.batch)
 }
 
-function put(db, snap, payload, hash, target) {
+function put(db, snap, payload, hash, target, replacedHash) {
   const {source,channel,directory,title,kind,updated,revision,attempts,reviews}=snap
   const old=db.prepare('SELECT course,channel,revision,hash FROM source WHERE id=?').get(source)
   const mapped=db.prepare('SELECT course FROM alias WHERE dir=?').get(group(directory))
@@ -180,14 +256,34 @@ function put(db, snap, payload, hash, target) {
     check(old.channel===channel)
     if (old.hash===hash || old.revision>revision) return old.course
     if(channel==='plugin'){
+      if(replacedHash && old.hash!==replacedHash)return old.course
       if(snap.projection){
         priorBody=db.prepare('SELECT body FROM source WHERE id=?').get(source).body
         previous=JSON.parse(priorBody)
       }
       // The opening row omits its directory. At the same revision an
       // upgrade must match both the original transcript and a known binding.
-      if(old.revision===revision && (!previous || (previous.projection??1)>=snap.projection ||
-        mapped?.course!==old.course || !sameJournal(previous,snap.rows)))return old.course
+      if(old.revision===revision){
+        if(!previous || mapped?.course!==old.course)return old.course
+        const upgrade=(previous.projection??1)<snap.projection && sameJournal(previous,snap.rows)
+        const rewrite=snap.projection===3 && previous.projection===3 && replacedHash===old.hash
+        if(!upgrade && !rewrite)return old.course
+      }
+      // A sequence number is not proof that a rewritten card is the same
+      // exercise. Keep the verified book and surface a conflict instead of
+      // silently assigning an existing cross-device review to a new question.
+      if(previous?.projection===3 && snap.projection===3 &&
+        !sameJournal(previous,snap.rows.slice(0,previous.rows.length)) &&
+        db.prepare('SELECT 1 FROM review WHERE course=? LIMIT 1').get(old.course)){
+        const incoming=new Map(attempts.map(q=>[q.id,q]))
+        const reviewed=db.prepare('SELECT 1 FROM review WHERE course=? AND question=?')
+        for(const prior of previous.attempts){
+          const next=incoming.get(prior.id)
+          if(next && next.question===prior.question && next.multiple===prior.multiple &&
+            JSON.stringify(next.options)===JSON.stringify(prior.options))continue
+          if(reviewed.get(old.course,prior.id))return old.course
+        }
+      }
     }
     check(!mapped || mapped.course===old.course)
   }
@@ -197,6 +293,7 @@ function put(db, snap, payload, hash, target) {
   // A human-readable folder may change. Keep old paths as aliases so that
   // an existing DSH native session remains attached to exactly one course.
   if (channel==='desktop' || (channel==='plugin' && !db.prepare("SELECT 1 FROM source WHERE course=? AND channel='desktop'").get(id))) {
+    if(mapped||old||target)rememberNotebook(db,id,directory)
     db.prepare('UPDATE course SET directory=?, title=?, kind=? WHERE id=?').run(directory,title,kind,id)
   }
   db.prepare('INSERT OR REPLACE INTO source VALUES(?,?,?,?,?,?,?)').run(source,id,channel,revision,updated,hash,payload)
@@ -214,20 +311,59 @@ function put(db, snap, payload, hash, target) {
     const verified=emitted?.length && old.hash===sourceHash(snap,priorBody,emitted)
     ignoreOldVerdicts(db,id,previous,snap,verified)
   }
-  for(const q of attempts)if(q.review)saveReview(db,id,q.id,q.review,undefined,true)
+  const origin=channel==='plugin' && snap.projection===3 ? {source,hash} : undefined
+  if(origin && previous?.projection===3)reconcileProofs(db,id,snap,old.hash,hash,
+    (key,review,owner)=>saveReview(db,id,key,review,undefined,true,owner))
+  for(const q of attempts)if(q.review)saveReview(db,id,q.id,q.review,undefined,true,origin)
   if(reviews.length) {
     const ids=new Set(contents(db,id).attempts.map(q=>q.id))
-    for(const {id:key,review} of reviews) if(ids.has(key)) saveReview(db,id,key,review,undefined,true)
+    for(const {id:key,review} of reviews) if(ids.has(key)) saveReview(db,id,key,review,undefined,true,origin)
   }
   return id
 }
 
+// Switching back to a previous folder need not rewrite that notebook. A
+// later move must remember the last bound source, not the highest mtime.
+// This optional pointer is created only on a move with existing notes;
+// older v1 readers can continue to use the unmodified sources and aliases.
+function rememberNotebook(db,id,next){
+  const old=db.prepare('SELECT directory FROM course WHERE id=?').get(id)
+  if(!old || group(old.directory)===group(next))return
+  const source=noteSource(old.directory)
+  if(!db.prepare("SELECT 1 FROM source WHERE id=? AND course=? AND channel='notes'").get(source,id))return
+  db.exec('CREATE TABLE IF NOT EXISTS note_origin (course TEXT PRIMARY KEY REFERENCES course(id),source TEXT NOT NULL)')
+  db.prepare('INSERT OR REPLACE INTO note_origin VALUES (?,?)').run(id,source)
+}
+
+// A desktop rename retains its former aliases and immutable note sources.
+// Once the current folder is verified, only that notebook contributes to
+// the view, teacher context and version. Older books have no move pointer.
+function visibleNotes(db,parts){
+  const selected=new Map()
+  let origins
+  for(const part of parts){
+    if(part.channel!=='notes')continue
+    const old=selected.get(part.course)
+    if(!old){selected.set(part.course,part);continue}
+    const current=noteSource(part.directory)
+    if(old.source===current)continue
+    if(part.source===current){selected.set(part.course,part);continue}
+    if(!origins){
+      const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='note_origin'").get()
+      origins=new Map(exists?db.prepare('SELECT course,source FROM note_origin').all().map(r=>[r.course,r.source]):[])
+    }
+    const last=origins.get(part.course)
+    if(part.source===last || (old.source!==last && part.written>old.written))selected.set(part.course,part)
+  }
+  return parts.filter(part=>part.channel!=='notes'||selected.get(part.course)===part)
+}
+
 function catalog(db,only) {
   const values=only?[only]:[]
-  const rows=db.prepare('SELECT c.*,s.channel,s.hash,s.updated FROM course c JOIN source s ON s.course=c.id '+
+  const rows=db.prepare('SELECT c.*,s.course,s.id AS source,s.rowid AS written,s.channel,s.hash,s.updated FROM course c JOIN source s ON s.course=c.id '+
     (only?'WHERE c.id=? ':'')+'ORDER BY s.id').all(...values)
   const map=new Map()
-  for (const {id,directory,title,kind,channel,updated,hash} of rows) {
+  for (const {id,directory,title,kind,channel,updated,hash} of visibleNotes(db,rows)) {
     const info=map.get(id) || {id,directory,title,kind,channels:[],updated:0,version:''}
     info.version+=hash
     info.updated=Math.max(info.updated,updated)
@@ -253,10 +389,11 @@ function contents(db,id,exclude) {
   const rows=[], attempts=[], mastery=[]
   const winners={}
   const noteRecovery={}
-  const parts=db.prepare('SELECT id,channel,updated,body FROM source WHERE course=? AND id<>? ORDER BY updated,id').all(id,exclude||'')
+  const parts=db.prepare('SELECT s.id,s.id AS source,s.rowid AS written,s.course,c.directory,s.channel,s.updated,s.body '+
+    'FROM source s JOIN course c ON c.id=s.course WHERE s.course=? AND s.id<>? ORDER BY s.updated,s.id').all(id,exclude||'')
   const repairs=repairIndex(db,id)
   const reviews=currentReviews(db,id,repairs)
-  for(const part of parts) {
+  for(const part of visibleNotes(db,parts)) {
     const x=JSON.parse(part.body)
     if(part.channel==='notes')for(const key of ['note','progress']){
       const flag=x.noteFiles?.[key]?.recovery
@@ -293,12 +430,43 @@ export function withBook(root,callback,base=privateDirectory()){
   const bySource=source=>db.prepare('SELECT course FROM source WHERE id=?').get(source)?.course
   let noteQuery
   const registeredNote=directory=>{
-    noteQuery??=db.prepare("SELECT c.id,c.directory FROM source s JOIN course c ON c.id=s.course WHERE s.id=? AND s.channel='notes'")
-    return noteQuery.get(digest('notes/'+group(directory)))
+    // Registration follows the course across an authoritative rename. The
+    // current path may still be waiting for its first complete copy.
+    noteQuery??=db.prepare("SELECT c.id,c.directory,EXISTS(SELECT 1 FROM source s WHERE s.course=c.id AND s.channel='notes') AS registered FROM alias a JOIN course c ON c.id=a.course WHERE a.dir=?")
+    const owner=noteQuery.get(group(directory))
+    if(owner && (owner.registered || group(owner.directory)!==group(directory)))return owner
+  }
+  const pluginMatch=(source,hash)=>db.prepare("SELECT course,hash,revision FROM source WHERE id=? AND channel='plugin' AND hash=?").get(source,hash)
+  function publishPlugin(snap,previousHash,replacedHash,batch=false){
+    check(snap.channel==='plugin' && validId(snap.source))
+    const match=previousHash && pluginMatch(snap.source,previousHash)
+    if(match)return {course:match.course,hash:confirmOffset(db,match,snap)}
+    const receipt={replacedHash,batch}
+    const course=publish(db,snap,undefined,root,receipt)
+    return {course,hash:receipt.hash}
   }
   try {
     return callback({
       byPath,bySource,
+      noteIndex:output=>{
+        check(validRoot(output))
+        const index=new Map()
+        // An empty digest marks a retired binding, including a path which
+        // never had a notebook. Never cache it as an unrelated folder:
+        // switching back can make unchanged bytes eligible for import.
+        const parent=group(output)
+        for(const row of db.prepare('SELECT a.dir,c.directory FROM alias a JOIN course c ON c.id=a.course WHERE a.dir<>c.directory').iterate()){
+          if(row.dir!==group(row.directory) && path.posix.dirname(row.dir)===parent)index.set(noteSource(row.dir),'')
+        }
+        for(const row of db.prepare("SELECT s.id,s.hash,c.directory FROM source s JOIN course c ON c.id=s.course WHERE s.channel='notes'").iterate()){
+          // Historical aliases remain readable, but a desktop move retires
+          // the old path from the list of expected files.
+          if(group(path.posix.dirname(row.directory))===parent && noteSource(row.directory)===row.id)
+            index.set(row.id,row.hash)
+        }
+        return index
+      },
+      publishNoteBatch:directories=>publishNoteBatch(db,root,directories,registeredNote),
       scanNotes:(output,onFailure)=>scanNotes(root,output,onFailure,registeredNote),
       refreshNotes:(id,directory)=>{
         // A lesson can be opened directly without first loading the
@@ -320,6 +488,16 @@ export function withBook(root,callback,base=privateDirectory()){
       }),
       list:()=>catalog(db),
       publish:(snap,target)=>publish(db,snap,target,root),
+      pluginMatches:(source,hash)=>!!hash && !!pluginMatch(source,hash),
+      publishPlugin,
+      batchPlugins:run=>{
+        const receipts=[]
+        change(db,()=>run({
+          publishPlugin:(snap,previousHash,replacedHash)=>publishPlugin(snap,previousHash,replacedHash,true),
+          afterCommit:fn=>receipts.push(fn),
+        }))
+        for(const confirm of receipts)confirm()
+      },
       version:id=>catalog(db,id)[0]?.version,
       view:(id,exclude)=>{
         if(!validId(id))return
@@ -337,7 +515,7 @@ export function withBook(root,callback,base=privateDirectory()){
   } finally {db.close()}
 }
 
-function noteFolder(root,relative) {
+export function noteFolder(root,relative) {
   let dir=root
   for(const part of relative.split('/')){
     dir=path.join(/* turbopackIgnore: true */ dir,part)
@@ -356,7 +534,7 @@ function readNotes(folder,directory,registeredNote) {
   // During a partial restore a paired notebook can look exactly like an
   // unrelated folder. Check only the source binding, not its stored body.
   // A directory retained as an alias after a rename is no longer expected.
-  const owner=(!stats[0] || !stats[1]) && registeredNote?.(directory)
+  const owner=registeredNote?.(directory)
   if(owner && group(owner.directory)!==group(directory))return
   if(!stats[0] && !stats[1] && !owner)return
   const read=i=>{
@@ -381,7 +559,7 @@ function readNotes(folder,directory,registeredNote) {
     check(['dev','ino','size','mtimeMs','ctimeMs','nlink'].every(key=>stats[i]?.[key]===after?.[key]))
   }
   const stamp=Math.max(note.time,progress?.time||0)
-  const source=digest('notes/'+group(directory)), title=directory.split('/').at(-1)
+  const source=noteSource(directory), title=directory.split('/').at(-1)
   const parsed=noteSections(progress?.text.replace(/^<!-- learnharness:course:v1 -->\r?\n?/u,'')||'')
   const visible=note.text.replace(/<!-- DSHLearn:(?:begin|end) -->/gu,'').trim()
   const fileInfo=({hash,time})=>({hash,time})

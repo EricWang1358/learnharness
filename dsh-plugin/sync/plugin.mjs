@@ -1,4 +1,5 @@
 import {messages, initialRequest, learnerText, project} from '../src/lesson.js'
+import {sameRows} from '../src/message-rows.js'
 import {validBinding} from '../src/course-files.js'
 import {sections} from './sections.mjs'
 import {digest} from './store.mjs'
@@ -27,7 +28,7 @@ function lessonRows(events,start){
 
 // Require the actual initial user request. A title, a course folder, and a
 // later mention of the skill in an ordinary DSH session confer no binding.
-export function lessonProjection(id,events) {
+function lessonInput(events) {
   const opening=initialRequest(events)
   const meta=opening?.meta
   if(!validBinding(meta))return
@@ -35,24 +36,94 @@ export function lessonProjection(id,events) {
   const rows=lessonRows(events,opening.seq)
   const first=rows[0]
   if(!first||first.who!=='user')return
+  return {meta,rows,revision:events.length}
+}
+
+export function lessonProjection(id,events) {
+  const input=lessonInput(events)
+  if(input)return projectLesson(id,input)
+}
+
+// A session offset is a length, not a content version. Compare independent
+// visible rows in order, including interruption, tool and turn boundaries.
+// Retain no native events, raw tool payloads, live chunks or open handles.
+export function createLessonProjector() {
+  const recent=new Map()
+  const budget=2*1024*1024
+  let remaining=budget
+  function drop(key){
+    const old=recent.get(key)
+    if(old){remaining+=old.weight;recent.delete(key)}
+    return old
+  }
+  return (id,events,scope='')=>{
+    const key=JSON.stringify([scope,id])
+    const input=lessonInput(events)
+    const old=drop(key)
+    if(!input)return
+    const {rows,revision}=input
+    if(old && sameRows(old.checkpoint.current.rows,rows)){
+      // A new invisible event still advances the native log offset.
+      if(old.snap.revision!==revision)old.snap={...old.snap,revision}
+      remaining-=old.weight
+      recent.set(key,old)
+      return old.snap
+    }
+    // Bound text and per-row overhead, including the teaching checkpoint.
+    // Oversize or malformed journals are replayed without retaining state.
+    const weight=rows.reduce((sum,row)=>sum+512+row.text.length,0)
+    if(weight>budget || !rows.every(row=>Number.isSafeInteger(row.id) &&
+      (row.time==null||Number.isFinite(row.time)) && (row.replyTo==null||Number.isSafeInteger(row.replyTo))))
+      return projectLesson(id,input)
+    while(recent.size>=12 || remaining<weight)drop(recent.keys().next().value)
+    const cache={weight,checkpoint:{current:old?.checkpoint.current}}
+    cache.snap=projectLesson(id,input,cache,old)
+    recent.set(key,cache)
+    remaining-=weight
+    return cache.snap
+  }
+}
+
+function projectLesson(id,{meta,rows,revision},cache,old) {
+  const first=rows[0]
   const source=pluginSource(id)
-  const detached=[], ignored=new Map()
+  let detached=[], ignored=new Map()
   const state=project(rows,entry=>detached.push(entry),(q,row,passed)=>{
     // The old parser consumed only the first verdict. Keep its exact
     // signature for the upgrade even if a later, genuine grade follows.
     if(!q.answer || ignored.has(q.id))return
     ignored.set(q.id,{verdict:digest(source+'/'+row.id),review:{
       time:clock(row.time),answer:learnerText(q.answer),outcome:passed?'independent':'incorrect'}})
-  })
+  },cache?.checkpoint)
+  // The teaching engine checks every scalar of the prefix before resuming.
+  // Its callbacks then cover only the suffix. Preserve the first ignored
+  // verdict per question and never mutate an earlier snapshot's audit data.
+  const prior=cache?.checkpoint.offset ? old : undefined
+  if(prior){
+    detached=prior.detached.concat(detached)
+    const all=new Map(prior.ignored)
+    for(const [id,entry] of ignored)if(!all.has(id))all.set(id,entry)
+    ignored=all
+  }
   const topic=meta.topic.startsWith('【跨端复测 ')?meta.course:meta.topic||meta.course
   const snap={
     source,channel:'plugin',projection:3,directory:meta.directory,title:meta.course,
     updated:Math.max(clock(rows.at(-1)?.time),clock(first.time)),
-    revision:events.length,rows:[],attempts:[],mastery:[],reviews:[],sequence:new Map(),
+    revision,rows:[],attempts:[],mastery:prior?prior.snap.mastery.slice(0,prior.details):[],reviews:[],sequence:new Map(),
   }
-  for (const row of state.transcript) {
+  if(prior?.snap.plan){snap.plan=prior.snap.plan;snap.planTime=prior.snap.planTime}
+  if(prior?.snap.progress){snap.progress=prior.snap.progress;snap.progressTime=prior.snap.progressTime}
+  for (const [i,row] of state.transcript.entries()) {
     const {who,text}=row
     const time=clock(row.time)
+    const saved=prior?.snap.rows[i]
+    if(saved){
+      // A later manual conversion can turn earlier prose into a question.
+      const question=who==='teacher' && !row.interrupted && row.question
+      if(question)snap.sequence.set(saved.id,row.id)
+      snap.rows.push(question && saved.tag!=='question'?{...saved,tag:'question'}:saved)
+      continue
+    }
     const item={id:digest(source+'/'+row.id),time,who,text}
     if(who==='user'){
       item.text=row.start ? [row.start.intent,learnerText(row.start.topic||'')].filter(Boolean).join(' · ') : learnerText(text)
@@ -68,14 +139,25 @@ export function lessonProjection(id,events) {
     snap.rows.push(item)
   }
 
-  const key=seq=>digest(source+'/q/'+seq)
+  // A new grade, retry or supplement can change an older attempt. Derive
+  // all outcomes from current state, keeping only stable question digests.
+  const ids=cache && new Map(prior?.ids)
+  if(cache)Object.assign(cache,{detached,ignored,ids,details:snap.mastery.length})
+  const key=seq=>{
+    const saved=ids?.get(seq)
+    if(saved)return saved
+    const hash=digest(source+'/q/'+seq)
+    ids?.set(seq,hash)
+    return hash
+  }
   const legacyReviews=[],ignoredReviews=[]
   for(const q of state.questions) {
     const original=originalRetry(state,q)
     const old=ignored.get(q.id)
     if(old && (original || (q.parent && old.review.outcome==='independent'))){
-      ignoredReviews.push({...old,id:original||key(q.parent),shared:!!original})
-      if(original)legacyReviews.push({id:original,review:old.review})
+      const review={...old.review}
+      ignoredReviews.push({...old,review,id:original||key(q.parent),shared:!!original})
+      if(original)legacyReviews.push({id:original,review})
     }
     if(!q.answer)continue
     const helped=q.answer.startsWith('【我还不会 ')

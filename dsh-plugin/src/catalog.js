@@ -38,11 +38,12 @@ export function courseCatalog(call,workspace,output) {
     const candidates=full?[...new Set(ids)]:retryPage(waiting)
     const pending=full?new Map(candidates.map(id=>[id,batch])):new Map(waiting)
     let unconfirmed=full?false:legacy
-    let visible=courses, failures=[], disconnected=false
+    let visible=courses, failures=[], disconnected=false,verifyNotes=full
     try {
       await discoverLocalCourses(async(ws,page,signal)=>{
         const requested=page.sessionIds
-        const result=response(await call(ws,{...page,diagnostics:true},signal))
+        const result=response(await call(ws,{...page,diagnostics:true,...(verifyNotes&&{verifyNotes:true})},signal))
+        verifyNotes=false
         signal.throwIfAborted()
         const fresh=result.courses.map(item=>({...item,course:item.directory.split('/').at(-1)}))
         // Every response contains the cumulative catalog, including

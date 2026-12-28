@@ -4,7 +4,8 @@ import {courseFromText, initialRequest, messages} from '../src/lesson.js'
 import {validBinding,validRoot} from '../src/course-files.js'
 import {digest,withBook,workspaceKey} from './store.mjs'
 import {createCatalog} from './catalog.mjs'
-import {activeSharedReview,lessonProjection,pluginSource} from './plugin.mjs'
+import {activeSharedReview,pluginSource} from './plugin.mjs'
+import {createSessionProjections} from './session-projections.mjs'
 import {teacherContext} from './context.mjs'
 
 const endpoint='learnharness/sync'
@@ -54,33 +55,41 @@ export function createSync(ctx,base) {
   const bound=new WeakMap()
   const delivered=new WeakMap()
   const read=(root,fn)=>withBook(root,fn,base)
+  const {load,publishPlugin,confirmedHash}=createSessionProjections()
 
   async function fromSession(ws,root,id) {
     if(!isId(id)||!own(registry,ws,id))return
     const live=ctx.get('sessions')?.get(id)
-    const handle=live || await ctx.get('sessionPersistence')?.open(id,'read')
-    // A missing read handle is a transient failure for a registered id.
-    // It is not evidence that this was an ordinary, non-classroom session.
-    requireValue(handle)
-    try {
-      if(handle.header?.id!==id || member(registry,handle)!==root)return
-      const events=live?await live.readEvents():(await handle.read()).events
-      if(member(registry,handle)!==root)return
-      const snap=lessonProjection(id,events)
-      if(live)bound.set(live,snap?.directory || false)
-      return snap
-    } finally { if(!live)await handle.close() }
+    const snap=await load(root,id,async()=>{
+      const handle=live || await ctx.get('sessionPersistence')?.open(id,'read')
+      // A missing read handle is a transient failure for a registered id.
+      requireValue(handle)
+      try {
+        if(handle.header?.id!==id || member(registry,handle)!==root)return
+        const events=live?await live.readEvents():(await handle.read()).events
+        if(handle.header?.id===id && member(registry,handle)===root)return events
+      } finally { if(!live)await handle.close() }
+    })
+    const current=registry.get(ws.id)
+    if(!current || location(registry,current)!==root || !own(registry,current,id))return
+    if(live){
+      if(live.header?.id!==id || member(registry,live)!==root)return
+      bound.set(live,snap?.directory || false)
+    }
+    return snap
   }
 
-  const catalog=createCatalog(read,fromSession)
-  async function request(payload) {
+  const catalog=createCatalog(read,fromSession,publishPlugin,confirmedHash,base)
+  async function request(payload,signal) {
+    signal?.throwIfAborted()
     const {root,ws,key}=rootOf(registry,payload)
     const {action,output='DSHLearn',sessionIds=[],directory,sessionId}=payload
     if(action==='list'){
       requireValue(typeof output==='string' && validRoot(output) && Array.isArray(sessionIds) && sessionIds.length<=250)
       return catalog({
         scope:JSON.stringify([payload.workspaceId,key,output]),root,output,sessionIds,diagnostics:payload.diagnostics===true,
-        confirm:()=>requireValue(rootOf(registry,payload).key===key),
+        signal,verifyNotes:payload.verifyNotes===true,
+        confirm:()=>{signal?.throwIfAborted();requireValue(rootOf(registry,payload).key===key)},
         owner(id){
           const current=registry.get(payload.workspaceId)
           if(current?.id===payload.workspaceId && location(registry,current)===root &&
@@ -91,39 +100,44 @@ export function createSync(ctx,base) {
     requireValue((action==='view'||action==='review-decision') && typeof directory==='string' &&
       validBinding({course:directory.split('/').at(-1),topic:'',directory}))
     const snap=sessionId ? await fromSession(ws,root,sessionId) : undefined
+    signal?.throwIfAborted()
     requireValue(!sessionId || snap?.directory===directory)
-    requireValue(rootOf(registry,payload).root===root)
+    const current=rootOf(registry,payload)
+    requireValue(current.root===root && (!sessionId || own(registry,current.ws,sessionId)))
     return read(root,book=>{
-      const id=snap ? book.publish(snap) : book.byPath(directory)
+      const id=snap ? publishPlugin(book,snap) : book.byPath(directory)
       if(!id)return null
+      const sourceUnconfirmed=!!snap && !confirmedHash(snap)
       let notesUnavailable=false
       if(action==='review-decision'){
-        requireValue(snap && payload.courseId===id && isId(payload.version))
+        requireValue(snap && !sourceUnconfirmed && payload.courseId===id && isId(payload.version))
         book.decide(id,payload.version,payload.serial,payload.decision)
       }else{
         try{book.refreshNotes(id,directory)}catch{notesUnavailable=true}
-        if(!notesUnavailable && payload.version && book.version(id)===payload.version)return {unchanged:true}
+        if(!sourceUnconfirmed && !notesUnavailable && payload.version && book.version(id)===payload.version)return {unchanged:true}
       }
       const history=book.view(id,snap?.source)
       if(!history)return null
       // Return native question sequence numbers only to the verified owner.
       const passed=[]
-      if(snap)for(const item of snap.rows) {
+      if(snap && !sourceUnconfirmed)for(const item of snap.rows) {
         if(item.tag!=='question')continue
         const seq=snap.sequence.get(item.id)
         if(history.reviews[digest(snap.source+'/q/'+seq)]?.outcome==='independent')passed.push(seq)
       }
-      return {...history,passed,...(notesUnavailable && {notesUnavailable}),...(snap && {corrections:book.corrections(id)})}
+      return {...history,passed,...(notesUnavailable && {notesUnavailable}),...(sourceUnconfirmed && {sourceUnconfirmed}),
+        ...(snap && !sourceUnconfirmed && {corrections:book.corrections(id)})}
     })
   }
 
   async function publish(session) {
     const root=member(registry,session)
     if(!root || bound.get(session)===false)return
-    const snap=lessonProjection(session.header.id,await session.readEvents())
-    if(!snap || member(registry,session)!==root)return
+    const id=session.header.id
+    const snap=await load(root,id,()=>session.readEvents())
+    if(!snap || session.header.id!==id || member(registry,session)!==root)return
     bound.set(session,snap.directory)
-    read(root,book=>book.publish(snap))
+    read(root,book=>publishPlugin(book,snap))
   }
 
   function observe(session,event) {
@@ -220,7 +234,7 @@ export function installSync(ctx) {
         const body=JSON.parse(raw)
         requireValue(body.type==='client-request' && body.method===endpoint && isId(body.rpcId))
         rpcId=body.rpcId
-        const value=await api.request(body.payload)
+        const value=await api.request(body.payload,request.signal)
         return Response.json({type:'server-response',rpcId,result:{ok:true,value}})
       } catch {
         return Response.json({type:'server-response',rpcId,result:{ok:false,
