@@ -457,6 +457,47 @@ function retestQuestions(db,id,exclude) {
   return all
 }
 
+export const reviewBatchSize=16
+
+// A committed receipt can only refer to the source read under this
+// writer lock. Rebuild the lookup for each short transaction. Match
+// the earliest occurrence exactly as contents(...).attempts.find did.
+function questionIndex(db,id) {
+  const index=new Map()
+  for(const attempt of retestQuestions(db,id)){
+    const prior=index.get(attempt.id)
+    if(!prior || attempt.time<prior.time)index.set(attempt.id,attempt)
+  }
+  return index
+}
+
+function deliverOne(db,id,attempt,key,value,binding) {
+  check(attempt)
+  if(binding && binding!==exerciseVersion(attempt))return
+  return saveReview(db,id,key,value,undefined,true)??currentReviews(db,id).get(key)
+}
+
+function deliverReviews(db,id,items) {
+  check(items.length>0 && items.length<=reviewBatchSize)
+  return change(db,()=>{
+    const index=questionIndex(db,id)
+    const delivered=new Map()
+    for(const {key,value,binding} of items){
+      const question=index.get(key)
+      if(!question)continue // A later source may still supply this exercise.
+      try {
+        const winner=change(db,()=>deliverOne(db,id,question,key,value,binding),true)
+        delivered.set(key,winner)
+      }catch(error){
+        // Invalid old data affects only this item. A database failure
+        // rolls back the entire transaction, including earlier receipts.
+        if(error?.code==='ERR_SQLITE_ERROR')throw error
+      }
+    }
+    return delivered
+  })
+}
+
 function resolveReviewState(repairs,reviews,questions,local,bindings) {
   const revoked=new Set()
   for(const [key,entry] of repairs)if(withdrawn(entry,local[key]))revoked.add(key)
@@ -591,12 +632,9 @@ export function withBook(root,callback,base=privateDirectory()){
       // A local retry may be older than a provisional plugin pass. The
       // losing attempt is still real evidence if that pass is withdrawn.
       // A proven correction acknowledges the delivery without replaying it.
-      deliverReview:(id,key,value,binding)=>change(db,()=>{
-        const attempt=contents(db,id).attempts.find(q=>q.id===key)
-        check(attempt)
-        if(binding && binding!==exerciseVersion(attempt))return
-        return saveReview(db,id,key,value,undefined,true)??currentReviews(db,id).get(key)
-      }),
+      deliverReview:(id,key,value,binding)=>change(db,()=>
+        deliverOne(db,id,questionIndex(db,id).get(key),key,value,binding)),
+      deliverReviews:(id,items)=>deliverReviews(db,id,items),
       corrections:id=>reviewChanges(db,id),
       decide:(id,version,serial,decision)=>change(db,()=>{
         check(validId(id) && version && catalog(db,id)[0]?.version===version)

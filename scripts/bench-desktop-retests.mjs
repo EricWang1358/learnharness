@@ -9,10 +9,10 @@ import {parseArgs} from 'node:util'
 import {DatabaseSync} from 'node:sqlite'
 
 const {values:args}=parseArgs({options:{
-  out:{type:'string'},checkout:{type:'string'},'check-reads':{type:'boolean'},smoke:{type:'boolean'},help:{type:'boolean',short:'h'},
+  out:{type:'string'},checkout:{type:'string'},'check-reads':{type:'boolean'},'check-delivery':{type:'boolean'},smoke:{type:'boolean'},help:{type:'boolean',short:'h'},
 }})
 if(args.help){
-  console.log('node --import tsx scripts/bench-desktop-retests.mjs [--checkout DIR] [--out FILE.json] [--smoke] [--check-reads]')
+  console.log('node --import tsx scripts/bench-desktop-retests.mjs [--checkout DIR] [--out FILE.json] [--smoke] [--check-reads] [--check-delivery]')
   process.exit(0)
 }
 const checkout=fs.realpathSync.native(resolve(args.checkout??join(import.meta.dirname,'..')))
@@ -121,7 +121,7 @@ async function run(){
  }
  async function probe(name,job){
   const original=JSON.parse,read=fs.readFileSync,prepare=DatabaseSync.prototype.prepare
-  const p={bodyDecodes:0,indexReads:0,journalReads:0,opens:0,repairs:0,gradeQueries:0,sourceScans:0,transactions:0}
+  const p={bodyDecodes:0,indexReads:0,journalReads:0,opens:0,repairs:0,gradeQueries:0,sourceScans:0,transactions:0,writeTransactions:0}
   JSON.parse=function(text,...args){if(text===questionBody)p.bodyDecodes++;return original(text,...args)}
   fs.readFileSync=function(f,...args){if(f===journal)p.journalReads++;if(String(f).endsWith('courses.json'))p.indexReads++;return read(f,...args)}
   DatabaseSync.prototype.prepare=function(sql,...args){
@@ -132,7 +132,11 @@ async function run(){
     return prepare.call(this,sql,...args)
   }
   const exec=DatabaseSync.prototype.exec
-  DatabaseSync.prototype.exec=function(sql,...args){if(sql.startsWith('BEGIN'))p.transactions++;return exec.call(this,sql,...args)}
+  DatabaseSync.prototype.exec=function(sql,...args){
+     if(sql.startsWith('BEGIN'))p.transactions++
+     if(sql.startsWith('BEGIN IMMEDIATE'))p.writeTransactions++
+     return exec.call(this,sql,...args)
+   }
   try{await job()} finally {
     DatabaseSync.prototype.exec=exec
     DatabaseSync.prototype.prepare=prepare
@@ -217,7 +221,9 @@ async function run(){
     const p=report.probes[name]
     return p.bodyDecodes===1 && p.indexReads===1 && p.opens===1
   })
-  report.validationPassed=!args['check-reads'] || report.readCheck
+  const groups=Math.ceil(batch/16)
+  report.deliveryCheck=report.probes.delivery.bodyDecodes===groups && report.probes.delivery.writeTransactions===groups
+  report.validationPassed=(!args['check-reads'] || report.readCheck) && (!args['check-delivery'] || report.deliveryCheck)
   return report
 }
 

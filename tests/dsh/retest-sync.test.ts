@@ -10,7 +10,7 @@ import type { ChatRecord } from "../../src/core/contracts/chat.ts";
 import type { RetestAttempt, RetestItem, RetestPage } from "../../src/core/dsh-workspace.ts";
 import { ClassroomSync } from "../../src/server/dsh-classroom-sync.ts";
 import { getRetestBatch, retestRequest } from "../../src/server/dsh-retest.ts";
-import { readRetests } from "../../src/server/dsh-retest-store.ts";
+import { deliverRetests, readRetests, retestJournal } from "../../src/server/dsh-retest-store.ts";
 import { CourseDirectory, hashText } from "../../src/server/dsh-workspaces.ts";
 
 async function fixture(t: TestContext) {
@@ -519,4 +519,96 @@ test("an exported desktop question is not duplicated in the foreign retest list"
 	const list = request({ action: "retest-list" }) as RetestPage;
 	assert.equal(list.total, 2);
 	assert.ok(!JSON.stringify(list).includes("本机另一个原题"));
+});
+
+// A single transaction must not span a whole offline backlog. Only a
+// committed group can release its corresponding local receipt.
+async function backlog(t: TestContext, count: number) {
+	const f = await fixture(t);
+	const questions = Array.from({ length: count }, (_, i) => ({
+		...f.snap.attempts[0]!, id: hashText("queued/" + i), context: "Delivery snapshot probe", question: "复测 " + i,
+	}));
+	const source = { ...f.snap, revision: 2, attempts: questions };
+	f.book(b => b.publish(source));
+	const ids = questions.map(q => q.id);
+	const bindings = Object.fromEntries(questions.map(q => [q.id, exerciseVersion(q)]));
+	const attempts = Object.fromEntries(ids.map((id, i) => [id, { time: 10 + i, answer: "原始答案 " + i, outcome: "independent" }]));
+	fs.writeFileSync(f.file, JSON.stringify({ version: 1, attempts, pending: ids, bindings }));
+	const pending = () => JSON.parse(fs.readFileSync(f.file, "utf8")).pending;
+	return { ...f, ids, attempts, source, pending };
+}
+
+test("33 offline answers use three independent source checks and survive an idle refresh", async t => {
+	const { book, key, bridge, attempts, pending } = await backlog(t, 33);
+	const parse = JSON.parse;
+	let decoded = 0;
+	t.mock.method(JSON, "parse", (text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
+		if (typeof text === "string" && text.includes("Delivery snapshot probe")) decoded++;
+		return parse(text, reviver);
+	});
+	assert.deepEqual((await bridge.refresh()).pendingRetests, {});
+	assert.deepEqual(pending(), []);
+	assert.deepEqual(book(b => b.reviews(key)), attempts);
+	assert.equal(decoded, 3);
+	assert.deepEqual((await bridge.refresh()).pendingRetests, {});
+	assert.equal(decoded, 3);
+});
+
+test("an aborted transaction retains its own group while previous groups remain committed", async t => {
+	const { root, directory, ids, attempts, pending, bridge, course, book, key } = await backlog(t, 18);
+	const db = new DatabaseSync(join(directory.syncRoot!, workspaceKey(root) + ".sqlite"));
+	try {
+		db.exec("CREATE TRIGGER deny_fixture BEFORE INSERT ON review WHEN NEW.question='" + ids[17] +
+			"' BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END");
+		const blocked = await bridge.refresh();
+		assert.equal(blocked.pendingRetests[course], 2);
+		assert.deepEqual(pending(), ids.slice(16));
+		assert.deepEqual(book(b => b.reviews(key)), Object.fromEntries(Object.entries(attempts).slice(0, 16)));
+		db.exec("DROP TRIGGER deny_fixture");
+		assert.deepEqual((await bridge.refresh()).pendingRetests, {});
+		assert.deepEqual(book(b => b.reviews(key)), attempts);
+		assert.deepEqual(pending(), []);
+	} finally { db.close(); }
+});
+
+test("a missing question and a damaged winner preserve their pending markers without blocking a healthy neighbor", async t => {
+	const { directory, course, first, second, root, key, legacy, book, file, bridge } = await fixture(t);
+	const missing = hashText("not here");
+	const local = { time: 20, outcome: "independent" } satisfies RetestAttempt;
+	legacy({ [first]: local, [missing]: local, [second]: local });
+	const db = new DatabaseSync(join(directory.syncRoot!, workspaceKey(root) + ".sqlite"));
+	try {
+		db.prepare("INSERT INTO review VALUES(?,?,?,?)").run(key, first, 5, "{");
+		assert.equal((await bridge.refresh()).pendingRetests[course], 2);
+		assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).pending, [first, missing]);
+		assert.deepEqual(book(b => b.reviews(key)), { [second]: local });
+		assert.equal(db.prepare("SELECT value FROM review WHERE question=?").get(first)?.value, "{");
+	} finally { db.close(); }
+});
+
+test("source and local revision are checked again across group boundaries", async t => {
+	const { book, key, source, ids, file, directory, course, pending } = await backlog(t, 17);
+	const first = ids[0]!, last = ids[16]!;
+	const original = retestJournal(directory, course);
+	book(b => {
+		let calls = 0;
+		const wrapped: Book = { ...b, deliverReviews(id, items) {
+			const result = b.deliverReviews(id, items);
+			if (++calls === 1) {
+				b.publish({ ...source, revision: 3, attempts: source.attempts.map(q =>
+					q.id === last ? { ...q, question: "老师重写后的原题" } : q) });
+				const edited = JSON.parse(fs.readFileSync(file, "utf8"));
+				edited.attempts[first].answer = "来自其他窗口的新答案";
+				fs.writeFileSync(file, JSON.stringify(edited));
+			}
+			return result;
+		} };
+		deliverRetests(directory, course, original, wrapped, key);
+	});
+	assert.deepEqual(pending(), [first]);
+	assert.equal(book(b => b.reviews(key)[last]), undefined);
+	const current = retestJournal(directory, course);
+	assert.deepEqual(current.superseded, [last]);
+	assert.equal(current.attempts[first]?.answer, "来自其他窗口的新答案");
+	assert.equal(current.attempts[last]?.answer, "原始答案 16");
 });
