@@ -3048,7 +3048,8 @@ export function Chat({
 							/>}
 
 							{missingPassage && !busy && <p role="status" className="my-2 text-sm text-muted-foreground" data-testid="missing-passage">
-								{uiText("This check has no accompanying explanation. You can answer directly or ask a side question.")}
+								{managedDshBeta ? uiText("This check has no accompanying explanation. You can answer directly.") :
+									uiText("This check has no accompanying explanation. You can answer directly or ask a side question.")}
 							</p>}
 							{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the
@@ -3079,7 +3080,8 @@ export function Chat({
 									{shinyEnabled ? <ShinyText live>{uiText("COMPACTING CONTEXT…")}</ShinyText> : <Shimmer duration={1}>{uiText("COMPACTING CONTEXT…")}</Shimmer>}
 								</span>
 							)}
-							{process.env.LH_RELEASE_PREFIX === "dsh-" && busy && !compacting ? (
+							{/* Owned classrooms have no clarification channel. Keep their native retry indicator below. */}
+							{process.env.LH_RELEASE_PREFIX === "dsh-" && !managedDshBeta && busy && !compacting ? (
 								<DshQuestionSlot key={chatId} chatId={chatId}>
 									{dshRetrying ? <span role="status" className="lh-card-enter">{uiText("正在重试…")}</span> :
 										error || pending || pendingPlugin ? null :

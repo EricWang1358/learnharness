@@ -16,10 +16,13 @@ export const host = "127.0.0.1";
 
 /** This is an application test, never a launcher for the desktop executable.
  * Put an isolated NTFS-backed worker under a disposable server tree. */
-export async function prepareIsolatedApp(t: TestContext, serverCopy?: string) {
+export async function prepareIsolatedApp(t: TestContext, serverCopy?: string, transferPassage?: string) {
 	const { env, requests, trackChild } = await tutorFixture(t, count => {
 		const step = plan[count - 1];
 		assert.ok(step !== undefined, "unexpected model call");
+		if (transferPassage && typeof step === "object" && step.calls?.some(call => call.name === "quiz")) {
+			return { ...step, text: transferPassage };
+		}
 		return step;
 	});
 	const profile = await stageIsolatedWorker(t, env, serverCopy);

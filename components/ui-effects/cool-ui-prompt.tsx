@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Sparkles, X } from "lucide-react";
 import { ALL_UI_EFFECT_IDS, COOL_UI_PROMPT_VERSION } from "@/src/core";
 import { useUiLanguage } from "@/components/ui-language";
@@ -20,7 +21,12 @@ export function CoolUiPrompt({ disabled = false }: { disabled?: boolean }) {
 		setMounted(true);
 	}, []);
 
-	const visible = mounted && !disabled && !dismissed && promptVersion !== COOL_UI_PROMPT_VERSION;
+	// The non-modal announcement occupies the same corner as Send and Next.
+	// Defer it for the entire lesson, including initial loads and restores.
+	// Navigation is not a dismissal and must not change the saved preference.
+	const pathname = usePathname();
+	const inChat = pathname === "/chat" || pathname?.startsWith("/chat/");
+	const visible = mounted && !disabled && !inChat && !dismissed && promptVersion !== COOL_UI_PROMPT_VERSION;
 	const errorCopy = isZh ? "未能保存设置，请重试。" : "Could not save setting. Please try again.";
 
 	const keepCoolUi = useCallback(async () => {

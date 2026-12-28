@@ -512,6 +512,11 @@ test("DSH retest selects across pages and grades one original at a time in a nor
 		await page.waitForSelector(next, { visible: true });
 		await contains("body", reply);
 		assert.equal(prompts.length, 4, "loading the saved practice should not reissue a turn");
+		assert.equal(await page.$('[data-testid="cool-ui-prompt"]'), null, "announcements must not cover a restored lesson");
+		assert.ok(await page.$eval(next, button => {
+			const { left, top, width, height } = button.getBoundingClientRect();
+			return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+		}), "Next must receive the click at its center");
 		await click(next);
 		await page.waitForSelector(answer, { visible: true });
 		await contains("[data-dock-scroll-area]", second);
