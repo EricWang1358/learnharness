@@ -441,8 +441,17 @@ function catalog(db,only) {
 }
 
 function courseParts(db,id,exclude) {
-  const parts=db.prepare('SELECT s.id,s.id AS source,s.rowid AS written,s.course,c.directory,s.channel,s.updated,s.body '+
-    'FROM source s JOIN course c ON c.id=s.course WHERE s.course=? AND s.id<>? ORDER BY s.updated,s.id').all(id,exclude||'')
+  const sql='SELECT s.id,s.id AS source,s.rowid AS written,s.course,c.directory,s.channel,s.updated,s.body '+
+    'FROM source s JOIN course c ON c.id=s.course WHERE s.course=? AND s.id<>?'
+  const parts=db.prepare(sql).all(id,exclude||'')
+  if(parts.length>1){
+    // Normal writes have a safe clock and ASCII source key. Sort references
+    // instead of copying entire transcripts through SQLite's temp sorter.
+    // Let SQLite handle legacy keys or mixed storage types in its own order.
+    if(parts.some(p=>!validId(p.id) || !asTime(p.updated)))
+      return visibleNotes(db,db.prepare(sql+' ORDER BY s.updated,s.id').all(id,exclude||''))
+    parts.sort((a,b)=>a.updated-b.updated || (a.id<b.id?-1:a.id>b.id?1:0))
+  }
   return visibleNotes(db,parts)
 }
 
