@@ -111,8 +111,25 @@ function fixture(notes){
     }
   }))
   let sync=new ClassroomSync(directory,chats)
-  return {root,book,refresh:()=>sync.refresh(),restart:()=>{sync=new ClassroomSync(directory,chats)},
+  return {root,book,directory,refresh:()=>sync.refresh(),restart:()=>{sync=new ClassroomSync(directory,chats)},
     history:name=>book(b=>b.view(b.byPath(name))),created:()=>created}
+}
+
+// A four-course smoke fixture can finish before the filesystem change-time
+// guard expires. Wait for the same eligibility as production, outside all
+// timings. Never use the observed read counts to decide when to take a sample.
+async function waitForIdleFiles(directory,ids,notes){
+  const {inspectClassroomFiles}=await import('../src/server/dsh-classroom-files.ts')
+  const [space]=directory.read().spaces
+  const deadline=performance.now()+5000
+  for(;;){
+    const files=await inspectClassroomFiles(directory,space,ids,()=>assert.fail('fixture inspection failed'))
+    const pairs=[...files.notes.values()].flatMap(result=>result.items).filter(item=>!item.empty)
+    assert.equal(pairs.length,notes?count:0)
+    if(files.chats.size===count && pairs.every(item=>item.stamp))return
+    assert.ok(performance.now()<deadline,'desktop fixture did not reach a stable file identity')
+    await new Promise(done=>setTimeout(done,10))
+  }
 }
 
 async function listCase(notes){
@@ -126,6 +143,7 @@ async function listCase(notes){
   const courses=f.book(b=>b.list())
   assert.equal(courses.length,count)
   assert.ok(courses.every(c=>c.channels.includes('plugin') && c.channels.includes('notes')===notes && c.version))
+  if(args.smoke)await waitForIdleFiles(f.directory,Object.keys(first.versions),notes)
   const stable={...first,added:0}
   const check=value=>assert.ok(isDeepStrictEqual(value,stable),'hot poll changed the desktop catalog')
   check(await f.refresh())
