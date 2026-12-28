@@ -1,4 +1,5 @@
 import {createLessonProjector} from './plugin.mjs'
+import {pluginReplayMatches} from './store.mjs'
 
 // Each host instance tracks its own confirmed publications. Hashes are not
 // supplied by clients. A different projection can only replace a matching
@@ -56,10 +57,16 @@ export function createSessionProjections() {
     else confirm()
     return course
   }
-  function confirmedHash(snap) {
+  function confirmedHash(snap,{replay=false}={}) {
     const ticket=tickets.get(snap)
-    if(ticket && ticket.session.current===ticket && ticket.session.confirmed?.ticket===ticket)
-      return ticket.session.confirmed.hash
+    if(!ticket || ticket.session.current!==ticket)return
+    const prior=ticket.session.confirmed
+    if(!prior)return
+    if(prior.ticket===ticket)return prior.hash
+    // Only a page read may try this hint. Never grant the new ticket a
+    // receipt, acknowledge a write, or change the replacement rules here.
+    if(replay && prior.revision===snap.revision && prior.directory===snap.directory &&
+      pluginReplayMatches(snap,prior.hash))return prior.hash
   }
   return {load,publishPlugin,confirmedHash}
 }

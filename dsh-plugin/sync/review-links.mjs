@@ -13,12 +13,13 @@ const keys=attempts=>JSON.stringify(attempts.map(a=>a.id))
 export function checkPluginPage(db,items) {
   db.exec('BEGIN')
   try {
-    const read=db.prepare('SELECT channel,course,hash FROM source WHERE id=?')
+    const read=db.prepare('SELECT channel,course,hash,revision FROM source WHERE id=?')
     const check=linkCheck(db)
     return items.map(({snap,hash})=>{
       const row=read.get(snap.source)
       if(!row)return 'new'
-      return row.channel==='plugin' && hash===row.hash && !check(row,snap)?'confirmed':'stored'
+      return row.channel==='plugin' && row.revision===snap.revision && hash===row.hash &&
+        !check(row,snap)?'confirmed':'stored'
     })
   }finally{db.exec('COMMIT')}
 }
