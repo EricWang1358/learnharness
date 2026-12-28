@@ -6,7 +6,7 @@ import type { Summary } from "../../dsh-plugin/sync/schema.mjs";
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import type { LearningSpace } from "../core/dsh-workspace.ts";
 import { creatorHistory } from "./dsh-interlude.ts";
-import { deliverRetests, retestJournal } from "./dsh-retest-store.ts";
+import { deliverRetests, restoredRetests, retestJournal } from "./dsh-retest-store.ts";
 import { boundCourse, desktopSource, syncEnabled } from "./dsh-sync-book.ts";
 import { desktopProjection } from "./dsh-sync-projection.ts";
 import { stores } from "./stores.ts";
@@ -22,6 +22,7 @@ type Result = {
 	pendingRetests: Record<string, number>;
 	/** No trusted count exists for these journals. Never send answers or filesystem paths. */
 	unavailableRetests: string[];
+	retiredRetests: string[];
 };
 type HostCourse = [string, CourseEntry];
 
@@ -56,7 +57,7 @@ export class ClassroomSync {
 		if (token && id && old?.token === token && old.id === id && old.hash === row?.hash) return id;
 		this.published.delete(course);
 		const record = this.chats.getChat(course);
-		if (!record || record.id !== course) return id;
+		if (!record || record.id !== course) return null;
 		const address = location(space, course, prefs, record.title);
 		const alias = book.byPath(address);
 		if (id && alias && alias !== id) return id;
@@ -119,7 +120,7 @@ export class ClassroomSync {
 	}
 
 	private async reconcile(exportOnly: boolean, force: boolean): Promise<Result> {
-		const result: Result = { versions: {}, added: 0, unavailable: 0, pendingRetests: {}, unavailableRetests: [] };
+		const result: Result = { versions: {}, added: 0, unavailable: 0, pendingRetests: {}, unavailableRetests: [], retiredRetests: [] };
 		if (!syncEnabled(this.directory)) return result;
 		const initial = this.directory.read();
 		const roots = new Set(initial.spaces.map(scope));
@@ -130,13 +131,25 @@ export class ClassroomSync {
 			const entries = (index: SpaceIndex) => Object.entries(index.courses).filter(([id, prefs]) => prefs.spaceId === space.id && validId(id));
 			const active = (index: SpaceIndex) => index.spaces.some(item => scope(item) === scope(space)) &&
 				!Object.values(index.moving ?? {}).some(m => m.space === space.id);
-			const files = active(initial) && await inspectClassroomFiles(this.directory, space, entries(initial).map(([id]) => id), fail);
+			const files = active(initial) && await inspectClassroomFiles(this.directory, space, entries(initial).map(([id]) => id), fail, initial.retiredRetests);
 			// An edit or registered move may have completed during async I/O.
 			// Re-resolve ownership before exporting and before each note batch.
 			const registered = this.directory.read();
 			const local = entries(registered);
 			const waiting = new Map<string, ReturnType<typeof retestJournal>>();
+			const retired = new Set<string>();
 			for (const [id] of local) {
+				const marker = registered.retiredRetests?.[id];
+				if (marker) {
+					let restored = false;
+					try { restored = !!files && files.restored.has(id) && restoredRetests(this.directory, id, marker, this.chats.getChat(id)); }
+					catch { fail(); }
+					if (!restored) {
+						retired.add(id);
+						result.retiredRetests.push(id);
+						continue;
+					}
+				}
 				try {
 					const journal = retestJournal(this.directory, id);
 					if (!journal.pending.length) continue;
@@ -160,11 +173,15 @@ export class ClassroomSync {
 						const [id, prefs] = entry;
 						const known = sources.get(desktopSource(id));
 						if (known) map.set(known.course, id);
+						if (prefs.syncId) map.set(prefs.syncId, id);
+						if (retired.has(id)) continue;
 						try {
 							const key = this.export(book, space, entry, force ? undefined : files.chats.get(id), sources);
+							// Reuse the native export read. A temporary absence preserves the
+							// pending file and never creates a permanent retirement marker.
+							if (key === null && waiting.has(id)) { fail(); continue; }
 							if (key) map.set(key, id);
-						} catch { fail(); }
-						if (prefs.syncId) map.set(prefs.syncId, id);
+						} catch { fail(); continue; }
 						const journal = waiting.get(id);
 						if (!journal) continue;
 						try {
@@ -215,7 +232,7 @@ export class ClassroomSync {
 			const index = this.directory.read();
 			const prefs = index.courses[course];
 			const space = index.spaces.find(s => s.id === prefs?.spaceId);
-			if (!prefs || !space || index.moving?.[course]) return;
+			if (!prefs || !space || index.moving?.[course] || index.retiredRetests?.[course]) return;
 			this.published.delete(course);
 			withBook(space.root, book => this.export(book, space, [course, prefs]), this.directory.syncRoot);
 		} catch { /* The next refresh retries from the unmodified native file. */ }

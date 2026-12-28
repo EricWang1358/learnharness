@@ -14,7 +14,9 @@ fs.writeFileSync(process.env.LH_AUTH_FILE, "{}\n");
 const { DELETE } = await import("../app/api/graph/sources/folders/[id]/route.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { sourceDirectory } = await import("../src/server/source-organization.ts");
-const { deleteFolderWithSessions } = await import("../src/server/source-deletion.ts");
+const { deleteFolderWithSessions, deleteSources, SourceDeletionError } = await import("../src/server/source-deletion.ts");
+const { deleteChatSession } = await import("../src/server/chats.ts");
+const { courses, hashText } = await import("../src/server/dsh-workspaces.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
 beforeEach(() => { fs.rmSync(root, { recursive: true, force: true }); fs.mkdirSync(root); fs.writeFileSync(process.env.LH_AUTH_FILE!, "{}\n"); });
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -50,6 +52,87 @@ function setup() {
 	} });
 	return { teach, practice, kept };
 }
+
+function desktop(t: import("node:test").TestContext) {
+	for (const [name, value] of Object.entries({ LH_DSH_DESKTOP_PROVIDERS: "1", LH_DESKTOP_SERVER: "1", LH_WINDOWS_PRIVATE_DSH_BETA: "0" })) {
+		const previous = process.env[name];
+		process.env[name] = value;
+		t.after(() => {
+			if (previous === undefined) delete process.env[name];
+			else process.env[name] = previous;
+		});
+	}
+}
+
+it("desktop review guard failure preserves every graph entry, job, session and binding before all three deletion paths", async t => {
+	desktop(t);
+	const { teach, practice } = setup();
+	courses.register(root);
+	courses.birth(teach.id, "read-only");
+	courses.birth(practice.id, "read-only");
+	const file = path.join(courses.folder, "retest-" + hashText(teach.id) + ".json");
+	const raw = JSON.stringify({ version: 1, attempts: {} });
+	fs.writeFileSync(file, raw);
+	const job = stores.jobStore.createJob({ kind: "research", chatId: teach.id, toolCallId: "done" });
+	stores.jobStore.updateJob(job.id, { status: "done", activity: "complete" });
+	const state = () => ({
+		index: courses.read(), nodes: stores.graphStore.readNodes(), job: stores.jobStore.getJob(job.id), file: fs.readFileSync(file, "utf8"),
+		teach: stores.chatStore.getChat(teach.id), practice: stores.chatStore.getChat(practice.id), directory: sourceDirectory.read(),
+	});
+	const original = state();
+	t.mock.method(console, "warn", () => {});
+	const deny = t.mock.method(courses, "edit", () => { throw new Error("read-only index"); });
+	const result = await deleteChatSession(teach.id, "delete-nodes");
+	assert.ok(!result.ok && result.status === 503);
+	assert.deepEqual(state(), original);
+	assert.throws(() => deleteSources({ sourceIds: [teach.id, practice.id, "book"], folderIds: [], deleteSessions: true }),
+		(error: unknown) => error instanceof SourceDeletionError && error.status === 503);
+	assert.deepEqual(state(), original);
+	assert.equal((await remove("outer", "delete-nodes")).status, 503);
+	assert.deepEqual(state(), original);
+	assert.equal(deny.mock.callCount(), 3);
+	deny.mock.restore();
+	const writes = t.mock.method(courses, "edit");
+	assert.equal((await remove("outer", "delete-nodes")).status, 200);
+	assert.equal(writes.mock.callCount(), 1, "guard both sessions with one atomic write");
+	assert.deepEqual(Object.keys(courses.read().retiredRetests ?? {}).sort(), [teach.id, practice.id].sort());
+	assert.deepEqual(courses.read().courses, original.index.courses);
+	assert.equal(fs.existsSync(file), false);
+});
+
+it("a partial desktop batch retires only the session actually removed", async t => {
+	desktop(t);
+	const { teach, practice } = setup();
+	courses.register(root);
+	for (const chat of [teach, practice]) courses.birth(chat.id, "read-only");
+	const before = courses.read().courses;
+	const unlink = stores.chatStore.deleteChat.bind(stores.chatStore);
+	const attempts: string[] = [];
+	t.mock.method(stores.chatStore, "deleteChat", (id: string) => {
+		attempts.push(id);
+		return attempts.length === 1 && unlink(id);
+	});
+	assert.equal((await remove("outer", "delete-nodes")).status, 500);
+	assert.equal(attempts.length, 2);
+	assert.deepEqual(Object.keys(courses.read().retiredRetests ?? {}), [attempts[0]]);
+	assert.equal(stores.chatStore.getChat(attempts[0]!), null);
+	assert.ok(stores.chatStore.getChat(attempts[1]!));
+	assert.deepEqual(courses.read().courses, before);
+});
+
+it("unregistered sessions and non-desktop deletion do not write review guards", async t => {
+	desktop(t);
+	const { teach, practice } = setup();
+	courses.register(root);
+	courses.birth(practice.id, "read-only");
+	const writes = t.mock.method(courses, "edit", () => { throw new Error("unexpected write"); });
+	assert.ok((await deleteChatSession(teach.id, "delete-nodes")).ok);
+	process.env.LH_DESKTOP_SERVER = "0";
+	const reads = t.mock.method(courses, "read", () => { throw new Error("unexpected read"); });
+	assert.ok((await deleteChatSession(practice.id, "delete-nodes")).ok);
+	assert.equal(reads.mock.callCount(), 0);
+	assert.equal(writes.mock.callCount(), 0);
+});
 
 it("deletes the folder, its subfolders and every session inside; notes move to the parent; graph kept by default", async () => {
 	const { teach, practice, kept } = setup();

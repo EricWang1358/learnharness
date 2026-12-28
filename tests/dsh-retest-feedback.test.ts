@@ -118,5 +118,17 @@ test("review receipts distinguish unavailable, pending and delivered courses wit
 	assert.ok(get("synced", "#a"));
 	assert.ok(get("synced", "#b"));
 	assert.equal(drafts.get(draftKey)?.answer, "my draft");
+	// A deleted source still has its reserved binding and version.
+	await poll({ ...partial, unavailableRetests: ["a"] });
+	await poll({ ...partial, unavailable: 0, unavailableRetests: [], retiredRetests: ["a"] });
+	assert.equal(Boolean(get("synced", "#a")), false);
+	assert.equal(Boolean(get("unavailable-sync")), false);
+	assert.match(get("sync-unavailable", "#a")?.textContent ?? "", /原课已删除/u);
+	assert.ok(get("check", "#draft")?.hasAttribute("disabled"));
+	assert.ok(get("synced", "#b"));
+	await poll({ ...partial, unavailable: 0, unavailableRetests: [], retiredRetests: [] });
+	assert.equal(Boolean(get("synced", "#a")), false);
+	assert.equal(get("check", "#draft")?.hasAttribute("disabled"), false);
+	assert.equal(drafts.get(draftKey)?.answer, "my draft");
 	assert.deepEqual(unexpected, []);
 });
