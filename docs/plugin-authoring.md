@@ -208,7 +208,7 @@ Keep the same project layout and build locally. Either copy the completed `dist/
    ```json
    {
      "scripts": {
-       "install:local": "npm run build && node scripts/install-plugin-local.mjs"
+       "install:local": "node scripts/install-plugin-local.mjs --build"
      }
    }
    ```
@@ -219,7 +219,11 @@ Keep the same project layout and build locally. Either copy the completed `dist/
    npm run install:local -- "<plugins-directory>"
    ```
 
-The command builds first. If the build fails, installation does not run. The helper uses
+The helper runs the build before installation. A failed build leaves the installed plugin
+unchanged. If updating an older setup, copy the current helper and replace the chained
+`npm run build && node …` script with the single command above. This preserves directory
+names containing spaces on Windows. For an already built project, direct invocation with
+`node scripts/install-plugin-local.mjs "<plugins-directory>"` still works. The helper uses
 only Node built-ins, checks the built manifest/entry files, and installs under the
 manifest's plugin ID. The supplied plugins directory must already exist. It does not
 infer a profile or save configuration. The host still decides app compatibility and

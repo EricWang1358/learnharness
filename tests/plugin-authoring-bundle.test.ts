@@ -76,6 +76,18 @@ function fixture(run: (root: string) => void) {
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 
+it("scans real links and headings around code fences with any checkout line endings", () => {
+	for (const newline of ["\n", "\r\n", "\r"]) {
+		const doc = [
+			"# Example", "[before](one.md)", "  ````js", "const value = f['square'](3);",
+			"```", "# Still code", "  ````  ", "~~~", "[skip](code.md)", "~~~",
+			"# Example", "[after](two.md)",
+		].join(newline);
+		assert.deepEqual([...markdownProse(doc).matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)].map(match => match[1]), ["one.md", "two.md"]);
+		assert.deepEqual([...markdownAnchors(doc)], ["example", "example-1"]);
+	}
+});
+
 it("produces the complete rooted skill, matching versions, current example layout and no repository-only files", () => fixture(root => {
 	const built = buildPluginAuthoring({ root });
 	assert.deepEqual(built.metadata, { appVersion: "9.8.7", pluginApiVersion: 1, sdkVersion: "1.0.0" });

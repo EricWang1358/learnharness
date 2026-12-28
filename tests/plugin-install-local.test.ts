@@ -111,6 +111,14 @@ it("refuses linked target plugin/dist and misplaced target dist/data, even dangl
 		assert.equal(fs.readFileSync(path.join(installed, "data/private.json"), "utf8"), "installed data");
 	});
 });
+it("the CLI rejects a linked plugins directory, including Windows junctions, without changing its target", () => fixture(({ root, project, directory, installed }) => {
+	const alias = path.join(root, "plugins ^ link");
+	fs.symlinkSync(directory, alias, process.platform === "win32" ? "junction" : "dir");
+	const result = spawnSync(process.execPath, [helper, alias], { cwd: project, encoding: "utf8" });
+	assert.equal(result.status, 1);
+	assert.match(result.stderr, /Refusing non-directory or symlink root/);
+	unchanged(installed);
+}));
 it("copy failures do not touch installed code and clean up staging", () => fixture(({ project, directory, installed }) => {
 	mock.method(fs, "copyFileSync", () => { throw Error("synthetic copy failure"); });
 	assert.throws(() => installPluginLocal({ project, pluginsDirectory: directory }), /copy failure/);
@@ -138,15 +146,41 @@ it("if rollback itself fails, retains and reports the previous dist backup rathe
 }));
 it("the documented npm command builds and installs without a checkout, and build failure prevents installation", () => fixture(({ root, project, directory, installed, write }) => {
 	fs.mkdirSync(path.join(project, "scripts")); fs.copyFileSync(helper, path.join(project, "scripts/install-plugin-local.mjs"));
-	write("source project/package.json", JSON.stringify({ private: true, scripts: { build: 'node -e "process.exit(Number(process.env.FAIL_BUILD || 0))"', "install:local": "npm run build && node scripts/install-plugin-local.mjs" } }));
+	const install = "node scripts/install-plugin-local.mjs --build";
+	const guide = fs.readFileSync(path.resolve(import.meta.dirname, "../docs/plugin-authoring.md"), "utf8");
+	assert.ok(guide.includes(`"install:local": "${install}"`));
+	write("source project/package.json", JSON.stringify({ private: true, scripts: { build: "node scripts/build.mjs", "install:local": install } }));
+	write("source project/scripts/build.mjs", `import fs from 'node:fs';
+		const failed = process.env.FAIL_BUILD === "1";
+		fs.writeFileSync("dist/main.js", failed ? "partial output" : "fresh build");
+		if (failed) process.exitCode = 1;`);
 	const npm = process.env.npm_execpath;
 	assert.ok(npm, "test must run under npm");
-	const execute = (fail: string) => spawnSync(process.execPath, [npm, "run", "install:local", "--", directory], { cwd: project, encoding: "utf8", env: { ...process.env, HOME: root, FAIL_BUILD: fail } });
+	const execute = (fail: string, target = directory) => spawnSync(process.execPath, [npm, "run", "install:local", "--", target], { cwd: project, encoding: "utf8", env: { ...process.env, HOME: root, FAIL_BUILD: fail } });
 	const failed = execute("1"); assert.equal(failed.status, 1, failed.stderr); unchanged(installed);
+	assert.equal(fs.readFileSync(path.join(project, "dist/main.js"), "utf8"), "partial output");
 	const success = execute("0"); assert.equal(success.status, 0, success.stderr);
 	assert.match(success.stdout, /Installed:/);
+	assert.equal(fs.readFileSync(path.join(installed, "dist/main.js"), "utf8"), "fresh build");
 	assert.equal(fs.readFileSync(path.join(installed, "dist/assets/chunk.js"), "utf8"), "new asset");
 	assert.equal(fs.readFileSync(path.join(installed, "data/private.json"), "utf8"), "installed data");
+	const literal = path.join(root, "课程 ^ Profile", "plugins");
+	fs.mkdirSync(literal, { recursive: true });
+	const special = execute("0", literal);
+	assert.equal(special.status, 0, special.stderr);
+	assert.equal(fs.readFileSync(path.join(literal, "test-plugin/dist/main.js"), "utf8"), "fresh build");
 	const missing = spawnSync(process.execPath, [helper], { cwd: project, encoding: "utf8" });
 	assert.equal(missing.status, 1); assert.match(missing.stderr, /Usage:/);
+}));
+it("keeps the built-only CLI and rejects incomplete build requests before touching the installation", () => fixture(({ project, directory, installed }) => {
+	const env = { ...process.env };
+	delete env.npm_execpath;
+	const run = (...args: string[]) => spawnSync(process.execPath, [helper, ...args], { cwd: project, encoding: "utf8", env });
+	for (const args of [["--build"], ["--build", directory], ["--build", directory, "extra"]]) {
+		assert.equal(run(...args).status, 1);
+		unchanged(installed);
+	}
+	const direct = run(directory);
+	assert.equal(direct.status, 0, direct.stderr);
+	assert.equal(fs.readFileSync(path.join(installed, "dist/assets/chunk.js"), "utf8"), "new asset");
 }));
