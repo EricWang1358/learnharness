@@ -15,6 +15,7 @@ export interface Book {
   publish(snap: Submission, target?: string): string;
   publishPlugin(snap: Submission, previousHash?: string, replacedHash?: string): { course: string; hash?: string };
   pluginMatches(source: string, hash?: string): boolean;
+  checkPluginPage(items: { snap: Submission; hash?: string }[]): ("new" | "confirmed" | "stored")[];
   batchPlugins(run: (batch: Pick<Book, "publishPlugin"> & { afterCommit(fn: () => void): void }) => void): void;
   version(id: string): string | undefined;
   view(id: string, exclude?: string): History | undefined;

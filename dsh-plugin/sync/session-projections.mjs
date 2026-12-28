@@ -46,7 +46,12 @@ export function createSessionProjections() {
     const same=prior?.ticket===ticket
     const replace=!same && prior?.revision===snap.revision && prior.directory===snap.directory
     const {course,hash}=book.publishPlugin(snap,same?prior.hash:undefined,replace?prior.hash:undefined)
-    const confirm=()=>{session.confirmed=hash?{ticket,hash,revision:snap.revision,directory:snap.directory}:undefined}
+    // A legacy shared journal may still need replay before we know which
+    // card it reviewed. Keep only the last verified comparison point. It
+    // cannot acknowledge the new ticket or replace a changed database hash.
+    const confirm=()=>{
+      session.confirmed=hash?{ticket,hash,revision:snap.revision,directory:snap.directory}:replace?prior:undefined
+    }
     if(book.afterCommit)book.afterCommit(confirm)
     else confirm()
     return course
