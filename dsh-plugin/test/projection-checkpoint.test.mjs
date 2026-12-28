@@ -133,3 +133,27 @@ test('a throwing audit callback leaves the checkpoint retryable and never replay
   assert.deepEqual(audit.map(item=>item.row),[3,4])
   assert.deepEqual(accepted,project(input))
 })
+
+test('a successful variation closes only its own failed attempts, including pre-checkpoint help',()=>{
+  const {result}=prefixes([
+    teacher(1,quiz),user(2,'【我还不会 #1】'),teacher(3,'先看个位。'),
+    user(4,'【复测 #1】'),teacher(5,retest),answer(6,5),teacher(7,fail),
+    teacher(8,quiz),answer(9,8),teacher(10,fail),
+    user(11,'【复测 #5】'),teacher(12,retest),user(13,'【我还不会 #12】'),teacher(14,'先估算。'),
+    user(15,'【复测 #12】'),teacher(16,retest),answer(17,16),teacher(18,pass),
+  ])
+  assert.deepEqual(result.questions.filter(q=>q.passed).map(q=>q.id),[1,5,12])
+  assert.deepEqual(result.missed.map(q=>q.id),[8])
+  assert.equal(result.questions.at(-1).status,'正确')
+})
+
+test('late grading of an earlier variation does not pass a different pending root',()=>{
+  const {result}=prefixes([
+    teacher(1,quiz),answer(2,1),teacher(3,fail),
+    user(4,'【复测 #1】'),teacher(5,retest),answer(6,5),teacher(7,quiz),
+    user(8,'【我还不会 #7】'),teacher(9,'继续练习。'),
+    user(10,'【补充批改 #5】'),teacher(11,pass),
+  ])
+  assert.deepEqual(result.questions.filter(q=>q.passed).map(q=>q.id),[1])
+  assert.deepEqual(result.missed.map(q=>q.id),[7])
+})
