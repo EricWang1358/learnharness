@@ -57,8 +57,9 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	const binding = useQuestionSubmitBinding();
 	const problem = useMemo(() => retestProblem(detail), [detail]);
 	const { choices, thinkFirst } = problem;
+	const draftKey = JSON.stringify([detail.course, detail.id, detail.questionVersion]);
 	const [draft, set] = useState(() => {
-		const cached = drafts.get(detail.id);
+		const cached = drafts.get(draftKey);
 		return cached && cached.time === detail.last?.time ? cached : fresh(detail);
 	});
 	const [variant, edit] = useState<string>();
@@ -80,7 +81,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 		destination: "explicit", enabled: !reading && !reviewing && detail.kind !== "plugin",
 		append: (text, separator) => set(d => ({ ...d, answer: joinDictation(d.answer, text, separator, input.current) })),
 	});
-	useEffect(() => { drafts.set(detail.id, draft); }, [detail.id, drafts, draft]);
+	useEffect(() => { drafts.set(draftKey, draft); }, [draftKey, drafts, draft]);
 	useEffect(() => {
 		const active = document.activeElement;
 		const field = input.current;
@@ -116,7 +117,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 		w.show(); close(); router.push(retestSource(detail));
 	});
 	const record = (outcome: RetestOutcome, revise = false) => guarded(async () => {
-		const result = await workspaceRequest<RetestItem>({ ...coordinates, action: "retest-record", outcome,
+		const result = await workspaceRequest<RetestItem>({ ...coordinates, action: "retest-record", outcome, questionVersion: detail.questionVersion,
 			answer: outcome === "skipped" ? undefined : response || undefined, expected: detail.last?.time ?? null });
 		if (result.pendingRetests !== undefined) w.reportRetestSync(result.course, result.pendingRetests);
 		commit(result);
@@ -169,6 +170,9 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 					{showDraft && <button className="ds-link" data-testid="retest-variant" disabled={locked} onClick={changeProblem}>
 						<Shuffle size={14} />{t("换个条件")}</button>}
 				</div>
+				{!!detail.retained?.length && !showAnswer && (skipped || detail.kind === "plugin"
+					? <RetainedRecords rows={detail.retained} />
+					: <p className="ds-retest-context">{t("有未计分的本机记录。可在对照答案时查看。")}</p>)}
 				{detail.context && <div className="ds-retest-context"><HostMarkdown text={detail.context} passiveLinks /></div>}
 				<ProblemFigure statement={detail.question} caseMaterial={detail.context} attachments={detail.attachments} chatId={detail.course} />
 				<div className="lh-question-text ds-retest-question"><HostMarkdown text={problem.prompt} passiveLinks /></div>
@@ -248,6 +252,20 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	</section>;
 }
 
+function RetainedRecords({ rows }: { rows: RetestDetail["retained"] }) {
+	const t = useUiText();
+	if (!rows?.length) return null;
+	return <details data-testid="retest-retained">
+		<summary>{t("查看未计分的本机记录")}</summary>
+		<p>{t("这些旧记录可能已订正，或属于同一题号下的其他题目。仅供核对，不影响本次成绩。")}</p>
+		{rows.map(({ time, outcome, answer }, i) =>
+			<section key={time + "-" + i}>
+				<h4>{t(({ independent: "独立答对", assisted: "借助提示答对", skipped: "已跳过", incorrect: "仍需复测" } as const)[outcome])}</h4>
+				{answer && <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{answer}</div>}
+			</section>)}
+	</details>;
+}
+
 function Comparison({ detail, problem, response, previous }: {
 	detail: RetestDetail; problem: RetestProblem; response?: string; previous?: string;
 }) {
@@ -260,6 +278,7 @@ function Comparison({ detail, problem, response, previous }: {
 	] as const;
 	return <>
 		{!key && !detail.solution && !detail.verdict && <p>{t("原课没有保存参考解答。可回到原题核实，或保留到下次复测。")}</p>}
+		<RetainedRecords rows={detail.retained} />
 		{rows.map(([title, body]) => body && <section key={title}>
 			<h4>{t(title)}</h4>
 			<div><HostMarkdown text={body} passiveLinks /></div>

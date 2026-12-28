@@ -265,6 +265,6 @@ function Detail({ item, space, drafts, saved, preview, ...controls }: DetailProp
 			: <p role="status">{t("读取中…")}</p>}
 	</div>;
 	if (preview) return <RetestPreview detail={detail} locked={controls.locked} {...preview} />;
-	return <RetestCard {...controls} space={space} detail={detail} drafts={drafts} reload={reload}
+	return <RetestCard key={detail.questionVersion ?? detail.id} {...controls} space={space} detail={detail} drafts={drafts} reload={reload}
 		commit={result => { show({ ...detail, status: result.status, last: result.last, pendingRetests: result.pendingRetests }); saved(); }} />;
 }

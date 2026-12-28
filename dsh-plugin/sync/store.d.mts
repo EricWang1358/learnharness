@@ -1,4 +1,4 @@
-import type { History, Review, Submission, Summary } from "./schema.mjs";
+import type { Attempt, History, Review, Submission, Summary } from "./schema.mjs";
 
 export interface Book {
   byPath(directory: string): string | undefined;
@@ -9,6 +9,8 @@ export interface Book {
   publishNoteBatch(directories: string[]): Map<string, string | null>;
   refreshNotes(id: string, directory: string): void;
   reviews(id: string): Record<string, Review>;
+  reviewState(id: string, local: Record<string, Review>, bindings?: Record<string, string>): { reviews: Record<string, Review>; revoked: string[] };
+  deliverReview(id: string, key: string, value: Review, binding?: string): Review | undefined;
   corrections(id: string): { serial: number; action: "pending" | "correct" | "undo" | "keep";
     time: number; question: string; alternate: string; answer?: string }[];
   decide(id: string, version: string, serial: number, decision: "correct" | "keep" | "undo"): void;
@@ -22,6 +24,7 @@ export interface Book {
   review(id: string, key: string, value: Review, expected?: number | null): Review;
 }
 export function digest(value: string): string;
+export function exerciseVersion(attempt: Attempt): string;
 export function workspaceKey(root: string): string;
 export function noteSource(directory: string): string;
 export function noteFolder(root: string, relative: string): string | undefined;

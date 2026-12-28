@@ -4,10 +4,17 @@ import type { Book } from "../../dsh-plugin/sync/store.mjs";
 import type { RetestAttempt, RetestOutcome } from "../core/dsh-workspace.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "../store/atomic-write.ts";
 import { CourseError, hashText, requireCourse, type CourseDirectory } from "./dsh-workspaces.ts";
-import { reviewIndex, syncEnabled, useCourseBook } from "./dsh-sync-book.ts";
+import { reviewState, syncEnabled, useCourseBook } from "./dsh-sync-book.ts";
 
 type Attempts = Record<string, RetestAttempt>;
-type Journal = { attempts: Attempts; pending: string[]; superseded: string[] };
+type Journal = {
+	attempts: Attempts;
+	pending: string[];
+	superseded: string[];
+	retained?: Record<string, RetestAttempt[]>;
+	/** Optional for pre-upgrade files and desktop exercises whose IDs already include the full identity. */
+	bindings?: Record<string, string>;
+};
 const attemptFile = (directory: CourseDirectory, course: string) =>
 	path.join(/* turbopackIgnore: true */ directory.folder, "retest-" + hashText(course) + ".json");
 
@@ -36,7 +43,14 @@ export function retestJournal(directory: CourseDirectory, course: string): Journ
 				ids.every(id => validRetestId(id) && Object.hasOwn(data.attempts, id));
 			if (validKeys(pending) && validKeys(superseded)) {
 				const waiting = new Set(pending);
-				if (!superseded.some(id => waiting.has(id))) return { attempts: data.attempts, pending: [...waiting], superseded };
+				const retained = data.retained;
+				const validHistory = retained === undefined || (retained && typeof retained === "object" && !Array.isArray(retained)
+					&& Object.entries(retained).every(([id, rows]) => validRetestId(id) && Array.isArray(rows) && rows.every(validAttempt)));
+				const bindings = data.bindings;
+				const validBindings = bindings === undefined || (bindings && typeof bindings === "object" && !Array.isArray(bindings)
+					&& Object.entries(bindings).every(([id, stamp]) => Object.hasOwn(data.attempts, id) && validRetestId(stamp)));
+				if (validBindings && validHistory && !superseded.some(id => waiting.has(id)))
+					return { attempts: data.attempts, pending: [...waiting], superseded, ...(retained && { retained }), ...(bindings && { bindings }) };
 			}
 		}
 	} catch { /* Do not overwrite unreadable local answers. */ }
@@ -60,19 +74,45 @@ export function localRetests(directory: CourseDirectory, course: string): Attemp
 	return attempts;
 }
 
-export function readRetests(directory: CourseDirectory, course: string): Attempts {
-	const attempts = localRetests(directory, course);
-	for (const [id, review] of Object.entries(reviewIndex(directory, course))) {
+// A correction applies only to the exact withdrawn result, including
+// locally delivered v1 copies which no longer have a pending marker.
+function resolveRetests(directory: CourseDirectory, course: string, journal: Journal) {
+	const shared = reviewState(directory, course, journal.attempts, journal.bindings);
+	const hidden = new Set([...journal.superseded, ...(shared?.revoked ?? [])]);
+	const attempts = { ...journal.attempts };
+	for (const id of hidden) delete attempts[id];
+	for (const [id, review] of Object.entries(shared?.reviews ?? {})) {
 		if (authoritative(attempts[id], review)) attempts[id] = review;
 	}
-	return attempts;
+	return { attempts, hidden };
+}
+
+export function readRetests(directory: CourseDirectory, course: string): Attempts {
+	return resolveRetests(directory, course, retestJournal(directory, course)).attempts;
+}
+
+// An old superseded marker does not establish the identity of the current
+// exercise. Only its explicit detail view can show the displaced answer.
+function retainedFor(journal: Journal, id: string, hidden: Set<string>, last?: RetestAttempt) {
+	const rows = journal.retained?.[id] ?? [];
+	const local = journal.attempts[id];
+	if (!hidden.has(id) || !local || (last && sameAttempt(last, local)) || rows.some(row => sameAttempt(row, local))) return rows;
+	return [...rows, local];
+}
+
+export function retestHistory(directory: CourseDirectory, course: string, id: string) {
+	const journal = retestJournal(directory, course);
+	const { attempts, hidden } = resolveRetests(directory, course, journal);
+	const last = attempts[id];
+	const retained = retainedFor(journal, id, hidden, last);
+	return { last, retained: retained.map(({ time, outcome, answer }) => ({ time, outcome, ...(answer !== undefined && { answer }) })) };
 }
 
 function sameAttempt(a: RetestAttempt, b: RetestAttempt) {
 	return a.time === b.time && a.outcome === b.outcome && a.answer === b.answer;
 }
 
-/** No chat export is needed. Book.review verifies the question in this
+/** No chat export is needed. Book.deliverReview verifies the question in this
  * course, rechecks for competing writes under lock and returns the winner.
  * A crash before the second atomic write leaves a safe, idempotent retry. */
 export function deliverRetests(directory: CourseDirectory, course: string, journal: Journal, book: Book, key: string) {
@@ -81,10 +121,11 @@ export function deliverRetests(directory: CourseDirectory, course: string, journ
 	for (const id of journal.pending) {
 		const attempt = journal.attempts[id]!;
 		try {
-			const previous = shared[id];
-			// Even two independent passes can differ. A later genuine pass
-			// supersedes a historical attribution still awaiting review.
-			if (!previous || previous.time < attempt.time) shared[id] = book.review(key, id, attempt);
+			// Only the transaction can tell a prior winner from a user
+			// correction. An absent question still throws and stays pending.
+			const winner = book.deliverReview(key, id, attempt, journal.bindings?.[id]);
+			if (winner) shared[id] = winner;
+			else delete shared[id];
 			delivered.add(id);
 		} catch (error) {
 			// Do not pay SQLite's busy timeout once per queued answer.
@@ -98,10 +139,11 @@ export function deliverRetests(directory: CourseDirectory, course: string, journ
 		const current = retestJournal(directory, course);
 		const pending = current.pending.filter(id => {
 			const local = current.attempts[id]!;
-			if (!delivered.has(id) || !sameAttempt(local, journal.attempts[id]!)) return true;
+			if (!delivered.has(id) || !sameAttempt(local, journal.attempts[id]!)
+				|| current.bindings?.[id] !== journal.bindings?.[id]) return true;
 			// Retain the original local evidence, but never resurrect it on
 			// disconnect, nor copy a later withdrawn remote result locally.
-			if (!sameAttempt(local, shared[id]!)) current.superseded.push(id);
+			if (!shared[id] || !sameAttempt(local, shared[id])) current.superseded.push(id);
 			return false;
 		});
 		if (pending.length !== current.pending.length) writeJournal(directory, course, { ...current, pending });
@@ -116,14 +158,13 @@ export function pendingRetestCount(directory: CourseDirectory, course: string) {
 
 /** Synchronous read/check/replace on the desktop server. Replaying a save
  * after a lost response has no effect, even with the old comparison token. */
-export function saveRetest(directory: CourseDirectory, course: string, id: string, input: Record<string, unknown>): RetestAttempt {
+export function saveRetest(directory: CourseDirectory, course: string, id: string, input: Record<string, unknown>, binding?: string): RetestAttempt {
 	const { outcome, answer, expected } = input;
 	requireCourse(validRetestId(id) && validOutcome(outcome) && validAnswer(answer)
 		&& (expected == null || Number.isSafeInteger(expected)), "复测结果无效。");
 	const journal = retestJournal(directory, course);
-	const shared = reviewIndex(directory, course)[id];
-	const local = journal.superseded.includes(id) ? undefined : journal.attempts[id];
-	const last = shared && authoritative(local, shared) ? shared : local;
+	const { attempts, hidden } = resolveRetests(directory, course, journal);
+	const last = attempts[id];
 	let next: RetestAttempt;
 	if (last?.outcome === outcome && last.answer === answer) {
 		if (!journal.pending.includes(id)) return last;
@@ -132,6 +173,10 @@ export function saveRetest(directory: CourseDirectory, course: string, id: strin
 		requireCourse(last?.outcome !== "independent" && (expected === undefined || expected === (last?.time ?? null)),
 			"这道题的复测结果已更新，请刷新后重试。", 409);
 		next = { time: Math.max(Date.now(), (last?.time ?? 0) + 1), outcome, ...(typeof answer === "string" && { answer }) };
+		const retained = retainedFor(journal, id, hidden, last);
+		if (retained.length) (journal.retained ??= {})[id] = retained;
+		if (binding) (journal.bindings ??= {})[id] = binding;
+		else if (journal.bindings) delete journal.bindings[id];
 		journal.attempts[id] = next;
 		journal.superseded = journal.superseded.filter(key => key !== id);
 		if (!journal.pending.includes(id)) journal.pending.push(id);
@@ -141,6 +186,7 @@ export function saveRetest(directory: CourseDirectory, course: string, id: strin
 		const winner = useCourseBook(directory, course, (book, key) => deliverRetests(directory, course, journal, book, key)[id]);
 		if (winner && !journal.pending.includes(id)) return winner;
 	} catch { /* The durable marker remains until a later refresh confirms delivery. */ }
+	requireCourse(journal.pending.includes(id), "复测题目已变化，请刷新后核对本机记录。", 409);
 	return next;
 }
 

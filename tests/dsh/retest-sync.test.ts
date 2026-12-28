@@ -63,7 +63,7 @@ function fixture(t: TestContext) {
 	};
 	const file = join(directory.folder, "retest-" + hashText(course) + ".json");
 	const legacy = (attempts: Record<string, RetestAttempt>) => fs.writeFileSync(file, JSON.stringify({ version: 1, attempts }));
-	return { root, course, first, second, save, bridge, book, key, lock, legacy, file, passed, directory, chats, snap };
+	return { root, course, first, second, save, bridge, book, key, lock, legacy, file, passed, directory, chats, snap, request };
 }
 
 test("a locked library leaves one durable pending review and a single refresh delivers it without a desktop message", t => {
@@ -163,4 +163,205 @@ test("a malformed delivery journal is reported and never replaced", t => {
 	assert.throws(() => save(first), /无法读取本课复测记录/u);
 	assert.equal(fs.readFileSync(file, "utf8"), original);
 	assert.deepEqual(book(b => b.reviews(key)), {});
+});
+
+for (const time of [10, 20, 40]) for (const outcome of ["assisted", "incorrect", "skipped", "independent"] as const)
+	test("desktop " + outcome + " at " + time + " survives retraction of the provisional plugin result after delivery", t => {
+		const { first, course, directory, snap, book, key, legacy, bridge, file } = fixture(t);
+		const plugin = { ...snap, source: hashText("plugin/shared"), projection: 3 as const, revision: 1, attempts: [],
+			reviews: [{ id: first, review: { time: 20, outcome: "independent" as const, answer: "插件已答" } }] };
+		book(b => b.publish(plugin));
+		const local: RetestAttempt = { time, outcome, answer: "离线作答" };
+		legacy({ [first]: local });
+		assert.deepEqual(bridge.refresh().pendingRetests, {});
+		assert.equal(book(b => b.reviews(key)[first]?.answer), "插件已答");
+		assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).attempts[first], local);
+		book(b => b.publish({ ...plugin, revision: 2, reviews: [] }));
+		assert.deepEqual(bridge.refresh().pendingRetests, {});
+		assert.deepEqual(readRetests(directory, course)[first], local);
+		assert.deepEqual(book(b => b.reviews(key)[first]), local);
+	});
+
+// In v1 the superseded array contains only question IDs. A retired plugin
+// proof is not evidence that this particular local answer belongs to the
+// current question. Preserve the answer for explicit review, never replay
+// it into an empty book based only on a reused key.
+for (const history of ["withdrawal", "replacement", "learner-correction"] as const)
+	test("a legacy superseded desktop answer needs confirmation after " + history, t => {
+		const { first, course, directory, snap, book, key, bridge, file } = fixture(t);
+		const local: RetestAttempt = { time: 40, outcome: "assisted", answer: "曾经需要提示" };
+		const plugin = { ...snap, source: hashText("plugin/shared"), projection: 3 as const, revision: 1, attempts: [],
+			reviews: [{ id: first, review: { time: 20, outcome: "independent" as const, answer: "旧复测" } }] };
+		book(b => b.publish(plugin));
+		fs.writeFileSync(file, JSON.stringify({ version: 1, attempts: { [first]: local }, pending: [], superseded: [first] }));
+		book(b => b.publish({ ...plugin, revision: 2, reviews: [] }));
+		if (history === "replacement") {
+			book(b => b.publish({ ...snap, revision: 2,
+				attempts: [{ ...snap.attempts[0]!, question: "同一序号的另一题" }, snap.attempts[1]!] }));
+		}
+		if (history === "learner-correction") {
+			const wrong: RetestAttempt = { time: 30, outcome: "independent", answer: "另一题作答" };
+			book(b => {
+				b.publish({ ...snap, revision: 2, attempts: [{ ...snap.attempts[0]!, review: wrong }, snap.attempts[1]!] });
+				b.publish({ ...snap, revision: 2, projection: 3, attempts: [...snap.attempts,
+					{ id: hashText("different"), time: wrong.time, question: "另一题", grade: "correct", answer: wrong.answer }] });
+				const entry = b.corrections(key)[0]!;
+				assert.equal(entry.action, "pending");
+				b.decide(key, b.version(key)!, entry.serial, "correct");
+			});
+		}
+		assert.equal(book(b => b.reviews(key)[first]), undefined);
+		const version = book(b => b.version(key));
+		for (let i = 0; i < 2; i++) {
+			assert.deepEqual(bridge.refresh().pendingRetests, {});
+			assert.equal(readRetests(directory, course)[first], undefined);
+			assert.equal(book(b => b.reviews(key)[first]), undefined);
+			assert.equal(book(b => b.version(key)), version);
+			assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).attempts[first], local);
+		}
+		if (history === "learner-correction") assert.equal(book(b => b.corrections(key)[0]?.action), "correct");
+	});
+
+test("a user correction cannot be undermined by stale offline redelivery of exactly the withdrawn record", t => {
+	const { first, course, directory, snap, book, key, bridge, legacy, file } = fixture(t);
+	const wrong: RetestAttempt = { time: 30, outcome: "independent", answer: "另一题作答" };
+	book(b => {
+		b.publish({ ...snap, revision: 2, attempts: [{ ...snap.attempts[0]!, review: wrong }, snap.attempts[1]!] });
+		b.publish({ ...snap, revision: 2, projection: 3, attempts: [...snap.attempts,
+			{ id: hashText("different"), time: wrong.time, question: "另一题", grade: "correct", answer: wrong.answer }] });
+		const entry = b.corrections(key)[0]!;
+		assert.equal(entry.action, "pending");
+		b.decide(key, b.version(key)!, entry.serial, "correct");
+	});
+	legacy({ [first]: wrong });
+	const firstRefresh = bridge.refresh();
+	const secondRefresh = bridge.refresh();
+	const local = readRetests(directory, course)[first];
+	const shared = book(b => b.reviews(key)[first]);
+	const record = JSON.parse(fs.readFileSync(file, "utf8"));
+	assert.deepEqual(firstRefresh.pendingRetests, {});
+	assert.equal(shared, undefined);
+	assert.deepEqual(record.attempts[first], wrong);
+	assert.equal(local, undefined);
+	assert.deepEqual(secondRefresh.pendingRetests, {});
+});
+
+test("a delivered v1 record respects an explicit correction, undo and a genuinely new result", t => {
+	const { first, course, directory, snap, book, key, file, save } = fixture(t);
+	const wrong: RetestAttempt = { time: 30, outcome: "independent", answer: "另一题作答" };
+	fs.writeFileSync(file, JSON.stringify({ version: 1, attempts: { [first]: wrong }, pending: [] }));
+	book(b => {
+		b.publish({ ...snap, revision: 2, attempts: [{ ...snap.attempts[0]!, review: wrong }, snap.attempts[1]!] });
+		b.publish({ ...snap, revision: 2, projection: 3, attempts: [...snap.attempts,
+			{ id: hashText("different"), time: wrong.time, question: "另一题", grade: "correct", answer: wrong.answer }] });
+		b.decide(key, b.version(key)!, b.corrections(key)[0]!.serial, "correct");
+	});
+	assert.equal(readRetests(directory, course)[first], undefined);
+	book(b => b.decide(key, b.version(key)!, b.corrections(key)[0]!.serial, "undo"));
+	assert.deepEqual(readRetests(directory, course)[first], wrong);
+	book(b => b.decide(key, b.version(key)!, b.corrections(key)[0]!.serial, "correct"));
+	assert.equal(save(first).last?.answer, "完成");
+});
+
+test("a displaced answer remains available in detail only, even after a fresh retest", t => {
+	const { request, course, first, file, save, passed, bridge } = fixture(t);
+	const displaced = { time: 15, answer: "旧版保留的原文", outcome: "assisted" };
+	fs.writeFileSync(file, JSON.stringify({ version: 1, attempts: { [first]: displaced }, pending: [], superseded: [first] }));
+	const detail = () => request({ action: "retest-detail", course, id: first }) as import("../../src/core/dsh-workspace.ts").RetestDetail;
+	const before = fs.readFileSync(file);
+	assert.equal(detail().last, undefined);
+	assert.deepEqual(detail().retained, [displaced]);
+	assert.deepEqual(fs.readFileSync(file), before);
+	assert.ok(!JSON.stringify(request({ action: "retest-list", status: "pending" })).includes(displaced.answer));
+	assert.equal(save(first).last?.answer, "完成");
+	assert.deepEqual(detail().retained, [displaced]);
+	assert.ok(!JSON.stringify(passed()).includes(displaced.answer));
+	assert.ok(!JSON.stringify(bridge.refresh()).includes(displaced.answer));
+});
+
+test("an unrelated current grade must not erase a displaced desktop answer on the next submission", t => {
+	const { request, course, first, second, file, passed, bridge, book, snap } = fixture(t);
+	const displaced = { time: 15, answer: "早期桌面作答", outcome: "assisted" } satisfies RetestAttempt;
+	fs.writeFileSync(file, JSON.stringify({ version: 1, attempts: { [first]: displaced }, pending: [], superseded: [first] }));
+	const detail = (id = first) => request({ action: "retest-detail", course, id }) as import("../../src/core/dsh-workspace.ts").RetestDetail;
+	assert.deepEqual(detail().retained, [displaced]);
+	const current: RetestAttempt = { time: 20, answer: "最新插件作答", outcome: "incorrect" };
+	const plugin = { ...snap, source: hashText("plugin/current"), projection: 3 as const, revision: 1, attempts: [],
+		reviews: [{ id: first, review: current }] };
+	book(b => b.publish(plugin));
+	assert.deepEqual(detail().last, current);
+	const submit = () => request({ action: "retest-record", course, id: first, expected: current.time, outcome: "independent", answer: "本次通过" }) as RetestItem;
+	const accepted = submit();
+	assert.deepEqual(submit().last, accepted.last);
+	book(b => b.publish({ ...plugin, revision: 2, reviews: [] }));
+	assert.deepEqual(bridge.refresh().pendingRetests, {});
+	assert.equal(detail().last?.answer, "本次通过");
+	assert.deepEqual(detail().retained, [displaced]);
+	assert.equal(detail(second).retained, undefined);
+	assert.ok(!JSON.stringify(passed()).includes(displaced.answer));
+});
+
+test("invalid retained history is left intact on refresh and submit", t => {
+	const { file, first, bridge, save } = fixture(t);
+	const original = JSON.stringify({ version: 1, attempts: {}, pending: [], retained: { [first]: [{ time: 10, outcome: "invalid" }] } });
+	fs.writeFileSync(file, original);
+	assert.ok(bridge.refresh().unavailable > 0);
+	assert.throws(() => save(first), /无法读取本课复测记录/u);
+	assert.equal(fs.readFileSync(file, "utf8"), original);
+});
+
+// An offline delivery cannot rely on the native question ID alone. An
+// unreviewed card can be replaced while the desktop is waiting to publish.
+test("an offline desktop answer cannot pass a rewritten plugin question at the same key", t => {
+	const { first, course, request, file, save, lock, bridge, snap, key, book } = fixture(t);
+	const detail = () => request({ action: "retest-detail", course, id: first }) as import("../../src/core/dsh-workspace.ts").RetestDetail;
+	const question = { id: hashText("origin-row"), time: 10, who: "teacher" as const, tag: "question" as const, text: "### 随堂题 · 简答\n2+3？" };
+	const source = { ...snap, revision: 2, projection: 3 as const, rows: [question],
+		attempts: [{ ...snap.attempts[0]!, question: "2+3？" }, snap.attempts[1]!] };
+	book(b => b.publish(source));
+	assert.equal(book(b => b.view(key)!.attempts.find(a => a.id === first)?.question), "2+3？");
+	lock(() => assert.equal(save(first).pendingRetests, 1));
+	assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).pending, [first]);
+	assert.equal(book(b => b.reviews(key)[first]), undefined);
+	book(b => b.publish({ ...source, revision: 3, rows: [{ ...question, text: "### 随堂题 · 简答\n8×7？" }],
+		attempts: [{ ...source.attempts[0]!, question: "8×7？" }, snap.attempts[1]!] }));
+	assert.equal(book(b => b.view(key)!.attempts.find(a => a.id === first)?.question), "8×7？");
+	bridge.refresh();
+	assert.equal(book(b => b.reviews(key)[first]), undefined);
+	assert.equal(detail().last, undefined);
+	assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).attempts[first].answer, "完成");
+});
+
+test("a stale desktop card and a queued answer both require the original option order", t => {
+	const { first, course, request, file, lock, bridge, snap, key, book } = fixture(t);
+	const detail = () => request({ action: "retest-detail", course, id: first }) as import("../../src/core/dsh-workspace.ts").RetestDetail;
+	const setOptions = (revision: number, options: string[]) => book(b => b.publish({
+		...snap, revision, projection: 3, attempts: [{ ...snap.attempts[0]!, options, multiple: false }],
+		rows: [{ id: hashText("question"), time: 10, who: "teacher", text: options.join(" "), tag: "question" }],
+	}));
+	setOptions(2, ["4", "5"]);
+	const version = detail().questionVersion;
+	assert.ok(version);
+	const send = () => request({ action: "retest-record", course, id: first, expected: null, questionVersion: version,
+		outcome: "independent", answer: "B. 5" }) as RetestItem;
+	lock(() => assert.equal(send().pendingRetests, 1));
+	const before = fs.readFileSync(file);
+	setOptions(3, ["5", "4"]);
+	assert.notEqual(detail().questionVersion, version);
+	assert.equal(detail().last, undefined);
+	assert.throws(send, /题目已变化/u);
+	assert.deepEqual(fs.readFileSync(file), before);
+	assert.deepEqual(bridge.refresh().pendingRetests, {});
+	assert.ok(!book(b => b.reviews(key)[first]));
+	assert.equal(detail().retained?.[0]?.answer, "B. 5");
+	assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).superseded, [first]);
+});
+
+test("a newer source without an exercise edit can still accept a queued answer", t => {
+	const { first, course, lock, save, bridge, snap, key, book } = fixture(t);
+	lock(() => assert.equal(save(first).pendingRetests, 1));
+	book(b => b.publish({ ...snap, revision: 2, attempts: [{ ...snap.attempts[0]!, feedback: "更新的解析" }] }));
+	const result = bridge.refresh();
+	assert.equal(result.pendingRetests[course], undefined);
+	assert.equal(book(b => b.reviews(key)[first]?.answer), "完成");
 });

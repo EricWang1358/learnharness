@@ -45,9 +45,10 @@ export function recordProof(db,course,key,review,origin,written,prior) {
         .run(course,key,JSON.stringify(prior))
     }
   }
-  // A later, independent desktop retest must survive a retraction even
-  // when the older pass won the normal first-pass ordering rule.
-  if(!origin && (written || review.outcome!=='independent'))return
+  // Keep competing desktop evidence of every outcome while a plugin
+  // owns the winner. A desktop winner lives directly in the review row.
+  if(!origin && (written || !db.prepare("SELECT 1 FROM review_proof WHERE course=? AND question=? AND state='winner'")
+    .get(course,key)))return
   db.prepare(`INSERT INTO review_proof(source,course,question,hash,value,state) VALUES(?,?,?,?,?,?)
     ON CONFLICT(source,course,question,value) DO UPDATE SET hash=excluded.hash,
     state=CASE WHEN state='winner' THEN state ELSE excluded.state END`)
