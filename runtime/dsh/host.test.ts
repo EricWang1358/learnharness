@@ -35,25 +35,84 @@ test("H51a: native images project into classroom input once and survive reopen",
 	assert.match(JSON.stringify(requests[1]!.messages), /data:image\/webp/);
 });
 
+// Fork requests can reach the tutor before the original session's request.
+const forkTurns = ["shared question", "empty fork question", "unfinished question", "branch question",
+	"restored branch", "native pending", "classroom peer"] as const;
+type ForkTurn = typeof forkTurns[number];
+
+function forkTutor() {
+	const parent = Promise.withResolvers<void>();
+	const native = Promise.withResolvers<void>();
+	const seen = new Map<ForkTurn, number>();
+	async function* after(started: Promise<void>, content: string) {
+		// The child must not finish (and cancel its parent) before the parent
+		// has reached the tutor. Keep the requests concurrent, in either order.
+		await started;
+		yield { content };
+	}
+	function reply(index: number, messages: unknown[]) {
+		// A system reminder on the wire can follow the last learner input.
+		for (const message of messages.toReversed()) {
+			if (!message || typeof message !== "object" || !("role" in message) || message.role !== "user") continue;
+			const text = JSON.stringify(message);
+			const turn = forkTurns.find(value => text.includes(JSON.stringify(value)));
+			if (!turn) continue;
+			if (seen.has(turn)) return "Unexpected duplicate turn";
+			seen.set(turn, index - 1);
+			switch (turn) {
+				case "shared question": return "shared answer";
+				case "empty fork question": return "empty fork answer";
+				case "unfinished question": parent.resolve(); return;
+				case "branch question": return { stream: after(parent.promise, "branch answer") };
+				case "restored branch": return "restored answer";
+				case "native pending": native.resolve(); return;
+				case "classroom peer": return { stream: after(native.promise, "peer answer") };
+			}
+		}
+		return "Unexpected turn";
+	}
+	return { reply, seen };
+}
+
+test("the fork tutor holds early branch and peer replies until the corresponding parent arrives", async () => {
+	const { reply, seen } = forkTutor();
+	const send = (turn: ForkTurn) => reply(seen.size + 1, [{ role: "user", content: turn }, { role: "user", content: "reminder" }]);
+	for (const [child, parent, answer] of [
+		["branch question", "unfinished question", "branch answer"],
+		["classroom peer", "native pending", "peer answer"],
+	] as const) {
+		const response = send(child);
+		assert.ok(typeof response === "object");
+		let resolved = false;
+		const content = response.stream.next().then(value => { resolved = true; return value; });
+		await new Promise<void>(resolve => setImmediate(resolve));
+		assert.equal(resolved, false);
+		assert.equal(send(parent), undefined);
+		assert.deepEqual(await content, { value: { content: answer }, done: false });
+	}
+});
+
 test("H45: fork only the settled classroom prefix and resume the branch independently", { timeout: 75_000 }, async t => {
-	const { home, env, requests } = await tutorFixture(t, index =>
-		["shared answer", "empty fork answer", undefined, "branch answer", "restored answer", undefined, "peer answer"][index - 1]);
+	const { reply, seen } = forkTutor();
+	const { home, env, requests } = await tutorFixture(t, reply);
 	await promisify(execFile)(process.execPath, [join(import.meta.dirname, "fork.fixture.ts")], {
 		cwd: home, env, timeout: 60_000, windowsHide: true, signal: t.signal,
 	});
 	assert.equal(requests.length, 7);
-	assert.match(JSON.stringify(requests[6]!.messages), /restored answer.*classroom peer/);
-	assert.doesNotMatch(JSON.stringify(requests[6]!.messages), /native pending/);
-	assert.doesNotMatch(JSON.stringify(requests[1]!.messages), /shared question|shared answer/);
-	for (const step of [3, 4]) {
-		const history = JSON.stringify(requests[step]!.messages);
+	assert.equal(seen.size, 7);
+	const at = (turn: ForkTurn) => requests[seen.get(turn)!]!;
+	assert.match(JSON.stringify(at("classroom peer").messages), /restored answer.*classroom peer/);
+	assert.doesNotMatch(JSON.stringify(at("classroom peer").messages), /native pending/);
+	assert.doesNotMatch(JSON.stringify(at("empty fork question").messages), /shared question|shared answer/);
+	for (const step of ["branch question", "restored branch"] as const) {
+		const history = JSON.stringify(at(step).messages);
 		for (const phrase of ["shared question", "shared answer", "branch question"]) {
 			assert.equal(history.split(phrase).length - 1, 1, phrase);
 		}
 		assert.doesNotMatch(history, /unfinished question|empty fork/);
-		assert.ok(requests[step]!.tools.some(tool => tool.function.name === "web_fetch"));
+		assert.ok(at(step).tools.some(tool => tool.function.name === "web_fetch"));
 	}
-	assert.match(JSON.stringify(requests[4]!.messages), /branch answer/);
+	assert.match(JSON.stringify(at("restored branch").messages), /branch answer/);
 });
 
 test("H1–H7: the real DSH host isolates lessons, retries a step and resumes after process exit", {
