@@ -4,7 +4,7 @@ import { folderDeletionScope, type FolderDeletionScope } from "../core/session-f
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { sourceDirectory } from "./source-organization.ts";
-import { deleteIdleChatRecord, runningWorkBlocker, settleChatsForDeletion } from "./chats.ts";
+import { deleteIdleChatRecord, runningWorkBlocker, settleChatsForDeletion, withChatDeletion } from "./chats.ts";
 import { graphRevision } from "./graph.ts";
 
 export class SourceDeletionError extends Error {
@@ -24,6 +24,18 @@ export function parseSourceDeletion(raw: unknown): SourceDeletionRequest {
 	return result;
 }
 
+function removeSessions(ids: readonly string[], removeTraces: () => void) {
+	const ready = withChatDeletion(ids, removed => {
+		removeTraces();
+		for (const id of ids) {
+			const outcome = deleteIdleChatRecord(id, removed);
+			if (!outcome.ok) throw new SourceDeletionError(outcome.error, outcome.status, outcome.code);
+		}
+		return true;
+	});
+	if (!ready) throw new SourceDeletionError("Could not protect local reviews. Nothing was deleted. Please try again.", 503, "record_not_removed");
+}
+
 /** A single synchronous deletion stretch, after the same global extraction
  * refusal as the old chains-view deletion. No imports or turns are cancelled.
  * Missing entries are harmless on retry after a partially completed I/O failure. */
@@ -38,16 +50,13 @@ export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: 
 	}
 	// Clear the whole selected batch in one graph rewrite. Kept chats lose
 	// coverage/checkpoints too, so their unchanged messages can be re-extracted.
-	deleteSourcesTraces(stores.graphStore, new Set(targets.map((s) => s.id)), "delete-nodes");
-	stores.graphStore.deleteSources(new Set(targets.filter((s) => s.kind === "notes").map((s) => s.id)));
+	const sessions = request.deleteSessions ? targets.filter(entry => entry.kind === "chat").map(entry => entry.id) : [];
+	removeSessions(sessions, () => {
+		deleteSourcesTraces(stores.graphStore, new Set(targets.map((s) => s.id)), "delete-nodes");
+		stores.graphStore.deleteSources(new Set(targets.filter((s) => s.kind === "notes").map((s) => s.id)));
+	});
 	const removed = new Set(request.sourceIds.filter((id) => !directory.sources.some((s) => s.id === id)));
-	for (const entry of targets) {
-		if (entry.kind === "chat" && request.deleteSessions) {
-			const outcome = deleteIdleChatRecord(entry.id);
-			if (!outcome.ok) throw new SourceDeletionError(outcome.error, outcome.status, outcome.code);
-			removed.add(entry.id);
-		} else if (entry.kind !== "chat") removed.add(entry.id);
-	}
+	for (const entry of targets) if (entry.kind !== "chat" || request.deleteSessions) removed.add(entry.id);
 	const state = structuredClone(directory.organization);
 	state.placements = Object.fromEntries(Object.entries(state.placements).filter(([id]) => !removed.has(id)));
 	const remainingSources = new Set(sourceDirectory.read().sources.map((s) => s.id));
@@ -138,11 +147,7 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 		if (running.has(id)) throw blockedIn(title, "extraction_winding_down", "");
 	}
 	const chatIds = new Set(targets.chatIds);
-	deleteSourcesTraces(stores.graphStore, chatIds, mode);
-	for (const id of chatIds) {
-		const outcome = deleteIdleChatRecord(id);
-		if (!outcome.ok) throw new SourceDeletionError(outcome.error, outcome.status, outcome.code);
-	}
+	removeSessions([...chatIds], () => deleteSourcesTraces(stores.graphStore, chatIds, mode));
 	const state = structuredClone(directory.organization);
 	const folderIds = new Set(targets.folderIds);
 	const parentId = targets.parentId;

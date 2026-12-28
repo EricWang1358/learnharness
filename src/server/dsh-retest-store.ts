@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { reviewBatchSize, validReview, type Book } from "../../dsh-plugin/sync/store.mjs";
+import type { ChatRecord } from "../core/contracts/chat.ts";
 import type { RetestAttempt, RetestOutcome } from "../core/dsh-workspace.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "../store/atomic-write.ts";
 import { CourseError, hashText, requireCourse, type CourseDirectory, type SpaceIndex } from "./dsh-workspaces.ts";
@@ -220,6 +221,61 @@ export function saveRetest(directory: CourseDirectory, course: string, id: strin
 	} catch { /* The durable marker remains until a later refresh confirms delivery. */ }
 	requireCourse(journal.pending.includes(id), "复测题目已变化，请刷新后核对本机记录。", 409);
 	return next;
+}
+
+function sourceIdentity(record: ChatRecord) {
+	return hashText(JSON.stringify([record.id, record.createdAt, record.messages?.[0]?.id ?? null]));
+}
+
+/** Guard the whole synchronous deletion batch before graph or job cleanup.
+ * A retained binding prevents re-import. Only confirmed unlinks retire retries.
+ * Keep a failed cleanup fenced across restarts, without modifying the journal. */
+export function prepareRetestDeletion(directory: CourseDirectory, chats: { getChat(id: string): ChatRecord | null }, ids: readonly string[]) {
+	const existing = directory.read();
+	const guards = new Map<string, string>();
+	for (const id of ids) {
+		if (!existing.courses[id]?.spaceId || existing.retiredRetests?.[id]) continue;
+		const record = chats.getChat(id);
+		requireCourse(record?.id === id, "无法确认课程，未执行删除。", 409);
+		guards.set(id, sourceIdentity(record));
+	}
+	if (guards.size) directory.edit(index => {
+		const retired = index.retiredRetests ??= {};
+		requireCourse(typeof retired === "object" && !Array.isArray(retired), "无法确认课程，未执行删除。", 409);
+		for (const [id, marker] of guards) retired[id] = marker;
+	});
+	return {
+		removed(id: string) {
+			guards.delete(id);
+			try { clearRetests(directory, id); }
+			catch (error) { console.warn("[retest] Could not remove the deleted course's retry data", error); }
+		},
+		rollback() {
+			if (guards.size) resumeRetests(directory, guards);
+		},
+	};
+}
+
+function resumeRetests(directory: CourseDirectory, guards: ReadonlyMap<string, string>) {
+	return directory.edit(index => {
+		const retired = index.retiredRetests;
+		if (!retired) return false;
+		let resumed = false;
+		for (const [id, marker] of guards) {
+			if (retired[id] !== marker) continue;
+			delete retired[id];
+			resumed = true;
+		}
+		if (!Object.keys(retired).length) delete index.retiredRetests;
+		return resumed;
+	});
+}
+
+export function restoredRetests(directory: CourseDirectory, course: string, marker: string, record: ChatRecord | null) {
+	if (!record || record.id !== course || !record.createdAt || !Array.isArray(record.messages) || sourceIdentity(record) !== marker) return false;
+	// A matching empty shell alone cannot authorize delivery of a leftover journal.
+	if (!record.messages.length && fs.lstatSync(attemptFile(directory, course), { throwIfNoEntry: false })) return false;
+	return resumeRetests(directory, new Map([[course, marker]]));
 }
 
 export function clearRetests(directory: CourseDirectory, course: string) {

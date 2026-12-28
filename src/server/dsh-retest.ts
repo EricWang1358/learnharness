@@ -251,7 +251,7 @@ function retestScope(directory: CourseDirectory, space: unknown) {
 	}
 	// Replaying a source problem in a practice session must not add the
 	// resulting mistakes back into the picker as fresh source questions.
-	const allows = (id: unknown): id is string => validId(id) && !index.courses[id]?.retestBatch
+	const allows = (id: unknown): id is string => validId(id) && !index.retiredRetests?.[id] && !index.courses[id]?.retestBatch
 		&& (space == null || index.courses[id]?.spaceId === space);
 	return {
 		index, allows,

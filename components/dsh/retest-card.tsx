@@ -54,7 +54,7 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 	const t = useUiText();
 	const w = useWorkspace()!;
 	const sync = w.retestSync[detail.course];
-	const unavailable = sync === "unavailable";
+	const unavailable = sync === "unavailable" || sync === "removed";
 	const router = useRouter();
 	const binding = useQuestionSubmitBinding();
 	const problem = useMemo(() => retestProblem(detail), [detail]);
@@ -233,7 +233,8 @@ export function RetestCard({ detail, space, drafts, close, locked, setLocked, co
 			</>}
 		</div>
 		{unavailable && <div className="ds-retest-notice" role="status" data-testid="retest-sync-unavailable">
-			<p className="ds-error">{t("本课暂停保存和同步，原文件已保留。请备份并检查本机复测记录，修复后返回课堂自动重试。")}</p>
+			<p className="ds-error">{t(sync === "removed" ? "原课已删除，已停止保存和补传。请返回课程库确认。"
+				: "本课暂停保存和同步，原文件已保留。请备份并检查本机复测记录，修复后返回课堂自动重试。")}</p>
 		</div>}
 		{error && <div className="ds-retest-notice" role="alert"><p className="ds-error">{t(error)}</p>
 			{!reviewing && <button type="button" className="ds-button" disabled={locked} onClick={reload}>{t("重新读取")}</button>}</div>}

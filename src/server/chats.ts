@@ -18,7 +18,7 @@ import { sideChats } from "./side-chat.ts";
 import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { classroomDesktop, courses } from "./dsh-workspaces.ts";
-import { clearRetests } from "./dsh-retest-store.ts";
+import { prepareRetestDeletion } from "./dsh-retest-store.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -161,14 +161,31 @@ export async function settleChatsForDeletion(chatIds: readonly string[]):
 	return null;
 }
 
+/** Install desktop guards for the entire selection before any destructive operation.
+ * This callback runs synchronously. Only the chats actually removed keep a marker. */
+export function withChatDeletion<T>(ids: readonly string[], remove: (removed: (id: string) => void) => T): T | null {
+	if (!ids.length || !classroomDesktop()) return remove(() => {});
+	let batch: ReturnType<typeof prepareRetestDeletion>;
+	try { batch = prepareRetestDeletion(courses, stores.chatStore, ids); }
+	catch (error) {
+		console.warn("[retest] Could not protect local reviews before deletion", error);
+		return null;
+	}
+	try { return remove(batch.removed); }
+	finally {
+		try { batch.rollback(); }
+		catch (error) { console.warn("[retest] Could not roll back a course deletion guard", error); }
+	}
+}
+
 /** Source deletion has already purged the selected batch's graph traces.
  * Remove the remaining session data with the same gates/cleanup and no await. */
-export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome, { ok: false }> | { ok: true } {
+export function deleteIdleChatRecord(chatId: string, removed: (id: string) => void): Extract<ChatDeleteOutcome, { ok: false }> | { ok: true } {
 	if (!stores.chatStore.getChat(chatId)) return { ok: false, status: 404, code: "not_found", error: "No such session" };
 	const blocker = runningWorkBlocker(chatId);
 	if (blocker) return blocker;
 	if (extractionStatuses().some((run) => run.chatId === chatId)) return { ok: false, status: 503, code: "extraction_winding_down", error: "The session's extraction is still winding down — try again in a moment" };
-	finishChatRecordDeletion(chatId);
+	finishChatRecordDeletion(chatId, removed);
 	// ChatStore can swallow unlink failures. Do not tell source deletion to
 	// discard placement/folders while the conversation still exists.
 	if (stores.chatStore.getChat(chatId)) throw new Error("Could not remove the selected session record.");
@@ -178,8 +195,13 @@ export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome,
 function finishChatDeletion(chatId: string, mode: ChatDeleteMode): ChatDeleteOutcome {
 	// THE SYNC BLOCK — no awaits below (see the doc comment). Order:
 	// ledgers → jobs → the chat record.
-	const stats = deleteChatTraces(stores.graphStore, chatId, mode);
-	const { jobsRemoved, recordRemoved } = finishChatRecordDeletion(chatId);
+	const result = withChatDeletion([chatId], removed => {
+		const stats = deleteChatTraces(stores.graphStore, chatId, mode);
+		return { stats, ...finishChatRecordDeletion(chatId, removed) };
+	});
+	if (!result) return { ok: false, status: 503, code: "record_not_removed",
+		error: "Could not protect the session's local reviews. Nothing was deleted. Please try again." };
+	const { jobsRemoved, recordRemoved, stats } = result;
 	if (!recordRemoved) {
 		return {
 			ok: false,
@@ -191,10 +213,11 @@ function finishChatDeletion(chatId: string, mode: ChatDeleteMode): ChatDeleteOut
 	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision() };
 }
 
-function finishChatRecordDeletion(chatId: string): { jobsRemoved: number; recordRemoved: boolean } {
+function finishChatRecordDeletion(chatId: string, removed: (id: string) => void): { jobsRemoved: number; recordRemoved: boolean } {
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
 	const recordRemoved = stores.chatStore.deleteChat(chatId);
 	if (recordRemoved) {
+		removed(chatId);
 		// Retire only our local runtime/cache. The native CLI history belongs
 		// to the user's account and is never deleted with a LearnHarness chat.
 		void closeLiveAcpSession(chatId);
@@ -202,10 +225,6 @@ function finishChatRecordDeletion(chatId: string): { jobsRemoved: number; record
 		clearTurnFailure(chatId);
 		clearExtractionError(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
-		if (classroomDesktop()) {
-			try { clearRetests(courses, chatId); }
-			catch (error) { console.warn("[retest] Could not remove the deleted course's retry data", error); }
-		}
 	}
 	return { jobsRemoved, recordRemoved };
 }

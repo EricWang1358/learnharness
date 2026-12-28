@@ -29,16 +29,19 @@ type Feedback = { text: string; error: boolean; course?: string };
 type EntryRefusal = { course: string; space: string; text: string };
 type CheckResult = "ready" | "partial" | "failed";
 type FileCheck = { roots: string; status: "checking" | CheckResult; revision: number };
-type RetestReceipt = { unavailable: number; pendingRetests?: Record<string, number>; unavailableRetests?: string[] };
+type RetestReceipt = { unavailable: number; pendingRetests?: Record<string, number>; unavailableRetests?: string[]; retiredRetests?: string[] };
 // Zero is an acknowledgement. An unreadable journal has no trustworthy count.
-type RetestSync = Record<string, number | "unavailable" | "unknown">;
+type RetestSync = Record<string, number | "unavailable" | "unknown" | "removed">;
 function reconcileRetests(old: RetestSync, result: RetestReceipt, saved: ReadonlySet<string>) {
 	const next: RetestSync = { ...result.pendingRetests };
 	for (const course of result.unavailableRetests ?? []) next[course] = "unavailable";
+	for (const course of result.retiredRetests ?? []) next[course] = "removed";
 	// Older partial responses cannot identify the affected courses. Keep known
 	// pending work until the server supplies a definitive receipt.
 	const complete = result.pendingRetests && (!result.unavailable || result.unavailableRetests !== undefined);
 	for (const [course, status] of Object.entries(old)) {
+		// A deleted or restored source cannot acknowledge the previous session's answer.
+		if (next[course] === "removed" || (status === "removed" && complete)) continue;
 		if (saved.has(course)) next[course] = status;
 		else if (!Object.hasOwn(next, course)) next[course] = complete ? 0 : status === 0 ? "unknown" : status;
 	}
@@ -91,7 +94,7 @@ function Desktop({ children }: { children: ReactNode }) {
 	const savedDuringPoll = useRef(new Set<string>());
 	const reportRetestSync = useCallback((course: string, count: number) => {
 		savedDuringPoll.current.add(course);
-		setRetestSync(old => old[course] === count ? old : { ...old, [course]: count });
+		setRetestSync(old => old[course] === count || old[course] === "removed" ? old : { ...old, [course]: count });
 	}, []);
 	const [panel, show] = useState<Panel>();
 	const closePanelIfCurrent = useCallback((expected: Panel) => {

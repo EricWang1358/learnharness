@@ -10,7 +10,7 @@ import type { ChatRecord } from "../../src/core/contracts/chat.ts";
 import type { RetestAttempt, RetestItem, RetestPage } from "../../src/core/dsh-workspace.ts";
 import { ClassroomSync } from "../../src/server/dsh-classroom-sync.ts";
 import { getRetestBatch, retestRequest } from "../../src/server/dsh-retest.ts";
-import { deliverRetests, readRetests, retestJournal } from "../../src/server/dsh-retest-store.ts";
+import { prepareRetestDeletion, deliverRetests, readRetests, retestJournal } from "../../src/server/dsh-retest-store.ts";
 import { CourseDirectory, hashText } from "../../src/server/dsh-workspaces.ts";
 
 async function fixture(t: TestContext, peer?: string) {
@@ -185,6 +185,124 @@ test("one unreadable journal has an explicit scope while a healthy course delive
 	assert.deepEqual(recovered.unavailableRetests, []);
 	assert.deepEqual(recovered.pendingRetests, {});
 	assert.equal(book(b => b.reviews(key)[first]?.answer), good.answer);
+});
+
+function retire(directory: CourseDirectory, chats: Pick<Awaited<ReturnType<typeof fixture>>["chats"], "getChat" | "deleteChat">, course: string) {
+	const batch = prepareRetestDeletion(directory, chats, [course]);
+	try {
+		if (!chats.deleteChat(course)) return false;
+		batch.removed(course);
+		return true;
+	} finally { batch.rollback(); }
+}
+
+test("retiring a source keeps its binding and cannot acknowledge an undelivered answer", async t => {
+	const { course, first, file, chats, directory, book, key, legacy } = await fixture(t);
+	const binding = directory.read().courses[course];
+	legacy({ [first]: { time: 20, outcome: "independent", answer: "not sent" } });
+	assert.ok(retire(directory, chats, course));
+	assert.equal(fs.existsSync(file), false);
+	const receipt = await new ClassroomSync(directory, chats).refresh();
+	assert.deepEqual(receipt.retiredRetests, [course]);
+	assert.deepEqual(receipt.unavailableRetests, []);
+	assert.deepEqual(receipt.pendingRetests, {});
+	assert.equal(receipt.added, 0);
+	assert.deepEqual(directory.read().courses[course], binding);
+	assert.equal(book(b => b.reviews(key)[first]), undefined);
+});
+
+test("a cleanup failure survives restart without replay through a reused empty shell", async t => {
+	const { course, first, file, chats, directory, book, key, legacy, save } = await fixture(t);
+	const original = chats.getChat(course)!;
+	original.messages.push({ role: "user", id: "first", timestamp: 20, content: "exercise" });
+	legacy({ [first]: { time: 20, outcome: "independent", answer: "not sent" } });
+	const raw = fs.readFileSync(file, "utf8");
+	const remove = fs.rmSync;
+	const warn = t.mock.method(console, "warn", () => {});
+	const fail = t.mock.method(fs, "rmSync", (path: fs.PathLike, options?: fs.RmOptions) => {
+		if (path === file) throw new Error("locked");
+		return remove(path, options);
+	});
+	try { assert.ok(retire(directory, chats, course)); }
+	finally { fail.mock.restore(); }
+	assert.equal(warn.mock.callCount(), 1);
+	const reboot = new CourseDirectory(dirname(directory.folder), directory.syncRoot);
+	const bridge = new ClassroomSync(reboot, chats);
+	const reads = t.mock.method(chats, "getChat");
+	assert.deepEqual((await bridge.refresh()).retiredRetests, [course]);
+	assert.deepEqual((await bridge.refresh()).retiredRetests, [course]);
+	assert.equal(reads.mock.callCount(), 0);
+	reads.mock.restore();
+	const native = join(dirname(directory.folder), "chats", course + ".json");
+	fs.mkdirSync(dirname(native), { recursive: true });
+	fs.writeFileSync(native, JSON.stringify({ ...original, messages: [] }));
+	const shell = t.mock.method(chats, "getChat", () => ({ ...original, messages: [] }));
+	const receipt = await bridge.refresh();
+	assert.deepEqual(receipt.retiredRetests, [course]);
+	assert.deepEqual(receipt.unavailableRetests, []);
+	assert.equal(book(b => b.reviews(key)[first]), undefined);
+	assert.equal(fs.readFileSync(file, "utf8"), raw);
+	assert.throws(() => save(first));
+	shell.mock.restore();
+	fs.writeFileSync(native, JSON.stringify(original));
+	t.mock.method(chats, "getChat", () => original);
+	assert.deepEqual((await bridge.refresh()).retiredRetests, []);
+	assert.equal(reboot.read().retiredRetests, undefined);
+	assert.equal(book(b => b.reviews(key)[first]?.answer), "not sent");
+});
+
+test("failed deletion and index writes leave the active shell and retry evidence alone", async t => {
+	const { course, first, file, chats, directory, legacy, bridge, book, key } = await fixture(t);
+	legacy({ [first]: { time: 20, outcome: "independent", answer: "preserved" } });
+	const raw = fs.readFileSync(file, "utf8");
+	const index = directory.read();
+	assert.equal(retire(directory, { ...chats, deleteChat: () => false }, course), false);
+	assert.deepEqual(directory.read(), index);
+	assert.equal(fs.readFileSync(file, "utf8"), raw);
+	const edit = t.mock.method(directory, "edit", () => { throw new Error("read-only index"); });
+	assert.throws(() => retire(directory, chats, course), /read-only index/u);
+	edit.mock.restore();
+	assert.ok(chats.getChat(course));
+	assert.deepEqual(directory.read(), index);
+	assert.equal(fs.readFileSync(file, "utf8"), raw);
+	assert.deepEqual((await bridge.refresh()).retiredRetests, []);
+	assert.equal(book(b => b.reviews(key)[first]?.answer), "preserved");
+});
+
+test("a transient native read gap keeps the review pending without extra chat reads or retirement", async t => {
+	const { course, first, file, chats, directory, legacy, bridge, book, key } = await fixture(t);
+	legacy({ [first]: { time: 20, outcome: "independent", answer: "retry" } });
+	const raw = fs.readFileSync(file, "utf8");
+	const gap = t.mock.method(chats, "getChat", () => null);
+	const partial = await bridge.refresh();
+	assert.deepEqual(partial.retiredRetests, []);
+	assert.equal(partial.pendingRetests[course], 1);
+	assert.equal(gap.mock.callCount(), 1);
+	assert.equal(directory.read().retiredRetests, undefined);
+	assert.equal(book(b => b.reviews(key)[first]), undefined);
+	assert.equal(fs.readFileSync(file, "utf8"), raw);
+	gap.mock.restore();
+	assert.deepEqual(chats.getChat(course)?.messages, []);
+	assert.deepEqual((await bridge.refresh()).pendingRetests, {});
+	assert.equal(book(b => b.reviews(key)[first]?.answer), "retry");
+});
+
+test("stable shared shells do not reopen chats for pending delivery or idle refresh", async t => {
+	const { course, first, chats, directory, legacy, bridge, book, key } = await fixture(t);
+	const folder = join(dirname(directory.folder), "chats");
+	fs.mkdirSync(folder, { recursive: true });
+	fs.writeFileSync(join(folder, course + ".json"), JSON.stringify(chats.getChat(course)));
+	// Start beyond the native signature's coarse-filesystem timestamp window.
+	const now = Date.now;
+	t.mock.method(Date, "now", () => now() + 4000);
+	const native = t.mock.method(chats, "getChat");
+	await bridge.refresh();
+	native.mock.resetCalls();
+	legacy({ [first]: { time: 20, outcome: "independent", answer: "cached" } });
+	await bridge.refresh();
+	await bridge.refresh();
+	assert.equal(book(b => b.reviews(key)[first]?.answer), "cached");
+	assert.equal(native.mock.callCount(), 0);
 });
 
 test("a malformed delivery journal is reported and never replaced", async t => {

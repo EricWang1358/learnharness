@@ -26,6 +26,8 @@ export interface SpaceIndex {
 	spaces: LearningSpace[];
 	flavor: Flavor;
 	courses: Record<string, CourseEntry>;
+	/** Removed source sessions retain their library binding but cannot publish local retries. */
+	retiredRetests?: Record<string, string>;
 	/** Only explicit title edits made while the course was busy are retried. */
 	pendingTitles?: Record<string, string>;
 	/** Write-ahead record for a directory rename and its task references. */

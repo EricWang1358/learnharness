@@ -1265,6 +1265,7 @@ const messages: Record<UiLanguage, Record<string, string>> = {
 		"错题复测": "Review mistakes",
 		"已保存到本机，{count} 条复测记录待同步。课堂会自动重试。": "Saved on this device. Pending reviews ({count}) will sync automatically.",
 		"复测记录已同步": "Review synced",
+		"原课已删除，已停止保存和补传。请返回课程库确认。": "The original course was deleted. Saving and syncing have stopped. Check your course library.",
 		"{count} 门课的本机复测记录无法核验。原文件已保留，请先备份并检查记录。": "Cannot verify local review records for {count} courses. Originals preserved. Back up and check the records.",
 		"本课需检查": "Check course records",
 		"本课待同步": "Course sync pending",
