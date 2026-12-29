@@ -56,25 +56,28 @@ function secureFile(file) {
   check(stat.isFile() && !stat.isSymbolicLink() && stat.nlink===1)
 }
 
-function database(root, base) {
+function database(root, base, readOnly=false) {
   const key = workspaceKey(root)
   check(path.isAbsolute(base) && path.dirname(base)!==base && !/^[\\/]{2}/u.test(base))
   let existing=base
   while(!fs.existsSync(existing) && path.dirname(existing)!==existing)existing=path.dirname(existing)
   check(fs.lstatSync(existing).isDirectory() && !path.relative(fs.realpathSync.native(existing),existing))
-  fs.mkdirSync(base,{recursive:true,mode:0o700})
+  if(readOnly && !fs.existsSync(base))return null
+  if(!readOnly)fs.mkdirSync(base,{recursive:true,mode:0o700})
   check(!path.relative(fs.realpathSync.native(base),base) && fs.lstatSync(base).isDirectory())
   const file=path.join(/* turbopackIgnore: true */ base,key+'.sqlite')
   for(const ext of ['','-journal','-wal','-shm']) secureFile(file+ext)
+  if(readOnly && !fs.existsSync(file))return null
   // Lazy access keeps older non-DSH hosts and the browser bundle independent
   // of Node's built-in SQLite runtime. No downloaded native module is needed.
   const {DatabaseSync}=process.getBuiltinModule('node:sqlite')
-  const db = new DatabaseSync(file,{allowExtension:false})
+  const db = new DatabaseSync(file,{allowExtension:false,readOnly})
   try {
-    if (process.platform!=='win32') fs.chmodSync(file,0o600)
+    if(readOnly)db.exec('PRAGMA query_only=ON')
+    else if (process.platform!=='win32') fs.chmodSync(file,0o600)
     db.exec('PRAGMA busy_timeout=1250; PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;')
     const version=db.prepare('PRAGMA user_version').get().user_version
-    check(version===0 || version===1)
+    check((!readOnly && version===0) || version===1)
     if (!version) {
       db.exec([
         'BEGIN IMMEDIATE',
@@ -90,6 +93,45 @@ function database(root, base) {
     }
     return db
   } catch(error){ db.close();throw error }
+}
+
+// Analytics never bootstraps, republishes, reconciles or migrates a book.
+// Only the two authoritative projections contain real attempts. A transferred
+// answer is recorded once, by the classroom that eventually processed it.
+export function learningHeatmap(root,base=privateDirectory()){
+  const db=database(root,base,true)
+  try {
+    const now=new Date()
+    const day=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+    const hours=new Map(), seen=new Set()
+    let ignored=0
+    const results=db?.prepare(`SELECT channel,
+      CASE WHEN json_valid(body) THEN
+        CASE WHEN json_type(body,'$.attempts')='array' THEN json_extract(body,'$.attempts') END
+      END AS attempts
+      FROM source WHERE channel IN ('desktop','plugin') ORDER BY rowid DESC`).iterate()
+    for(const {channel,attempts} of results??[]){
+      // A single unreadable legacy projection must not hide other courses.
+      if(typeof attempts!=='string' || !attempts.startsWith('[')){ignored++;continue}
+      const rows=JSON.parse(attempts)
+      for(const row of rows){
+        if(row?.grade==='skipped')continue
+        if(!validId(row?.id) || !asTime(row.time) || row.time<946684800000 || row.time>now.getTime() || seen.has(row.id)){
+          ignored++
+          continue
+        }
+        seen.add(row.id)
+        const date=new Date(row.time), stamp=day(date), hour=date.getHours()
+        const key=stamp+'/'+hour+'/'+channel
+        const bucket=hours.get(key)??{day:stamp,hour,channel,total:0,correct:0,ungraded:0}
+        bucket.total++
+        if(row.grade==='correct')bucket.correct++
+        else if(!['incorrect','unknown','assisted','weak'].includes(row.grade))bucket.ungraded++
+        hours.set(key,bucket)
+      }
+    }
+    return {today:day(now),zone:Intl.DateTimeFormat().resolvedOptions().timeZone,ignored,hours:[...hours.values()]}
+  } finally { db?.close() }
 }
 
 function change(db,fn,withinBatch=false){

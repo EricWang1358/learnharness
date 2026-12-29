@@ -1,6 +1,8 @@
 import {notesFile,progressFile,validSegment,validRoot,validate,isExpectedAbsolutePath,hasCourseMarker,courseFiles} from './course-files.js'
 import React from 'react'
 import {createStudio} from './studio.jsx'
+import {Grid2X2} from 'lucide-react'
+import {HeatmapDialog} from './heatmap-dialog.jsx'
 import {hasSync, localCourses} from './sync.js'
 import {courseCatalog} from './catalog.js'
 import {recent, startClass, identifyActiveLesson, refreshLessonTitles, desktopSurface} from './session.js'
@@ -760,6 +762,7 @@ export default function createClassroom(require) {
       const sessions = React.useSyncExternalStore(fn=>sessionDirectory?.subscribe(fn) || (()=>{}),()=>sessionDirectory?.getSnapshot())
       const [busy, setBusy] = useState(false)
       const [picked, setPicked] = useState()
+      const [chart,setChart]=useState(false)
       const [menu, showMenu] = useState(false)
       const [workspaceNotice, setWorkspaceNotice] = useState(null)
       const anchorRef = useRef(null)
@@ -802,9 +805,19 @@ export default function createClassroom(require) {
 
       return h('section', { className: 'lh-classroom', lang: 'zh-CN' },
         h('style', null, styles),
+        chart && syncCourses && <HeatmapDialog workspaces={snapshot.items.map(row=>{
+          const suffix=suffixes.get(row.workspaceId)
+          return suffix?{...row,title:workspaceTitle(row)+' · '+suffix}:row
+        })} current={workspace?.workspaceId}
+          call={syncCourses} close={()=>setChart(false)}
+          theme={document.documentElement.classList.contains('dark')||window.matchMedia?.('(prefers-color-scheme: dark)').matches?'dark':'light'}/>,
         h('div', { className: 'lh-body' },
           h('header', { className: 'lh-header' },
-            h(sessionId ? 'h2' : 'h1', null, title()),
+            <div className="lh-section-head">
+              {h(sessionId ? 'h2' : 'h1', null, title())}
+              {syncCourses&&<button className="lh-link-btn" type="button" data-testid="dsh-heatmap"
+                onClick={()=>setChart(true)}><Grid2X2 size={15}/> 学习热力图</button>}
+            </div>,
             !workspace && ready && snapshot.items.length > 0 && h('p', { className: 'lh-subtitle' }, recentRows.length?'继续上课，或选择工作区新建课程。':'选择存放学习记录的工作区。')),
           recentRows.length>0&&<section className="lh-section">
             <span className="lh-section-label">最近上课</span>

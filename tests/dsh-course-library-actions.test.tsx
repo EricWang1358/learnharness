@@ -37,7 +37,7 @@ function PresetOpener({ id = lesson.key }: { id?: string }) {
 	</>;
 }
 
-async function mount(t: TestContext, language: "en" | "zh", selected: boolean | string, post: (payload: { action: string }) => Promise<Response>, includeLocal = false,
+async function mount(t: TestContext, language: "en" | "zh", selected: boolean | string | null, post: (payload: { action: string }) => Promise<Response>, includeLocal = false,
 	catalog?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
 	const dom = parseHTML('<html><head></head><body><main id="root"></main></body></html>');
 	const globals = {
@@ -87,7 +87,8 @@ async function mount(t: TestContext, language: "en" | "zh", selected: boolean | 
 	));
 	const get = <E extends HTMLElement = HTMLElement>(selector: string) => dom.document.querySelector<E>(selector);
 	await act(async () => {
-		const open = get(typeof selected === "string" ? '[data-testid="fixture-opener"]' : '[data-testid="dsh-library"]');
+		const open = get(selected === null ? '[data-testid="dsh-heatmap"]'
+			: typeof selected === "string" ? '[data-testid="fixture-opener"]' : '[data-testid="dsh-library"]');
 		assert.ok(open);
 		open.click();
 	});
@@ -101,6 +102,21 @@ async function mount(t: TestContext, language: "en" | "zh", selected: boolean | 
 	}
 	return { get, navigation, focused: () => dom.document.activeElement, count: (selector: string) => dom.document.querySelectorAll(selector).length };
 }
+
+test("Main opens the registered workspace heatmap and returns to the lesson without a navigation", async t => {
+	const calls: object[] = [];
+	const { get, navigation } = await mount(t, "zh", null, async payload => {
+		calls.push(payload);
+		return Response.json({ today: "2024-03-01", zone: "Asia/Shanghai", ignored: 0,
+			hours: [{ day: "2024-02-29", hour: 18, channel: "desktop", total: 4, correct: 3, ungraded: 0 }] });
+	});
+	assert.deepEqual(calls, [{ action: "learning-heatmap", space: target.id }]);
+	assert.equal(get('[data-testid="heatmap-total"]')?.textContent, "4");
+	assert.ok(get('[data-day="2024-02-29"]'));
+	await act(async () => get('[aria-label="关闭学习热力图"]')!.click());
+	assert.equal(get('[data-testid="learning-heatmap"]'), null);
+	assert.deepEqual(navigation, []);
+});
 
 test("legacy preview failure is announced in the existing footer while focus stays on Open", async t => {
 	const refused = deferredResponse();
