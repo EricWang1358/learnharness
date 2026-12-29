@@ -23,5 +23,6 @@ test("the reading beam has independent stops and no grading colors or halo", t =
 		["100%", "var(--lh-trace-end)"],
 	]);
 	assert.doesNotMatch(markup, /--lh-(?:warning|success|accent)|box-shadow/);
+	assert.match(markup, /border-color:var\(--lh-trace-end\)/);
 	assert.equal(document.querySelector("[data-lh-decorative-fx]")?.getAttribute("aria-hidden"), "true");
 });

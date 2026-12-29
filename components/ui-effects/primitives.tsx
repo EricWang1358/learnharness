@@ -606,7 +606,8 @@ function TracingBeamCss({
 				</div>
 				<div className="lh-fx-trace-beacon-track pointer-events-none absolute inset-0 overflow-visible">
 					<span
-						className="absolute top-0 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-(--lh-trace-end) bg-card"
+						className="absolute top-0 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-card"
+						style={{ borderColor: "var(--lh-trace-end)" }}
 					/>
 				</div>
 			</div>
@@ -658,8 +659,8 @@ function TracingBeamJs({
 					<TracingBeamGradient gradId={gradId} />
 				</motion.div>
 				<motion.span
-					className="absolute top-0 left-1/2 size-2 -translate-x-1/2 rounded-full border-2 border-(--lh-trace-end) bg-card"
-					style={{ y: dotY }}
+					className="absolute top-0 left-1/2 size-2 -translate-x-1/2 rounded-full border-2 bg-card"
+					style={{ y: dotY, borderColor: "var(--lh-trace-end)" }}
 				/>
 			</div>
 		</div>
