@@ -137,5 +137,6 @@ test('heatmap numbers survive CSS optimizers that move font shorthands after num
   const css=readFileSync(new URL('../src/learning-heatmap.css',import.meta.url),'utf8')
     .replace(/\/\*[\s\S]*?\*\//g,'').replace(/\s+/g,'')
   assert.match(css,/\.lhm,\.lhm\*\{[^}]*font-variant-numeric:tabular-nums/)
+  assert.match(css,/font-family:-apple-system,BlinkMacSystemFont,"SFProText",Arial,/, 'prefer equal-width numerals before the Windows Segoe UI fallback')
   assert.doesNotMatch(css,/[{;]font:/,'font shorthand resets font-variant-numeric to normal')
 })

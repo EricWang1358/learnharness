@@ -606,7 +606,8 @@ textarea::placeholder{color:var(--sub)}
   /* A production optimizer can move the font shorthand after numeric
      variants. Keep longhands so the host and the shadow root agree. */
   font-size:14px;line-height:1.45;font-weight:400;font-style:normal;
-  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;
+  /* The semibold Windows Segoe UI face has a narrower 7 even with tnum. */
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Arial,"Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;
   color:var(--ink);background:var(--paper);color-scheme:light;isolation:isolate;
   letter-spacing:normal;text-align:left;position:relative;
   user-select:none;container-type:inline-size;overflow-wrap:normal;box-shadow:inset 0 0 0 1px var(--line)
