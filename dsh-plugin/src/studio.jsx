@@ -108,7 +108,7 @@ export function createStudio(ctx, require, Library) {
         // A click takes precedence immediately, even when it just returns
         // to this lesson, focuses another window or ultimately fails.
         cancelSwitch()
-        const id=target??info.sessionId
+        const id=target?.sessionId??info.sessionId
         if(target && id===activeId)return
         const intent={id,controller:new AbortController()}
         pending=intent
@@ -137,6 +137,8 @@ export function createStudio(ctx, require, Library) {
             })
             if(!current())return
             if(!meta || !stillOwned(ctx,info.workspace,id))throw Error('无法确认原课，请从 DSH 核对。')
+            if(meta.course!==target.course || (target.directory && meta.directory!==target.directory))
+              throw Error('课程目录已变更。请刷新课程列表，核对后再进入。')
             info={...info,sessionId:id,meta,action:null,initial:'',topic:'',models:ctx.modelDirectories.directoryFor(id)}
           }
           // Keep the displayed binding until the actual retained session is
@@ -164,7 +166,7 @@ export function createStudio(ctx, require, Library) {
           activeId=id
           previous?.release()
           docTitle(info.meta.course)
-          const switchTo=nextId=>generation===stamp && show(info,nextId)
+          const switchTo=row=>generation===stamp && show(info,row)
           root.render(<Boundary key={id+stamp} go={back} close={view.discard}>
             <Study {...info} binding={binding} Library={Library} view={view} receipts={receipts} unsavedDrafts={unsavedDrafts}
               close={view.discard} go={back} switchTo={switchTo} embedded={!!dialog}/>
@@ -283,9 +285,11 @@ function Journal({scroll,asking,state,streaming,running,blocked,send,course,init
   </main>
 }
 
+const WaitingGrade=React.createContext(null)
 function Supplement({q,blocked,send}){
-  return <button disabled={blocked} title={'补充批改 · '+q.stem}
-    onClick={()=>void send(actionText('补充批改',q))}><ClipboardCheck/>补充批改</button>
+  const waiting=React.useContext(WaitingGrade)===q.id
+  return <button disabled={blocked||waiting} title={'补充批改 · '+q.stem}
+    onClick={()=>void send(actionText('补充批改',q))}><ClipboardCheck/>{waiting?'等待补批':'补充批改'}</button>
 }
 
 function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,shared,attempts,verified,practiceDrafts,retry,canRetry}) {
@@ -374,6 +378,24 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const [sidebar,setSidebar]=useState(false)
   const [error,setError]=useState('')
   const [sending,setSending]=useState(null)
+  const [advanced,setAdvanced]=useState(null)
+  const [supplementReceipt,setSupplementReceipt]=useState(null)
+  const tail=rows.at(-1)
+  const waitingGrade=useMemo(()=>{
+    if(!tail||failure)return null
+    // An ACK can precede both the user row and the running flag. A
+    // terminal event after that row permits an explicit retry.
+    if(supplementReceipt?.after===tail.id)return supplementReceipt.id
+    if(tail.who!=='user')return null
+    const tag=/^【补充批改 #(\d+)】/u.exec(tail.text)
+    if(!tag)return null
+    for(let i=history.entries.length-1;i>=0;i--){
+      const event=history.entries[i].event
+      if(event?.seq===tail.id)break
+      if(event?.type==='turn/end')return null
+    }
+    return Number(tag[1])
+  },[tail,history,failure,supplementReceipt])
   const lessonKey=JSON.stringify([workspace.workspaceId,workspace.path,sessionId])
   const journalRef=useRef(null)
   const practiceDrafts=useMemo(()=>new Map(),[lessonKey])
@@ -401,7 +423,8 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const repair=useMemo(()=>draftRepair(ticket,pending,card),[ticket,pending,card])
   const localFrozen=accepted || sending?.answerKey===draftKey || !!ticket.other
   function update(change) {
-    if(!frozen && lock.current?.answerKey!==draftKey && (!repair || 'picks' in change))slot.edit(change,card)
+    if(!frozen && lock.current?.answerKey!==draftKey && lock.current?.openingKey!==draftKey &&
+      (!repair || 'picks' in change))slot.edit(change,card)
   }
   // Queue acknowledgement and journal delivery can arrive in either order.
   // Only retire the original answer once both agree, even across a card change.
@@ -506,13 +529,14 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     if(!setup)return send(text)
     return send(openingRequest(setup,text),undefined,{opening:true})
   }
-  async function send(text,question,{opening=false,chat=false,queued=false}={}) {
+  async function send(text,question,{opening=false,chat=false,queued=false,advance=false}={}) {
     if(lock.current || (queued?localBlocked:blocked) || !text.trim() || slot.getSnapshot()!==ticket || receipts.get(lessonKey)?.key===draftKey)return false
     const supplement=/^【补充批改 #(\d+)】/u.exec(text)
+    if(supplement&&Number(supplement[1])===waitingGrade)return false
     const asked=question && text.startsWith('【先问老师 #')
     const answer=question && !asked
     if(text!==setup && !opening && isSlash(text)) {setError('课堂内容含有独立的斜杠指令，请删去该指令或在 DSH 会话中直接使用。');return false}
-    const flight={answerKey:answer?draftKey:null}
+    const flight={answerKey:answer?draftKey:null,openingKey:opening?draftKey:null}
     lock.current=flight
     setSending(flight)
     setError('')
@@ -535,7 +559,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
         latestQuestion?.id!==pending?.id||latest.entries.at(-1)?.event?.seq!==before||
         (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
       checkModel(models.store.getSnapshot(),model.current)
-      if((question || chat || opening) && (repair || !slot.ready(ticket)))throw Error('草稿已有变化，请核对后再提交。')
+      if((question || chat || opening || advance) && (repair || !slot.ready(ticket)))throw Error('草稿已有变化，请核对后再提交。')
     }
     const commit=async signal=>{
       if(!current())return
@@ -562,12 +586,17 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     }
     const deliver=()=>withSubmissionDeadline(parent,commit)
     try {
+      // A first turn can share one draft across two different blank
+      // sessions. Serialize it by workspace and directory, not by host ID.
+      const lane=opening?'lh-open:'+JSON.stringify([workspace.workspaceId,workspace.path,meta.directory]):'lh-send:'+sessionId
       const confirmed=window.navigator?.locks?.request?
-        await window.navigator.locks.request('lh-send:'+sessionId,{ifAvailable:true},held=>{
+        await window.navigator.locks.request(lane,{ifAvailable:true},held=>{
           if(!held)throw Error('另一窗口正在提交本课，请稍候。')
           return deliver()
         }):await deliver()
       if(!confirmed || !current() || !stillOwned(ctx,workspace,sessionId))return dispatched
+      if(advance)setAdvanced(rows.at(-1)?.id)
+      if(supplement)setSupplementReceipt({after:tail.id,id:Number(supplement[1])})
       if(setup && (text===setup || opening)) {
         remember(workspace,meta,sessionId)
         setSetup('')
@@ -602,9 +631,9 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     setTimeout(()=>URL.revokeObjectURL(url),15000)
   }
   function navigate(next){if(view.id===sessionId)view.cancelSwitch();setTab(next);setSidebar(false);setAsking(false)}
-  const changes=async id=>{
+  const changes=async row=>{
     navigate('class')
-    try { await switchTo(id) } catch(e){setError(e.message)}
+    try { await switchTo(row) } catch(e){setError(e.message)}
   }
   const alert=error || (!owned?'暂时无法确认课程归属，请检查 DSH 连接和工作区。':
     native.openState!=='open'?'DSH 会话连接中断，请重新连接后再试。':
@@ -646,7 +675,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       </div>
       <CourseKinds value={kind} onChange={setKind}/>
       <div className="courses" aria-label="最近上课">
-        {pendingList.map(r=><button key={r.sessionId} aria-current={r.sessionId===sessionId?'true':undefined} onClick={()=>void changes(r.sessionId)}>
+        {pendingList.map(r=><button key={r.sessionId} aria-current={r.sessionId===sessionId?'true':undefined} onClick={()=>void changes(r)}>
           <strong title={r.directory}>{r.title||r.course}</strong>
           <small>{r.sessionId===sessionId?(pending?'等待回答':busy?'上课中':'当前课堂'):(r.detail||r.directory||'继续上课')}</small>
         </button>)}
@@ -682,6 +711,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       </div>}
       {ticket.other&&<DraftConflict ticket={ticket} disabled={busy||accepted}
         resolve={keep=>{slot.resolve(ticket,keep);setError('')}}/>}
+      <WaitingGrade.Provider value={waitingGrade}>
       {tab==='class'?<>
         <Journal scroll={journalRef} asking={asking} state={state} running={busy&&!asking&&!approval} streaming={asking?'':streaming} course={shared?.value?.title||meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
         <div className="dock">
@@ -695,8 +725,9 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
               repair={repair} conflictPending={!!ticket.other||exchangeBlocked}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
             !exchange.answering&&<LessonComposer state={state} setup={setup} meta={meta}
+              pauseAdvance={!!alert||advanced===rows.at(-1)?.id}
               kind={shared?.value?.kind||display.find(r=>r.sessionId===sessionId)?.kind}
-              draft={draft} update={update} blocked={blocked} busy={busy} conflict={!!ticket.other} send={send}
+              draft={draft} update={update} blocked={blocked} busy={busy} conflict={!!ticket.other||sending?.openingKey===draftKey} send={send}
               navigate={navigate} running={native.running} stop={stop} setWritingChat={setWritingChat}
               report={setError} Supplement={Supplement}/>}
           <div className="footnote"><span>{model.status==='loading'?'正在同步 DSH 模型…':embedded?'当前窗口课堂':'请保持 DSH 原页面开启'}</span>
@@ -708,6 +739,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
         <Ledger files={{ctx,workspace,sessionId,meta,owned}} tab={tab} setTab={navigate} state={state} course={meta.course} send={send} blocked={blocked||!!setup}
           shared={shared} attempts={attempts} verified={verified} practiceDrafts={practiceDrafts} retry={retry} canRetry={!blocked&&!pending&&!state.awaiting&&!state.parked}
           download={download} busy={busy&&!approval} go={go}/>}
+      </WaitingGrade.Provider>
     </div>
     {discussing&&<Discussion modal={modal} q={pending} draft={draft} update={update} send={send} blocked={blocked}
       close={()=>setAsking(false)} state={state} streaming={streaming} busy={busy} running={native.running} stop={stop} go={go}/>}

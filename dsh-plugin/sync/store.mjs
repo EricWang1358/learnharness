@@ -162,7 +162,10 @@ function recordRetest(db,course,version,{id,card,expected,outcome,answer}) {
   const matches=contents(db,course).attempts.filter(q=>q.id===id)
   const q=matches[0]
   check(matches.length===1 && ['incorrect','unknown','weak','assisted','skipped'].includes(q.grade))
-  check(!reviewExercise(q).error && exerciseVersion(q)===exerciseVersion({...card,id}))
+  // The original card never renders the lesson's topic. A pasted title
+  // can contain words such as 答案 without giving away the exercise.
+  // Teacher variations include that topic and still validate it separately.
+  check(!reviewExercise({...q,topic:undefined}).error && exerciseVersion(q)===exerciseVersion({...card,id}))
   const prior=q.review
   // A client may have missed the receipt. Repeat a confirmed result only
   // for the identical exercise, with no new timestamp or second write.

@@ -35,7 +35,9 @@ export function messageFor({setup,thought,format,next}) {
 // Enter skip an ungraded or suspended exercise or extend a retest.
 export function nextProblem(state) {
   const last=state.questions.at(-1)
-  return !!last && !state.pending && !state.awaiting && !state.parked &&
+  const turn=state.transcript.at(-1)
+  return turn?.who==='teacher' && !turn.interrupted && !turn.continues &&
+    !!last && !state.pending && !state.awaiting && !state.parked &&
     !state.ungraded.length && !last.parent && !last.sharedRetry && last.kind!=='复测题' &&
     (last.status==='正确'||last.status==='待复测'||last.status==='已跳过')
 }

@@ -59,13 +59,13 @@ export function ledgerRows(state,attempts,shared){
       row.ambiguous=true
       row.key+='/'+index
     }
-    const {prompt,options,multiple,error}=reviewExercise(row)
     row.card=originalCard(row)
+    if(typeof row.topic!=='string')row.topic=undefined
+    const {prompt,options,multiple,error}=reviewExercise(row.card)
     if(error){
       row.problemError=row.status&&error
       if(!Array.isArray(row.options)||row.options.some(v=>typeof v!=='string'))row.options=undefined
       if(typeof row.context!=='string')row.context=undefined
-      if(typeof row.topic!=='string')row.topic=undefined
     }else Object.assign(row,{question:prompt,options,multiple})
     row.unknownMode=!!row.options?.length && typeof row.multiple!=='boolean'
     row.type=row.unknownMode?'选择题':row.options?.length?(row.multiple?'多选题':'单选题'):'简答题'
@@ -75,7 +75,11 @@ export function ledgerRows(state,attempts,shared){
 
 export const originalCard=({question,context,options,multiple})=>({question,context,options,multiple})
 export const practiceKey=row=>JSON.stringify([row.key,row.id,originalCard(row),row.card])
-export const priorTime=row=>row.review?.time??null
+// A legacy writer can correct either field in place without advancing
+// the timestamp. Pin the winner the learner actually saw, independently
+// of the latest course version refreshed by the background poll.
+export const reviewSnapshot=review=>review&&({time:review.time,outcome:review.outcome,answer:review.answer})
+export const sameReview=(a,b)=>a?.time===b?.time && a?.outcome===b?.outcome && a?.answer===b?.answer
 export function practiceOption(label,i){
   const match=/^(?:\*\*|__)?(?:[（(]([A-ZＡ-Ｚ])[）)]|([A-ZＡ-Ｚ])(?:\*\*|__)?(?:[、．：)）]|:(?![:\\/])|\.(?=\s|\p{Script=Han})|$))/u.exec(label.trim())
   const letter=String.fromCharCode(65+i)

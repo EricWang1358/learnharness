@@ -103,7 +103,7 @@ export function lessonDraftKey(workspace,sessionId,question,opening,meta,unsaved
   const scope=[workspace.workspaceId,workspace.path]
   const key=JSON.stringify(['lh-draft-v1',...scope,sessionId,question??'chat'])
   if(!opening || question!=null || unsaved?.has(key) || read(key)!==null)return key
-  return JSON.stringify(['lh-opening-v1',...scope,meta.directory,meta.intent])
+  return JSON.stringify(['lh-opening-v1',...scope,meta.directory,meta.intent,meta.topic])
 }
 
 // The ticket is an immutable snapshot, not a reference to the current React

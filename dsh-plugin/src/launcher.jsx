@@ -544,7 +544,7 @@ export default function createClassroom(require) {
         setBusy(true)
         try {
           if (previous && resumeInPlace) {
-            await resumeInPlace(previous.sessionId)
+            await resumeInPlace(previous)
             return
           }
           const instruction = previous ? lessonText('续学', previous.course, previous.directory || defaultRoot + '/' + previous.course, '') :
@@ -1165,12 +1165,13 @@ export default function createClassroom(require) {
           void refreshLessonTitles(ctx,[selection],controller.signal).catch(()=>{})
           return ()=>controller.abort()
         },[selection?.workspaceId,selection?.path,firstMode])
-        function resumeInPlace(id) {
+        function resumeInPlace(target) {
+          const id=target.sessionId
           if (!stillOwned(ctx,workspace,id)) throw Error('原课堂已归档或移动，请刷新。')
           // A return to the visible session must not remount Study. Its
           // pending question and the live draft ticket already belong to it.
           if (id===view.id) return navigate('class')
-          return switchTo(id)
+          return switchTo(target)
         }
         const inlineStudio={reserve:()=>({closed:view.closed,show:view.show,discard(){}})}
         return <div className="lh-classroom library">

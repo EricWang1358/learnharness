@@ -4,9 +4,9 @@ import {formats,messageFor,nextProblem} from './lesson-flow.js'
 import {submitKey} from './question.jsx'
 
 export function LessonComposer({state,setup,meta,kind,draft,update,blocked,busy,conflict,
-  send,navigate,running,stop,setWritingChat,report,Supplement}) {
+  send,navigate,running,stop,setWritingChat,report,Supplement,pauseAdvance}) {
   const input=useRef(null)
-  const ready=!setup&&nextProblem(state)
+  const ready=!setup&&!pauseAdvance&&nextProblem(state)
   const thought=draft.thought.trim()
   const canRequest=!state.awaiting&&!state.parked&&!state.ungraded.length
   // Picking a format is part of the message draft, never a persistent
@@ -28,7 +28,7 @@ export function LessonComposer({state,setup,meta,kind,draft,update,blocked,busy,
     try{text=messageFor({setup,thought,format:active,next:advance})}
     catch(error){report(error.message);return}
     if(!text)return
-    await send(text,undefined,{opening:!!setup,chat:!!thought||!!active})
+    await send(text,undefined,{opening:!!setup,chat:!!thought||!!active,advance})
   }
   function requestFormat(next){
     update({format:active===next?undefined:next,formatFor:turn})
@@ -36,8 +36,8 @@ export function LessonComposer({state,setup,meta,kind,draft,update,blocked,busy,
   }
   return <>
     {!busy&&<div className="shortcuts" role="group" aria-label="课堂操作">
-      {!setup&&canRequest&&!(ready&&kind==='practice')&&<button type="button" disabled={blocked}
-        onClick={()=>void send(messageFor({thought:'',next:true}))}><ChevronRight/>{ready?'下一题':'继续学习'}</button>}
+      {!setup&&!pauseAdvance&&canRequest&&!(ready&&kind==='practice')&&<button type="button" disabled={blocked}
+        onClick={()=>void send(messageFor({thought:'',next:true}),undefined,{advance:true})}><ChevronRight/>{ready?'下一题':'继续学习'}</button>}
       {!setup&&<button type="button" disabled={blocked}
         onClick={()=>void send('请把刚才的难点换个例子讲，先不要出新题。')}><CircleHelp/>换个例子</button>}
       {canRequest&&<div className="lesson-formats" role="group" aria-label="出题类型">

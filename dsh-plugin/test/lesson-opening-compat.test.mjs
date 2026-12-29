@@ -64,6 +64,9 @@ for (const [host,rename] of [
     await click(byText(app.shadow,'单选'))
     await submit(form())
     assert.equal(app.prompts.length,1)
+    const field=form().querySelector('textarea')
+    assert.ok(field.getAttributeNames().some(name=>name.toLowerCase()==='readonly'),field.outerHTML)
+    await act(async()=>{field.value='迟到的输入';field.dispatchEvent(event('input'))})
     const request=courseFromText(app.prompts[0].content[0].text)
     assert.ok(request.topic.startsWith(topic+'\n'))
     assert.match(request.topic,/单选/)
@@ -82,9 +85,9 @@ test('an unsent opening and its format survive a fresh blank session without cro
   app.localStorage.removeItem(key)
   const store=value=>({getSnapshot:()=>value,subscribe:()=>()=>{}})
   const ctx={workspaces:{list:store(app.spaces)},sessions:{list:store({byId:{}})}}
-  async function open(id,dir){
+  async function open(id,dir,subject=''){
     await act(async()=>app.bindings.get(id).eventSource.publish({entries:[]}))
-    const text=initial.replace('DSHLearn/甲',dir)
+    const text=openingRequest(initial.replace('DSHLearn/甲',dir),subject)
     await act(async()=>app.view.show({ctx,workspace:app.spaces.items[0],sessionId:id,initial:text,
       action:'续学',topic:'',description:'学习课堂',meta:courseFromText(text),models:app.models}))
   }
@@ -92,9 +95,12 @@ test('an unsent opening and its format survive a fresh blank session without cro
   await open('甲','DSHLearn/甲')
   await act(async()=>{input().value=topic;input().dispatchEvent(event('input'))})
   await click(byText(app.shadow,'多选'))
-  const opening=JSON.stringify(['lh-opening-v1','ws','C:/Synthetic','DSHLearn/甲','续学'])
+  const opening=JSON.stringify(['lh-opening-v1','ws','C:/Synthetic','DSHLearn/甲','续学',''])
   assert.equal(JSON.parse(app.localStorage.getItem(opening))?.thought,topic)
   await open('乙','另一目录/甲')
+  assert.equal(input().value,'')
+  assert.equal(byText(app.shadow,'多选').getAttribute('aria-pressed'),'false')
+  await open('乙','DSHLearn/甲','另一主题')
   assert.equal(input().value,'')
   assert.equal(byText(app.shadow,'多选').getAttribute('aria-pressed'),'false')
   await open('丙','DSHLearn/甲')

@@ -73,8 +73,10 @@ test('a native submission arriving while choosing a format disables issue and ex
 
 test('only completed exercises advance, never a held, pending, ungraded or retest card',()=>{
   const q={kind:'随堂题',status:'正确'}
-  const ready={questions:[q],ungraded:[]}
+  const ready={questions:[q],ungraded:[],transcript:[{who:'teacher'}]}
   assert.equal(nextProblem(ready),true)
+  for(const turn of [{who:'user'},{who:'teacher',interrupted:true},{who:'teacher',continues:true}])
+    assert.equal(nextProblem({...ready,transcript:[turn]}),false)
   for(const patch of [{pending:q},{parked:q},{awaiting:q},{ungraded:[q]},{questions:[]},
     ...[{status:'待批改'},{parent:17},{kind:'复测题'},{sharedRetry:'shared'}].map(data=>({questions:[{...q,...data}]}))])
     assert.equal(nextProblem({...ready,...patch}),false)

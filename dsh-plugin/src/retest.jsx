@@ -5,13 +5,13 @@ import {actionText} from './lesson.js'
 import {sharedQuestion} from './sync.js'
 import {Prose} from './prose.jsx'
 import {Record,submitKey} from './question.jsx'
-import {filterRows,gradeLabels,ledgerRows,practiceKey,practiceOption,priorTime,reviewLabels} from './retest.js'
+import {filterRows,gradeLabels,ledgerRows,practiceKey,practiceOption,reviewLabels,reviewSnapshot,sameReview} from './retest.js'
 
 const tabs={pending:'待复测',passed:'已通过',skipped:'已跳过'}
 const historyTabs={all:'全部',ungraded:'待批改',pending:'待复测'}
 const pageSize=16
 const initial={query:'',channel:'',from:'',to:''}
-const fresh=row=>({stage:'write',text:'',picks:[],expected:priorTime(row),helped:false,revealed:false})
+const fresh=row=>({stage:'write',text:'',picks:[],expected:reviewSnapshot(row.review),helped:false,revealed:false})
 const describe=row=>[row.source,row.type,row.time?new Date(row.time).toLocaleDateString():''].filter(Boolean).join(' · ')
 
 function Comparison({row,answer,previous}){
@@ -42,7 +42,7 @@ function Original({row,shared,drafts,next,close,pin}){
   const reveal=!question.thinkFirst||draft.revealed
   const answer=retestResponse(question,reveal?draft.picks:[],draft.text)
   const tooLong=answer.length>32000
-  const stale=draft.expected!==priorTime(row)
+  const stale=!sameReview(draft.expected,row.review)
   const unavailable=!shared?.record||shared.offline||shared.saving
   const locked=unavailable||stale
   function patch(change){
@@ -64,7 +64,7 @@ function Original({row,shared,drafts,next,close,pin}){
     fail('')
     const submitted=outcome==='skipped'?undefined:answer||undefined
     try{
-      const result=await shared.record({id:row.id,card:row.card,expected:draft.expected,
+      const result=await shared.record({id:row.id,card:row.card,expected:draft.expected?.time??null,
         outcome,answer:submitted})
       const confirmed=result?.reviews?.[row.id]
       if(!confirmed || result.sourceUnconfirmed || confirmed.outcome!==outcome || confirmed.answer!==submitted){
@@ -72,7 +72,7 @@ function Original({row,shared,drafts,next,close,pin}){
         return
       }
       drafts.delete(key)
-      setDraft({...fresh(row),stage:'done',expected:confirmed.time,previous:row.review?.answer})
+      setDraft({...fresh(row),stage:'done',expected:reviewSnapshot(confirmed),previous:row.review?.answer})
     }finally{saving.current=false}
   }
   const outcome=row.review?.outcome
@@ -125,7 +125,7 @@ function Original({row,shared,drafts,next,close,pin}){
     {stale&&<div role="alert">另一端已更新这道题的复测记录。已保留本窗口的作答。
       {answer&&<p className="quoted">{answer}</p>}
       {row.status!=='passed'&&<button disabled={unavailable}
-        onClick={()=>patch({expected:priorTime(row),stage:'write',helped:true})}>确认新记录，保留作答继续</button>}
+        onClick={()=>patch({expected:reviewSnapshot(row.review),stage:'write',helped:true})}>确认新记录，保留作答继续</button>}
     </div>}
     {error&&<p role="alert">{error}</p>}
   </article>

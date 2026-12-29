@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
 import {act} from 'react'
 import {createSync} from '../sync/host.mjs'
-import {digest,withBook} from '../sync/store.mjs'
+import {digest,withBook,workspaceKey} from '../sync/store.mjs'
 import {draftCard} from '../src/draft.js'
 import {messages,project} from '../src/lesson.js'
 import {needsReview,reviewStatus} from '../src/sync.js'
@@ -40,7 +41,14 @@ function library(t,journal=events()){
   const book=fn=>withBook(root,fn,base)
   const desktop=(attempts=[main])=>book(b=>b.publish({attempts,source:digest('desktop'),channel:'desktop',directory,
     title:'甲',updated:200,revision:1,rows:[],mastery:[]}))
-  return {journal,book,call,host,desktop}
+  const overwrite=(id,question,value)=>{
+    const db=new DatabaseSync(path.join(base,workspaceKey(root)+'.sqlite'))
+    try{
+      assert.equal(db.prepare('UPDATE review SET value=? WHERE course=? AND question=? AND time=?')
+        .run(JSON.stringify(value),id,question,value.time).changes,1)
+    }finally{db.close()}
+  }
+  return {journal,book,call,host,desktop,overwrite}
 }
 
 const save=(view,row,outcome,answer)=>({action:'retest-record',version:view.version,courseId:view.id,includeGradeCards:true,
@@ -88,6 +96,17 @@ test('legacy inline choices use the explicit title, missing mode stays unknown, 
   assert.ok(project({options:[{},'二']}).problemError)
   assert.ok(project({question:literal,multiple:false}).problemError)
   assert.ok(project({question:'题干\n参考答案：A'}).problemError)
+})
+
+test('a legacy topic is not part of the original exercise and cannot block a clean retry',async t=>{
+  const {desktop,call}=library(t)
+  desktop([{...main,topic:'词典解释\n答案：仅用造句'}])
+  const view=await call({})
+  const [shown]=ledgerRows({questions:[]},view.attempts,view)
+  assert.ok(!shown.problemError)
+  const saved=await call(save(view,shown,'independent','二、四'))
+  assert.equal(saved.attempts[0].review.outcome,'independent')
+  assert.equal(saved.attempts[0].question,main.question)
 })
 
 test('a native retry preserves the active classroom draft and original grade, rejects stale writes and replays the same receipt',async t=>{
@@ -156,7 +175,12 @@ async function studio(t,{text=quiz,desktop=false}={}){
   const env=library(t,events(text))
   if(desktop)env.desktop()
   const calls=[]
-  const app=await fixture(t,{connection:{isLoopback:true,rpc:{async call(api,method,payload){
+  let poll
+  const timers={
+    setInterval(fn,ms){if(ms===9000)poll=fn;return fn},
+    clearInterval(fn){if(poll===fn)poll=undefined},
+  }
+  const app=await fixture(t,{timers,connection:{isLoopback:true,rpc:{async call(api,method,payload){
     if(payload.action==='list')return {ok:true,value:[]}
     if(payload.action==='retest-record')calls.push(payload)
     return {ok:true,value:await env.call(payload)}
@@ -180,7 +204,41 @@ async function studio(t,{text=quiz,desktop=false}={}){
     el.click()
   })
   await click('button[aria-label="错题复测"]')
-  return {...app,...env,find,click,press,pick,calls}
+  return {...app,...env,find,click,press,pick,calls,refresh:()=>act(async()=>poll())}
+}
+
+for(const [field,patch,desktop] of [['answer',{answer:'另一端原位订正'},false],['outcome',{outcome:'assisted'},true]]){
+  test('a legacy writer changing the '+field+' without advancing time locks an open assessment',async t=>{
+    const {find,refresh,click,press,pick,calls,call,book,overwrite}=await studio(t,{desktop})
+    const view=await call({})
+    const id=desktop?main.id:view.originals[2]
+    const prior={time:500,outcome:'incorrect',answer:'上次作答'}
+    book(b=>b.review(view.id,id,prior,null))
+    await refresh()
+    await click('[data-retest-status=skipped]')
+    await click('[data-retest-status=pending]')
+    await pick(1)
+    await click('[data-testid=retest-check]')
+    assert.match(find('.practice-comparison').textContent,/上次作答/u)
+    const corrected={...prior,...patch}
+    overwrite(view.id,id,corrected)
+    await refresh()
+    assert.match(find('.practice').textContent,/另一端已更新/u)
+    const pass=find('[data-testid=retest-assess-pass]')
+    assert.ok(pass.disabled)
+    await act(async()=>pass.click())
+    assert.equal(calls.length,0)
+    assert.deepEqual((await call({})).reviews[id],corrected)
+    await press('确认新记录，保留作答继续')
+    assert.equal(find('[data-retest-option="1"]').checked,true)
+    await click('[data-testid=retest-check]')
+    await click('[data-testid=retest-assess-pass]')
+    assert.equal(calls.length,1)
+    assert.equal(calls[0].retest.expected,500)
+    assert.equal(calls[0].retest.outcome,'assisted')
+    assert.equal((await call({})).reviews[id].outcome,'assisted')
+    assert.doesNotMatch(find('.practice').textContent,/另一端已更新/u)
+  })
 }
 
 test('shipped ledger keeps single-choice work across filters, hides answers before comparison and records once on double click',async t=>{
