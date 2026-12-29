@@ -84,7 +84,7 @@ export function listDrafts(db,course,native){
 // Caller holds BEGIN IMMEDIATE through the read, comparison and write.
 // All paths including an explicit overwrite compare the reviewed revision.
 // No clock or automatic expiry may release a possibly accepted hand-in.
-export function editDraft(db,course,{op,id:key,base,value,edited},native){
+export function editDraft(db,course,{op,id:key,base,value,edited,requeue},native){
   assert(db.isTransaction && id(key) && (base===null || (text(base)&&base)) &&
     ['save','claim','queue','cancel','release'].includes(op))
   const own=owner(db,course,native)
@@ -122,9 +122,16 @@ export function editDraft(db,course,{op,id:key,base,value,edited},native){
     next='sending'
   }else{
     if(state!==(op==='cancel'?'queued':'sending'))return conflict
-    next='editing'
+    if(op==='release'&&requeue===true){
+      // Only the owner of this exact reservation can return it to its
+      // original queue, and only a queue claim can carry that provenance.
+      if(!rev.startsWith('queued:'))return conflict
+      next='queued'
+    }else next='editing'
   }
-  const revision=randomUUID()
+  // Opaque revisions let old readers keep using CAS without a migration.
+  // Legacy and manual claims remain recoverable to editing only.
+  const revision=(op==='claim'&&state==='queued'?'queued:':'')+randomUUID()
   if(row){
     assert(db.prepare('UPDATE answer_draft SET rev=?,state=?,value=? WHERE course=? AND id=? AND rev=?')
       .run(revision,next,JSON.stringify(body),course,key,rev).changes===1)

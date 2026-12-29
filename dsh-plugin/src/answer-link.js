@@ -1,4 +1,4 @@
-// The renderer serializes requests, the workspace store serializes writers.
+// The renderer serializes receipts, the workspace store serializes writers.
 // Remember only a digest of an acknowledged local edit across restarts. A
 // differing v1 answer with no proof of ownership always requires a choice.
 export const blankAnswer=()=>({text:'',thinking:'',picks:[],dontKnow:false,confidence:50,followup:''})
@@ -19,14 +19,24 @@ async function known(scope,row,value){
 function writable(row){return row.state==='empty'||row.state==='editing'}
 
 export function answerLink(notify){
-  let config,active=false,tail=Promise.resolve(),reading=false
-  let own,waiting,conflict=false,failed=false,items=[],claiming,ack,installing
+  let config,active=false,tail=Promise.resolve(),reading=false,skipPoll
+  let own,pending,conflict=false,failed=false,items=[],claiming,ack,installing
+  const actions=new Set(),withdrawals=new Map()
   function update(){
-    if(active)notify({own:waiting??own,conflict,failed,items})
+    if(!active)return
+    const shown=pending??own
+    // A missing cancellation receipt cannot authorize this window to send
+    // the same revision on reconnect. A different revision belongs to a
+    // separate decision, including a fresh queue of the very same answer.
+    for(const [id,rev] of withdrawals){
+      const row=shown?.id===id?shown:items.find(item=>item.id===id)
+      if(row?.state!=='queued'||row.rev!==rev)withdrawals.delete(id)
+    }
+    notify({own:shown,pending,conflict,failed,items,withdrawFailedIds:[...withdrawals.keys()]})
   }
-  function serial(fn){
+  function serial(fn,dispatched=false){
     const task=tail.then(async()=>{
-      if(!active)return false
+      if(!active&&!dispatched)return false
       try{return await fn()}
       catch{failed=true;update();return false}
     })
@@ -44,7 +54,7 @@ export function answerLink(notify){
   }
   async function reconcile(row){
     if(!active||!row)return
-    waiting=undefined
+    pending=undefined
     // A v1 draft under review has no trusted mapping to this card. Still
     // expose the shared revision and allow withdrawal of a queued hand-in.
     // Do not adopt, acknowledge or publish either version until re-bound.
@@ -78,16 +88,20 @@ export function answerLink(notify){
     }else if(!clean && (conflict||!prior||prior.rev!==row.rev||!writable(row))){
       conflict=true
     }else if(clean && config.paused){
-      // Show an incoming hand-in, including the option to withdraw, without
-      // treating its value as the base of an editor that cannot adopt it yet.
-      if(!writable(row))waiting=row
+      // A paused form still belongs to its previous revision. Display the
+      // incoming value separately, including after a queue is withdrawn.
+      pending=row
       own=prior
     }
     update()
   }
-  const call=async command=>{
+  const request=async command=>{
     const result=await config.rpc(command)
     if(!result || typeof result!=='object')throw Error('草稿尚未同步')
+    return result
+  }
+  const call=async command=>{
+    const result=await request(command)
     failed=false
     return result
   }
@@ -97,10 +111,11 @@ export function answerLink(notify){
     if(result.row?.id!==row.id)throw Error('草稿已变更')
     if(result.ok && op==='claim'){
       const {id,rev:base}=result.row
-      claiming={row:result.row,undo:()=>owner({op:'release',id,base})}
+      claiming={row:result.row,undo:unsent=>owner({op:'release',id,base,
+        ...(unsent===true && row.state==='queued' && {requeue:true})})}
     }
     if(!active){
-      if(op==='claim'&&result.ok)await release()
+      if(op==='claim'&&result.ok)await release(true)
       return false
     }
     if(result.ok && op!=='release'){
@@ -112,35 +127,45 @@ export function answerLink(notify){
     return !!result.ok
   }
   async function save(){
-    if(!active||config.reviewLocal||waiting||!own||!writable(own)||conflict||installing)return false
+    if(!active||config.reviewLocal||pending||!own||!writable(own)||conflict||installing)return false
     const value=config.value
     if(!value||sameAnswer(value,own.value)){await remember(own);return true}
     return write('save',own,value)
   }
-  async function release(){
+  async function release(unsent=false){
     const ticket=claiming
     if(!ticket)return
     claiming=undefined
     // A local navigation can detach this link before a definitive refusal.
     // Release only the exact winning revision through its original scope.
     try{
-      const result=await ticket.undo()
+      const result=await ticket.undo(unsent)
       if(active&&own?.rev===ticket.row.rev)await reconcile(result.row)
     }catch{failed=true;update()}
   }
   async function load(allowQueue=true){
-    const result=await call({op:'list'})
-    if(!active)return
+    // An explicit click can supersede a background read. Do not wait for
+    // stale I/O or apply its result after the user's revision has changed.
+    if(allowQueue&&actions.size)return
+    let result
+    if(allowQueue){
+      const skipped=new Promise(resolve=>{skipPoll=resolve})
+      try{result=await Promise.race([request({op:'list'}),skipped])}
+      finally{skipPoll=undefined}
+    }else result=await request({op:'list'})
+    if(!active||!result)return
     if(!Array.isArray(result.items))throw Error('草稿格式错误')
+    failed=false
     items=result.items
     await reconcile(result.own)
     update()
-    if(!active||config.reviewLocal||waiting||!own||conflict||installing)return
+    if(!active||config.reviewLocal||pending||!own||conflict||installing||
+      actions.has(own.id)||withdrawals.has(own.id))return
     if(own.state==='queued' && allowQueue && !config.paused && !config.privateInput && sameAnswer(config.value,own.value)){
       const value=own.value
       if(!await write('claim',own,value))return
       if(!active||config.reviewLocal||config.paused||config.privateInput||!sameAnswer(config.value,value)){
-        await release()
+        await release(true)
         return
       }
       // The native submission path rechecks the occurrence and the exact
@@ -160,14 +185,14 @@ export function answerLink(notify){
       config=next
     },
     stop(){active=false},
-    refresh,release,
+    refresh,release:()=>release(),
     flush(){return serial(()=>own?save():load())},
     claim(value){
       if(!active)return Promise.resolve(false)
       const submitted=value??config.value??blankAnswer()
       return serial(async()=>{
         if(!own)await load(false)
-        if(!active||waiting||!own||conflict||installing||!writable(own))return false
+        if(!active||pending||!own||conflict||installing||!writable(own))return false
         if(config.reviewLocal&&own.state!=='empty')return false
         if(!sameAnswer(config.value??blankAnswer(),submitted))return false
         if(!await write('claim',own,submitted))return false
@@ -206,16 +231,30 @@ export function answerLink(notify){
         return config.rpc({op:'save',id:row.id,base:row.rev,value,edited:true})
     },
     change(row,op,value){
-      return serial(async()=>{
-        const result=await call({op,id:row.id,base:row.rev,value,...(op==='save'&&{edited:true})})
-        if(result.row?.id!==row.id)throw Error('草稿已变更')
+      const command={op,id:row.id,base:row.rev,value,...(op==='save'&&{edited:true})}
+      const apply=async result=>{
+        if(result?.row?.id!==row.id){
+          if(op!=='cancel')throw Error('草稿已变更')
+          withdrawals.set(row.id,row.rev)
+          update()
+          return false
+        }
+        failed=false
         if(active){
-          if((waiting??own)?.id===row.id)await reconcile(result.row)
+          if((pending??own)?.id===row.id)await reconcile(result.row)
           else items=items.map(item=>item.id===row.id?result.row:item)
           update()
         }
         return result
-      })
+      }
+      if(op!=='queue'&&op!=='cancel')return serial(async()=>apply(await request(command)))
+      if(!active||actions.has(row.id))return Promise.resolve(false)
+      // Send immediately through the clicked classroom. Even if it closes,
+      // its edit buffer needs the actual CAS receipt before a detached save.
+      actions.add(row.id)
+      skipPoll?.()
+      const receipt=request(command).catch(()=>undefined)
+      return serial(async()=>apply(await receipt),true).finally(()=>actions.delete(row.id))
     },
     recover(row){
       return serial(async()=>{if(row.state==='sending'&&row.rev===own?.rev)await write('release',row)})

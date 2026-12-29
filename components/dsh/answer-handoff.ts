@@ -120,6 +120,6 @@ export function useAnswerHandoff(course: string, host: AnswerHandoff | undefined
 			release: exchange.release,
 		});
 	}
-	return { panel: exchange.panel, blocked: !!native && exchange.blocked, epoch, changed, submit,
+	return { panel: exchange.panel, blocked: !!native && exchange.blocked, receipt: !!native && exchange.receipt, epoch, changed, submit,
 		form: native ? draft?.form : undefined, native };
 }

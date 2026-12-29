@@ -168,6 +168,10 @@ export function openDraft(key,unsavedDrafts) {
   }
   return {
     getSnapshot:()=>current,
+    unchanged(ticket){
+      const pending=unsavedDrafts?.get(key)
+      return current===ticket && (!pending || pending===ticket) && read(key)===ticket.raw
+    },
     subscribe(notify){listeners.add(notify);return ()=>listeners.delete(notify)},
     edit(change,card=current.card){
       if(current.other)return
@@ -233,16 +237,50 @@ export function openDraft(key,unsavedDrafts) {
   }
 }
 
+const submissionTimeout=30000
+
 // The host may acknowledge before publishing a user row. Keep that receipt
 // outside the mounted card so switching, closing and reopening the lesson
 // cannot submit it twice. Nothing is added to native history or shared sync.
 export function createReceipts(){
   const pending=new Map()
+  const requests=new Map()
   const listeners=new Set()
   function notify(){for(const fn of listeners)fn()}
   return {
     subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
     get:lesson=>pending.get(lesson),
+    sending:key=>requests.get(key),
+    // A cancelled host call may still report success. Once a later
+    // request takes its place, the older callback can no longer publish.
+    async dispatch(key,token,{signal,parent},send,accepted){
+      if(!key)return send()
+      let timer
+      const release=()=>{
+        if(requests.get(key)!==token)return
+        requests.delete(key)
+        notify()
+      }
+      // Navigation cancels the mounted caller's deadline. Keep a bounded
+      // wait for the detached host call too, even if it ignores abort.
+      const cancel=()=>{
+        if(!parent.aborted)return release()
+        timer=setTimeout(release,submissionTimeout)
+        timer.unref?.()
+      }
+      requests.set(key,token)
+      signal.addEventListener('abort',cancel,{once:true})
+      notify()
+      try{
+        const result=await send()
+        if(requests.get(key)===token && result?.ok && result.value?.accepted===true)accepted()
+        return result
+      }finally{
+        clearTimeout(timer)
+        signal.removeEventListener('abort',cancel)
+        release()
+      }
+    },
     accept(lesson,receipt){
       pending.set(lesson,receipt)
       notify()
@@ -252,7 +290,7 @@ export function createReceipts(){
       pending.delete(lesson)
       notify()
     },
-    reconcile(lesson,receipt,questions){
+    reconcile(lesson,receipt,questions,ended=false){
       if(!receipt||pending.get(lesson)!==receipt)return
       const question=questions.find(q=>q.id===receipt.id)
       if(question && receipt.card && receipt.card!==draftCard(question)){
@@ -261,7 +299,7 @@ export function createReceipts(){
         return
       }
       const recorded=question?.answer
-      if(!recorded)return
+      if(!recorded&&!ended)return
       pending.delete(lesson)
       if(recorded===receipt.text)receipt.slot.finish(receipt.ticket,'answer')
       notify()
@@ -271,7 +309,7 @@ export function createReceipts(){
 
 // A host can ignore cancellation or settle late. Bound both the caller's wait
 // and the lifetime of the signal passed to all of the preflight checks and I/O.
-export async function withSubmissionDeadline(parent,submit,ms=30000) {
+export async function withSubmissionDeadline(parent,submit,ms=submissionTimeout) {
   parent.throwIfAborted()
   const controller=new AbortController()
   const cancel=()=>controller.abort(parent.reason)

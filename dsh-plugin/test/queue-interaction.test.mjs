@@ -29,9 +29,9 @@ async function room(t,state='editing',paused=false){
     try{return editDraft(db,'c',command,native)}
     finally{db.exec('COMMIT')}
   }
-  function other(op,n=1){
+  function other(op,n=1,value=answer){
     const {id,rev:base}=read(n)
-    assert.ok(write({op,id,base,value:answer},owner(n)).ok)
+    assert.ok(write({op,id,base,value},owner(n)).ok)
   }
   other('save')
   if(state!=='editing')other('queue')
@@ -109,6 +109,26 @@ test('double withdrawal sends one cancel and cannot release a winning classroom 
   assert.equal(h.prompts.length,0)
 })
 
+for(const paused of [false,true])test('a lost withdrawal is visible and retryable on the original card, paused='+paused,async t=>{
+  const h=await room(t,'queued',paused)
+  const gate=h.hold()
+  await h.use('撤回交卷')
+  await act(async()=>gate.reject(Error('offline')))
+  await h.poll()
+  assert.equal(h.read().state,'queued')
+  assert.equal(h.peer().querySelector('.handoff-reason').textContent,'撤回未确认，仍可能交卷')
+  assert.equal(button(h.peer(),'撤回交卷').disabled,false)
+  await click(h.peer().querySelector('summary'))
+  assert.ok(h.peer().querySelector('summary').textContent.includes('撤回未确认'))
+  await click(h.peer().querySelector('summary'))
+  await h.use('撤回交卷')
+  assert.equal(h.read().state,'editing')
+  assert.ok(!h.shadow.textContent?.includes('撤回未确认'))
+  assert.deepEqual(h.writes,['cancel','cancel'])
+  assert.deepEqual(h.read().value,answer)
+  assert.equal(h.prompts.length,0)
+})
+
 for(const automatic of [false,true])test('closing a card clears confirmation, automatic='+automatic,async t=>{
   const h=await room(t)
   await h.use('交卷到原课堂')
@@ -179,6 +199,11 @@ test('a second card owns its withdrawal and keeps shortcut keys out of the host'
 test('a paused classroom can see and withdraw a queue before its first claim',async t=>{
   const h=await room(t,'queued',true)
   await h.poll()
+  const receipt=h.shadow.querySelector('.handoff-receipt')
+  assert.equal(receipt.querySelector('strong').textContent,'A、C')
+  assert.equal(receipt.querySelector('.handoff-confidence b').textContent,'0%')
+  assert.ok(receipt.textContent.includes(answer.thinking))
+  assert.ok(!h.shadow.querySelector('[data-testid="question-dock"]'))
   assert.ok(button(h.shadow,'撤回交卷'))
   assert.deepEqual(h.writes,[])
   await h.use('撤回交卷')
@@ -188,4 +213,45 @@ test('a paused classroom can see and withdraw a queue before its first claim',as
   assert.equal(h.read().state,'editing')
   assert.deepEqual(h.read().value,answer)
   assert.equal(h.prompts.length,0)
+})
+
+test('paused withdrawal displays the incoming version without acknowledging the older native input',async t=>{
+  const h=await room(t,'editing',true)
+  const ready=routable=>act(async()=>h.models.store.publish({routable}))
+  await ready(true)
+  await h.poll()
+  await h.poll()
+  const input=()=>h.shadow.querySelector('.quiz textarea')?.defaultValue
+  assert.equal(input(),answer.thinking)
+  await ready(false)
+  const next={...answer,picks:[1],confidence:70,thinking:'另一份思路'}
+  h.other('queue',1,next)
+  await h.poll()
+  const panel=()=>h.shadow.querySelector('.answer-exchange')
+  assert.equal(panel().querySelector('.handoff-response strong').textContent,'B')
+  assert.ok(panel().textContent.includes(next.thinking))
+  assert.ok(panel().textContent.includes('70%'))
+  assert.equal(input(),undefined)
+  await h.use('撤回交卷')
+  await h.poll()
+  assert.equal(input(),answer.thinking)
+  assert.doesNotMatch(panel().textContent,/草稿已同步|正在同步草稿|撤回交卷/u)
+  assert.ok(panel().querySelector('.handoff-deferred').textContent.includes(next.thinking))
+  assert.deepEqual(h.read().value,next)
+  await ready(true)
+  await h.poll()
+  await h.poll()
+  assert.equal(input(),next.thinking)
+  assert.ok(panel().textContent.includes('草稿已同步'))
+  assert.deepEqual(h.writes,['cancel'])
+  assert.equal(h.prompts.length,0)
+})
+
+test('a paused classroom cannot withdraw or release an in-flight hand-in',async t=>{
+  const h=await room(t,'sending',true)
+  assert.equal(h.shadow.querySelector('.handoff-receipt strong').textContent,'A、C')
+  assert.ok(!button(h.shadow,'撤回交卷'))
+  assert.ok(!button(h.shadow,'长时间未收到回执'))
+  assert.deepEqual(h.writes,[])
+  assert.equal(h.read().state,'sending')
 })
