@@ -19,8 +19,8 @@ async function known(scope,row,value){
 function writable(row){return row.state==='empty'||row.state==='editing'}
 
 export function answerLink(notify){
-  let config,active=false,tail=Promise.resolve(),reading=false,skipPoll,closing=0,failures=0
-  let own,pending,conflict=false,failed=false,items=[],claiming,ack,installing
+  let config,active=false,tail=Promise.resolve(),reading=false,skipPoll,closing=0,failures=0,visit=0
+  let own,pending,conflict=false,failed=false,items=[],claiming,ack,installing,accepts
   const actions=new Set(),withdrawals=new Map()
   function update(){
     if(!active)return
@@ -32,7 +32,7 @@ export function answerLink(notify){
       const row=shown?.id===id?shown:items.find(item=>item.id===id)
       if(row?.state!=='queued'||row.rev!==rev)withdrawals.delete(id)
     }
-    notify({own:shown,pending,conflict,failed,items,withdrawFailedIds:[...withdrawals.keys()]})
+    notify?.({own:shown,pending,conflict,failed,items,withdrawFailedIds:[...withdrawals.keys()]})
   }
   function serial(fn,dispatched=false){
     const task=tail.then(async()=>{
@@ -54,6 +54,7 @@ export function answerLink(notify){
   }
   async function reconcile(row){
     if(!active||!row)return
+    if(accepts&&!accepts(row))throw Error('原题已变更')
     pending=undefined
     // A v1 draft under review has no trusted mapping to this card. Still
     // expose the shared revision and allow withdrawal of a queued hand-in.
@@ -107,7 +108,7 @@ export function answerLink(notify){
   }
   async function write(op,row,value){
     const owner=config.rpc
-    const result=await call({op,id:row.id,base:row.rev,value})
+    const result=await call({op,id:row.id,base:row.rev,value,...(op==='save'&&{original:true})})
     if(result.row?.id!==row.id)throw Error('草稿已变更')
     if(result.ok && op==='claim'){
       const {id,rev:base}=result.row
@@ -128,6 +129,7 @@ export function answerLink(notify){
   }
   async function save(){
     if(!active||config.reviewLocal||pending||!own||!writable(own)||conflict||installing)return false
+    if(accepts&&!accepts(own))throw Error('原题已变更')
     const value=config.value
     if(!value||sameAnswer(value,own.value)){await remember(own);return true}
     return write('save',own,value)
@@ -146,25 +148,26 @@ export function answerLink(notify){
   async function load(allowQueue=true){
     // An explicit click can supersede a background read. Do not wait for
     // stale I/O or apply its result after the user's revision has changed.
-    if(allowQueue&&(actions.size||closing))return
+    const opened=visit
+    if(allowQueue&&(actions.size||closing||config.parked))return
     let result
     if(allowQueue){
       const skipped=new Promise(resolve=>{skipPoll=resolve})
       try{result=await Promise.race([request({op:'list'}),skipped])}
       finally{skipPoll=undefined}
     }else result=await request({op:'list'})
-    if(!active||!result)return
+    if(!active||!result||opened!==visit)return
     if(!Array.isArray(result.items))throw Error('草稿格式错误')
     failed=false
-    items=result.items
+    items=config.parked?[]:result.items
     await reconcile(result.own)
     update()
-    if(!active||(allowQueue&&closing)||config.reviewLocal||pending||!own||conflict||installing||
+    if(!active||opened!==visit||(allowQueue&&closing)||config.reviewLocal||pending||!own||conflict||installing||
       actions.has(own.id)||withdrawals.has(own.id))return
     if(own.state==='queued' && allowQueue && !closing && !config.paused && !config.privateInput && sameAnswer(config.value,own.value)){
       const value=own.value
       if(!await write('claim',own,value))return
-      if(!active||closing||config.reviewLocal||config.paused||config.privateInput||!sameAnswer(config.value,value)){
+      if(!active||opened!==visit||closing||config.reviewLocal||config.paused||config.privateInput||!sameAnswer(config.value,value)){
         await release(true)
         return
       }
@@ -179,23 +182,43 @@ export function answerLink(notify){
     return serial(()=>load()).finally(()=>{reading=false})
   }
   return {
-    start(next){
+    start(next,listener){
+      if(listener)notify=listener
+      // Keep the writer's card check across a rapid return. An outstanding
+      // list cannot turn a rewritten occurrence into a new, writable target.
+      accepts??=next.lifetime?.accepts
       active=true
       if(installing&&sameAnswer(next.value,installing.value))installing=undefined
       config=next
     },
-    stop(){active=false},
+    // Finish a departing native edit on this same serial writer. A dispatched
+    // save may still supply the base revision for the final keystrokes. Drop
+    // UI callbacks and invalidate pending submit/claim work, even on A→B→A.
+    park(value,rpc,validate,onSynced){
+      if(!active||!value||config.reviewLocal)return false
+      visit++
+      skipPoll?.()
+      notify=undefined
+      items=[]
+      accepts??=validate
+      config={scope:config.scope,parked:true,paused:true,privateInput:true,
+        value,rpc,onSynced,replace:()=>false}
+      return true
+    },
+    stop(){active=false;visit++;skipPoll?.()},
     refresh,release:()=>release(),
     flush(){return closing?Promise.resolve(false):serial(()=>own?save():load())},
     // Closing is a save barrier, never a request to take a queued exam.
     // Wait for any dispatched write and recheck the exact visible version.
     prepareClose(){
       const snapshot=body(config?.value)
+      const opened=visit
       const priorFailures=failures
       closing++
       skipPoll?.()
       return serial(async()=>{
-        const current=()=>active&&body(config.value)===snapshot&&!config.reviewLocal&&!conflict
+        const current=()=>active&&opened===visit&&body(config.value)===snapshot&&!config.reviewLocal&&!conflict&&
+          (!own||!accepts||accepts(own))
         // A failed in-flight write vetoes this close. Only a new close can retry.
         if(!current()||failures!==priorFailures)return false
         if(!snapshot)return true
@@ -210,15 +233,16 @@ export function answerLink(notify){
       }).finally(()=>{closing--})
     },
     claim(value){
-      if(!active)return Promise.resolve(false)
+      if(!active||config.parked)return Promise.resolve(false)
+      const opened=visit
       const submitted=value??config.value??blankAnswer()
       return serial(async()=>{
         if(!own)await load(false)
-        if(!active||pending||!own||conflict||installing||!writable(own))return false
+        if(!active||opened!==visit||pending||!own||conflict||installing||!writable(own))return false
         if(config.reviewLocal&&own.state!=='empty')return false
         if(!sameAnswer(config.value??blankAnswer(),submitted))return false
         if(!await write('claim',own,submitted))return false
-        if(!active){await release();return false}
+        if(!active||opened!==visit){await release();return false}
         return true
       })
     },
@@ -232,7 +256,7 @@ export function answerLink(notify){
             // Explicitly accepting the displayed shared version must also
             // fence a delayed save from a previous instance of this card.
             const before=config.value
-            const result=await call({op:'save',id:row.id,base:row.rev,value:row.value,edited:true})
+            const result=await call({op:'save',id:row.id,base:row.rev,value:row.value,edited:true,original:true})
             if(!active||result.row?.id!==row.id)return
             if(!result.ok||config.reviewLocal||!sameAnswer(before,config.value)||!sameAnswer(row.value,result.row.value))
               return reconcile(result.row)

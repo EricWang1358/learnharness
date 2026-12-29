@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {draftCard,openDraft} from '../src/draft.js'
 import {actionText} from '../src/lesson.js'
-import {installAnswer,markSynced,matchesAnswer,pluginAnswer,reconcileSynced,sharedAnswer} from '../src/plugin-answer-drafts.js'
+import {installAnswer,markSynced,matchesAnswer,pluginAnswer,pluginAnswerLifetime,reconcileSynced,sharedAnswer} from '../src/plugin-answer-drafts.js'
+import {answerLink} from '../src/answer-link.js'
 
 const scope=JSON.stringify(['ws','C:/synthetic','session'])
 const key=JSON.stringify(['lh-draft-v1',...JSON.parse(scope),7])
@@ -50,6 +51,67 @@ test('reject mismatched fields, ambiguous choices and out-of-range confidence',(
   }
   assert.equal(pluginAnswer({...quiz,multiple:false},answer),undefined)
 })
+
+for(const mode of ['first edit','changed options','workspace removed','external edit','local conflict','timeout']){
+  test('a departing writer checks the exact card, owner and v1 revision before its first save: '+mode,async t=>{
+    const {data,slot}=profile(t)
+    const draft=slot(),writers=new Map(),binding=draftCard(quiz),calls=[]
+    const started=Promise.withResolvers(),gate=Promise.withResolvers()
+    if(mode==='timeout')t.mock.timers.enable({apis:['setTimeout']})
+    const ws={workspaceId:'ws',path:'C:/synthetic',sessionIds:['session']}
+    const own={id:'a'.repeat(64),rev:null,state:'empty',channel:'plugin',card:{stem:quiz.stem,
+      options:quiz.choices.map(c=>c.text),multi:true,confidence:true,canSkip:true}}
+    if(mode==='changed options')own.card.options.reverse()
+    const ctx={sessions:{},workspaces:{list:{getSnapshot:()=>({phase:'ready',state:'idle',items:[ws]})}},
+      connection:{isLoopback:true,rpc:{async call(api,endpoint,payload,signal){
+        const {command}=payload
+        calls.push({api,endpoint,payload,signal})
+        if(command.op==='list'){
+          if(mode==='timeout'){started.resolve();await gate.promise}
+          if(mode==='external edit')data.set(key,JSON.stringify({thought:'更新后的草稿'}))
+          return {ok:true,value:{own,items:[]}}
+        }
+        return {ok:true,value:{ok:true,row:{...own,rev:'saved',state:'editing',value:command.value}}}
+      }}}}
+    const lifetime=pluginAnswerLifetime(writers,ctx,scope,'DSHLearn/甲',binding,draft,()=>true)
+    const link=answerLink(()=>assert.fail('detached UI updated'))
+    let settlement
+    const prepare=link.prepareClose
+    link.prepareClose=()=>settlement=prepare()
+    link.start({scope,value:undefined})
+    lifetime.enter(link)
+    draft.edit(local,binding)
+    if(mode==='workspace removed')ws.sessionIds=[]
+    if(mode==='local conflict'){
+      slot().edit({thought:'另一窗口'},binding)
+      draft.edit({thought:'本地更新'},binding)
+    }
+    const source=data.get(key)
+    assert.equal(lifetime.leave(link),mode!=='local conflict')
+    if(mode==='timeout'){
+      await started.promise
+      assert.equal(writers.size,1)
+      t.mock.timers.tick(30000)
+      assert.equal(writers.size,0)
+      assert.ok(calls[0].signal.aborted)
+      gate.resolve()
+    }
+    assert.equal(await settlement,mode==='local conflict'?undefined:mode==='first edit')
+    assert.equal(writers.size,0)
+    const expected=mode==='first edit'?['list','save']:['external edit','changed options','timeout'].includes(mode)?['list']:[]
+    assert.deepEqual(calls.map(c=>c.payload.command.op),expected)
+    assert.equal(data.has('lh.answer.synced.'+scope),mode==='first edit')
+    if(mode==='first edit'){
+      const {api,endpoint,payload,signal}=calls.at(-1)
+      assert.equal(api,'/api')
+      assert.equal(endpoint,'learnharness/sync')
+      assert.ok(!signal.aborted)
+      assert.deepEqual(payload,{workspaceId:ws.workspaceId,workspacePath:ws.path,action:'answer-drafts',
+        sessionId:'session',native:binding,directory:'DSHLearn/甲',command:{op:'save',original:true,id:own.id,base:null,value:answer}})
+    }
+    assert.equal(data.get(key),mode==='external edit'?JSON.stringify({thought:'更新后的草稿'}):source)
+  })
+}
 
 test('a remote free response survives reopening and never overwrites an interleaving local edit',t=>{
   const {read,slot}=profile(t)

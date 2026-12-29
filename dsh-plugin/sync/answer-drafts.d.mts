@@ -14,7 +14,7 @@ export type DraftRow = {
 export type DraftList = { items: DraftRow[]; own?: DraftRow };
 export type DraftMutation = {
   op: "save" | "queue" | "claim" | "cancel" | "release";
-  id: string; base: string | null; value?: DraftValue; edited?: boolean; requeue?: boolean;
+  id: string; base: string | null; value?: DraftValue; edited?: boolean; requeue?: boolean; original?: boolean;
 };
 export type DraftCommand = { op: "list" } | DraftMutation;
 export type DraftResult = { ok: boolean; row: DraftRow };

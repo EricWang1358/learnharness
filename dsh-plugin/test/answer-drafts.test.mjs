@@ -67,6 +67,19 @@ test('v1 books keep their public versions, teacher context and transcript when a
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
 })
 
+test('native saves cannot become peer edits when the visible choices change before the write',t=>{
+  const {call,own,native}=fixture(t)
+  const saved=call(command('save',own(),value),native).row
+  const rewritten={...native,card:{...card,options:[...card.options].reverse()}}
+  const edit=command('save',saved,{...value,picks:[0]})
+  assert.throws(()=>call({...edit,original:true},rewritten))
+  assert.throws(()=>call({...edit,original:true}))
+  assert.deepEqual(own(),saved)
+  assert.equal(call(list,rewritten).own.state,'empty')
+  // Existing clients and real peer cards retain their previous CAS contract.
+  assert.equal(call(edit,rewritten).ok,true)
+})
+
 test('without Main, a plugin can keep a Main answer but cannot grade the original or release an uncertain delivery',t=>{
   const {book,db,course,call,native,desktop}=fixture(t)
   const main={channel:'desktop',source:desktop.source,occurrence:'main:1',

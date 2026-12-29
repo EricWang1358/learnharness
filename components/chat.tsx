@@ -3157,7 +3157,7 @@ export function Chat({
 					onPrepareBuiltin={prepareBuiltin}
 					answerHandoff={process.env.LH_RELEASE_PREFIX === "dsh-" && !managedDshBeta &&
 						spaceId && workspace?.state?.answerDrafts && kind !== "practice" ? {
-							space: spaceId, owner: classroomQuestion,
+							space: spaceId, owner: classroomQuestion, departures: workspace.departures,
 							skip: skipGate,
 							read: () => pending ? questionDraft(pending.key) : undefined,
 							hasPrivateInput: () => !!readingThinkingRef.current || !!(pending && questionImageDraft(pending.key).images.length),

@@ -6,8 +6,9 @@ import { parseHTML } from "linkedom";
 import { SessionModel } from "../../components/session-core.ts";
 import { answerForm, nativeAnswerKey, queuedAnswer, shareAnswer } from "../../components/dsh/answer-fields.ts";
 import { type AnswerHandoff, useAnswerHandoff } from "../../components/dsh/answer-handoff.ts";
+import { DepartingAnswers } from "../../components/dsh/departing-answers";
 import { type ClassroomDraft, draftCard } from "../../components/dsh/drafts.ts";
-import type { DraftCommand, DraftRow, DraftValue } from "../../dsh-plugin/sync/answer-drafts.mjs";
+import type { DraftCommand, DraftMutation, DraftRow, DraftValue } from "../../dsh-plugin/sync/answer-drafts.mjs";
 import type { NativeQuestionViewState } from "../../components/session-view-readers.ts";
 import type { AnswerRequest, LhMessage, PendingQuestion, QuestionData, QuestionFormDraft } from "../../src/core/index.ts";
 
@@ -151,6 +152,323 @@ for (const outcome of ["saved", "offline", "conflict", "changed"] as const) {
 		assert.equal(checks.size, 0);
 	});
 }
+
+function barrier() {
+	let release!: () => void;
+	const wait = new Promise<void>(resolve => { release = resolve; });
+	return { wait, release };
+}
+
+// Keep the workspace mounted while the original question leaves and returns.
+// The synthetic service rejects stale revisions just like the shared book.
+function switchingCourse(t: TestContext, initial: string | null = "四乘七") {
+	const checks = new Set<CloseCheck>();
+	let generation = 0;
+	const { root, element } = setup(t, (check, revocable) => {
+		assert.equal(revocable, true);
+		generation++;
+		checks.add(check);
+		return () => { if (checks.delete(check)) generation++; };
+	});
+	const departures = new DepartingAnswers();
+	const close = async () => {
+		const started = generation;
+		const result = await Promise.all([...checks].map(check => check(() => { generation++; })));
+		return started === generation && result.every(Boolean);
+	};
+	const answer = (text: string): DraftValue => ({ ...value, picks: [], confidence: 50, thinking: "", text });
+	const local = (text: string) => answerForm(answer(text), recall, 0, false)!;
+	const row: DraftRow = {
+		...ask, id: "a".repeat(64), state: initial === null ? "empty" : "editing", rev: initial === null ? null : "v1",
+		card: { ...ask.card, options: [], confidence: false, canSkip: false },
+		value: initial === null ? undefined : answer(initial),
+	};
+	const draft: ClassroomDraft = { form: initial === null ? undefined : local(initial), card: draftCard(recall) };
+	const writes: DraftMutation[] = [];
+	const requests: string[] = [];
+	const service: { offline: boolean; hold?: Promise<void>; initialRead?: Promise<void> } = { offline: false };
+	let revision = initial === null ? 0 : 1;
+	function publish(v: DraftValue) {
+		row.state = "editing";
+		row.rev = "v" + ++revision;
+		row.value = v;
+	}
+	globalThis.fetch = async (_, init) => {
+		const body = String(init?.body);
+		requests.push(body);
+		const cmd: DraftCommand = JSON.parse(body).command;
+		if (cmd.op === "list") {
+			const snapshot = Response.json({ items: [], own: row });
+			if (requests.length === 1) await service.initialRead;
+			return snapshot;
+		}
+		writes.push(cmd);
+		await service.hold;
+		if (service.offline) throw Error("offline");
+		if (cmd.id !== row.id || cmd.base !== row.rev || !["editing", "empty"].includes(row.state))
+			return Response.json({ ok: false, row });
+		if (cmd.value && (cmd.op === "save" || cmd.op === "claim")) publish(cmd.value);
+		else throw Error("unexpected mutation");
+		if (cmd.op === "claim") row.state = "sending";
+		return Response.json({ ok: true, row });
+	};
+	let dock!: ReturnType<typeof useAnswerHandoff>;
+	let submitted = 0;
+	const host: AnswerHandoff = {
+		space: "space", owner: true, departures, read: () => draft, clear: () => assert.fail("unexpected local clear"),
+		async prepare(input, gate) {
+			input.capture();
+			if (!await gate.claim?.()) return false;
+			submitted++;
+			return true;
+		},
+	};
+	function NativeDock() {
+		dock = useAnswerHandoff("course", host, recall, false, false, 50, { current: null },
+			form => { draft.form = form; }, () => assert.fail("unexpected submit"));
+		return dock.panel;
+	}
+	const edit = (text: string) => dock.changed(local(text));
+	const leave = (text?: string) => act(async () => {
+		if (text !== undefined) edit(text);
+		root.render(null);
+	});
+	const until = async (ready: () => boolean, message: string) => {
+		const end = Date.now() + 3000;
+		while (!ready() && Date.now() < end)
+			await act(async () => { await new Promise<void>(resolve => setTimeout(resolve, 5)); });
+		assert.ok(ready(), message);
+	};
+	const show = async () => {
+		const loaded = requests.length === 0 && initial !== null && !service.initialRead;
+		await act(async () => root.render(createElement(NativeDock)));
+		// A WebCrypto acknowledgement may finish after React's act().
+		if (loaded) await until(() => !!element.textContent?.includes("草稿已同步"), "initial version was not acknowledged");
+	};
+	t.after(() => {
+		for (const body of requests) {
+			const { course, space, native } = JSON.parse(body);
+			assert.deepEqual([course, space, native], ["course", "space", key]);
+			assert.doesNotMatch(body, /PRIVATE|hidden-/);
+		}
+	});
+	return { show, edit, leave, until, service, writes, row, draft, close, checks, element, departures,
+		dropForm: () => { draft.form = undefined; }, remote: (text: string) => publish(answer(text)),
+		submitted: () => submitted, dock: () => dock };
+}
+
+for (const text of ["四乘七等于二十八", ""]) test("Main saves the last native edit before leaving, including a clear: " + JSON.stringify(text), async t => {
+	const c = switchingCourse(t);
+	await c.show();
+	await c.leave(text);
+	await c.until(() => c.row.value?.text === text, "navigation discarded an edit inside the debounce interval");
+	assert.equal(await c.close(), true);
+	assert.deepEqual(c.writes.map(w => [w.op, w.id, w.base, w.original, w.value?.text]), [["save", c.row.id, "v1", true, text]]);
+	assert.equal(c.draft.form?.text, text);
+	assert.equal(c.submitted(), 0);
+});
+
+test("Main saves a later departure on the revision returned by an in-flight native save", async t => {
+	const c = switchingCourse(t);
+	await c.show();
+	const first = barrier();
+	c.service.hold = first.wait;
+	try {
+		await act(async () => c.edit("四乘七等于"));
+		await c.until(() => c.writes.length === 1, "first save not in flight");
+		await c.leave("四乘七等于二十八");
+		assert.equal(c.writes.length, 1);
+	} finally { first.release(); }
+	await c.until(() => c.row.value?.text === "四乘七等于二十八", "last edit did not follow the first receipt");
+	assert.equal(await c.close(), true);
+	assert.deepEqual(c.writes.map(w => [w.op, w.base, w.value?.text]),
+		[["save", "v1", "四乘七等于"], ["save", "v2", "四乘七等于二十八"]]);
+	assert.equal(c.submitted(), 0);
+});
+
+test("Main can leave during the first read and immediately close, waiting for the new answer", async t => {
+	const c = switchingCourse(t, null);
+	const list = barrier(), save = barrier();
+	c.service.initialRead = list.wait;
+	c.service.hold = save.wait;
+	let result: boolean | undefined;
+	try {
+		await c.show();
+		await c.leave("二十八");
+		await c.until(() => c.writes.length === 1, "the first list held up the departure");
+		const closing = c.close().then(v => { result = v; });
+		await new Promise<void>(resolve => setImmediate(resolve));
+		assert.equal(result, undefined, "exit requires the pending save receipt");
+		save.release();
+		await closing;
+	} finally { list.release(); save.release(); }
+	assert.equal(result, true);
+	assert.deepEqual(c.writes.map(w => [w.op, w.base]), [["save", null]]);
+	assert.equal(c.row.value?.text, "二十八");
+	assert.equal(c.submitted(), 0);
+});
+
+test("reopening after both writes fail prefers the unsaved edit over the older verified session copy", async t => {
+	const c = switchingCourse(t);
+	await c.show();
+	const previous = c.draft.form;
+	c.service.offline = true;
+	await c.leave("四乘七等于二十八");
+	await c.until(() => !!c.departures.read(), "unsaved edit");
+	// Session storage still contains a valid but earlier snapshot.
+	c.draft.form = previous;
+	await c.show();
+	assert.equal(c.dock().form?.text, "四乘七等于二十八");
+	assert.equal(c.draft.form?.text, "四乘七等于二十八");
+	await act(async () => { assert.equal(await c.close(), false); });
+	assert.equal(c.row.value?.text, "四乘七");
+	c.service.offline = false;
+	await act(async () => { assert.equal(await c.close(), true); });
+	assert.equal(c.row.value?.text, "四乘七等于二十八");
+	assert.equal(c.submitted(), 0);
+});
+
+test("a late departure receipt cannot erase an undo made after reopening the same Main question", async t => {
+	const c = switchingCourse(t);
+	const first = barrier();
+	c.service.hold = first.wait;
+	try {
+		await c.show();
+		await c.leave("四乘七等于");
+		await c.until(() => c.writes.length === 1, "first departure not dispatched");
+		// Simulate losing the short-lived local form while its save is pending.
+		c.dropForm();
+		await c.show();
+		assert.equal(c.draft.form?.text, "四乘七等于");
+		await c.leave("四乘七");
+		assert.equal(c.writes.length, 1);
+	} finally { first.release(); }
+	assert.equal(await c.close(), true);
+	assert.equal(c.draft.form?.text, "四乘七");
+	assert.equal(c.row.value?.text, "四乘七");
+	assert.deepEqual(c.writes.map(w => [w.op, w.base, w.value?.text]),
+		[["save", "v1", "四乘七等于"], ["save", "v2", "四乘七"]]);
+	assert.equal(c.submitted(), 0);
+});
+
+test("a rewritten Main question cannot inherit a departing draft while the initial list is in flight", async t => {
+	const c = switchingCourse(t, null);
+	const list = barrier();
+	c.service.initialRead = list.wait;
+	try {
+		await c.show();
+		c.row.card = { ...c.row.card, stem: "不同的题目" };
+		c.row.id = "b".repeat(64);
+		await c.leave("旧题答案");
+		await c.until(() => !!c.departures.read(), "the changed question was not flagged");
+		assert.equal(await c.close(), false);
+		assert.equal(c.draft.form?.text, "旧题答案");
+		assert.equal(c.row.state, "empty");
+		assert.deepEqual(c.writes, []);
+		assert.equal(c.submitted(), 0);
+		const unsaved = c.departures.read()!;
+		assert.equal(unsaved.card.stem, "4 + 2?");
+		assert.equal(unsaved.value.text, "旧题答案");
+		c.departures.savedElsewhere(unsaved);
+		assert.equal(await c.close(), true);
+		assert.equal(c.draft.form?.text, "旧题答案");
+		assert.equal(c.writes.length, 0);
+	} finally { list.release(); }
+});
+
+test("an old copy confirmation cannot dismiss a retry in progress or another failed edit", async t => {
+	const c = switchingCourse(t);
+	await c.show();
+	c.service.offline = true;
+	await c.leave("初稿");
+	await c.until(() => !!c.departures.read(), "first unsaved edit");
+	const first = c.departures.read()!;
+	const held = barrier();
+	c.service.hold = held.wait;
+	const retry = c.departures.retry();
+	try {
+		c.departures.savedElsewhere(first);
+		assert.equal(c.departures.read(), first);
+	} finally { held.release(); await retry; }
+	await c.show();
+	await c.leave("新稿");
+	await c.until(() => !!c.departures.read(), "new unsaved edit");
+	c.departures.savedElsewhere(first);
+	assert.equal(c.departures.read()?.value.text, "新稿");
+	assert.equal(await c.close(), false);
+	c.service.offline = false;
+	await c.departures.retry();
+	assert.equal(await c.close(), true);
+	assert.equal(c.row.value?.text, "新稿");
+	assert.equal(c.submitted(), 0);
+});
+
+test("Main keeps a failed departure registered for close and retries without handing in", async t => {
+	const c = switchingCourse(t);
+	await c.show();
+	c.service.offline = true;
+	await c.leave("二十八");
+	await c.until(() => !!c.departures.read(), "offline save was not surfaced");
+	assert.equal(c.departures.read()?.course, "course");
+	assert.equal(await c.close(), false);
+	assert.equal(c.row.value?.text, "四乘七");
+	assert.equal(c.draft.form?.text, "二十八");
+	assert.equal(c.writes.length, 1);
+	c.service.offline = false;
+	await c.departures.retry();
+	assert.equal(c.departures.read(), undefined);
+	assert.equal(c.row.value?.text, "二十八");
+	assert.deepEqual(c.writes.map(w => [w.op, w.base]), [["save", "v1"], ["save", "v1"]]);
+	assert.equal(await c.close(), true);
+	assert.equal(c.checks.size, 0);
+	assert.equal(c.submitted(), 0);
+});
+
+test("Main returns to both versions of a conflicting departure and only writes the reviewed choice", async t => {
+	const c = switchingCourse(t);
+	await c.show();
+	c.remote("共享答案");
+	await c.leave("我的答案");
+	await c.until(() => !!c.departures.read(), "conflicted departure was not surfaced");
+	assert.equal(await c.close(), false);
+	await c.departures.retry();
+	assert.equal(c.row.value?.text, "共享答案");
+	assert.equal(c.writes.length, 1);
+	await c.show();
+	await c.until(() => !!c.element.querySelector('[role=alert]'), "returning to the question lost the conflict");
+	assert.match(c.element.textContent!, /我的答案/);
+	assert.match(c.element.textContent!, /共享答案/);
+	assert.equal(c.draft.form?.text, "我的答案");
+	const mine = [...c.element.querySelectorAll("button")].find(b => b.textContent === "用本端覆盖共享版本");
+	assert.ok(mine);
+	await act(async () => mine.click());
+	await c.until(() => c.row.value?.text === "我的答案", "explicit choice not saved");
+	await c.leave();
+	assert.equal(await c.close(), true);
+	assert.deepEqual(c.writes.map(w => [w.op, w.base]), [["save", "v1"], ["save", "v2"]]);
+	assert.equal(c.submitted(), 0);
+});
+
+test("Main leaves a pristine form alone and never revives a handed-in answer", async t => {
+	const c = switchingCourse(t, null);
+	await c.show();
+	await act(async () => c.edit(""));
+	await c.leave();
+	assert.equal(c.writes.length, 0);
+	assert.equal(c.checks.size, 0);
+	await c.show();
+	await act(async () => c.edit("六"));
+	const q: QuestionData = { ...question, kind: "explain", options: [] };
+	await act(async () => c.dock().submit({
+		question: q, isCurrent: () => true, capture: () => queuedAnswer(q, shareAnswer(recall, c.draft)!)!,
+	}));
+	await c.until(() => c.submitted() === 1, "expected one normal hand-in");
+	assert.equal(c.row.state, "sending");
+	await c.leave();
+	assert.equal(await c.close(), true);
+	assert.deepEqual(c.writes.map(w => w.op), ["claim"]);
+	assert.equal(c.departures.read(), undefined);
+});
 
 test("Main remote receipt compares local identity and bytes, preserving detached edits", t => {
 	const { data } = setup(t);
