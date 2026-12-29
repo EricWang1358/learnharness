@@ -122,6 +122,36 @@ test('a native approval replaces the reply spinner and opens only the original D
   assert.equal(h.prompts.length,0)
 })
 
+test('a fast failure retires the reply progress before the send receipt arrives',async t=>{
+  const h=await classroom(t)
+  const gate=await h.send()
+  const {eventSource}=h.bindings.get('甲')
+  assert.ok(h.find('.discussion .progress'))
+  await act(async()=>eventSource.publish({entries:[...eventSource.getSnapshot().entries,
+    {event:{seq:3,type:'turn/end',data:{reason:{kind:'failed',error:{message:'timeout'}}}}}]}))
+  assert.match(h.alert(),/超时/u)
+  assert.ok(!h.find('.discussion .progress'),'timeout must retire reply progress')
+  assert.ok(h.find('.discussion .primary').disabled)
+  await act(async()=>gate.resolve({ok:true}))
+  assert.ok(!h.find('.discussion .progress'),'a late receipt cannot revive progress')
+  assert.equal(h.prompts.length,1)
+})
+
+test('model advice in a narrow discussion names the way back to the model picker',async t=>{
+  const h=await classroom(t)
+  const {eventSource}=h.bindings.get('甲')
+  for(const message of ['quota','rate limit']){
+    await act(async()=>eventSource.publish({entries:[...eventSource.getSnapshot().entries,
+      {event:{seq:eventSource.getSnapshot().entries.length+1,type:'turn/end',data:{reason:{kind:'failed',error:{message}}}}}]}))
+    assert.match(h.alert(),/继续答题.*课堂底部/u)
+  }
+  await act(async()=>h.models.store.publish({routable:false,status:'ready'}))
+  assert.match(h.alert(),/继续答题.*课堂底部/u)
+  await h.resize(false)
+  assert.doesNotMatch(h.alert(),/继续答题/u)
+  h.checkDraft()
+})
+
 test('native timeout and disconnect stay visible in the active discussion and clear on recovery',async t=>{
   const h=await classroom(t)
   const {eventSource}=h.bindings.get('甲')

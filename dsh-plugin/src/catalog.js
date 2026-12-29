@@ -38,7 +38,7 @@ export function courseCatalog(call,workspace,output) {
     const candidates=full?[...new Set(ids)]:retryPage(waiting)
     const pending=full?new Map(candidates.map(id=>[id,batch])):new Map(waiting)
     let unconfirmed=full?false:legacy
-    let visible=courses, filePage=cachedFiles, failures=[], disconnected=false,verifyNotes=full
+    let visible=courses, filePage=full&&!fallback?undefined:cachedFiles, failures=[], disconnected=false,verifyNotes=full
     try {
       await discoverLocalCourses(async(ws,page,signal)=>{
         const requested=page.sessionIds
@@ -86,6 +86,9 @@ export function courseCatalog(call,workspace,output) {
       try{
         const files=await fallback()
         if(files.status==='ready')filePage=files
+        // Lost access or a different directory invalidates the file page,
+        // including its actions. A foreground poll cannot verify it again.
+        else if(files.invalidated)filePage={courses:[],reasons:[files.message]}
         else if(files.message)reasons.push(files.message)
       }catch{ /* A failed fallback cannot erase the queued session IDs. */ }
     }

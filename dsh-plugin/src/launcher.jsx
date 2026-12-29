@@ -82,10 +82,14 @@ export default function createClassroom(require) {
       return /denied|forbidden|unauthoriz|permission|access/iu.test(`${code} ${message}`)
     }
 
+    function unavailableDirectory(error) {
+      return error?.code === 'workspace-file/not-found' || error?.code === 'workspace-file/not-directory'
+    }
+
     function searchErrorMessage(error) {
       if (isPermissionError(error)) return '没有读取此工作区文件的权限，请切换工作区或手动填写课程名。'
       const code = String(error?.code ?? '')
-      if (code === 'workspace-file/not-found' || code === 'workspace-file/not-directory') {
+      if (unavailableDirectory(error)) {
         return '工作区目录不可用，请检查目录是否存在后重试，或手动填写课程名。'
       }
       if (code === 'workspace-file/search-failed') {
@@ -146,16 +150,20 @@ export default function createClassroom(require) {
     }
 
     async function discoverCourses(workspaceFiles, sessionId, workspacePath, root, signal, page = 1) {
-      const searchResult = await workspaceFiles.search(sessionId, {
-        query: `${root}/`,
-        excludedPaths: ['node_modules'],
-        includeHidden: false,
-        respectGitignore: false,
-      }, signal)
+      let searchResult
+      try {
+        searchResult = await workspaceFiles.search(sessionId, {
+          query: `${root}/`,
+          excludedPaths: ['node_modules'],
+          includeHidden: false,
+          respectGitignore: false,
+        }, signal)
+      } catch (error) { searchResult = { ok: false, error } }
       signal.throwIfAborted()
       if (!searchResult?.ok) {
         return {
           status: 'error',
+          invalidated: isPermissionError(searchResult?.error) || unavailableDirectory(searchResult?.error),
           message: searchErrorMessage(searchResult?.error),
           courses: [],
           incomplete: false,
@@ -168,6 +176,7 @@ export default function createClassroom(require) {
       let readFailures = 0
       let scopeMismatch = 0
       let permissionDenied = false
+      let missing = false
       let cursor = 0
 
       async function worker() {
@@ -180,6 +189,7 @@ export default function createClassroom(require) {
             if (!page?.ok) {
               readFailures += 1
               if (isPermissionError(page?.error)) permissionDenied = true
+              if (unavailableDirectory(page?.error)) missing = true
               continue
             }
             if (!isExpectedAbsolutePath(workspacePath, progressPath, page.value?.absolutePath)) {
@@ -198,6 +208,7 @@ export default function createClassroom(require) {
             if (signal.aborted) return
             readFailures += 1
             if (isPermissionError(error)) permissionDenied = true
+            if (unavailableDirectory(error)) missing = true
           }
         }
       }
@@ -208,6 +219,7 @@ export default function createClassroom(require) {
       if (candidates.length > 0 && verified.length === 0 && scopeMismatch > 0 && scopeMismatch + readFailures === candidates.length) {
         return {
           status: 'error',
+          invalidated: true,
           message: '当前会话的工作区目录与所选工作区不一致，无法确认课程来源。请手动填写课程名。',
           courses: [],
           incomplete: false,
@@ -218,6 +230,7 @@ export default function createClassroom(require) {
       if (candidates.length > 0 && verified.length === 0 && readFailures === candidates.length) {
         return {
           status: 'error',
+          invalidated: permissionDenied || missing,
           message: permissionDenied
             ? '没有读取课程进度文件的权限，请切换工作区或手动填写课程名。'
             : '无法读取课程进度文件，请重试或手动填写课程名。',
