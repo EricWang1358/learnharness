@@ -1,0 +1,33 @@
+/* Keep the shared answer in the same reading column as a local question.
+   The native topic, draft and transcript stay mounted in the classroom. */
+.dock .answer-exchange{
+  --peer-height:58dvh;min-height:0;max-height:var(--peer-height);overflow:auto;overscroll-behavior:contain;
+  font:14px/1.5 var(--reading);overflow-wrap:anywhere;
+  border:1px solid var(--line);background:var(--card);border-radius:16px
+}
+.dock .answer-exchange:not(:has(details[open])){flex:none;max-height:24dvh}
+.dock .answer-exchange:has(~.quiz,~.chat):has(.peer-input){--peer-height:32dvh}
+.dock .answer-exchange:has(~.quiz,~.chat) .peer-card .question-body{min-height:44px}
+.dock .answer-exchange> :not(details){padding:7px 14px}
+.dock .answer-exchange:has(+.quiz)>[role=status]:only-child{color:var(--sub);font-size:13px}
+.dock .answer-exchange:not(:has(.peer-card)) {border-radius:12px;margin-bottom:5px}
+.peer-card+.peer-card{border-top:1px solid var(--line)}
+.peer-card summary{cursor:pointer;color:var(--sub);padding:10px 16px;font-size:13px}
+.peer-card summary:focus-visible{outline-offset:-3px}
+.peer-card:not([open]) summary:hover{background:var(--accent);color:var(--foreground)}
+.peer-card[open] summary{padding-bottom:4px}
+.peer-card .peer-surface{display:flex;flex-direction:column;max-height:calc(var(--peer-height) - 40px)}
+.peer-card .question-body{font-size:16px;max-height:none;overflow:auto;padding-top:0;min-height:68px}
+.peer-card .peer-stem{white-space:pre-wrap;font-weight:500;margin-bottom:12px}
+.peer-card .choices button>span+span{white-space:pre-wrap}
+.peer-card .peer-input{border-top:1px solid var(--line);padding:6px;flex:none}
+.peer-card .answer-box label{display:block}
+.peer-card .peer-confirm{font-size:14px;padding:3px 10px}
+.peer-card [role=status]{font-size:14px;padding-bottom:6px}
+.peer-card .quiz-actions button.primary{margin-left:auto}
+.peer-card .quiz-actions button.primary:not(:disabled){color:var(--background)}
+.peer-card .quiz-actions button.primary:disabled{color:var(--ds-muted)}
+@media(max-height:600px){
+  .dock .answer-exchange{--peer-height:51dvh}
+  .peer-card .question-body{padding-inline:10px}
+}

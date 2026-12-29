@@ -8,6 +8,9 @@ const clamp=(n,min,max)=>Math.max(min,Math.min(max,n))
 const position=(x,y)=>'translate('+x+' '+y+')'
 const dateAt=el=>el?.closest?.('[data-day]')?.dataset.day
 const material=(id,name)=>'url(#'+id+name+')'
+// A brief crossing of the unpainted space between two projected faces is
+// still part of one preview. Never delay a new hit or leaving the chart.
+const gapGraceMs=130
 
 // Reflection travels across the upper bevel while the refraction remains
 // strongest at the foot. No filter, backdrop copy or animated render loop.
@@ -122,6 +125,16 @@ export function Terrain({dates,days,high,cursor,pick,move,today,preview,inspect}
   const id=useId().replace(/[^a-zA-Z0-9_-]/g,'')+'-ice-'
   const [view,setView]=useState(homeView)
   const drag=useRef(null),map=useRef(null),stopped=useRef(false)
+  const gap=useRef(null)
+  function cancelGap(){
+    if(gap.current!==null)clearTimeout(gap.current)
+    gap.current=null
+  }
+  useLayoutEffect(()=>cancelGap,[])
+  function clearPreview(){
+    cancelGap()
+    inspect(null)
+  }
   const {width,height}=useFrame(map)
   const scene=useMemo(()=>monthScene(dates,days,high,view.elevation,width,height),
     [dates,days,high,view.elevation,width,height])
@@ -129,14 +142,19 @@ export function Terrain({dates,days,high,cursor,pick,move,today,preview,inspect}
   function hover(e){
     if(e.pointerType!=='mouse'||drag.current||stopped.current)return
     const day=dateAt(e.target)
-    inspect(day&&day<=today&&day!==cursor?day:null)
+    if(!day){
+      if(preview&&gap.current===null)gap.current=setTimeout(clearPreview,gapGraceMs)
+      return
+    }
+    cancelGap()
+    inspect(day<=today&&day!==cursor?day:null)
   }
   function start(e){
     if(e.button!==0 || !e.isPrimary || drag.current)return
     const rate=176/Math.max(470,e.currentTarget.getBoundingClientRect().width)
     drag.current={x:e.clientX,y:e.clientY,view,id:e.pointerId,date:dateAt(e.target),rate}
     e.currentTarget.setPointerCapture(e.pointerId)
-    inspect(null)
+    cancelGap()
   }
   function rotate(e){
     const d=drag.current
@@ -147,7 +165,10 @@ export function Terrain({dates,days,high,cursor,pick,move,today,preview,inspect}
     }
     if(d.id!==e.pointerId)return
     const dx=e.clientX-d.x,dy=e.clientY-d.y
-    if(Math.hypot(dx,dy)>4)d.moved=true
+    if(!d.moved&&Math.hypot(dx,dy)>4){
+      d.moved=true
+      clearPreview()
+    }
     // The front edge follows the pointer. Pulling down raises the camera.
     if(d.moved)setView({angle:(d.view.angle-dx*d.rate)%360,
       elevation:clamp(d.view.elevation+dy*.09,65,78)})
@@ -159,16 +180,17 @@ export function Terrain({dates,days,high,cursor,pick,move,today,preview,inspect}
     drag.current=null
     stopped.current=true
     if(!d.moved&&d.date&&d.date<=today)pick(d.date)
+    else clearPreview()
   }
   function cancel(e){
     if(drag.current?.id===e.pointerId){
       drag.current=null
       stopped.current=true
-      inspect(null)
+      clearPreview()
     }
   }
   function key(e){
-    inspect(null)
+    clearPreview()
     stopped.current=true
     if(e.shiftKey&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
       e.preventDefault()
@@ -181,17 +203,16 @@ export function Terrain({dates,days,high,cursor,pick,move,today,preview,inspect}
   return <div ref={map} className="hm-terrain">
     <svg className="hm-map" viewBox={'0 0 '+width+' '+height} data-elevation={view.elevation} role="application" tabIndex={0}
       aria-label={'立体月历，'+cursor+'，'+(days.get(cursor)?.total??0)+' 次作答。方向键选择日期，按住 Shift 和方向键旋转或调整俯角。'}
-      onKeyDown={key} onBlur={()=>inspect(null)} onPointerOver={hover}
-      onPointerOut={e=>{if(!dateAt(e.relatedTarget))inspect(null)}}
+      onKeyDown={key} onBlur={clearPreview} onPointerOver={hover}
       onPointerDown={start} onPointerMove={rotate} onPointerUp={end} onPointerCancel={cancel}
-      onLostPointerCapture={cancel} onPointerLeave={()=>inspect(null)}>
+      onLostPointerCapture={cancel} onPointerLeave={clearPreview}>
       <Materials id={id} angle={view.angle}/>
       <g transform={position(...origin)+' scale('+zoom+')'} aria-hidden="true">
         {cells.map(cell=><Tile key={cell.date} cell={cell} selected={cell.date===cursor} highlighted={cell.date===preview}
           {...{high,today,id,zoom,rowPitch}}/>)}
       </g>
     </svg>
-    <button type="button" className="hm-reset" onClick={()=>{setView(homeView);inspect(null)}}
+    <button type="button" className="hm-reset" onClick={()=>{setView(homeView);clearPreview()}}
       aria-label="复位视角" title="复位视角"><RotateCcw size={16}/></button>
   </div>
 }

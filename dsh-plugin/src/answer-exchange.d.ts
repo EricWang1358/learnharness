@@ -4,6 +4,8 @@ export type SharedValue = DraftValue;
 export function useAnswerExchange(options: {
   scope: string;
   enabled: boolean;
+  docked?: boolean;
+  preferPeer?: boolean;
   rpc: (command: DraftCommand) => Promise<unknown>;
   native?: string;
   value?: SharedValue;
@@ -12,4 +14,4 @@ export function useAnswerExchange(options: {
   paused?: boolean;
   privateInput?: boolean;
   onSynced?: (value: SharedValue, rev: string) => void;
-}): { panel: ReactNode; blocked: boolean; claim(value?: SharedValue): Promise<boolean>; release(): void };
+}): { panel: ReactNode; answering: boolean; blocked: boolean; claim(value?: SharedValue): Promise<boolean>; release(): void };

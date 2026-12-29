@@ -39,7 +39,7 @@
   letter-spacing:normal;white-space:nowrap;cursor:pointer;
   transition:background-color .14s,color .14s,transform .14s
 }
-.lhm button:not(:disabled):hover{background:var(--wash);color:var(--ink)}
+.lhm button:not(:disabled,.hm-day):hover{background:var(--wash);color:var(--ink)}
 .lhm button:not(:disabled):active{transform:scale(.97)}
 .lhm button:disabled{opacity:.42;cursor:default}
 .lhm :focus-visible{outline:2px solid var(--focus);outline-offset:2px;z-index:1}
@@ -122,7 +122,6 @@
 .lhm .hm-rim{stroke-width:1px}
 .lhm .hm-bevel{stroke:none;stroke-width:1.8px}
 .lhm .hm-picked .hm-bevel{stroke:var(--edge)}
-.lhm .hm-map:has(.hm-preview) .hm-picked .hm-bevel{stroke:none}
 .lhm .hm-preview .hm-bevel{stroke:var(--accent)}
 .lhm .hm-block text{fill:var(--sub);font-weight:500}
 .lhm .hm-block .hm-label text{fill:#082c54;font-weight:500}

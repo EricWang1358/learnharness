@@ -260,6 +260,18 @@ describe("parseUiEffects & parseAppearanceSettingsBody (strict PUT write side)",
 });
 
 describe("ui-effects.css idle GPU & renderer animation guardrails", () => {
+	it("uses a restrained two-blue mesh independent of grading colors and honors intensity", () => {
+		const css = readFileSync(resolve(import.meta.dirname, "../app/ui-effects.css"), "utf8");
+		const mesh = css.slice(css.indexOf("/* 14. Mesh Gradient"), css.indexOf("/* 15. Breathing"));
+		assert.match(mesh, /--mesh-ice:\s*#98c8ff/);
+		assert.match(mesh, /--mesh-deep:\s*#2859ac/);
+		assert.doesNotMatch(mesh, /--lh-(?:accent|warning|success)/);
+		assert.equal(mesh.match(/radial-gradient\(/g)?.length, 2);
+		assert.equal(mesh.match(/var\(--fx-intensity, 1\)/g)?.length, 2);
+		assert.match(mesh, /0\.055 \* var/);
+		assert.match(mesh, /0\.035 \* var/);
+	});
+
 	it("never attaches unguarded infinite idle animations to ambient layers or resting chrome", () => {
 		const css = readFileSync(resolve(import.meta.dirname, "../app/ui-effects.css"), "utf8");
 		// Strip comments so prose references cannot trigger false positives.

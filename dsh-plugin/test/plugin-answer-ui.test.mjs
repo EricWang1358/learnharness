@@ -15,6 +15,13 @@ const learner=(seq,content)=>({event:{seq,type:'user/message',data:{source:{kind
 const submit=shadow=>shadow.querySelector('.quiz form').dispatchEvent(
   new window.Event('submit',{bubbles:true,cancelable:true}))
 
+// React DOM initializes before this test's LinkeDOM document exists, so its
+// legacy input polyfill tracks the active value on focusin before keydown.
+async function focusField(node){
+  Object.assign(node,{attachEvent(){},detachEvent(){}})
+  await act(async()=>node.dispatchEvent(new window.Event('focusin',{bubbles:true})))
+}
+
 // Exercise the generated classroom in its actual shadow DOM. Only the native
 // DSH services are fakes. The gate separates acquiring a shared claim from
 // queuing the native prompt so races are deterministic.
@@ -62,15 +69,15 @@ for(const cas of [true,false]){
   test('a peer retains unsaved edits for copying after '+(cas?'a closed write':'a missing row'),async t=>{
     const h=await harness(t,'foreign')
     const panel=h.shadow.querySelector('[data-testid="shared-answer"]')
-    const select=panel.querySelector('select')
+    const slider=panel.querySelector('input[type="range"]')
+    await focusField(slider)
     let bubbled=false
     h.shadow.addEventListener('keydown',()=>{bubbled=true})
-    select.dispatchEvent(new window.Event('keydown',{bubbles:true}))
-    assert.equal(bubbled,false)
     await act(async()=>{
-      select.querySelector('option[value="90"]').selected=true
-      select.dispatchEvent(new window.Event('change',{bubbles:true}))
+      slider.dispatchEvent(Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{key:'ArrowRight'}))
     })
+    assert.equal(bubbled,false)
+    assert.equal(slider.value,'90')
     h.closeRow()
     if(cas)await act(async()=>[...panel.querySelectorAll('button')].find(b=>b.textContent==='保存草稿').click())
     await h.poll()
@@ -176,7 +183,17 @@ test('a Main draft can be opened, queued and recalled without creating an unrela
   const h=await harness(t,'foreign')
   const panel=h.shadow.querySelector('[data-testid="shared-answer"]')
   assert.ok(panel)
-  panel.setAttribute('open','')
+  assert.ok(panel.closest('.dock'))
+  assert.ok(panel.hasAttribute('open'))
+  assert.equal(h.shadow.querySelector('form.chat'),null)
+  assert.equal(panel.querySelector('[role=radio][aria-checked=true]').getAttribute('aria-label'),'5')
+  assert.equal(panel.querySelector('textarea').defaultValue,'两组相加')
+  await act(async()=>panel.querySelector('summary').click())
+  assert.ok(h.shadow.querySelector('form.chat'))
+  await h.poll()
+  assert.equal(panel.hasAttribute('open'),false)
+  await act(async()=>panel.querySelector('summary').click())
+  assert.ok(panel.hasAttribute('open'))
   assert.match(panel.querySelector('summary').textContent,/Main/u)
   const click=name=>act(async()=>[...panel.querySelectorAll('button')].find(b=>b.textContent===name).click())
   await click('交卷到原课堂')
@@ -187,4 +204,27 @@ test('a Main draft can be opened, queued and recalled without creating an unrela
   assert.deepEqual(h.writes,['queue','cancel'])
   assert.equal(h.prompts.length,0)
   assert.equal(h.read(),null)
+})
+
+test('remote selection stays in the dock when the learner switches to chat or types in Chinese',async t=>{
+  const h=await harness(t,'foreign')
+  const peer=h.shadow.querySelector('.dock [data-testid="shared-answer"]')
+  const field=peer.querySelector('textarea')
+  await focusField(field)
+  const choice=peer.querySelectorAll('[role=radio]')[1]
+  await act(async()=>choice.click())
+  assert.equal(choice.getAttribute('aria-checked'),'true')
+  for(const guard of [{isComposing:true},{shiftKey:true},{repeat:true},{keyCode:229}]){
+    await act(async()=>field.dispatchEvent(Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{key:'Enter',...guard})))
+    assert.equal(peer.querySelector('.peer-confirm'),null)
+  }
+  await act(async()=>field.dispatchEvent(Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{key:'Enter'})))
+  assert.ok(peer.querySelector('.peer-confirm'))
+  assert.deepEqual(h.writes,[])
+  await act(async()=>peer.querySelector('summary').click())
+  assert.equal(peer.querySelector('.peer-confirm'),null)
+  assert.ok(h.shadow.querySelector('form.chat'))
+  await act(async()=>peer.querySelector('summary').click())
+  assert.equal(choice.getAttribute('aria-checked'),'true')
+  assert.equal(field.defaultValue,'两组相加')
 })

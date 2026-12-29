@@ -913,7 +913,7 @@ export default function createClassroom(require) {
       .lh-classroom .lh-files,
       .lh-classroom .lh-status-line,
       .lh-classroom .lh-workspace-path { color:var(--dsw-alias-label-secondary, CanvasText); font-size:12px; line-height:1.5 }
-      .lh-classroom .lh-workspace-path-detail { flex:1 0 100%; color:var(--dsw-alias-label-tertiary, GrayText);
+      .lh-classroom .lh-workspace-path-detail { flex:1 0 100%; color:var(--dsw-alias-label-secondary, CanvasText);
         font-size:12px; line-height:1.45; overflow-wrap:anywhere }
       .lh-classroom .lh-workspace-area,
       .lh-classroom .lh-workspace-select,
@@ -927,8 +927,8 @@ export default function createClassroom(require) {
       .lh-classroom .lh-section-label { display:flex; align-items:center; gap:6px; min-width:0;
         color:var(--dsw-alias-label-secondary, CanvasText); font-size:12px; font-weight:500; font-variant-numeric:tabular-nums }
       .lh-classroom .lh-dir-chip { padding:1px 6px; border-radius:var(--dsw-radius-sm, 6px);
-        background:var(--dsw-alias-bg-layer-1, ButtonFace); color:var(--dsw-alias-label-tertiary, GrayText);
-        font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:180px }
+        background:var(--dsw-alias-bg-layer-1, ButtonFace); color:var(--dsw-alias-label-secondary, CanvasText);
+        font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:180px }
       .lh-classroom .lh-head-actions { display:flex; align-items:center; gap:2px; flex:none }
       .lh-classroom .lh-list { display:flex; flex-direction:column; gap:2px }
       .lh-classroom .lh-course-list { max-height:224px; overflow-y:auto; overscroll-behavior:contain; padding:2px 0; scrollbar-gutter:stable }
@@ -939,7 +939,7 @@ export default function createClassroom(require) {
       .lh-classroom .lh-row-icon { flex:none; display:inline-flex; align-items:center; color:var(--dsw-alias-label-tertiary, GrayText) }
       .lh-classroom .lh-row-content { display:flex; align-items:baseline; gap:6px; min-width:0; flex:1; flex-wrap:wrap }
       .lh-classroom .lh-row-label { min-width:0; flex:0 1 auto; overflow-wrap:anywhere }
-      .lh-classroom .lh-path-suffix { flex:none; max-width:100%; color:var(--dsw-alias-label-tertiary, GrayText);
+      .lh-classroom .lh-path-suffix { flex:none; max-width:100%; color:var(--dsw-alias-label-secondary, CanvasText);
         font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
       .lh-classroom .lh-row-check { flex:none; margin-left:auto; display:inline-flex; align-items:center;
         color:var(--dsw-alias-state-business-primary, Highlight) }
@@ -974,7 +974,7 @@ export default function createClassroom(require) {
         padding-top:14px; border-top:0.5px solid var(--dsw-alias-border-l2, GrayText) }
       .lh-classroom .lh-selected-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; flex-wrap:wrap }
       .lh-classroom .lh-selected-title { font-weight:600; font-size:14px; overflow-wrap:anywhere }
-      .lh-classroom .lh-path-inline { font-size:11px; color:var(--dsw-alias-label-tertiary, GrayText); overflow-wrap:anywhere }
+      .lh-classroom .lh-path-inline { font-size:12px; color:var(--dsw-alias-label-secondary, CanvasText); overflow-wrap:anywhere }
       .lh-classroom .lh-legend { display:block; margin-bottom:6px; color:var(--dsw-alias-label-secondary, CanvasText); font-size:12px; font-weight:500 }
       .lh-classroom .lh-segments { display:inline-flex; flex-wrap:wrap; gap:2px; max-width:100%; padding:2px;
         box-sizing:border-box; border-radius:var(--dsw-radius-md, 8px);
@@ -991,6 +991,7 @@ export default function createClassroom(require) {
       .lh-classroom .lh-segment:has(input:focus-visible) {
         outline:var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, Highlight));
         outline-offset:-2px }
+      .lh-classroom fieldset:disabled .lh-segment { color:var(--dsw-alias-label-secondary, CanvasText); cursor:not-allowed }
       .lh-classroom .lh-intent-hint { margin-top:6px }
       .lh-classroom .lh-field { display:flex; flex-direction:column; gap:6px; min-width:0 }
       .lh-classroom .lh-field label { font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary, CanvasText) }
@@ -1001,6 +1002,7 @@ export default function createClassroom(require) {
         caret-color:var(--dsw-alias-state-business-primary, Highlight);
         border-radius:var(--dsw-radius-md, 8px); background:var(--dsw-alias-bg-layer-1, Canvas);
         border:0.5px solid var(--dsw-alias-border-l4, GrayText) }
+      .lh-classroom input[type=text]::placeholder { color:var(--dsw-alias-label-secondary, CanvasText); opacity:1 }
       .lh-classroom .lh-topic-toggle { display:flex; flex-direction:column; gap:6px }
       .lh-classroom .lh-topic-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
       .lh-classroom .lh-disclosure { display:inline-flex; align-items:center; gap:4px; min-height:28px; padding:0;
@@ -1008,31 +1010,35 @@ export default function createClassroom(require) {
         font:inherit; font-size:12px; cursor:pointer }
       .lh-classroom .lh-disclosure svg { flex:none; transform:rotate(-90deg); transition:transform 140ms ease }
       .lh-classroom .lh-disclosure.is-open svg { transform:rotate(0deg) }
-      .lh-classroom .lh-disclosure:disabled { opacity:.85; cursor:default }
       .lh-classroom .lh-topic-panel .lh-field label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
       .lh-classroom .lh-topic-clear { font-size:12px }
       .lh-classroom .lh-files code { font-size:inherit; color:var(--dsw-alias-label-primary, CanvasText) }
-      .lh-classroom .lh-error { color:var(--dsw-alias-state-error-primary, FireBrick); font-size:12px }
+      .lh-classroom .lh-error {
+        color:color-mix(in srgb,var(--dsw-alias-state-error-primary, FireBrick) 90%,var(--dsw-alias-label-primary, CanvasText));
+        font-size:12px }
       .lh-classroom button.lh-primary { box-sizing:border-box; width:100%; min-height:38px; padding:8px 14px;
         border:0; border-radius:var(--dsw-radius-md, 8px);
         background:var(--dsw-alias-button-primary-fill, CanvasText);
         color:var(--dsw-alias-bg-base, Canvas); font:inherit; font-size:14px; font-weight:600; cursor:pointer }
       .lh-classroom .lh-footer-actions { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding-top:4px }
       .lh-classroom .lh-desktop-help { border-top:0.5px solid var(--dsw-alias-border-l2, GrayText);
-        padding-top:10px; margin-top:4px; color:var(--dsw-alias-label-tertiary, GrayText); font-size:12px }
+        padding-top:10px; margin-top:4px; color:var(--dsw-alias-label-secondary, CanvasText); font-size:12px }
       .lh-classroom .lh-desktop-help summary { min-height:28px; line-height:28px; cursor:pointer }
       .lh-classroom .lh-desktop-help p { margin-top:4px; line-height:1.55 }
       .lh-classroom .lh-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
       .lh-classroom :is(button,input[type=text],summary):focus-visible {
         outline:var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, Highlight));
         outline-offset:-2px }
-      .lh-classroom :disabled { cursor:not-allowed; opacity:.55 }
+      .lh-classroom .lh-body :is(button,select,input[type=text]):disabled {
+        cursor:not-allowed; opacity:1; color:var(--dsw-alias-label-secondary, CanvasText);
+        -webkit-text-fill-color:currentColor; transition:none }
+      .lh-classroom button.lh-primary:disabled { background:var(--dsw-alias-interactive-bg-active, ButtonFace) }
       @media (hover: hover) {
         .lh-classroom .lh-row:not(:disabled):not(.is-selected):hover,
         .lh-classroom .lh-picker-compact:not(:disabled):hover,
         .lh-classroom .lh-ghost-btn:not(:disabled):hover,
         .lh-classroom .lh-subtle-btn:not(:disabled):hover,
-        .lh-classroom .lh-segment:not(.is-active):hover {
+        .lh-classroom fieldset:enabled .lh-segment:not(.is-active):hover {
           background:var(--dsw-alias-interactive-bg-hover, ButtonFace);
           color:var(--dsw-alias-label-primary, CanvasText) }
         .lh-classroom .lh-link-btn:not(:disabled):hover,

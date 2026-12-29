@@ -1,10 +1,11 @@
 "use client"
-import React,{useEffect,useLayoutEffect,useMemo,useState} from 'react'
+import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
+import {QuestionOptionRow,QuestionOptionMark} from '../question-option-presentation'
+import {ConfidenceControl,confidenceForKey} from '../confidence-rail'
 import {answerLink,sameAnswer} from '../../dsh-plugin/src/answer-link.js'
 
 const box={maxHeight:'40dvh',overflow:'auto',flex:'0 0 auto',fontSize:13,lineHeight:1.55,padding:'6px 14px',borderBlock:'1px solid #8994a544',overflowWrap:'anywhere'}
 const action={padding:'4px 10px',border:'1px solid #8994a566',borderRadius:7,background:'transparent',color:'inherit',cursor:'pointer'}
-const primary={...action,background:'#176956',color:'white',borderColor:'#176956'}
 const line={display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBlock:6}
 const origin=row=>row.channel==='plugin'?'DSH 课堂':'Main 桌面课堂'
 function format(value,card){
@@ -43,7 +44,7 @@ function Progress({row,link,own=false}){
 
 // A foreign answer is edited against the revision the learner actually saw.
 // A new poll never resets the controlled text or the caret while typing.
-function Peer({row,link,edit,setEdit}){
+function Peer({row,link,edit,setEdit,open,toggle}){
   const [busy,setBusy]=useState(false)
   const [confirm,setConfirm]=useState()
   const conflict=!!edit&&edit.base!==row.rev&&!sameAnswer(edit.value,row.value)
@@ -66,36 +67,90 @@ function Peer({row,link,edit,setEdit}){
     return ()=>clearTimeout(timer)
   },[edit,busy,conflict,row.rev,confirm])
   const answerable=value.dontKnow||(card.options.length?value.picks.length>0:!!value.text.trim())
-  return <details data-testid="shared-answer" style={{paddingBlock:3}}>
-    <summary style={{cursor:'pointer'}}>接着答 · {origin(row)} · {card.stem.slice(0,62)} · {conflict?'需要核对':row.state==='queued'?'等待交卷':row.state==='sending'?'交卷中':edit?'待保存':'已同步'}</summary>
-    <p style={{whiteSpace:'pre-wrap'}}>{card.context}</p><strong>{card.stem}</strong>
-    {conflict?<Conflict row={row} value={value} onChoice={mine=>mine?void commit('save'):setEdit(undefined)}/>:
-      row.state==='editing'?<>
-        <div style={{display:'grid',gap:5,marginBlock:6}}>
-          {card.options.map((label,i)=><label key={i}>
-            <input type={card.multi?'checkbox':'radio'} name={row.id} checked={value.picks.includes(i)}
-              onChange={()=>update({dontKnow:false,picks:card.multi?value.picks.includes(i)?value.picks.filter(n=>n!==i):[...value.picks,i]:[i]})}/> {label}
-          </label>)}
-          {card.canSkip&&<label><input type="checkbox" checked={value.dontKnow}
-            onChange={()=>update({dontKnow:!value.dontKnow,picks:[]})}/> 我还不会</label>}
-          <label>{card.options.length?'解题思路':'你的回答'}
-            <textarea aria-label="跨端作答" rows={2} style={{display:'block',width:'100%',padding:8,background:'transparent',border:'1px solid #8994a577',borderRadius:7,color:'inherit'}}
-              value={card.options.length?value.thinking:value.text}
-              onChange={e=>update({[card.options.length?'thinking':'text']:e.target.value})}/>
-          </label>
-          {card.confidence&&<label>把握度　<select aria-label="跨端把握度" style={{color:'inherit',background:'transparent'}} value={value.confidence} onChange={e=>update({confidence:Number(e.target.value)})}>
-            {[0,30,50,70,90,100].map(n=><option key={n} value={n}>{n}%</option>)}
-          </select></label>}
+  function request(){
+    if(!busy&&answerable&&row.state==='editing'&&!conflict)setConfirm(row.rev)
+  }
+  function key(e){
+    if(e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey)return
+    if(e.target.tagName==='TEXTAREA'){
+      if(e.key==='Enter'){e.preventDefault();if(!e.repeat)request()}
+      return
+    }
+    if(e.target.tagName==='INPUT'||e.target.tagName==='SUMMARY')return
+    const rows=[...e.currentTarget.querySelectorAll('[data-peer-choice]')]
+    const i=rows.indexOf(e.target)
+    if(/^[1-9]$/.test(e.key)&&rows[Number(e.key)-1]){
+      const next=rows[Number(e.key)-1]
+      e.preventDefault()
+      if(!e.repeat){next.focus();next.click()}
+    }else if(i!==-1&&['ArrowUp','ArrowDown'].includes(e.key)){
+      e.preventDefault()
+      rows[i+(e.key==='ArrowUp'?-1:1)]?.focus()
+    }
+  }
+  const state=conflict?'需要核对':row.state==='queued'?'等待交卷':row.state==='sending'?'交卷中':edit?'待保存':'已同步'
+  const type=card.options.length?(card.multi?'多选':'单选'):'简答'
+  const review=confirm===row.rev
+  const prompt=useRef(null)
+  useLayoutEffect(()=>{
+    // Replacing the request button must not hand the next Enter to a local
+    // question via the host's window-level submit shortcut.
+    if(review)prompt.current?.focus()
+  },[review])
+  return <details className="peer-card" data-testid="shared-answer" open={open} onKeyDown={key}>
+    <summary className="cursor-pointer px-4 py-2 text-sm" onClick={event=>{
+      event.preventDefault()
+      setConfirm(undefined)
+      toggle()
+    }}>
+      {open?type+' · '+origin(row):'接着答 · '+card.stem.slice(0,62)+' · '+origin(row)} · {state}
+    </summary>
+    <div className="peer-surface">
+    <div className="question-body px-4">
+      {card.context&&<p className="whitespace-pre-wrap" style={{whiteSpace:'pre-wrap'}}>{card.context}</p>}
+      <div className="peer-stem mb-3 whitespace-pre-wrap text-base font-medium">{card.stem}</div>
+      {conflict?<Conflict row={row} value={value} onChoice={mine=>mine?void commit('save'):setEdit(undefined)}/>:
+        row.state==='editing'?<>
+          <div className="choices flex flex-col gap-2 pb-2" role={card.multi||!card.options.length?'group':'radiogroup'} aria-label="选项">
+            {card.options.map((label,i)=><QuestionOptionRow key={i} multiple={card.multi} selected={value.picks.includes(i)}
+              data-peer-choice={i} letter={i<26?String.fromCharCode(65+i):String(i+1)} aria-label={label}
+              onClick={()=>update({dontKnow:false,picks:card.multi?value.picks.includes(i)?value.picks.filter(n=>n!==i):[...value.picks,i]:[i]})}>
+              <span className="whitespace-pre-wrap">{label}</span>
+            </QuestionOptionRow>)}
+            {card.canSkip&&<button className="dont-know flex items-center gap-3 rounded-lg border border-dashed px-3 py-2 text-sm"
+              type="button" data-peer-choice={card.options.length} aria-pressed={value.dontKnow}
+              onClick={()=>update({dontKnow:!value.dontKnow,picks:[]})}>
+              <QuestionOptionMark multiple={false} selected={value.dontKnow}/>我还不会
+            </button>}
+          </div>
+          {card.confidence&&<div className="rail py-2">
+            <ConfidenceControl label="把握度" ariaLabel="跨端把握度" value={value.confidence} disabled={value.dontKnow}
+              onChange={confidence=>update({confidence})} onKeyDown={e=>{
+                const confidence=confidenceForKey(value.confidence,e.key)
+                if(confidence!==undefined){e.preventDefault();update({confidence})}
+              }}/>
+          </div>}
+        </>:<div style={{whiteSpace:'pre-wrap'}}>{format(row.value,card)}</div>}
+      <Progress row={row} link={link}/>
+    </div>
+    {!conflict&&row.state==='editing'&&<div className="peer-input border-t p-1.5">
+      <div className="answer-box rounded-xl border">
+        <label className="block px-3 pt-2 text-xs" htmlFor={'peer-'+row.id}>{card.options.length?'你的思路':'你的回答'}</label>
+        <textarea id={'peer-'+row.id} className="block max-h-36 w-full resize-y bg-transparent px-3 py-2 text-base" aria-label="跨端作答"
+          rows={2} maxLength={65536} placeholder={card.options.length?'你是怎么想的？':'写下你的回答…'}
+          value={card.options.length?value.thinking:value.text}
+          onChange={e=>update({[card.options.length?'thinking':'text']:e.target.value})}/>
+        {review&&<p ref={prompt} tabIndex={-1} className="peer-confirm px-3 text-sm" role="status">{origin(row)}打开后会按此版本交卷。领卷前可撤回。</p>}
+        <div className="quiz-actions flex flex-wrap items-center gap-2 p-1">
+          {edit&&<button type="button" className="px-2 py-1" disabled={busy} onClick={()=>void commit('save')}>保存草稿</button>}
+          {review?<button type="button" className="px-2 py-1" onClick={()=>setConfirm(undefined)}>取消</button>:
+            <span className="text-xs">↵ 交卷确认 · ⇧↵ 换行</span>}
+          <button key={review?'confirm':'request'} type="button" className="primary ml-auto rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-65" disabled={busy||!answerable}
+            onClick={()=>review?void commit('queue'):request()}>{review?'确认交卷':'交卷到原课堂'}</button>
         </div>
-        <div style={line}>
-          {edit&&<button type="button" style={action} disabled={busy} onClick={()=>void commit('save')}>保存草稿</button>}
-          {confirm===row.rev?<><span>原课堂打开后会按此版本交卷。领卷前可撤回。</span>
-            <button type="button" style={primary} disabled={busy||!answerable} onClick={()=>void commit('queue')}>确认交卷</button>
-            <button type="button" style={action} onClick={()=>setConfirm(undefined)}>取消</button></>:
-            <button type="button" style={primary} disabled={busy||!answerable} onClick={()=>setConfirm(row.rev)}>交卷到原课堂</button>}
-        </div>
-      </>:<div style={{whiteSpace:'pre-wrap'}}>{format(row.value,card)}</div>}
-    <Progress row={row} link={link}/>
+      </div>
+    </div>}
+    </div>
   </details>
 }
 
@@ -136,10 +191,17 @@ export function useAnswerExchange(config){
     return {scope,edits}
   })
   const peers=items.filter(row=>row.state!=='closed')
+  // A sole remote question can take the idle DSH composer. Never displace
+  // an active local answer, pick among several drafts, or auto-queue one.
+  const [choice,select]=useState()
+  const chosen=choice?.scope===scope&&peers.find(row=>row.id===choice.id)
+  const expanded=chosen?(choice.open?chosen:null):
+    config.preferPeer&&!native&&peers.length===1?peers[0]:null
+  const answering=!!expanded&&!!config.preferPeer&&!native&&expanded.state==='editing'
   const detached=[...edits].filter(([id])=>!peers.some(row=>row.id===id))
   const blocked=!!(own&&(conflict||!['editing','empty'].includes(own.state)))
   const panel=!active||(!peers.length&&!detached.length&&!blocked&&!failed&&own?.state!=='editing')?null:
-    <section aria-label="跨端草稿" style={box} onKeyDown={event=>event.stopPropagation()} onKeyUp={event=>event.stopPropagation()}>
+    <section aria-label="跨端草稿" className="answer-exchange" style={config.docked?undefined:box} onKeyDown={event=>event.stopPropagation()} onKeyUp={event=>event.stopPropagation()}>
       {failed&&<div role="alert">暂时无法同步，未确认的修改请保留在此窗口。<button type="button" style={action} onClick={()=>void link.refresh()}>重试同步</button></div>}
       {own?.state==='closed'?<span role="status">原课堂已交卷，请刷新记录。{conflict?'本地另有未同步的修改，请先复制保留。':''}</span>:
         own&&<>
@@ -148,12 +210,13 @@ export function useAnswerExchange(config){
           <Progress row={own} link={link} own={!config.paused}/>
           {own.state==='queued'&&config.privateInput&&<span role="status">本端还有阅读笔记或附件，已暂停自动交卷。请先撤回交卷并核对。</span>}
         </>}
-      {peers.map(row=><Peer key={row.id} row={row} link={link} edit={edits.get(row.id)} setEdit={setEdit(row.id)}/>)}
+      {peers.map(row=><Peer key={row.id} row={row} link={link} open={expanded===row}
+        toggle={()=>select({scope,id:row.id,open:expanded!==row})} edit={edits.get(row.id)} setEdit={setEdit(row.id)}/>)}
       {detached.map(([id,edit])=><div key={id} role="alert">
         原题已交卷或不再可用，以下本地修改未同步，请先复制保留。
         <div style={{whiteSpace:'pre-wrap'}}>{edit.card.stem}{'\n'}{format(edit.value,edit.card)}</div>
         <button type="button" style={action} onClick={()=>setEdit(id)(undefined)}>确认丢弃本地修改</button>
       </div>)}
     </section>
-  return {panel,blocked,claim:enabled?link.claim:async()=>true,release:link.release}
+  return {panel,answering,blocked,claim:enabled?link.claim:async()=>true,release:link.release}
 }
