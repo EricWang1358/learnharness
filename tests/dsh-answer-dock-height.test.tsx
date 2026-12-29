@@ -90,6 +90,28 @@ for (const local of [true, false]) test(`DSH shared draft and Main ${local ? "qu
 	assert.equal(shell.querySelector("button[type=submit]"), submit);
 });
 
+for (const state of ["editing", "queued", "sending"] as const) test(`Main renders a single DSH disclosure in the ${state} state`, async t => {
+	const stem = "只写这一个 `print` 的输出（注意字典保持键第一次插入的先后顺序）：\n" +
+		"😀".repeat(64) + "<img src='test'> [text](file:///untouched) `not-closed";
+	const row = { ...peer, state, card: { ...peer.card, stem } };
+	const app = await mountDock(t, false, {}, () => ({ items: [row] }));
+	const host = app.document.querySelector(".handoff-host")!;
+	const summary = host.querySelector<HTMLElement>(".peer-card summary")!;
+	assert.equal(summary.querySelector(".peer-source")?.textContent, "DSH");
+	assert.equal(summary.querySelector(".peer-title")?.textContent, stem.replace("`print`", "print"));
+	assert.equal(summary.querySelector("code")?.textContent, "print");
+	assert.equal(summary.querySelector("img,a,button"), null);
+	assert.equal(summary.querySelector(".peer-status")?.textContent, { editing: "继续答题", queued: "等待交卷", sending: "交卷中" }[state]);
+	assert.equal(summary.querySelectorAll(".peer-chevron").length, 1);
+	await app.click(summary);
+	assert.equal(host.querySelector(".peer-stem code")?.textContent, "print");
+	assert.equal(summary.querySelector(".peer-title"), null);
+	if (state !== "editing") assert.equal(summary.querySelector(".peer-status"), null);
+	await app.click(summary);
+	assert.equal(host.querySelector("summary"), summary);
+	assert.equal(row.card.stem, stem);
+});
+
 test("a paused Main discussion shows the stored hand-in and preserves the dormant editor", async t => {
 	const value = { text: "", thinking: "six is even", picks: [1], confidence: 0, followup: "", dontKnow: false };
 	let own: DraftRow = { id: "main", rev: "v1", channel: "desktop", state: "queued", value,

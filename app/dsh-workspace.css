@@ -115,6 +115,13 @@
 [data-dsh-desktop] :is(div[data-attachment-composer]:has([data-testid=composer]), form[data-attachment-composer]) {
 	border: 1px solid var(--ds-line); border-radius: 21px; background: var(--ds-surface); box-shadow: 0 3px 14px #00000006;
 }
+/* Use the same surface as the composer even when a course has its own ink
+   palette. Keep other notices and the editor below on their own themes. */
+[data-dsh-desktop] .handoff-host:has(.peer-card) {
+	--card: var(--ds-surface); --foreground: var(--ds-ink); --border: var(--ds-line);
+	--accent: var(--ds-hover);
+	border-radius: 18px; background: var(--ds-surface); color: var(--ds-ink);
+}
 [data-dsh-desktop] [data-attachment-composer]:has([contenteditable=true]:focus-visible) {
 	border-color: color-mix(in srgb, var(--ds-line) 77%, var(--ds-ink));
 }

@@ -28,11 +28,13 @@
 [data-question-layout-probe] fieldset>div{display:flex;align-items:center;gap:12px;height:18px}
 .quiz .quiz-top{display:flex;align-items:center;min-height:16px}
 .quiz .quiz-top button{margin:-4px 0 -4px auto;padding:4px 5px;color:var(--sub)}
-.quiz .question-strip{width:100%;padding:11px 16px;gap:12px;justify-content:start;min-width:0}
+.quiz .question-strip{width:100%;padding:12px 16px;gap:10px;justify-content:start;min-width:0}
 .quiz .question-strip:focus-visible{outline-offset:-3px;border-radius:15px}
 .question-strip span{color:var(--sub);font-size:13px;white-space:nowrap}
-.question-strip span+span{font-size:14px;flex:1;text-overflow:ellipsis;overflow:hidden}
-.question-strip strong{flex:none;display:flex;align-items:center;gap:4px;font-weight:500}
+.question-strip span:first-child{flex:none;padding-right:10px;border-right:1px solid var(--line);line-height:15px}
+.question-strip span+span{font-size:14px;line-height:22px;color:var(--foreground);flex:1;min-width:0;text-overflow:ellipsis;overflow:hidden}
+.question-strip strong{flex:none;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:light-dark(#1961a1,#94c9ff)}
+.question-strip strong svg{color:var(--sub)}
 
 /* In the narrow classroom the follow-up sheet covers the source card. */
 .discussion[aria-modal=true]{overflow-y:auto}

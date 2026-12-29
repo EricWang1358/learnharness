@@ -5,6 +5,7 @@ import {ConfidenceControl,confidenceForKey} from '../confidence-rail'
 import {answerLink,sameAnswer} from '../../dsh-plugin/src/answer-link.js'
 import {draftTextLimit} from '../../dsh-plugin/src/answer-limits.js'
 import {peerEdits} from '../../dsh-plugin/src/peer-edits.js'
+import {AnswerStem} from './answer-stem'
 
 const action={padding:'4px 10px',border:'1px solid #8994a566',borderRadius:7,background:'transparent',color:'inherit',cursor:'pointer'}
 const line={display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBlock:6}
@@ -80,7 +81,7 @@ function Receipt({card,value}){
     </div>
     {choices&&<ol aria-label="题目选项">{card.options.map((label,i)=>
       <li key={i} data-selected={value.picks.includes(i)}>
-        <span>{letter(i)}</span><span>{label}</span>
+        <span>{letter(i)}</span><span><AnswerStem text={label}/></span>
       </li>)}</ol>}
     {value.dontKnow&&value.text&&<div><span>已填内容</span>{value.text}</div>}
     {value.thinking&&<div><span>你的思路</span>{value.thinking}</div>}
@@ -88,9 +89,15 @@ function Receipt({card,value}){
   </div>
 }
 
+function DisclosureChevron(){
+  return <svg className="peer-chevron" aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5">
+    <path d="m3.75 6 4.25 4.25L12.25 6" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>
+}
+
 // A foreign answer is edited against the revision the learner actually saw.
 // A new poll never resets the controlled text or the caret while typing.
-function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed}){
+function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed,failed}){
   const [busy,setBusy]=useState(false)
   const [submitting,setSubmitting]=useState(false)
   const queued=useRef(false)
@@ -150,7 +157,8 @@ function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed}){
       rows[i+(e.key==='ArrowUp'?-1:1)]?.focus()
     }
   }
-  const state=withdrawFailed?'撤回未确认':conflict?'需要核对':row.state==='queued'?'等待交卷':row.state==='sending'?'交卷中':edit?'待保存':'已同步'
+  const state=withdrawFailed?'撤回未确认':conflict?'需要核对':row.state==='queued'?'等待交卷':
+    row.state==='sending'||submitting?'交卷中':edit?'待保存':failed?'同步待确认':open?'已同步':'继续答题'
   const type=card.options.length?(card.multi?'多选':'单选'):'简答'
   const review=open&&confirm===row.rev
   const prompt=useRef(null)
@@ -162,21 +170,21 @@ function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed}){
   },[open,review])
   const locked=row.state==='queued'||row.state==='sending'
   return <details className="peer-card" data-testid="shared-answer" data-handoff={locked?row.state:undefined} open={open} onKeyDown={key}>
-    <summary className="cursor-pointer px-4 py-2 text-sm" onClick={event=>{
+    <summary onClick={event=>{
       event.preventDefault()
       setConfirm(undefined)
       toggle()
     }}>
-      {locked?<><span className="handoff-type">{type}</span><span>{origin(row)}</span>
-        {!open&&<><span className="handoff-title">{card.stem}</span><span>{state}</span></>}
-        <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <path d="m4 6 4 4 4-4" strokeLinecap="round" strokeLinejoin="round"/>
-        </svg></>:<>{open?type+' · '+origin(row):'接着答 · '+card.stem.slice(0,62)+' · '+origin(row)} · {state}</>}
+      {open&&<span className="handoff-type">{type}</span>}
+      <span className="peer-source">{open?origin(row):row.channel==='plugin'?'DSH':'Main'}</span>
+      {!open&&<span className="peer-title" dir="auto"><AnswerStem text={card.stem}/></span>}
+      {(!open||!locked)&&<span className="peer-status" aria-live="polite" data-alert={withdrawFailed||conflict||undefined}>{state}</span>}
+      <DisclosureChevron/>
     </summary>
     <div className="peer-surface">
     <div className="question-body px-4">
-      {card.context&&<p className="whitespace-pre-wrap" style={{whiteSpace:'pre-wrap'}}>{card.context}</p>}
-      <div className="peer-stem mb-3 whitespace-pre-wrap text-base font-medium">{card.stem}</div>
+      {card.context&&<p className="whitespace-pre-wrap" style={{whiteSpace:'pre-wrap'}}><AnswerStem text={card.context}/></p>}
+      <div className="peer-stem mb-3 whitespace-pre-wrap text-base font-medium"><AnswerStem text={card.stem}/></div>
       {edit&&!edit.stored&&<p role="alert">本机暂存不可用，等草稿同步后再离开。</p>}
       {conflict?<Conflict row={row} value={value} onChoice={mine=>row.state==='editing'?void commit('save',!mine):buffer.set(row.id)}/>:
         row.state==='editing'?<>
@@ -184,7 +192,7 @@ function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed}){
             {card.options.map((label,i)=><QuestionOptionRow key={i} multiple={card.multi} selected={value.picks.includes(i)}
               data-peer-choice={i} letter={letter(i)} aria-label={label} disabled={submitting}
               onClick={()=>update({dontKnow:false,picks:card.multi?value.picks.includes(i)?value.picks.filter(n=>n!==i):[...value.picks,i]:[i]})}>
-              <span className="whitespace-pre-wrap">{label}</span>
+              <span className="whitespace-pre-wrap"><AnswerStem text={label}/></span>
             </QuestionOptionRow>)}
             {card.canSkip&&<button className="dont-know flex items-center gap-3 rounded-lg border border-dashed px-3 py-2 text-sm"
               type="button" data-peer-choice={card.options.length} aria-pressed={value.dontKnow} disabled={submitting}
@@ -295,7 +303,7 @@ export function useAnswerExchange(config){
             <div style={{whiteSpace:'pre-wrap'}}>共享版本　{format(own.value,own.card)}</div>
           </div>:conflict&&<Conflict row={own} value={value} onChoice={mine=>void link.resolve(own,mine)}/>}
           {own.state==='editing'&&!reviewing&&!conflict&&!failed&&(deferred?
-            <details className="handoff-deferred"><summary>共享草稿待载入，查看内容</summary>
+            <details className="handoff-deferred"><summary>共享草稿待载入，查看内容<DisclosureChevron/></summary>
               <div style={{whiteSpace:'pre-wrap'}}>{format(own.value,own.card)}</div>
             </details>:
             <span role="status">{sameAnswer(value,own.value)?'草稿已同步，可在其他课堂接着答':'正在同步草稿…'}</span>)}
@@ -303,7 +311,7 @@ export function useAnswerExchange(config){
             reason={reviewing||conflict||config.reviewLocal?'等待核对草稿':config.privateInput?'等待核对附件或笔记':config.paused?'课堂就绪后交卷':'等待课堂接收'}/>
           {own.state==='queued'&&config.privateInput&&<span role="status">本端还有阅读笔记或附件，已暂停自动交卷。请先撤回交卷并核对。</span>}
         </>}
-      {peers.map(row=><Peer key={row.id} row={row} link={link} open={expanded===row} withdrawFailed={withdrawFailedIds.includes(row.id)}
+      {peers.map(row=><Peer key={row.id} row={row} link={link} open={expanded===row} failed={failed} withdrawFailed={withdrawFailedIds.includes(row.id)}
         toggle={()=>select({scope,id:row.id,open:expanded!==row})} edit={edits.get(row.id)} buffer={buffer}/>)}
       {detached.map(([id,edit])=><div key={id} role="alert">
         原题已交卷或不再可用，以下本地修改未同步，请先复制保留。

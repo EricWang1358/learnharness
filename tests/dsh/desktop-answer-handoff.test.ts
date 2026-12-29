@@ -258,7 +258,7 @@ test("Main imports a plugin-only draft, switches to a settled question and consu
 		assert.fail("answer handoff failed to settle");
 	};
 	await show();
-	assert.match(element.textContent!, /接着答/);
+	assert.equal(element.querySelector("summary .peer-status")?.textContent, "继续答题");
 	pending = { ...quiz, messageId: "c_live" };
 	await show();
 	assert.equal(draft, undefined);

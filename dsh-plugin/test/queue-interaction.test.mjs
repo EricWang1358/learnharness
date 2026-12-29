@@ -16,13 +16,13 @@ const key=(el,key)=>act(async()=>el.dispatchEvent(Object.assign(
 
 // Hold a renderer request before the real revision check so the classroom
 // can win a claim in the meantime. No clock or model is needed.
-async function room(t,state='editing',paused=false){
+async function room(t,state='editing',paused=false,first=card){
   const db=new DatabaseSync(':memory:')
   db.exec("CREATE TABLE course(id TEXT PRIMARY KEY); INSERT INTO course VALUES('c');"+
     'CREATE TABLE source(id TEXT PRIMARY KEY,course TEXT,channel TEXT)')
   const source='a'.repeat(64),channel=paused?'plugin':'desktop'
   db.prepare("INSERT INTO source VALUES (?,'c',?)").run(source,channel)
-  const owner=n=>({source,channel,occurrence:'q'+n,card:n===1?card:{...card,stem:'第二题'}})
+  const owner=n=>({source,channel,occurrence:'q'+n,card:n===1?first:{...card,stem:'第二题'}})
   const read=(n=1)=>listDrafts(db,'c',owner(n)).own
   function write(command,native){
     db.exec('BEGIN IMMEDIATE')
@@ -37,7 +37,7 @@ async function room(t,state='editing',paused=false){
   if(state!=='editing')other('queue')
   if(state==='sending')other('claim')
   const writes=[],polls=new Set()
-  let gate
+  let gate,offline=false
   const app=await fixture(t,{timers:{
     setInterval(fn){polls.add(fn);return fn},clearInterval(fn){polls.delete(fn)},
   },connection:{isLoopback:true,rpc:{async call(api,name,{action,command,native,directory}){
@@ -46,7 +46,10 @@ async function room(t,state='editing',paused=false){
     if(action==='list')return reply([])
     if(directory!=='DSHLearn/甲'||paused&&!native)return reply({items:[]})
     const local=native?owner(1):undefined
-    if(command.op==='list')return reply(listDrafts(db,'c',local))
+    if(command.op==='list'){
+      if(offline)throw Error('discarded poll')
+      return reply(listDrafts(db,'c',local))
+    }
     writes.push(command.op)
     if(gate){const hold=gate;gate=undefined;await hold.promise}
     return reply(write(command,local))
@@ -61,10 +64,74 @@ async function room(t,state='editing',paused=false){
   }
   const peer=(n=1)=>app.shadow.querySelectorAll('[data-testid="shared-answer"]')[n-1]
   return {...app,read,other,peer,writes,hold:()=>gate=Promise.withResolvers(),
+    offline:value=>{offline=value},
     poll:()=>act(async()=>{for(const fn of [...polls])fn()}),
     retire:n=>finishDraft(db,'c',source,owner(n).occurrence),
     use:name=>click(button(app.shadow,name))}
 }
+
+test('cached question stops claiming sync until the same revision is confirmed',async t=>{
+  const h=await room(t)
+  const summary=h.peer().querySelector('summary')
+  const status=()=>summary.querySelector('.peer-status').textContent
+  assert.equal(status(),'已同步')
+  h.offline(true)
+  await h.poll()
+  assert.equal(status(),'同步待确认')
+  await click(summary)
+  assert.equal(status(),'同步待确认')
+  h.offline(false)
+  await h.poll()
+  assert.equal(status(),'继续答题')
+  assert.deepEqual(h.writes,[])
+})
+
+test('teacher code is inert in a shared card and its receipt, literal examples and stored options survive',async t=>{
+  const stem='求 `len("a  b")`。\n~~~js\nconst s = `abc`;\n~~~\n    <i>`literal`</i>\n\\`not code\\`'
+  const first={...card,stem,context:'调用 `len`。\n```js\nconst x = `raw`;\n```',options:['`3`','`4`','`5`']}
+  const h=await room(t,'editing',false,first)
+  const peer=h.peer()
+  assert.equal(peer.querySelector('.peer-stem').textContent,stem.replace('`len("a  b")`','len("a  b")'))
+  assert.equal(peer.querySelector('.question-body p code').textContent,'len')
+  assert.ok(peer.querySelector('.question-body p').textContent.includes('`raw`'))
+  assert.equal(peer.querySelector('.peer-stem i'),null)
+  assert.equal(peer.querySelector('[data-peer-choice="1"] code').textContent,'4')
+  h.other('queue')
+  await h.poll()
+  assert.deepEqual([...peer.querySelectorAll('li code')].map(c=>c.textContent),['3','4','5'])
+  assert.deepEqual(h.read().card.options,first.options)
+  assert.equal(h.read().card.stem,stem)
+})
+
+test('a folded question follows queue, withdrawal and claim without suggesting the learner can still answer',async t=>{
+  const stem='只写这一个 `print` 的输出（注意字典保持键第一次插入的先后顺序）：'+'字'.repeat(64)+'🧊'
+  const h=await room(t,'editing',false,{...card,stem})
+  const summary=h.peer().querySelector('summary')
+  await click(summary)
+  function verify(state){
+    assert.equal(h.peer().querySelector('summary'),summary)
+    assert.ok(!h.peer().hasAttribute('open'))
+    assert.equal(summary.querySelector('.peer-source').textContent,'Main')
+    assert.equal(summary.querySelector('.peer-title code').textContent,'print')
+    assert.equal(summary.querySelector('.peer-title').textContent,stem.replaceAll('`',''))
+    assert.equal(summary.querySelector('.peer-status').textContent,state)
+    assert.equal(summary.querySelectorAll('svg').length,1)
+    assert.doesNotMatch(summary.textContent,/接着答| · |`/u)
+    assert.equal(h.read().card.stem,stem)
+  }
+  verify('继续答题')
+  for(const [op,state] of [['queue','等待交卷'],['cancel','继续答题'],['queue','等待交卷'],['claim','交卷中']]){
+    h.other(op)
+    await h.poll()
+    verify(state)
+  }
+  await click(summary)
+  assert.ok(!summary.querySelector('.peer-status,.peer-title'))
+  assert.equal(h.peer().querySelector('.peer-stem code').textContent,'print')
+  assert.equal(h.peer().querySelectorAll('[role=status]').length,1)
+  assert.deepEqual(h.writes,[])
+  assert.deepEqual(h.prompts,[])
+})
 
 for(const state of ['queued','sending'])test(state+' keeps the whole ungraded question read-only',async t=>{
   const h=await room(t,state)
