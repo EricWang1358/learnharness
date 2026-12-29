@@ -24,6 +24,177 @@ function fixture(own,local){
   return {link,ops,sent,options,get:()=>own,peer:r=>{own=r},last:()=>seen.at(-1)}
 }
 
+function holdSave(f){
+  const started=Promise.withResolvers(),resume=Promise.withResolvers()
+  const rpc=f.options.rpc
+  f.options.rpc=async cmd=>{
+    if(cmd.op==='save'){
+      started.resolve(cmd)
+      await resume.promise
+    }
+    return rpc(cmd)
+  }
+  return {started:started.promise,finish:resume.resolve}
+}
+
+test('closing a blank or already synced native form creates no draft and never claims a queued answer',async()=>{
+  for(const own of [empty,row('16','e1'),row('16','q1','queued'),row('16','s1','sending')]){
+    const f=fixture(own,own.value)
+    // Close can arrive before the first poll has populated the link.
+    assert.equal(await f.link.prepareClose(),true)
+    assert.deepEqual(f.ops.filter(op=>op!=='list'),[])
+    assert.deepEqual(f.sent,[])
+    assert.equal(f.get(),own)
+  }
+})
+
+test('a queued answer discovered by a pending poll cannot trigger a hand-in while closing',async()=>{
+  const f=fixture(row('16','q1','queued'),value('16'))
+  const rpc=f.options.rpc
+  const started=Promise.withResolvers(),resume=Promise.withResolvers()
+  f.options.rpc=async cmd=>{
+    const result=await rpc(cmd)
+    if(cmd.op==='list'){
+      f.options.rpc=rpc
+      started.resolve()
+      await resume.promise
+    }
+    return result
+  }
+  const polling=f.link.refresh()
+  await started.promise
+  const closing=f.link.prepareClose()
+  resume.resolve()
+  await polling
+  assert.equal(await closing,true)
+  assert.deepEqual(f.ops.filter(op=>op!=='list'),[])
+  assert.deepEqual(f.get(),row('16','q1','queued'))
+  assert.deepEqual(f.sent,[])
+})
+
+test('closing during an automatic claim returns the unsubmitted answer to its original queue',async()=>{
+  const f=fixture(row('16','q1','queued'),value('16'))
+  const claimed=Promise.withResolvers(),resume=Promise.withResolvers()
+  const rpc=f.options.rpc
+  f.options.rpc=async cmd=>{
+    const result=await rpc(cmd)
+    if(cmd.op==='claim'){
+      claimed.resolve()
+      await resume.promise
+    }
+    if(cmd.op==='release'){
+      assert.equal(cmd.requeue,true)
+      f.peer(row('16','q2','queued'))
+      return {ok:true,row:f.get()}
+    }
+    return result
+  }
+  const polling=f.link.refresh()
+  await claimed.promise
+  const closing=f.link.prepareClose()
+  resume.resolve()
+  await polling
+  assert.equal(await closing,true)
+  assert.deepEqual(f.ops,['list','claim','release'])
+  assert.equal(f.get().state,'queued')
+  assert.deepEqual(f.sent,[])
+})
+
+test('a first native edit closes only after its save receipt, without waiting for the debounce timer',async()=>{
+  const f=fixture(empty,value('四乘七等于二十八'))
+  const hold=holdSave(f)
+  let settled=false
+  const closing=f.link.prepareClose().then(ok=>{settled=true;return ok})
+  try{
+    const command=await hold.started
+    assert.equal(command.base,null)
+    assert.deepEqual(command.value,f.options.value)
+    assert.equal(f.get().state,'empty')
+    assert.equal(settled,false)
+  }finally{hold.finish()}
+  assert.equal(await closing,true)
+  assert.equal(f.get().state,'editing')
+  assert.deepEqual(f.get().value,f.options.value)
+  assert.deepEqual(f.ops,['list','save'])
+  assert.deepEqual(f.sent,[])
+})
+
+test('closing drains an earlier save and uses its revision for the last native edit',async()=>{
+  const f=fixture(row('四乘七','v1'),value('四乘七'))
+  await f.link.refresh()
+  f.options.value=value('四乘七等于')
+  const hold=holdSave(f)
+  const saving=f.link.flush()
+  await hold.started
+  f.options.value=value('四乘七等于二十八')
+  const closing=f.link.prepareClose()
+  hold.finish()
+  assert.equal(await saving,true)
+  assert.equal(await closing,true)
+  assert.deepEqual(f.get().value,f.options.value)
+  assert.equal(f.get().state,'editing')
+  assert.deepEqual(f.ops.filter(op=>op!=='list'),['save','save'])
+  assert.deepEqual(f.sent,[])
+})
+
+test('a keystroke during the close save vetoes that exit and a retry saves the new text',async()=>{
+  const f=fixture(row('1','v1'),value('1'))
+  await f.link.refresh()
+  f.options.value=value('16')
+  const hold=holdSave(f)
+  const closing=f.link.prepareClose()
+  try{
+    assert.equal((await hold.started).base,'v1')
+    f.options.value=value('16。')
+  }finally{hold.finish()}
+  assert.equal(await closing,false)
+  assert.deepEqual(f.options.value,value('16。'))
+  assert.equal(await f.link.prepareClose(),true)
+  assert.deepEqual(f.get().value,value('16。'))
+  assert.deepEqual(f.sent,[])
+})
+
+test('a refused close save preserves the native edit and permits a later retry',async()=>{
+  const f=fixture(row('14','v1'),value('14'))
+  await f.link.refresh()
+  f.options.value=value('16')
+  const rpc=f.options.rpc
+  f.options.rpc=async cmd=>{
+    if(cmd.op==='save')throw Error('offline')
+    return rpc(cmd)
+  }
+  assert.equal(await f.link.prepareClose(),false)
+  assert.deepEqual(f.get().value,value('14'))
+  assert.deepEqual(f.options.value,value('16'))
+  f.options.rpc=rpc
+  assert.equal(await f.link.prepareClose(),true)
+  assert.deepEqual(f.get().value,value('16'))
+  assert.deepEqual(f.sent,[])
+})
+
+test('an apparent save without a revision cannot authorize exit',async()=>{
+  const f=fixture(empty,value('16'))
+  const rpc=f.options.rpc
+  f.options.rpc=async cmd=>cmd.op==='save'?{ok:true,row:row('16',null)}:rpc(cmd)
+  assert.equal(await f.link.prepareClose(),false)
+  assert.equal(f.last().failed,true)
+  assert.deepEqual(f.options.value,value('16'))
+  assert.deepEqual(f.sent,[])
+})
+
+test('a newer peer revision blocks close and keeps both answers until an explicit decision',async()=>{
+  const f=fixture(row('14','v1'),value('14'))
+  await f.link.refresh()
+  f.options.value=value('16')
+  f.peer(row('15','v2'))
+  assert.equal(await f.link.prepareClose(),false)
+  assert.equal(f.last().conflict,true)
+  assert.equal(await f.link.prepareClose(),false)
+  assert.deepEqual(f.options.value,value('16'))
+  assert.deepEqual(f.get(),row('15','v2'))
+  assert.deepEqual(f.sent,[])
+})
+
 test('a v1 local answer migrates once, an unknown peer edit needs a decision and overwrite remains conditional',async()=>{
   const f=fixture(empty,value('first'))
   await f.link.refresh()

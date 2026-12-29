@@ -78,6 +78,21 @@ export function useAnswerHandoff(course: string, host: AnswerHandoff | undefined
 			}, { release: exchange.release });
 		},
 	});
+	// Keep one revocable registration per original question. The Electron
+	// host keeps the local server running while this receipt is outstanding.
+	const revokeClose = useRef<(() => void) | undefined>(undefined);
+	const prepareClose = exchange.prepareClose;
+	useLayoutEffect(() => {
+		if (!native || !window.lh?.onPrepareClose) return;
+		const off = window.lh.onPrepareClose(async invalidate => {
+			revokeClose.current = invalidate;
+			return prepareClose();
+		}, true);
+		return () => {
+			revokeClose.current = undefined;
+			off();
+		};
+	}, [native, prepareClose]);
 	// A skip confirmation may have been opened before a peer queued an
 	// answer. Compete for the same revision as a local or remote submit.
 	const skip = host?.skip;
@@ -96,6 +111,8 @@ export function useAnswerHandoff(course: string, host: AnswerHandoff | undefined
 		if (!native) return;
 		const after = current();
 		if (sameAnswer(before, after)) return;
+		revokeClose.current?.();
+		revokeClose.current = undefined;
 		if (before || after?.text || after?.thinking || after?.picks.length || after?.dontKnow) touched.current = native;
 		edited();
 	}

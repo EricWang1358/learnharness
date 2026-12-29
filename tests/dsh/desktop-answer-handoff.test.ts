@@ -46,12 +46,15 @@ test("Main resolves shuffled indices privately, bounds confidence and keeps v1 r
 	assert.equal(queuedAnswer({ ...question, kind: "explain" }, text)?.text, "six");
 });
 
-function setup(t: TestContext) {
+type CloseCheck = (invalidate?: () => void) => Promise<boolean>;
+
+function setup(t: TestContext, onPrepareClose?: (check: CloseCheck, revocable?: boolean) => () => void) {
 	const dom = parseHTML("<html><body><main></main></body></html>");
 	const data = new Map<string, string>();
 	const storage = { getItem: (key: string) => data.get(key) ?? null,
 		setItem: (key: string, value: string) => data.set(key, value), removeItem: (key: string) => data.delete(key) };
 	const settings = { React, window: dom.window, document: dom.document, localStorage: storage, sessionStorage: storage,
+		...(onPrepareClose && { lh: { onPrepareClose } }),
 		HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true, fetch };
 	const old = new Map(Object.keys(settings).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
 	for (const [key, value] of Object.entries(settings)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -69,6 +72,84 @@ function setup(t: TestContext) {
 		else process.env.LH_RELEASE_PREFIX = prefix;
 	});
 	return { data, root, element };
+}
+
+for (const outcome of ["saved", "offline", "conflict", "changed"] as const) {
+	test("Main closes only after its current native answer is acknowledged: " + outcome, async t => {
+		const checks = new Set<CloseCheck>();
+		const { root } = setup(t, (check, revocable) => {
+			assert.equal(revocable, true);
+			checks.add(check);
+			return () => { checks.delete(check); };
+		});
+		const initial = { ...value, picks: [], confidence: 50, thinking: "", text: "四乘七" };
+		const latest = { ...initial, text: "四乘七等于二十八" };
+		let row: DraftRow = { ...ask, id: "a".repeat(64), value: initial,
+			card: { ...ask.card, options: [], confidence: false, canSkip: false } };
+		let draft: ClassroomDraft = { form: answerForm(initial, recall, 0, false) };
+		let dock!: ReturnType<typeof useAnswerHandoff>;
+		let submitted = 0;
+		const host: AnswerHandoff = {
+			space: "space", owner: true, read: () => draft, clear: () => assert.fail(),
+			async prepare() { submitted++; return false; },
+		};
+		const writes: DraftCommand[] = [];
+		let release!: () => void;
+		const saving = new Promise<void>(resolve => { release = resolve; });
+		globalThis.fetch = async (_, init) => {
+			const cmd: DraftCommand = JSON.parse(String(init?.body)).command;
+			if (cmd.op === "list") return Response.json({ items: [], own: row });
+			writes.push(cmd);
+			if (cmd.op !== "save") throw new Error("unexpected hand-in");
+			await saving;
+			if (outcome === "offline") throw new Error("offline");
+			const conflict = outcome === "conflict";
+			row = { ...row, rev: "v2", value: conflict ? { ...initial, text: "另一端" } : cmd.value };
+			return Response.json({ ok: !conflict, row });
+		};
+		function NativeDock() {
+			dock = useAnswerHandoff("course", host, recall, false, false, 50, { current: null },
+				form => { draft = { form }; }, () => assert.fail("unexpected submit"));
+			return dock.panel;
+		}
+		await act(async () => root.render(createElement(NativeDock)));
+		const edit = (text: string) => dock.changed(answerForm({ ...initial, text }, recall, 0, false)!);
+		await act(async () => edit(latest.text));
+		assert.equal(checks.size, 1);
+		let revoked = false;
+		let approved: boolean | undefined;
+		const close = [...checks][0]!(() => { revoked = true; }).then(result => { approved = result; });
+		try {
+			const deadline = Date.now() + 3000;
+			while (!writes.length && approved === undefined && Date.now() < deadline) {
+				await new Promise<void>(resolve => setImmediate(resolve));
+			}
+			assert.equal(approved, undefined, "must wait for the save receipt");
+			assert.equal(writes.length, 1);
+			assert.equal(writes[0]!.op, "save");
+			const command = writes[0]!;
+			assert.ok(command.op === "save");
+			assert.equal(command.id, row.id);
+			assert.equal(command.base, "v1");
+			assert.deepEqual(command.value, latest);
+			if (outcome === "changed") await act(async () => edit("最后修改"));
+		} finally {
+			await act(async () => { release(); await close; });
+		}
+		assert.equal(approved, outcome === "saved");
+		assert.equal(row.state, "editing");
+		assert.equal(draft.form?.text, outcome === "changed" ? "最后修改" : latest.text);
+		assert.equal(row.value?.text, outcome === "conflict" ? "另一端" : outcome === "offline" ? initial.text : latest.text);
+		if (outcome === "saved") {
+			assert.equal(revoked, false);
+			await act(async () => edit("再改一次"));
+			assert.equal(revoked, true, "new input revokes approval while another window is still saving");
+		}
+		assert.deepEqual(writes.map(w => w.op), ["save"]);
+		assert.equal(submitted, 0);
+		await act(async () => root.render(null));
+		assert.equal(checks.size, 0);
+	});
 }
 
 test("Main remote receipt compares local identity and bytes, preserving detached edits", t => {
