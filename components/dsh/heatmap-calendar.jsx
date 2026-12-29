@@ -105,16 +105,17 @@ function HourChart({day,hour,setHour}){
   </>
 }
 
-export function Details({days,cursor,pick,hour,setHour,today,peak,high}){
+export function Details({days,cursor,pick,hour,setHour,today,peak,high,preview,terrain}){
   const day=days.get(cursor)??blankDay()
-  return <section className="hm-details" aria-label="选中日期">
+  return <section className="hm-details" data-date={terrain?cursor:undefined} data-preview={preview} aria-label={preview?'预览日期':'选中日期'}>
     <div className="hm-date">
       <strong>{dateLabel(cursor)}</strong>
+      {preview&&<span className="hm-preview-label">预览</span>}
       <button type="button" aria-label="前一天" disabled={cursor==='2000-01-01'} onClick={()=>pick(offsetDay(cursor,-1))}><ChevronLeft size={16}/></button>
       <button type="button" aria-label="后一天" disabled={cursor>=today} onClick={()=>pick(offsetDay(cursor,1))}><ChevronRight size={16}/></button>
     </div>
-    <div className="hm-count" aria-live="polite" aria-atomic="true">
-      <b data-testid="heatmap-day-total" key={cursor}>{fmt(day.total)}</b>次作答
+    <div className="hm-count" aria-live={preview?'off':'polite'} aria-atomic="true">
+      <b data-testid="heatmap-day-total">{fmt(day.total)}</b>次作答
     </div>
     {peak?<button type="button" className="hm-peak" aria-label={'峰值日 '+forDate(peak)+'，'+fmt(high)+' 次'} onClick={()=>pick(peak)}>
       {cursor===peak?'当期峰值':'峰值日 · '+forDate(peak)+' · '+fmt(high)+' 次'}</button>:

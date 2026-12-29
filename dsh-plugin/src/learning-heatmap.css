@@ -99,21 +99,41 @@
 .lhm .hm-yrow>span{font-size:12px}
 .lhm .hm-yrow button.hm-day{height:100%;border-radius:4px}
 .lhm .hm-yrow button.hm-day[aria-current=date]::after{right:3px;top:3px;width:4px;height:4px}
-.lhm .hm-terrain{display:flex;min-height:clamp(350px,39cqw,453px);align-items:center;justify-content:center}
-.lhm .hm-map{display:block;position:absolute;width:100%;height:100%;touch-action:pan-y;cursor:grab}
+.lhm .hm-terrain{display:flex;min-height:clamp(350px,39cqw,453px);align-items:center;justify-content:center;margin:10px 0}
+.lhm .hm-map{display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 .lhm .hm-map:active,.lhm .hm-map:active .hm-block{cursor:grabbing}
 .lhm .hm-block{cursor:pointer}
 .lhm .hm-block[data-future=true]{cursor:default}
-.lhm .hm-block[data-future=true] .hm-cap rect:first-child{fill:var(--paper)}
-.lhm .hm-bevel{stroke:var(--line);stroke-width:1px}
-.lhm .hm-block:not(.hm-q0) .hm-bevel{stroke:#ffffff66}
-.lhm .hm-map .hm-block:is(.hm-picked,:not([data-future=true]):hover) .hm-bevel{stroke:var(--edge);stroke-width:2px}
-.lhm .hm-block text{font-size:19px;fill:var(--label);font-weight:550;pointer-events:none}
-.lhm .hm-block .hm-volume{font-size:20px;font-weight:650}
-.lhm .hm-tag rect{fill:var(--tooltip);stroke:var(--rule)}
-.lhm .hm-tag text{fill:var(--ink);font-size:15px;font-weight:550}
-.lhm .hm-cap rect+rect{pointer-events:none}
-.lhm button.hm-reset{position:absolute;z-index:2;right:0;top:-10px;color:var(--sub)}
+.lhm .hm-block path{vector-effect:non-scaling-stroke}
+.lhm .hm-block :is(text,circle,.hm-contact,.hm-glint,.hm-foot-edge,.hm-back-wall,.hm-cap path:not(:first-child)){pointer-events:none}
+.lhm .hm-rest{fill:var(--tile);stroke:var(--line);stroke-width:.85px}
+.lhm .hm-block[data-future=true] .hm-rest{fill:var(--paper)}
+.lhm .hm-contact{fill:#000;opacity:.2}
+.lhm .hm-glass-base{fill:var(--value);fill-opacity:.135}
+.lhm .hm-back-wall{fill:#0791ef;fill-opacity:.04}
+.lhm .hm-glass-side{stroke:#59caff28;stroke-width:.5px}
+.lhm .hm-foot-edge{stroke-width:1.1px;opacity:.95}
+.lhm .hm-glint{fill:#c5f1ff;opacity:.42}
+.lhm .hm-refraction{opacity:.55;pointer-events:none}
+.lhm .hm-glass-top{fill:var(--value);fill-opacity:.2}
+.lhm[data-mode=light] .hm-glass-top{fill-opacity:.43}
+.lhm[data-mode=dark] .hm-block.hm-q5 .hm-glass-top{fill-opacity:.19}
+.lhm .hm-lens{stroke:#deffff40;stroke-width:.7px}
+.lhm .hm-rim{stroke-width:1px}
+.lhm .hm-bevel{stroke:none;stroke-width:1.8px}
+.lhm .hm-picked .hm-bevel{stroke:var(--edge)}
+.lhm .hm-map:has(.hm-preview) .hm-picked .hm-bevel{stroke:none}
+.lhm .hm-preview .hm-bevel{stroke:var(--accent)}
+.lhm .hm-block text{fill:var(--sub);font-weight:500}
+.lhm .hm-block .hm-label text{fill:#082c54;font-weight:500}
+.lhm .hm-block .hm-label .hm-volume{fill:#032047;letter-spacing:-.025em;font-weight:650}
+.lhm[data-mode=dark] .hm-block .hm-label text{fill:#e0f5ff}
+.lhm[data-mode=dark] .hm-block .hm-label .hm-volume{fill:white}
+.lhm .hm-now{fill:var(--ink)}
+.lhm .hm-preview-label{color:var(--accent);font-size:13px;white-space:nowrap}
+.lhm .hm-touch-day{display:none}
+.lhm button.hm-reset{position:absolute;right:0;top:-4px;z-index:2;color:var(--sub);background:var(--paper)}
+.lhm .hm-stage:has(.hm-preview)+.hm-details .hm-hours i{transition:none}
 .lhm .hm-details{border-left:1px solid var(--rule);min-width:0;display:flex;flex-direction:column;padding-left:calc(var(--gutter)*.85)}
 .lhm .hm-date{gap:1px}
 .lhm .hm-date strong{margin-right:auto;font-size:17px;font-weight:600}
@@ -187,6 +207,8 @@
   .lhm .hm-head h2{font-size:17px;margin-right:2px}
   .lhm .hm-foot{gap:3px}
   .lhm .hm-year,.lhm .hm-month{min-height:340px}
+  .lhm .hm-mouse-help{display:none}
+  .lhm .hm-touch-day{display:inline}
   .lhm .hm-terrain{min-height:0;aspect-ratio:720/516;flex:auto}
 }
 @container (max-width:550px){
@@ -206,8 +228,6 @@
   .lhm .hm-day span{left:4px;top:4px;font-size:13px}
   .lhm .hm-day strong{font-size:14px;right:4px;bottom:4px}
   .lhm button.hm-day[aria-current=date]::after{right:4px;top:6px;width:4px;height:4px}
-  .lhm .hm-block text,.lhm .hm-block .hm-volume{font-size:23px}
-  .lhm .hm-tag text{font-size:19px}
   .lhm button.hm-reset{top:-12px;right:0}
   .lhm .hm-year>div{grid-template-rows:repeat(13,23px);gap:3px}
   .lhm .hm-yrow{gap:1px;grid-template-columns:28px repeat(31,minmax(0,1fr))}

@@ -24,12 +24,16 @@ function Activity({data}){
   const days=useMemo(()=>byDay(hours,source),[hours,source])
   const [cursor,setCursor]=useState(()=>initialDay(days,today))
   const [hour,setHour]=useState(null)
+  // A preview never commits the selection or discards the pinned hour.
+  const [preview,inspect]=useState(null)
+  const shown=preview??cursor
   const [y,m]=parts(cursor)
   const year=mode==='year', size=year?12:1
   const prefix=cursor.slice(0,year?4:7)
   const dates=useMemo(()=>daysOf(y,m),[y,m])
   const stats=useMemo(()=>summarize(days,prefix),[days,prefix])
   function pick(day){
+    inspect(null)
     setCursor(day>today?today:day<first?first:day)
     setHour(null)
   }
@@ -51,7 +55,7 @@ function Activity({data}){
         <button type="button" aria-label={year?'下一年':'下个月'} disabled={today.startsWith(prefix)} onClick={()=>turn(1)}><ChevronRight size={18}/></button>
         <button type="button" className="hm-today" onClick={()=>pick(today)}>今天</button>
       </div>
-      <Tabs label="视图" options={modes} value={mode} change={setMode}/>
+      <Tabs label="视图" options={modes} value={mode} change={next=>{inspect(null);setMode(next)}}/>
       <Tabs label="原课堂" options={sources} value={source} change={filter}/>
     </div>
     <div className="hm-layout">
@@ -61,14 +65,14 @@ function Activity({data}){
           <div><span>学习天数</span><b>{format(stats.active)}</b> 天</div>
           <div title="按有作答的天数计算"><span>学习日均</span><b>{stats.active?format(Math.round(stats.total/stats.active*10)/10):'—'}</b> 次</div>
         </div>
-        {mode==='terrain'?<Terrain key={prefix} {...controls}/>:<Calendar year={year} {...controls}/>}
+        {mode==='terrain'?<Terrain key={prefix} {...controls} preview={preview} inspect={inspect}/>:<Calendar year={year} {...controls}/>}
         <div className="hm-legend">
           <span>{!stats.total?(hours.length?'所选范围内暂无作答':'交卷并同步后，这里会显示作答记录'):
-            mode==='terrain'?'拖动旋转 · 选择日期查看时段':year?'每行一个月，按日期查看':'选择日期查看时段分布'}</span>
+            mode==='terrain'?<><span className="hm-mouse-help">拖动旋转 · 点击固定日期</span><span className="hm-touch-day">{m}月{Number(shown.slice(-2))}日 · {format(days.get(shown)?.total??0)} 次</span></>:year?'每行一个月，按日期查看':'选择日期查看时段分布'}</span>
           <div>少{[0,1,2,3,4,5].map(i=><i key={i} className={'hm-q'+i}/>)}多</div>
         </div>
       </div>
-      <Details {...controls} hour={hour} setHour={setHour} peak={stats.peak}/>
+      <Details {...controls} terrain={mode==='terrain'} cursor={shown} preview={!!preview} hour={preview?null:hour} setHour={setHour} peak={stats.peak}/>
     </div>
     <div className="hm-foot">
       <span>按原课堂时间统计，含未判分，排除跳过和草稿。DSH 含 Web 与桌面插件。</span>
