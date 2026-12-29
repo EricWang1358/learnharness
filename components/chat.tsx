@@ -6,6 +6,7 @@ import { CourseToolbar, CourseActions } from "./dsh/course-controls";
 import { LegacyCourseArchive } from "./dsh/legacy-course-archive";
 import { useWorkspace } from "./dsh/workspace";
 import { SyncedHistory } from "./dsh/synced-history";
+import { useAnswerHandoff, type AnswerGate, type AnswerHandoff, type SkipGate } from "./dsh/answer-handoff";
 import type { CourseFiles } from "./md-file-links";
 import { composerText, parkComposer } from "./dsh/drafts";
 
@@ -1418,6 +1419,7 @@ export function Chat({
 	const discussion = workspace?.panel?.tab === "question" && workspace.panel.course === chatId ? workspace.panel.question : undefined;
 	const interludeRunning = !!workspace?.state?.interludeRunning?.includes(chatId);
 	const skipTarget = useRef<string | null>(null);
+	const skipGate = useRef<SkipGate | null>(null);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
@@ -1486,14 +1488,15 @@ export function Chat({
 				// confirms it has moved on. Outside DSH the ref is not autosaved.
 				saveQuestionDraft(p.key, { readingThinking: rawReading });
 				const reading = rawReading.trim() || undefined;
-				void closeSideThreadRef.current(); // its note lands after the skip
-				const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
-				void dismissQuestion(
-					p.toolCallId,
-					reading ? { ...answer, readingThinking: reading } : answer,
-					p.key,
-				);
-				if (busyRef.current) abortInFlightTurn();
+				const skip = (refused?: () => void) => {
+					if (pendingRef.current?.key !== p.key || readingThinkingRef.current !== rawReading) return refused?.();
+					void closeSideThreadRef.current(); // its note lands after the skip
+					const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
+					void dismissQuestion(p.toolCallId, reading ? { ...answer, readingThinking: reading } : answer, p.key, refused);
+					if (busyRef.current) abortInFlightTurn();
+				};
+				if (skipGate.current) void skipGate.current(skip);
+				else skip();
 				return;
 			}
 			// The practice discard (owner, 2026-10-04): ask-style — the
@@ -1715,11 +1718,12 @@ export function Chat({
 			question: { ...toClientQuestion(question), occurrence: { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool }, ...(question.questionType ? { questionType: question.questionType } : {}) },
 		};
 	};
-	const prepareBuiltin: PrepareBuiltinSubmission = ({ question, capture, isCurrent, captureImages }: BuiltinSubmissionCapture) => {
+	const prepareBuiltin = async ({ question, capture, isCurrent, captureImages }: BuiltinSubmissionCapture, gate?: AnswerGate) => {
 		const target = builtinTarget(question), original = pending;
-		if (!target || !original || busyRef.current || compacting) return;
+		if (!target || !original || busyRef.current || compacting) return false;
 		let clipboard: ReturnType<CaptureClipboardSubmission> | undefined;
-		void runSubmission(target, signal => {
+		let posted = false;
+		const delivered = await runSubmission(target, signal => {
 			const raw = capture();
 			const reading = readingThinkingRef.current;
 			clipboard = captureImages?.();
@@ -1737,9 +1741,15 @@ export function Chat({
 			capture(); saveQuestionDraft(original.key, { readingThinking: readingThinkingRef.current });
 			const input = { type: "answer" as const, toolCallId: original.toolCallId, occurrence: target.question.occurrence, answer: { ...answer, ...(images ? { images } : {}) } };
 			if (clipboard?.files.length && images) assertClipboardSubmissionFits(chatId, input);
-			attempt.deliver();
-			return send(input, () => { clipboard?.accepted(); attempt.accepted(); }, original.key, attempt.refused);
+			if (gate?.claim && !await gate.claim()) { attempt.cancel(); return false; }
+			try { attempt.deliver(); }
+			catch (error) { if (gate?.claim) gate.release(); throw error; }
+			posted = true;
+			return send(input, () => { clipboard?.accepted(); attempt.accepted(); }, original.key, attempt.refused, gate?.release);
 		});
+		// A lost acknowledgement may follow a successful write. The draft
+		// stays reserved until a canonical receipt or explicit refusal.
+		return posted || delivered;
 	};
 	const thinkingTarget = (): Extract<PluginSubmissionTarget, { type: "thinking" }> | undefined => {
 		const occurrence = activeProblemOccurrence;
@@ -3145,6 +3155,15 @@ export function Chat({
 						},
 					} : undefined}
 					onPrepareBuiltin={prepareBuiltin}
+					answerHandoff={process.env.LH_RELEASE_PREFIX === "dsh-" && !managedDshBeta &&
+						spaceId && workspace?.state?.answerDrafts && kind !== "practice" ? {
+							space: spaceId, owner: classroomQuestion,
+							skip: skipGate,
+							read: () => pending ? questionDraft(pending.key) : undefined,
+							hasPrivateInput: () => !!readingThinkingRef.current || !!(pending && questionImageDraft(pending.key).images.length),
+							clear: receipt => { if (pending) saveQuestionDraft(pending.key, { receipt }); },
+							prepare: prepareBuiltin,
+						} : undefined}
 					answerImageDraft={pending ? questionImageDraft(pending.key) : undefined}
 					practiceDraftKey={analysis.practiceDraftKey}
 					onBuiltinPendingInput={question => { const target = builtinTarget(question); return !!target && !!pluginManager?.hasPendingSubmissionInput(target); }}
@@ -3593,7 +3612,7 @@ export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef, zoomAtRef,
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
-	answerImageDraft, practiceDraftKey,
+	answerImageDraft, answerHandoff, practiceDraftKey,
 	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
 	initialQuestionDraft, draftReview, onResolveDraft,
 	onSaveQuestionDraft,
@@ -3636,6 +3655,7 @@ export function DockOverlay({
 	zoomAtRef?: RefObject<number>;
 	pending: ReturnType<typeof pendingQuestionOf>;
 	onPrepareBuiltin: PrepareBuiltinSubmission;
+	answerHandoff?: AnswerHandoff;
 	answerImageDraft?: ClipboardImageDraft;
 	practiceDraftKey?: string;
 	onBuiltinPendingInput: (question: QuestionData) => boolean;
@@ -3747,6 +3767,10 @@ export function DockOverlay({
 	const parentViewReader = useRef(viewReader);
 	parentViewReader.current = viewReader;
 	const [nativeViewReader] = useState<ViewReaderRef<NativeQuestionViewState>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
+	const handoff = useAnswerHandoff(chatId, answerHandoff, pending, !!draftReview,
+		preparing || compactionRunning || !!classroomActions?.busy || !!classroomActions?.paused ||
+			!!readingDictation?.active,
+		classroomActions?.defaultConfidence, nativeViewReader, onSaveQuestionDraft, onPrepareBuiltin);
 	const [practiceViewReader] = useState<ViewReaderRef<string>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
 	const [customViewReader] = useState<ViewReaderRef<{ available: boolean }>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
 
@@ -4258,6 +4282,7 @@ export function DockOverlay({
 					<div ref={shellRef} data-attachment-composer="" data-working={(mode === "chat" && composerWorking) || undefined}
 						className={cn("pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg", glassEnabled && "lh-fx-glass")}>
 						{preparationStatus}
+						{handoff.panel}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
 						<div
@@ -4274,6 +4299,7 @@ export function DockOverlay({
 								</div>
 							) : pending ? (
 								<QuestionDock
+									key={handoff.epoch}
 									viewReader={nativeViewReader}
 									toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall"}
 									toolCallId={pending.toolCallId}
@@ -4284,14 +4310,14 @@ export function DockOverlay({
 									onExpand={expandAndReveal}
 									onSubmit={onSubmitAnswer}
 									classroomActions={classroomActions}
-									onPrepareSubmission={managedDshBeta ? undefined : onPrepareBuiltin}
+									onPrepareSubmission={managedDshBeta ? undefined : handoff.submit}
 									imageDraft={answerImageDraft}
 									hasPendingInput={onBuiltinPendingInput}
-									preparing={preparing}
-									initialDraft={initialQuestionDraft}
+									preparing={preparing || handoff.blocked}
+									initialDraft={handoff.native ? handoff.form : initialQuestionDraft}
 									draftReview={draftReview}
 									onResolveDraft={onResolveDraft}
-									onSaveDraft={onSaveQuestionDraft}
+									onSaveDraft={handoff.changed}
 									workingRef={workingRef}
 									onEscape={dictationCancel}
 									dictationClaim={!revealPending}

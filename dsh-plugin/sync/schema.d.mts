@@ -20,6 +20,8 @@ export type Content = {
   rows: Row[]; attempts: Attempt[]; mastery: Mastery[]; plan?: Plan; progress?: string;
 };
 export type Submission = Content & {
+  /** Host-only confirmed native answers. Never included in the public payload. */
+  draftReceipts?: string[];
   /** Host-only replay hints. Never sent to the teacher or the renderer. */
   projection?: 1 | 2 | 3;
   detached?: { original: string; attempt: string }[];

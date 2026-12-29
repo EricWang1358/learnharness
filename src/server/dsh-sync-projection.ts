@@ -5,6 +5,7 @@ import type { CreatorTurn, RetestAttempt } from "../core/dsh-workspace.ts";
 import { projectSessionEvidence, type SessionEvidenceEvent } from "../core/session-evidence.ts";
 import { closedQuestions, quizSelectionMode } from "./dsh-retest.ts";
 import { desktopSource } from "./dsh-sync-book.ts";
+import { desktopReceipts } from "./dsh-answer-drafts.ts";
 import { hashText } from "./dsh-workspaces.ts";
 
 const stamp = (value: number | null) => value && Number.isSafeInteger(value) && value >= 0 ? value : 0;
@@ -78,6 +79,7 @@ export function desktopProjection(record: ChatRecord, directory: string,
 	}
 	const order = new Map<string, string[]>();
 	const feedback = new Map<string, string>();
+	const confirm = desktopReceipts(snap);
 	for (const item of closedQuestions(record, true, projected.events)) {
 		const { id, pose, result, reason, question, previousWork } = item;
 		const options = (result.options ?? pose.options)?.map(o => o.label);
@@ -93,6 +95,7 @@ export function desktopProjection(record: ChatRecord, directory: string,
 		const confidence = result.confidence;
 		const a: Attempt = { id, time, question, topic, context: pose.context, grade: outcome,
 			answer: response, options, multiple: quizSelectionMode(record, item), confidence, feedback: explanation };
+		if (result.kind === "answer" && pose.kind === "question") confirm(pose, a.multiple === true);
 		snap.attempts.push(a);
 		if (outcome !== "skipped") progressTime = Math.max(progressTime, time);
 		feedback.set(position(result), joined(verdicts[outcome], explanation));

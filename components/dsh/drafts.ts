@@ -191,6 +191,19 @@ export function rememberDraft(course: string, key: string, draft: ClassroomDraft
 	} catch { /* In-memory answers continue to work if browser storage is unavailable. */ }
 }
 
+/** A verified shared receipt retires only the local bytes that were read.
+ * Keep newer edits, unverified v1 snapshots and displaced questions intact. */
+export function forgetSharedDraft(course: string, key: string, draft: ClassroomDraft) {
+	if (!desktopDraftsAvailable() || !draft.card || draft.review) return;
+	const expected = savedBytes.get(draft);
+	if (!expected) return;
+	try {
+		for (const name of [slot(course), displaced(course, key)]) {
+			if (window.sessionStorage.getItem(name) === expected) window.sessionStorage.removeItem(name);
+		}
+	} catch { /* Canonical history will retry retirement when storage becomes available. */ }
+}
+
 // A transiently absent question is not a receipt. Verify the exact submitted
 // occurrence in canonical history before clearing anything. A superseded
 // window or delayed request must not remove a different saved revision.
@@ -203,13 +216,6 @@ export function confirmDraft(course: string, draft: ClassroomDraft, record: read
 	const original = pendingQuestionOf(record.slice(0, at));
 	const card = original && draftCard(original);
 	if (!card || bindDraft(card, draft, { live: true }).review) return false;
-	try {
-		const expected = savedBytes.get(draft);
-		if (desktopDraftsAvailable() && expected && original) {
-			for (const name of [slot(course), displaced(course, original.key)]) {
-				if (window.sessionStorage.getItem(name) === expected) window.sessionStorage.removeItem(name);
-			}
-		}
-	} catch { /* An inaccessible draft remains in this window. */ }
+	if (original) forgetSharedDraft(course, original.key, draft);
 	return true;
 }

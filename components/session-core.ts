@@ -13,7 +13,7 @@
  * ready | submitted | streaming | error.
  */
 
-import { bindDraft, confirmDraft, desktopDraftsAvailable, draftCard, inheritDraftRevision, rememberDraft, restoreDraft, type ClassroomDraft, type DraftReview } from "./dsh/drafts.ts";
+import { bindDraft, confirmDraft, desktopDraftsAvailable, draftCard, forgetSharedDraft, inheritDraftRevision, rememberDraft, restoreDraft, type ClassroomDraft, type DraftReview } from "./dsh/drafts.ts";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import {
@@ -1367,10 +1367,10 @@ export class SessionModel {
 	 * POST + consume. Ready-gated: one turn per client at a time (the
 	 * server's 409 + identity retry covers the wake-race window).
 	 */
-	async send(input: ChatInput | LessonSave, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void): Promise<boolean> {
+	async send(input: ChatInput | LessonSave, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void, onRefusal?: () => void): Promise<boolean> {
 		let deliverySettled = false;
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
-		const refused = () => { settleDelivery(); return false; };
+		const refused = () => { onRefusal?.(); settleDelivery(); return false; };
 		const recovering = this.statusValue === "error";
 		if (this.reconciliationValue !== "ready" || (!this.readyRef && !recovering)) return refused();
 		const retryDiagnostic = input.type === "retry-answer" ? this.errorValue?.diagnostic : undefined;
@@ -1487,6 +1487,9 @@ export class SessionModel {
 				// superseded request must never clear its successor's label.
 				if (this.evaluationOwner === controller) this.mutate(() => { this.evaluationOwner = null; });
 			}
+			// A timeout or disconnected transport can follow a successful write.
+			// Only a definitive refusal may unlock another classroom submission.
+			if (res.status >= 400 && res.status < 500 && res.status !== 408) onRefusal?.();
 			if (res.status === 409) {
 				settleDelivery();
 				if (input.type === "save-markdown") throw new Error("Review the latest lesson reply before saving a note.");
@@ -1669,10 +1672,10 @@ export class SessionModel {
 	 * user's choice; the next plain send is the wake. On failure, read the
 	 * saved record once before enabling another action: a response might
 	 * have been lost after the dismissal was persisted. */
-	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string): Promise<void> {
-		if (!this.readyRef || pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) return;
+	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string, refused?: () => void): Promise<void> {
+		if (!this.readyRef || pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) return refused?.();
 		const subject = pendingQuestionOf(this.nativeHistory());
-		if (!subject || this.questionDrafts.get(subject.key)?.review || subject.toolCallId !== toolCallId || (questionKey !== undefined && subject.key !== questionKey)) return;
+		if (!subject || this.questionDrafts.get(subject.key)?.review || subject.toolCallId !== toolCallId || (questionKey !== undefined && subject.key !== questionKey)) return refused?.();
 		const owner = this.consumeAbort;
 		const connection = this.connectionGeneration;
 		const key = JSON.stringify([subject.messageId, subject.contentIndex, toolCallId]);
@@ -1716,7 +1719,10 @@ export class SessionModel {
 				// Retry syncing already gates new actions until truth is known.
 				this.mutate(() => { this.tail = this.tail.filter(message => message.id !== optimistic.id); });
 			}
-			if (sameQuestion(pendingQuestionOf(this.nativeHistory()))) this.setError((err as Error).message);
+			if (sameQuestion(pendingQuestionOf(this.nativeHistory()))) {
+				if (synced) refused?.();
+				this.setError((err as Error).message);
+			}
 			else if (synced && previousError && this.errorValue === previousError) this.setError(null);
 		} finally {
 			if (this.questionDismissal === attempt) this.questionDismissal = undefined;
@@ -1766,8 +1772,14 @@ export class SessionModel {
 		return this.questionDrafts.get(questionKey);
 	}
 
-	saveQuestionDraft(questionKey: string, { reviewed, ...draft }: Partial<QuestionDraft> & { reviewed?: DraftReview }): void {
+	saveQuestionDraft(questionKey: string, { reviewed, receipt, ...draft }: Partial<QuestionDraft> & { reviewed?: DraftReview; receipt?: ClassroomDraft }): void {
 		const previous = this.questionDrafts.get(questionKey);
+		if (receipt) {
+			if (previous !== receipt || previous.review || this.managedDshBeta || !desktopDraftsAvailable()) return;
+			forgetSharedDraft(this.chatId, questionKey, previous);
+			this.questionDrafts.delete(questionKey);
+			return;
+		}
 		// Neither a mount effect, a stale dialog nor a delayed callback can
 		// replace an unconfirmed draft. Only its own review may resolve it.
 		if (previous?.review !== reviewed) return;

@@ -8,6 +8,8 @@ import {lessonProjection,pluginSource} from '../sync/plugin.mjs'
 import {teacherContext} from '../sync/context.mjs'
 import {createSync,installSync} from '../sync/host.mjs'
 import {discoverLocalCourses,sharedQuestion} from '../src/sync.js'
+import {draftCard} from '../src/draft.js'
+import {messages,project} from '../src/lesson.js'
 
 const start='/learnharness 续学\n课程名："代数"\n课程目录："DSHLearn/代数"\n本次主题："函数"'
 const user=(seq,text)=>({type:'user/message',seq,time:1000+seq,data:{source:{kind:'user'},content:[{type:'text',text}]}})
@@ -42,6 +44,45 @@ function env(t){
   const book=fn=>withBook(root,fn,base)
   return {root,tmp,base,registry,ws,ctx,api,call,book,session,opened,closed}
 }
+
+test('three client draft relay checks the native lesson, never injects a draft and closes only on journal delivery',async t=>{
+  const {call,session,ws}=env(t)
+  let history=events.slice(0,2)
+  session.readEvents=async()=>history
+  const {pending}=project(messages(history.map(event=>({event}))).rows)
+  const native=draftCard(pending)
+  const directory='DSHLearn/代数'
+  const op=(command,local=true)=>call({action:'answer-drafts',directory,command,...(local&&{sessionId:'s',native})})
+  const list={op:'list'}
+  const first=(await op(list)).own
+  assert.equal(first.state,'empty')
+  assert.deepEqual(first.card.options,['一个','两个'])
+  const value={picks:[0],text:'',thinking:'只留在草稿里',confidence:90,dontKnow:false,followup:''}
+  const saved=(await op({op:'save',id:first.id,base:null,value})).row
+  assert.deepEqual((await op(list,false)).items,[saved])
+  const view=await call({action:'view',directory,sessionId:'s'})
+  assert.equal(view.answerDrafts,true)
+  assert.doesNotMatch(JSON.stringify(view),/只留在草稿里|HIDDEN|SECRET/u)
+  assert.doesNotMatch(teacherContext(view),/只留在草稿里/u)
+  const queue={op:'queue',id:first.id,base:saved.rev,value:{...value,thinking:'看图'}}
+  const queued=(await op(queue,false)).row
+  assert.equal(queued.state,'queued')
+  assert.equal((await op(queue,false)).ok,false)
+  const claim={op:'claim',id:first.id,base:queued.rev}
+  await assert.rejects(op(claim,false))
+  await assert.rejects(call({action:'answer-drafts',directory,sessionId:'s',native:native+' ',command:claim}))
+  const sent=await op(claim)
+  assert(sent.ok)
+  assert.equal((await op(claim)).ok,false)
+  assert.equal((await op(list,false)).items[0].state,'sending')
+  history=events
+  await call({action:'view',sessionId:'s',directory})
+  assert.deepEqual((await op(list,false)).items,[])
+  assert.equal((await op(queue,false)).row.state,'closed')
+  await assert.rejects(op(list))
+  ws.path='stale'
+  await assert.rejects(op(list,false))
+})
 
 test('The host request limit never truncates the course library or requires a session', async()=>{
   const ids=Array.from({length:503},(_,i)=>String(i))

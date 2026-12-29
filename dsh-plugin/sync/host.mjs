@@ -97,7 +97,8 @@ export function createSync(ctx,base) {
         },
       })
     }
-    requireValue((action==='view'||action==='review-decision') && typeof directory==='string' &&
+    const drafts=action==='answer-drafts'
+    requireValue((action==='view'||action==='review-decision'||drafts) && typeof directory==='string' &&
       validBinding({course:directory.split('/').at(-1),topic:'',directory}))
     const snap=sessionId ? await fromSession(ws,root,sessionId) : undefined
     signal?.throwIfAborted()
@@ -108,6 +109,12 @@ export function createSync(ctx,base) {
       const id=snap ? publishPlugin(book,snap) : book.byPath(directory)
       if(!id)return null
       const sourceUnconfirmed=!!snap && !confirmedHash(snap)
+      if(drafts){
+        requireValue(!sourceUnconfirmed)
+        const {native,command}=payload
+        requireValue(typeof native==='undefined' || (typeof native==='string' && snap?.pendingDraft?.binding===native))
+        return book.drafts(id,command,native?snap.pendingDraft.native:undefined)
+      }
       let notesUnavailable=false
       if(action==='review-decision'){
         requireValue(snap && !sourceUnconfirmed && payload.courseId===id && isId(payload.version))
@@ -145,7 +152,7 @@ export function createSync(ctx,base) {
         if(payload.includeGradeCards===true)visible.gradeCards=cards
       }
       if(reopened.length)visible.reopened=reopened
-      return {...visible,passed,...(notesUnavailable && {notesUnavailable}),...(sourceUnconfirmed && {sourceUnconfirmed}),
+      return {...visible,passed,answerDrafts:true,...(notesUnavailable && {notesUnavailable}),...(sourceUnconfirmed && {sourceUnconfirmed}),
         ...(snap && !sourceUnconfirmed && {corrections:book.corrections(id)})}
     })
   }

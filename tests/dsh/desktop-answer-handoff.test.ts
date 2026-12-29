@@ -1,0 +1,241 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import React, { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { parseHTML } from "linkedom";
+import { SessionModel } from "../../components/session-core.ts";
+import { answerForm, nativeAnswerKey, queuedAnswer, shareAnswer } from "../../components/dsh/answer-fields.ts";
+import { type AnswerHandoff, useAnswerHandoff } from "../../components/dsh/answer-handoff.ts";
+import { type ClassroomDraft, draftCard } from "../../components/dsh/drafts.ts";
+import type { DraftCommand, DraftRow, DraftValue } from "../../dsh-plugin/sync/answer-drafts.mjs";
+import type { NativeQuestionViewState } from "../../components/session-view-readers.ts";
+import type { AnswerRequest, LhMessage, PendingQuestion, QuestionData, QuestionFormDraft } from "../../src/core/index.ts";
+
+const quiz: PendingQuestion = {
+	messageId: "assistant1", contentIndex: 1, tool: "probe", toolCallId: "first", key: "first",
+	input: {
+		question: "4 + 2?", options: [{ label: "five", value: "hidden-a" }, { label: "six", value: "hidden-b" }],
+		correctAnswer: "hidden-b", explanation: "PRIVATE",
+	},
+};
+const recall: PendingQuestion = { ...quiz, tool: "recall", input: { question: "4 + 2?", correctAnswer: "PRIVATE" } };
+const value: DraftValue = { text: "", thinking: "addition", picks: [1], confidence: 70, dontKnow: false, followup: "" };
+const form = answerForm(value, quiz, 2, false)!;
+const key = nativeAnswerKey(quiz, false)!;
+const ask: DraftRow = { id: "key", rev: "v1", channel: "desktop", state: "editing", value,
+	card: { stem: "4 + 2?", options: ["five", "six"], multi: false, canSkip: true, confidence: true } };
+const question = { kind: "quiz", mode: "single-select", id: quiz.toolCallId, options: draftCard(quiz)!.options } as QuestionData;
+
+test("Main resolves shuffled indices privately, bounds confidence and keeps v1 repair local", () => {
+	assert.equal(key, JSON.stringify(["assistant1", 1, "first"]));
+	assert.equal(nativeAnswerKey(quiz, true), undefined);
+	assert.equal(nativeAnswerKey({ ...quiz, messageId: "c_live" }, false), undefined);
+	assert.equal(nativeAnswerKey({ ...quiz, tool: "ask_user_question" }, false), undefined);
+	assert.notEqual(key, nativeAnswerKey({ ...quiz, contentIndex: 2 }, false));
+	assert.deepEqual(shareAnswer(quiz, { readingThinking: "PRIVATE", card: draftCard(quiz), form }), value);
+	assert.equal(shareAnswer(quiz, { form, review: {} as ClassroomDraft["review"] }), undefined);
+	for (const change of [{ confidence: 65 }, { picks: [-1] }, { picks: [2] }, { picks: [0, 1] },
+		{ picks: [1, 1] }, { text: "hidden" }, { followup: "hidden" }, { dontKnow: true }]) {
+		assert.equal(answerForm({ ...value, ...change }, quiz, 2, false), undefined);
+	}
+	const multi = { ...value, picks: [1, 0], confidence: 0 };
+	assert.deepEqual(shareAnswer(quiz, { form: answerForm(multi, quiz, 2, true) }), multi);
+	assert.deepEqual(queuedAnswer(question, value)?.values, [question.options[1]!.value]);
+	const text = { ...value, picks: [], text: "six", confidence: 50, thinking: "" };
+	assert.deepEqual(shareAnswer(recall, { form: answerForm(text, recall, 0, false) }), text);
+	assert.equal(queuedAnswer({ ...question, kind: "explain" }, text)?.text, "six");
+});
+
+function setup(t: TestContext) {
+	const dom = parseHTML("<html><body><main></main></body></html>");
+	const data = new Map<string, string>();
+	const storage = { getItem: (key: string) => data.get(key) ?? null,
+		setItem: (key: string, value: string) => data.set(key, value), removeItem: (key: string) => data.delete(key) };
+	const settings = { React, window: dom.window, document: dom.document, localStorage: storage, sessionStorage: storage,
+		HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true, fetch };
+	const old = new Map(Object.keys(settings).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+	for (const [key, value] of Object.entries(settings)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	const prefix = process.env.LH_RELEASE_PREFIX;
+	process.env.LH_RELEASE_PREFIX = "dsh-";
+	const element = document.querySelector("main")!;
+	const root = createRoot(element);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		for (const [key, value] of old) {
+			if (value) Object.defineProperty(globalThis, key, value);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+		if (prefix === undefined) delete process.env.LH_RELEASE_PREFIX;
+		else process.env.LH_RELEASE_PREFIX = prefix;
+	});
+	return { data, root, element };
+}
+
+test("Main remote receipt compares local identity and bytes, preserving detached edits", t => {
+	const { data } = setup(t);
+	const pose = { role: "assistant", api: "dsh", stopReason: "toolUse", id: "assistant1", timestamp: 1,
+		content: [{ type: "toolCall", name: "probe", id: "first", arguments: quiz.input }] } as LhMessage;
+	const open = () => new SessionModel({ chatId: "course", initialMessages: [pose], fetch: async () => { throw Error("offline"); } });
+	const model = open();
+	model.saveQuestionDraft("first", { form });
+	const receipt = model.questionDraft("first")!;
+	const slot = "lh.dsh.answer.course";
+	assert.ok(data.has(slot));
+	model.saveQuestionDraft("first", { form: { ...form, thinking: "later" } });
+	model.saveQuestionDraft("first", { receipt });
+	assert.equal(model.questionDraft("first")?.form?.thinking, "later");
+	const newer = open();
+	newer.saveQuestionDraft("first", { form: { ...form, thinking: "detached" } });
+	model.saveQuestionDraft("first", { receipt: model.questionDraft("first") });
+	assert.match(data.get(slot)!, /detached/);
+	newer.saveQuestionDraft("first", { receipt: newer.questionDraft("first") });
+	assert.equal(data.get(slot), undefined);
+});
+
+test("only a definite refusal releases the existing Main hand-in lease", async t => {
+	setup(t);
+	const pose = { role: "assistant", api: "dsh", stopReason: "toolUse", id: "assistant1", timestamp: 1,
+		content: [{ type: "toolCall", name: "probe", id: "first", arguments: quiz.input }] } as LhMessage;
+	for (const [status, releases] of [[400, 1], [409, 1], [408, 0], [500, 0], [0, 0]] as const) {
+		let calls = 0, released = 0;
+		const model = new SessionModel({ chatId: "course", initialMessages: [pose], waitMaxMs: 0, fetch: async () => {
+			calls++;
+			if (!status) throw new Error("reply lost");
+			return new Response("unavailable", { status });
+		} });
+		model.saveQuestionDraft("first", { form });
+		await model.send({ type: "answer", toolCallId: "first", answer: {
+			kind: "quiz", questionText: "4 + 2?", answers: [], dontKnow: true, answeredAt: new Date().toISOString(),
+		} }, undefined, "first", undefined, () => { released++; });
+		assert.equal(calls, 1);
+		assert.equal(released, releases);
+		assert.ok(model.questionDraft("first")?.form);
+	}
+});
+
+test("local Main submit takes one lease for the latest value and releases it if another edit wins during claim", async t => {
+	const { root } = setup(t);
+	let draft: ClassroomDraft = { form };
+	let api!: ReturnType<typeof useAnswerHandoff>;
+	const commands: DraftCommand[] = [];
+	let delivered = 0;
+	let finish!: () => void;
+	const prepared = new Promise<void>(resolve => { finish = resolve; });
+	const host: AnswerHandoff = {
+		space: "space", owner: true, read: () => draft, clear: () => assert.fail(),
+		async prepare(input, gate) {
+			try {
+				input.capture();
+				if (!await gate.claim?.()) return false;
+				delivered++;
+				return true;
+			} finally { finish(); }
+		},
+	};
+	globalThis.fetch = async (_, init) => {
+		const command = JSON.parse(String(init?.body)).command as DraftCommand;
+		commands.push(command);
+		if (command.op === "list") return Response.json({ items: [], own: ask });
+		if (command.op === "claim") {
+			assert.deepEqual(command.value, value);
+			draft = { form: { ...form, thinking: "new" } };
+			return Response.json({ ok: true, row: { ...ask, state: "sending", rev: "v2" } });
+		}
+		assert.equal(command.op, "release");
+		assert.equal(command.base, "v2");
+		return Response.json({ ok: true, row: { ...ask, state: "editing", rev: "v3" } });
+	};
+	function TestDock() {
+		api = useAnswerHandoff("course", host, quiz, false, false, 50, { current: null }, () => {}, () => assert.fail());
+		return null;
+	}
+	await act(async () => root.render(createElement(TestDock)));
+	await act(async () => {
+		api.submit({ question, isCurrent: () => true, capture: () => queuedAnswer(question, value)! });
+		await prepared;
+	});
+	assert.deepEqual(commands.map(c => c.op), ["list", "claim", "release"]);
+	assert.equal(delivered, 0);
+	assert.equal(draft.form?.thinking, "new");
+});
+
+test("Main imports a plugin-only draft, switches to a settled question and consumes an explicit queue exactly once", async t => {
+	const { root, element } = setup(t);
+	let pending: PendingQuestion | null = null;
+	let draft: ClassroomDraft | undefined;
+	let row = ask;
+	const requests: DraftCommand[] = [];
+	const answers: AnswerRequest[] = [];
+	let privateInput = false;
+	const skip: NonNullable<AnswerHandoff["skip"]> = { current: null };
+	const host: AnswerHandoff = {
+		skip, hasPrivateInput: () => privateInput,
+		space: "space", owner: true, read: () => draft, clear: () => { draft = undefined; },
+		async prepare(input) {
+			assert.ok(input.isCurrent());
+			answers.push(input.capture());
+			return true;
+		},
+	};
+	const reader = { current: () => ({ question } as NativeQuestionViewState) };
+	globalThis.fetch = async (_, init) => {
+		const payload = JSON.parse(String(init?.body));
+		assert.equal(payload.action, "answer-drafts");
+		assert.equal(payload.course, "course");
+		assert.equal(payload.space, "space");
+		assert.doesNotMatch(String(init?.body), /PRIVATE|hidden-/);
+		const cmd: DraftCommand = payload.command;
+		requests.push(cmd);
+		if (!payload.native) return Response.json({ items: [{ ...ask, channel: "plugin" }] });
+		assert.equal(payload.native, key);
+		if (cmd.op === "list") return Response.json({ items: [], own: row });
+		assert.equal(cmd.op, "claim");
+		assert.equal(cmd.base, "v2");
+		row = { ...row, state: "sending", rev: "v3" };
+		return Response.json({ ok: true, row });
+	};
+	function TestDock() {
+		const handoff = useAnswerHandoff("course", host, pending, false, false, 50, reader,
+			(form?: QuestionFormDraft) => { draft = { form }; }, () => assert.fail("unexpected submit"));
+		return createElement("div", null, handoff.panel);
+	}
+	const show = () => act(async () => root.render(createElement(TestDock)));
+	// The controller coalesces focus events while a prior list/ack digest
+	// is pending. Wait for each observed transition, including WebCrypto.
+	const focus = async (settled: () => boolean) => {
+		const deadline = Date.now() + 5000;
+		do {
+			await act(async () => {
+				window.dispatchEvent(new window.Event("focus"));
+				await new Promise<void>(resolve => setImmediate(resolve));
+			});
+			if (settled()) return;
+		} while (Date.now() < deadline);
+		assert.fail("answer handoff failed to settle");
+	};
+	await show();
+	assert.match(element.textContent!, /接着答/);
+	pending = { ...quiz, messageId: "c_live" };
+	await show();
+	assert.equal(draft, undefined);
+	pending = quiz;
+	await show();
+	assert.deepEqual(shareAnswer(quiz, draft), value);
+	assert.equal(answers.length, 0);
+	row = { ...row, state: "queued", rev: "v2" };
+	privateInput = true;
+	await focus(() => element.textContent!.includes("暂停自动交卷"));
+	await skip.current!(function unexpectedSkip() { assert.fail("skip overtook the queued answer"); });
+	assert.equal(requests.filter(cmd => cmd.op === "claim").length, 0);
+	privateInput = false;
+	await focus(() => answers.length > 0);
+	const before = requests.length;
+	await focus(() => requests.length > before);
+	assert.equal(answers.length, 1);
+	assert.deepEqual(answers[0]!.values, [question.options[1]!.value]);
+	assert.equal(answers[0]!.confidence, 70);
+	assert.equal(requests.filter(cmd => cmd.op === "claim").length, 1);
+	row = { ...row, value: undefined, state: "closed", rev: "v4" };
+	await focus(() => !draft);
+	assert.equal(draft, undefined);
+});

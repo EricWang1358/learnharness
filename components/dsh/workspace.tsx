@@ -48,7 +48,7 @@ function reconcileRetests(old: RetestSync, result: RetestReceipt, saved: Readonl
 	return JSON.stringify(next) === JSON.stringify(old) ? old : next;
 }
 type Workspace = {
-	state?: WorkspaceView; space?: LearningSpace; current?: string;
+	state?: WorkspaceView & { answerDrafts?: boolean }; space?: LearningSpace; current?: string;
 	sharedVersions?: Record<string, string>;
 	verifyFiles?: () => Promise<CheckResult>;
 	fileCheck?: FileCheck;

@@ -1,8 +1,10 @@
-import {messages, initialRequest, learnerText, project} from '../src/lesson.js'
+import {messages, initialRequest, learnerText, project,extractQuestion} from '../src/lesson.js'
 import {sameRows} from '../src/message-rows.js'
 import {validBinding} from '../src/course-files.js'
 import {sections} from './sections.mjs'
 import {digest} from './store.mjs'
+import {draftCard} from '../src/draft.js'
+import {bindDraftReceipts} from './answer-drafts.mjs'
 
 export const pluginSource=id=>digest('plugin/'+id)
 const clock=value=>Number.isSafeInteger(value)&&value>=0 ? value : 0
@@ -48,7 +50,7 @@ export function lessonProjection(id,events) {
 // all visible fields. Charge the displayed rows, UTF-16 text, sequence
 // bindings, attempts, evidence and any retained correction hints separately.
 function viewWeight(snap,base){
-  return base+32*snap.sequence.size+240*snap.attempts.length+
+  return base+40*snap.sequence.size+240*snap.attempts.length+
     80*snap.mastery.length+256*snap.reviews.length+256*(snap.plan?.nodes.length??0)+
     192*(snap.detached?.length??0)+320*(snap.ignoredReviews?.length??0)+256*(snap.legacyReviews?.length??0)
 }
@@ -117,6 +119,31 @@ export function createLessonProjector() {
   }
 }
 
+// One scalar per question in transcript order. Keep only the attribution
+// needed to reconstruct a displayed card from the already projected text.
+// In particular a compact snapshot must not pin a second copy of the lesson.
+function answerReceipt({source,rows,sequence},links){
+  return occurrence=>{
+    const split=occurrence.indexOf(':')
+    if(split<1)return false
+    const id=Number(occurrence.slice(0,split))
+    const key=digest(source+'/'+id)
+    if(sequence.get(key)!==id)return false
+    let i=0
+    for(const row of rows){
+      if(row.tag!=='question')continue
+      const link=links[i++]
+      if(row.id!==key)continue
+      if(link===null)return false
+      const question=extractQuestion(row.text,true)
+      if(!question)return false
+      const binding=draftCard({...question,id,...(typeof link==='object'?link:{parent:link})})
+      return occurrence===id+':'+digest(binding)
+    }
+    return false
+  }
+}
+
 function projectLesson(id,{meta,rows,revision},cache,old) {
   const first=rows[0]
   const source=pluginSource(id)
@@ -144,15 +171,28 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
     updated:Math.max(clock(rows.at(-1)?.time),clock(first.time)),
     revision,rows:[],attempts:[],mastery:prior?prior.snap.mastery.slice(0,prior.details):[],reviews:[],sequence:new Map(),
   }
+  // Keep the canonical question, never its solution or any draft, outside
+  // the history payload. Journal offsets alone may be reused after repair.
+  const current=state.pending
+  if(current){
+    const binding=draftCard(current)
+    snap.pendingDraft={binding,native:{source,channel:'plugin',occurrence:current.id+':'+digest(binding),
+      card:{stem:current.stem,options:current.choices.map(c=>c.text),multi:!!current.multiple,confidence:true,canSkip:true}}}
+  }
   if(prior?.snap.plan){snap.plan=prior.snap.plan;snap.planTime=prior.snap.planTime}
   if(prior?.snap.progress){snap.progress=prior.snap.progress;snap.progressTime=prior.snap.progressTime}
+  const links=[]
   for (const [i,row] of state.transcript.entries()) {
     const {who,text}=row
+    const question=who==='teacher' && !row.interrupted && row.question
+    if(question){
+      const {answer,parent,sharedRetry}=question
+      links.push(!answer?null:sharedRetry?{parent,sharedRetry}:parent)
+    }
     const time=clock(row.time)
     const saved=prior?.snap.rows[i]
     if(saved){
       // A later manual conversion can turn earlier prose into a question.
-      const question=who==='teacher' && !row.interrupted && row.question
       if(question)snap.sequence.set(saved.id,row.id)
       snap.rows.push(question && saved.tag!=='question'?{...saved,tag:'question'}:saved)
       continue
@@ -231,6 +271,7 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
   }
   // Only the host can associate a historical request with a visible new
   // attempt. This hint is never included in teacher context or public rows.
+  if(links.length && links.length===snap.sequence.size)bindDraftReceipts(snap,answerReceipt(snap,links))
   if(detached.length)snap.detached=detached.map(({sharedRetry,id})=>({original:sharedRetry,attempt:key(id)}))
   if(ignoredReviews.length){
     snap.ignoredReviews=ignoredReviews
