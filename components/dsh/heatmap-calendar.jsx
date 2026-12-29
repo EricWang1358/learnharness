@@ -1,6 +1,6 @@
 import React,{useRef} from 'react'
 import {ChevronLeft,ChevronRight} from 'lucide-react'
-import {blankDay,daysOf,level,offsetDay,parts,two,weekday} from './heatmap.js'
+import {blankDay,daysOf,level,offsetDay,parts,two,weekday} from '../../dsh-plugin/src/heatmap.js'
 
 const week='一二三四五六日'
 const fmt=n=>n.toLocaleString('zh-CN')

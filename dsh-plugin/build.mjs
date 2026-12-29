@@ -11,6 +11,8 @@ const out = await build({
   external: ['react', 'react-dom/client'], format: 'cjs', platform: 'browser',
   target: ['chrome112', 'safari17', 'firefox120'], jsx: 'automatic',
   alias: {
+    // Shared views use the plugin's pinned icon package in this bundle.
+    'lucide-react': './node_modules/lucide-react',
     '@/src/core': './src/desktop-bridge.jsx',
     '@/components/ui/hint': './src/desktop-bridge.jsx',
     '@/components/ui-effects/hooks': './src/desktop-bridge.jsx',

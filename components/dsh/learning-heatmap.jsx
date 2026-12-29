@@ -1,7 +1,7 @@
 'use client'
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {Box,CalendarDays,CalendarRange,ChevronDown,ChevronLeft,ChevronRight,FolderOpen,Grid2X2,LoaderCircle,Moon,RefreshCw,Sun,X} from 'lucide-react'
-import {byDay,daysOf,initialDay,offsetMonth,parts,summarize} from './heatmap.js'
+import {byDay,daysOf,initialDay,offsetMonth,parts,summarize} from '../../dsh-plugin/src/heatmap.js'
 import {Calendar,Details,moveDate} from './heatmap-calendar.jsx'
 import {Terrain} from './heatmap-terrain.jsx'
 

@@ -1,5 +1,5 @@
 import React,{useLayoutEffect,useRef} from 'react'
-import {LearningHeatmap} from './learning-heatmap.jsx'
+import {LearningHeatmap} from '../../components/dsh/learning-heatmap.jsx'
 import chartStyles from './learning-heatmap.css'
 
 export function HeatmapDialog({workspaces,current,call,close,theme}){

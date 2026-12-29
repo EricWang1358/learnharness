@@ -1,6 +1,6 @@
 import React,{useRef,useState} from 'react'
 import {MoveHorizontal,RotateCcw} from 'lucide-react'
-import {weekday,level,parts} from './heatmap.js'
+import {weekday,level,parts} from '../../dsh-plugin/src/heatmap.js'
 
 const initialAngle=32
 const labels=['一','二','三','四','五','六','日']
