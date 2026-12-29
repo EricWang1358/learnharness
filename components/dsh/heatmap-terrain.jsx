@@ -48,124 +48,77 @@ function bevel(plate){
 
 function Glass({id}){
   return <defs>
-    <linearGradient id={id+'-left'} x1="0" y1="0" x2=".66" y2="1">
-      <stop stopColor="#daffff"/>
-      <stop offset=".19" stopColor="#6eecff" stopOpacity=".89"/>
-      <stop offset=".62" stopColor="#259bfa" stopOpacity=".66"/>
-      <stop offset="1" stopColor="#335bff" stopOpacity=".76"/>
+    <linearGradient id={id+'-glass'} x1="0" y1="0" x2="0" y2="1">
+      <stop stopColor="#f4fdff" stopOpacity=".94"/>
+      <stop offset=".08" stopColor="#a8dcf4" stopOpacity=".79"/>
+      <stop offset=".46" stopColor="#65a7d2" stopOpacity=".58"/>
+      <stop offset=".86" stopColor="#427ca9" stopOpacity=".48"/>
+      <stop offset=".99" stopColor="#9ad4ec" stopOpacity=".7"/>
     </linearGradient>
-    <linearGradient id={id+'-right'} x1=".3" y1="0" x2=".52" y2="1">
-      <stop stopColor="#9de7ff"/>
-      <stop offset=".36" stopColor="#096bd4" stopOpacity=".85"/>
-      <stop offset=".8" stopColor="#1344c9" stopOpacity=".61"/>
-      <stop offset="1" stopColor="#539fff" stopOpacity=".83"/>
+    <linearGradient id={id+'-cap'} x1=".1" y1=".08" x2=".91" y2=".84">
+      <stop stopColor="#fbffff"/>
+      <stop offset=".38" stopColor="#d0ebf6"/>
+      <stop offset=".81" stopColor="#a9d4ec"/>
+      <stop offset="1" stopColor="#e2edfa"/>
     </linearGradient>
-    <linearGradient id={id+'-cap'} x1=".12" y1=".1" x2=".86" y2=".91">
-      <stop stopColor="#71f4ff"/>
-      <stop offset=".35" stopColor="#efffff"/>
-      <stop offset=".65" stopColor="#a6dcff"/>
-      <stop offset=".94" stopColor="#b4a0ff"/>
-      <stop offset="1" stopColor="#ffcbf2"/>
+    <linearGradient id={id+'-reflection'}>
+      <stop stopColor="white" stopOpacity=".68"/>
+      <stop offset=".045" stopColor="#dbf5ff" stopOpacity=".28"/>
+      <stop offset=".23" stopColor="#dbf5ff" stopOpacity="0"/>
+      <stop offset=".75" stopColor="#204876" stopOpacity=".16"/>
+      <stop offset=".94" stopColor="#a9e3ff" stopOpacity=".14"/>
+      <stop offset="1" stopColor="white" stopOpacity=".62"/>
     </linearGradient>
-    <linearGradient id={id+'-fire'} x1="0" y1=".85" x2="1" y2=".1">
-      <stop stopColor="#2b64ff" stopOpacity="0"/>
-      <stop offset=".22" stopColor="#2decff"/>
-      <stop offset=".38" stopColor="#ddffff"/>
-      <stop offset=".46" stopColor="#fff2a3"/>
-      <stop offset=".54" stopColor="#ff9580"/>
-      <stop offset=".63" stopColor="#fa71ff"/>
-      <stop offset=".77" stopColor="#9562ff"/>
-      <stop offset="1" stopColor="#459bff" stopOpacity=".22"/>
-    </linearGradient>
-    <linearGradient id={id+'-flash'} x1=".1" y1=".95" x2=".76" y2="0">
-      <stop stopColor="#5b57ff"/>
-      <stop offset=".41" stopColor="#10dfff"/>
-      <stop offset=".66" stopColor="#fff" stopOpacity=".84"/>
-      <stop offset="1" stopColor="#6bcdff" stopOpacity="0"/>
-    </linearGradient>
-    <radialGradient id={id+'-glint'}>
+    <linearGradient id={id+'-rim'} x1="0" y1="0" x2="0" y2="1">
       <stop stopColor="white"/>
-      <stop offset=".18" stopColor="#fbffff" stopOpacity=".9"/>
-      <stop offset=".49" stopColor="#64edff" stopOpacity=".41"/>
-      <stop offset="1" stopColor="#3d8eff" stopOpacity="0"/>
-    </radialGradient>
-    <linearGradient id={id+'-edge'} x1="0" y1="0" x2="0" y2="1">
-      <stop stopColor="#f4ffff"/>
-      <stop offset="1" stopColor="#91ddff" stopOpacity=".12"/>
+      <stop offset=".24" stopColor="#f7e0b7"/>
+      <stop offset=".45" stopColor="#e0c3eb" stopOpacity=".63"/>
+      <stop offset=".74" stopColor="#9dbaff" stopOpacity=".33"/>
+      <stop offset="1" stopColor="#d3fcff"/>
     </linearGradient>
     <radialGradient id={id+'-pool'}>
-      <stop stopColor="var(--shine)" stopOpacity=".42"/>
+      <stop stopColor="var(--shine)" stopOpacity=".33"/>
       <stop offset="1" stopColor="var(--shine)" stopOpacity="0"/>
     </radialGradient>
   </defs>
 }
 
-// A unit square on each visible face maps to its projected parallelogram.
-// Facets stay fixed to the glass. Highlights shift with the viewing angle.
-function Facets({plate,unit,glass,height,day}){
+// Fit the reflection to the projected face. Only the polished bevel catches
+// a hint of color, strongest at a grazing angle. No idle animation is needed.
+function Faces({plate,unit,glass,height}){
   return plate.map((a,i)=>{
     const b=plate[(i+1)%4]
     const width=a[0]-b[0]
     if(width<.01)return null
-    const top=raised(a,height),end=raised(b,height)
-    const phase=day*2.4+i*Math.PI/2
-    const flare=.5+.5*Math.cos(phase+width*3/(unit*.816))
-    const focus=point([.76+.11*Math.cos(phase),.53+.21*Math.sin(phase)])
-    const face=[width,a[1]-b[1],0,height,...end].map(num).join(' ')
-    return <g key={i}>
-      <g transform={'matrix('+face+')'}>
-        <rect width="1" height="1" fill={glass+(i%2?'left)':'right)')}/>
-        <g transform={i%2?'translate(1 0) scale(-1 1)':undefined}>
-          <path d="M0 0L1 .08 .18 .46 0 .86Z" fill={glass+'flash)'} opacity=".51"/>
-          <path d={'M0 1L.32 .38 1 0 '+focus+'Z'} fill="#0a47c6" opacity=".18"/>
-          <path d={'M0 1L'+focus+' 1 .18V1Z'} fill={glass+'flash)'} opacity=".66"/>
-          <path d={'M0 .94L1 .14 '+focus+' .24 .84Z'} fill={glass+'fire)'} opacity={.27+.69*flare}/>
-          <path d={'M'+focus+'L1 0V1Z'} fill={glass+'fire)'} opacity={.94-.55*flare}/>
-          <path d={'M0 1L'+focus+' .19 .94Z'} fill="white" opacity={.23+.6*flare}/>
-          <path d="M0 0L.19 0 .04 .8 0 1Z" fill={glass+'edge)'} opacity=".7"/>
-        </g>
-      </g>
-      <line x1={a[0]} x2={a[0]} y1={top[1]} y2={a[1]} stroke={glass+'edge)'} strokeOpacity=".86"/>
-      <line x1={b[0]} x2={b[0]} y1={end[1]} y2={b[1]} stroke={glass+'edge)'} strokeOpacity=".58"/>
+    const dy=a[1]-b[1]
+    const end=raised(b,height)
+    const face=[width,dy,0,height,...end].map(num).join(' ')
+    const light=Math.min(1,Math.max(0,.5-dy*1.8/unit))
+    const rim=Math.min(.14,2.9/width)
+    return <g key={i} transform={'matrix('+face+')'}>
+      <rect width="1" height="1" fill={glass+'glass)'}/>
+      <rect width="1" height="1" fill="#153954" opacity={.31*(1-light)}/>
+      <rect width="1" height="1" fill={glass+'reflection)'}/>
+      <rect width="1" height="1" fill="#b9eeff" opacity={.21*light}/>
+      <rect width={rim} height="1" fill={glass+'rim)'} opacity={.22+.75*light}/>
     </g>
   })
-}
-
-function Crown({plate,glass,unit,lit}){
-  return <>
-    <polygon points={points(plate)} fill={glass+'cap)'} stroke="var(--ice-rim)"
-      strokeWidth={lit?2:1} strokeLinejoin="round"/>
-    <g pointerEvents="none">
-      {plate.map((p,i)=>{
-        const next=plate[(i+1)%4]
-        const intensity=Math.max(0,(-p[0]*.8-p[1]*1.54)/unit)
-        return <g key={i}>
-          <polygon points={points([p,next,between(next,[0,0],.21),between(p,[0,0],.12)])}
-            fill={glass+(next[0]>p[0]?'flash)':'fire)')} opacity=".76"/>
-          {lit&&intensity>0&&<g transform={'translate('+point(p)+')'} opacity={Math.min(1,intensity*1.65)}>
-            <circle r="19" fill={glass+'glint)'}/>
-            <path d="M-15 0L-1 -1 0 -11 1 -1 15 0 1 1 0 11 -1 1Z" fill="white"/>
-          </g>}
-        </g>
-      })}
-    </g>
-  </>
 }
 
 function Block({tile,plate,unit,id,selected,hovered,onHover,obscures,hiddenLabel,future}){
   const {date,x,y,height,count}=tile
   const glass='url(#'+id+'-'
-  const day=Number(date.slice(-2))
   return <g transform={'translate('+num(x)+' '+num(y)+')'} data-day={date}
     className={'hm-block'+(count?' hm-ice':'')+(selected?' hm-picked':'')+(hovered?' hm-hover':'')}
     opacity={obscures ? .24 : future ? .46 : 1} onPointerEnter={onHover}>
-    {count>0&&<ellipse rx={unit*.86} ry={unit*.39} cy="4" fill={glass+'pool)'} pointerEvents="none"/>}
+    {count>0&&<ellipse rx={unit*.86} ry={unit*.39} cy="3" fill={glass+'pool)'} pointerEvents="none"/>}
     {count>0&&<polygon points={points(plate)} fill="var(--ice-base)" stroke="var(--ice-line)"/>}
-    {count>0&&<Facets plate={plate} unit={unit} glass={glass} height={height} day={day}/>}
+    {count>0&&<Faces plate={plate} unit={unit} glass={glass} height={height}/>}
     <g className="hm-cap" transform={'translate(0 '+num(-height)+')'}>
-      {count?<Crown plate={plate} glass={glass} unit={unit} lit={selected||hovered}/>:
+      {count?<polygon points={points(plate)} fill={glass+'cap)'}
+        stroke="var(--ice-rim)" strokeWidth={selected||hovered?1.6:1} strokeLinejoin="round"/>:
         <path d={bevel(plate)} fill="var(--tile)" stroke="var(--tile-edge)" strokeWidth="1"/>}
-      {(!hiddenLabel||selected||hovered)&&<text textAnchor="middle" y="5">{day}</text>}
+      {(!hiddenLabel||selected||hovered)&&<text textAnchor="middle" y="5">{Number(date.slice(-2))}</text>}
     </g>
   </g>
 }
@@ -209,6 +162,12 @@ export function Terrain({dates,days,high,cursor,pick,move,today}){
   const tagX=Math.max(-270,Math.min(270,chosen.x))
   const tip=chosen.y-chosen.height-span-3
   const tagY=Math.min(tip-18,...tiles.filter(t=>Math.abs(t.x-tagX)<114).map(t=>t.y-t.height-span-10))
+  const behindPin=t=>{
+    const y=t.y-t.height
+    if(y<tagY-10||y>tip+12)return false
+    const x=chosen.x+(tagX-chosen.x)*(tip-y)/(tip-tagY)
+    return Math.abs(t.x-x)<15
+  }
   const covers=(front,back)=>front.y>back.y && front.height>0 &&
     Math.abs(front.x-back.x)<unit*.58 && front.y-front.height<back.y-back.height+span*.8
   function start(event){
@@ -254,13 +213,13 @@ export function Terrain({dates,days,high,cursor,pick,move,today}){
       <Glass id={id}/>
       <g transform={'translate(350 '+num(center)+')'} aria-hidden="true">
         {tiles.map(t=><Block key={t.date} tile={t} unit={unit} id={id} plate={plate} selected={cursor===t.date}
-          obscures={covers(t,chosen)} hiddenLabel={tiles.some(other=>covers(other,t))}
+          obscures={covers(t,chosen)} hiddenLabel={behindPin(t)||tiles.some(other=>covers(other,t))}
           future={t.date>today} hovered={t.date===hover}
           onHover={e=>{if(!drag.current && e.pointerType==='mouse')setHover(t.date)}}/>)}
         <g className="hm-tag" pointerEvents="none">
           <path d={'M'+chosen.x+','+tip+' L'+tagX+','+tagY} fill="none" stroke="currentColor"/>
           <circle cx={chosen.x} cy={tip} r="2.8" fill="currentColor"/>
-          <rect x={tagX-73} y={tagY-29} width="146" height="29" rx="7"/>
+          <rect x={tagX-73} y={tagY-29} width="146" height="29" rx="5"/>
           <text textAnchor="middle" x={tagX} y={tagY-9}>{month}月{day}日 · {chosen.count} 次</text>
         </g>
       </g>

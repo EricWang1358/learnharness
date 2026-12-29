@@ -5,7 +5,7 @@
   border-radius:15px;box-shadow:0 18px 68px #0004;
   overflow:auto;overscroll-behavior:contain;-webkit-app-region:no-drag;
 }
-.hm-window::backdrop{background:#070f13a6}
+.hm-window::backdrop{background:#000a}
 .lhm{
   --paper:#fafbfe;--ink:#152337;--sub:#56667c;--rule:#dce3ec;--wash:#ebf0f7;
   --inset:#fff;--accent:#165eab;--main:#287cd9;--dsh:#7054bb;--hot:#175fa7;
@@ -21,13 +21,13 @@
   user-select:none;container-type:inline-size;overflow-wrap:normal;white-space:normal
 }
 .lhm[data-mode=dark]{
-  --paper:#131822;--ink:#edf3fc;--sub:#a0b0c6;--rule:#293143;--wash:#1e2635;
-  --inset:#313e53;--accent:#98d3ff;--main:#73baff;--dsh:#b6a7ff;--hot:#99d2ff;
-  --zero:#232e40;--focus:#94d9ff;
-  --one:#253f62;--two:#305b90;--three:#5ca1de;--four:#7abcff;--five:#b8ebff;
-  --tile:#1f2a3c;--tile-edge:#324156;--shine:#308aff;--ice-base:#173a6b;
-  --ice-line:#4387dd;--ice-rim:#d5f9ff;--ice-tip:#efffff;--pin:#a9dcff;
-  --sun:#ade3ff;--suntext:#07274c;--sun-right:#d2efff;color-scheme:dark
+  --paper:#0b0b0b;--ink:#f2f1ec;--sub:#a5a5a3;--rule:#292929;--wash:#191919;
+  --inset:#323232;--accent:#deddd8;--main:#adc9d8;--dsh:#b6a8bf;--hot:#daba80;
+  --zero:#1e1e1e;--focus:#f1d5a0;
+  --one:#30404a;--two:#426175;--three:#86abc2;--four:#a6cce1;--five:#d2ecf6;
+  --tile:#1b1b1b;--tile-edge:#323232;--shine:#87bddd;--ice-base:#25405a;
+  --ice-line:#81acc6;--ice-rim:#e6f6ff;--ice-tip:#f6e3bc;--pin:#e2c48e;
+  --sun:#e0c28d;--suntext:#221c12;--sun-right:#f4d9ab;color-scheme:dark
 }
 .lhm *{box-sizing:border-box}
 .lhm button{
@@ -73,12 +73,13 @@
 .lhm .hm-map:active,.lhm .hm-map:active .hm-block{cursor:grabbing}
 .lhm .hm-block{cursor:pointer;transition:opacity .15s}
 .lhm .hm-cap text{font-size:14px;fill:var(--sub);font-weight:500;pointer-events:none}
-.lhm .hm-ice .hm-cap text,.lhm .hm-picked .hm-cap text{font-size:16px;font-weight:650;fill:#0b3659}
-.lhm .hm-picked .hm-cap>path{fill:var(--ice-tip);stroke:var(--ice-line)}
+.lhm .hm-ice .hm-cap text,.lhm .hm-picked .hm-cap text{font-size:16px;font-weight:650;fill:#183243}
+.lhm .hm-picked .hm-cap>path{fill:var(--ice-tip);stroke:var(--pin)}
 .lhm .hm-picked .hm-cap>polygon{stroke:var(--pin)}
 .lhm .hm-hover .hm-cap>:is(polygon,path){stroke:var(--accent);stroke-width:2}
 .lhm .hm-tag{color:var(--pin)}
-.lhm .hm-tag rect{fill:var(--paper);stroke:currentColor;stroke-opacity:.58}
+.lhm[data-mode=dark] .hm-tag text{fill:var(--pin)}
+.lhm .hm-tag rect{fill:var(--paper);stroke:currentColor;stroke-opacity:.42}
 .lhm .hm-tag text{fill:var(--ink);font-size:15px;font-weight:550}
 .lhm .hm-drag{position:absolute;top:4px;right:0;color:var(--sub);font-size:12px;gap:5px}
 .lhm .hm-rail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:1px;margin-top:10px}
