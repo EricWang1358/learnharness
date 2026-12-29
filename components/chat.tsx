@@ -4024,7 +4024,7 @@ export function DockOverlay({
 		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
-		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: setSbInset, onHeight: offerSettled,
+		expanded, enabled: ownsDock || !!handoff.panel, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: setSbInset, onHeight: offerSettled,
 		onLayout: retargetOpening,
 	});
 
@@ -4279,10 +4279,12 @@ export function DockOverlay({
 							claim={revealPending}
 						/>
 					)}
+					{/* The peer editor has its own scroll area. Keep it in the measured
+					    pre-shell region so it cannot clip the local answer or submit row. */}
+					{handoff.panel && <div className="mb-2 rounded-2xl bg-card">{handoff.panel}</div>}
 					<div ref={shellRef} data-attachment-composer="" data-working={(mode === "chat" && composerWorking) || undefined}
 						className={cn("pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg", glassEnabled && "lh-fx-glass")}>
 						{preparationStatus}
-						{handoff.panel}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
 						<div

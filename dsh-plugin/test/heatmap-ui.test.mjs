@@ -131,7 +131,7 @@ test('glass tiles have distinct heights and preview a day without replacing the 
   assert.equal(find('.hm-hour-title span').textContent,'峰值 14:00 · 1 次')
   assert.equal(find('.hm-source b').textContent,'1')
   assert.equal(total(),'6')
-  await pointer(tile('04'),'pointerout',{relatedTarget:map})
+  await pointer(tile('04'),'pointerout',{relatedTarget:null})
   assert.notEqual(details().preview,'true')
   assert.equal(details().date,'2024-03-02')
   assert.equal(selected(),'5')
@@ -153,6 +153,46 @@ test('glass tiles have distinct heights and preview a day without replacing the 
   assert.equal(hour(),null)
   await button('月历')
   assert.equal(find('.hm-month button[aria-pressed=true]').dataset.date,'2024-03-04')
+})
+
+test('crossing a tile gap keeps the preview continuous and the original selection visible',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {find,click,button}=await setup(t,()=>data)
+  await click('[data-testid="dsh-heatmap"]')
+  await button('立体')
+  const map=find('.hm-map')
+  prepareMap(map)
+  const tile=d=>find('.hm-block[data-day="2024-03-'+d+'"]')
+  const pinned=find('.hm-picked')
+  const expected=d=>{
+    assert.equal(find('.hm-details').dataset.date,'2024-03-'+d)
+    assert.equal(find('.hm-preview'),d==='02'?null:tile(d))
+    assert.equal(find('.hm-picked'),pinned)
+  }
+  const css=readFileSync(new URL('../src/learning-heatmap.css',import.meta.url),'utf8')
+  assert.doesNotMatch(css,/\.hm-map:has\(\.hm-preview\)[^{]*\.hm-picked/)
+  await pointer(tile('04'),'pointerover')
+  for(const [from,to] of [['04','05'],['05','04']]){
+    await pointer(tile(from),'pointerout',{relatedTarget:map})
+    await pointer(map,'pointerover')
+    await pointer(map,'pointermove')
+    await act(async()=>t.mock.timers.tick(60))
+    expected(from)
+    await pointer(tile(to),'pointermove')
+    await act(async()=>t.mock.timers.tick(300))
+    expected(to)
+  }
+  await pointer(map,'pointermove')
+  await act(async()=>t.mock.timers.tick(300))
+  expected('02')
+  await pointer(tile('04'),'pointermove')
+  await pointer(map,'pointermove')
+  await pointer(tile('05'),'pointerdown')
+  await pointer(map,'pointerup')
+  await act(async()=>t.mock.timers.tick(300))
+  assert.equal(find('.hm-picked'),tile('05'))
+  assert.equal(find('.hm-details').dataset.date,'2024-03-05')
+  t.mock.timers.reset()
 })
 
 test('changing elevation or cancelling a drag never pins the day under the pointer',async t=>{
@@ -228,6 +268,13 @@ test('the overhead calendar follows a drag or keyboard rotation without selectin
   assert.ok(!find('.hm-details').textContent.includes('NaN'))
   await click('[data-date="2024-03-02"]')
   assert.equal(selected(),'5')
+})
+
+test('month and year hover preserve the text color paired with each heat level',()=>{
+  const css=readFileSync(new URL('../src/learning-heatmap.css',import.meta.url),'utf8')
+  assert.match(css,/\.lhm button:not\(:disabled,\.hm-day\):hover/)
+  assert.match(css,/\.lhm button\.hm-day\{[^}]*color:var\(--label\)/)
+  assert.doesNotMatch(css,/\.lhm button:not\(:disabled\):hover\s*\{[^}]*color:/)
 })
 
 test('heatmap numbers survive CSS optimizers that move font shorthands after numeric variants',()=>{

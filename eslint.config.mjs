@@ -31,7 +31,7 @@ export default defineConfig([
 // import law (same rationale as scripts/).
 	globalIgnores([".next/**", "node_modules/**", "data/**", "next-env.d.ts", "scripts/**", "electron/**", "dist/**"]),
 	{
-		files: ["**/*.{js,mjs,ts,tsx}", "components/dsh/*heatmap*.jsx", "dsh-plugin/src/**/*.jsx", "dsh-plugin/sync/**/*.d.mts"],
+		files: ["**/*.{js,mjs,ts,tsx}", "components/dsh/*heatmap*.jsx", "components/dsh/answer-exchange.jsx", "dsh-plugin/src/**/*.jsx", "dsh-plugin/sync/**/*.d.mts"],
 		languageOptions: {
 			parser: tsParser,
 			parserOptions: { ecmaVersion: "latest", sourceType: "module" },

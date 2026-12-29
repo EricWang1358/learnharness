@@ -14,6 +14,7 @@ import {hasSync,localCourses,needsReview,sharedQuestion} from './sync.js'
 import {useAnswerExchange} from './answer-exchange.jsx'
 import {installAnswer,markSynced,matchesAnswer,reconcileSynced,sharedAnswer} from './plugin-answer-drafts.js'
 import sheet from './studio.css'
+import exchangeSheet from './answer-dock.css'
 import {Grid2X2} from 'lucide-react'
 import {HeatmapDialog} from './heatmap-dialog.jsx'
 
@@ -59,7 +60,7 @@ export function createStudio(ctx, require, Library) {
       ;(dialog || doc.body).append(host)
       const shadow=host.attachShadow({mode:'open'})
       const style=doc.createElement('style')
-      style.textContent=sheet
+      style.textContent=sheet+'\n'+exchangeSheet
       const rootElement=doc.createElement('div')
       rootElement.className='lh-root'
       shadow.append(style,rootElement)
@@ -388,6 +389,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const lessonKey=JSON.stringify([workspace.workspaceId,workspace.path,sessionId])
   const receipt=useSyncExternalStore(receipts.subscribe,()=>receipts.get(lessonKey))
   const [asking,setAsking]=useState(false)
+  const [writingChat,setWritingChat]=useState(false)
   const [unstarted,setSetup]=useState(initial)
   const setup=rows.length?'':unstarted
   const [folded,setFolded]=useState(false)
@@ -451,6 +453,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const exchangeable=supportsDrafts && !shared?.value?.sourceUnconfirmed &&
     (!pending || (!repair && !ticket.other && (!ticket.raw&&!ticket.warning || !!value)))
   const exchange=useAnswerExchange({
+    docked:true,preferPeer:!pending&&!busy&&!draft.thought&&!writingChat&&!ticket.other&&!approval,
     scope:JSON.stringify([lessonKey,meta.directory]),enabled:exchangeable,native:card,value,
     paused:localBlocked||asking||!!approval,
     rpc:command=>localCourses(ctx,workspace,{action:'answer-drafts',directory:meta.directory,
@@ -668,9 +671,9 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       {ticket.other&&<DraftConflict ticket={ticket} disabled={busy||accepted}
         resolve={keep=>{slot.resolve(ticket,keep);setError('')}}/>}
       {tab==='class'?<>
-        {exchange.panel}
         <Journal asking={asking} state={state} running={busy&&!asking&&!approval} streaming={asking?'':streaming} course={meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
         <div className="dock">
+          {exchange.panel}
           {waiting&&!approval&&<div className="waiting-note">可在原会话查看处理进度。<button onClick={go}>查看 DSH</button></div>}
           {state.parked&&<div className="waiting-note" role="status">原题和草稿已暂存，复测批改后自动恢复。</div>}
           {pending&&state.ungraded.length>0&&<div className="waiting-note" role="status">有 {state.ungraded.length} 道题待批改。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
@@ -679,7 +682,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
           {pending?<Question key={card} q={pending} draft={draft} update={update} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
               repair={repair} conflictPending={!!ticket.other||exchangeBlocked}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
-            <>
+            exchange.answering?null:<>
             {!busy&&!setup&&rows.length>0&&<div className="shortcuts">
               <button disabled={blocked} onClick={()=>void send('请接着上一段讲解继续，给我一道随堂题，先不显示答案。')}><ChevronRight/>继续学习</button>
               <button disabled={blocked} onClick={()=>void send('请把刚才的难点换个例子讲，先不要出新题。')}><CircleHelp/>换个例子</button>
@@ -688,6 +691,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
             </div>}
             <form className="chat" onSubmit={submit}>
               {!setup&&<textarea rows="2" aria-label="课堂消息" maxLength={8000} readOnly={!!ticket.other} placeholder="提问、补充学习目标，或让老师继续…"
+                onFocus={()=>setWritingChat(true)} onBlur={()=>setWritingChat(false)}
                 value={draft.thought} onChange={e=>update({thought:e.target.value})} onKeyDown={e=>submitKey(e,submit)}/>}
               <div className="quiz-actions"><span>↵ 提交 · ⇧↵ 换行</span>
                 {native.running?<button type="button" className="stop" onClick={stop}><Square/>停止</button>:

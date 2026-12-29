@@ -492,48 +492,18 @@
 		opacity: 0;
 		transition: opacity 0.35s var(--lh-ease-apple);
 	}
+	/* Keep the canvas independent of success and warning colors. The default
+	   tint is deliberately quieter than the foreground glass and controls. */
 	[data-fx-b2-ld-mesh-drift="on"] .lh-fx-mesh-layer {
-		opacity: 1;
+		--mesh-ice: #98c8ff;
+		--mesh-deep: #2859ac;
+		opacity: calc(clamp(0, 0.055 * var(--fx-intensity, 1), 0.095));
 		background-image:
-			radial-gradient(
-				circle at 16% 12%,
-				color-mix(in oklab, var(--lh-accent) calc(min(30%, 14% * var(--fx-intensity, 1))), transparent) 0%,
-				color-mix(in oklab, var(--lh-accent) calc(min(14%, 6% * var(--fx-intensity, 1))), transparent) 28%,
-				transparent 56%
-			),
-			radial-gradient(
-				circle at 85% 42%,
-				color-mix(in oklab, var(--lh-success) calc(min(26%, 12% * var(--fx-intensity, 1))), transparent) 0%,
-				color-mix(in oklab, var(--lh-success) calc(min(12%, 5% * var(--fx-intensity, 1))), transparent) 28%,
-				transparent 54%
-			),
-			radial-gradient(
-				circle at 45% 92%,
-				color-mix(in oklab, var(--lh-warning) calc(min(22%, 10% * var(--fx-intensity, 1))), transparent) 0%,
-				color-mix(in oklab, var(--lh-warning) calc(min(10%, 4% * var(--fx-intensity, 1))), transparent) 30%,
-				transparent 56%
-			);
+			radial-gradient(ellipse 68% 74% at 20% 10%, var(--mesh-ice), transparent 92%),
+			radial-gradient(ellipse 75% 85% at 84% 80%, var(--mesh-deep), transparent 94%);
 	}
 	.light[data-fx-b2-ld-mesh-drift="on"] .lh-fx-mesh-layer {
-		background-image:
-			radial-gradient(
-				circle at 16% 12%,
-				color-mix(in oklab, var(--lh-accent) calc(min(20%, 10% * var(--fx-intensity, 1))), transparent) 0%,
-				color-mix(in oklab, var(--lh-accent) calc(min(9%, 4% * var(--fx-intensity, 1))), transparent) 28%,
-				transparent 56%
-			),
-			radial-gradient(
-				circle at 85% 42%,
-				color-mix(in oklab, var(--lh-success) calc(min(16%, 8% * var(--fx-intensity, 1))), transparent) 0%,
-				color-mix(in oklab, var(--lh-success) calc(min(8%, 3% * var(--fx-intensity, 1))), transparent) 28%,
-				transparent 54%
-			),
-			radial-gradient(
-				circle at 45% 92%,
-				color-mix(in oklab, var(--lh-warning) calc(min(14%, 7% * var(--fx-intensity, 1))), transparent) 0%,
-				color-mix(in oklab, var(--lh-warning) calc(min(6%, 3% * var(--fx-intensity, 1))), transparent) 30%,
-				transparent 56%
-			);
+		opacity: calc(clamp(0, 0.035 * var(--fx-intensity, 1), 0.065));
 	}
 
 	/* 15. Breathing Vignette (b2-ld-vignette-breath) — static radial vignette, zero idle GPU burn */

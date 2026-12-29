@@ -283,8 +283,8 @@ export const UI_EFFECT_GROUPS = [
 				id: "b2-ld-mesh-drift",
 				label: "Mesh Gradient",
 				labelZh: "流体网格色斑",
-				descZh: "多层有机模糊色云慢速漂移融合",
-				descEn: "Slowly drifting organic color clouds for soft ambient depth",
+				descZh: "背景叠加淡蓝与深蓝的静态渐变，强度可调",
+				descEn: "A subtle, adjustable wash of pale and deep blue behind the classroom",
 				batch: 2,
 			},
 			{
