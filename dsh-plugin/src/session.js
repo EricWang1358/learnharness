@@ -1,4 +1,6 @@
 import {validBinding} from './course-files.js'
+import {lessonDraftKey} from './draft.js'
+import {openingReceipt,withOpeningLock} from './opening-receipt.js'
 import {courseFromText, initialRequest, lessonTitle, titlePrefix} from './lesson.js'
 
 const key = (ws, name) => JSON.stringify(['learnharness-v1', ws.workspaceId, ws.path, name])
@@ -139,7 +141,9 @@ export function directoryConflict(history, meta) {
   if (history.hasMore) return false
   const first=history.entries.find(({event})=>event?.type==='user/message' && event.data?.source?.kind==='user')
   const actual=first && initialRequest([first.event])?.meta
-  return !!actual && actual.directory!==meta.directory
+  // An image or unrelated native prompt can consume a formerly blank
+  // session. Never treat a later classroom request as its initial binding.
+  return !!first && (!validBinding(actual) || actual.directory!==meta.directory)
 }
 
 // An older launcher or a user rename may have left no recognisable title.
@@ -223,11 +227,29 @@ export async function checkSkill(ctx, sessionId, signal, description) {
   }
 }
 
+// A previously unconfigured model may be ready the next time this course
+// opens. Let the editor inspect even an empty or damaged v1 record before
+// an automatic first turn can make that unsent opening unreachable.
+function hasOpeningDraft(workspace,sessionId,meta) {
+  if(typeof window==='undefined')return false
+  try{
+    // Hosts with no browser storage API never had a local slot. A browser
+    // denying access to an existing store is different (see catch below).
+    if(!window.localStorage)return false
+    const key=lessonDraftKey(workspace,sessionId,null,true,meta)
+    return window.localStorage.getItem(key)!=null
+  }catch{
+    // Storage may be temporarily unavailable. Keep the manual start path.
+    return true
+  }
+}
+
 export async function startClass(ctx, windowManager, workspace, text, signal, onAccepted, options) {
   const {checkWorkspace, description, sessionId: specified, inline} = options
   checkWorkspace(ctx,workspace)
   const target = courseFromText(text)
   if (!validBinding(target)) throw Error('无法识别课堂信息。')
+  const opening=specified?null:openingReceipt(workspace,target)
   const view = windowManager.reserve(target.course, inline)
   try {
     if (!specified) await refreshLessonTitles(ctx,[workspace],signal)
@@ -256,7 +278,30 @@ export async function startClass(ctx, windowManager, workspace, text, signal, on
       if (view.closed()) throw Error('课堂已关闭，未发出新请求。')
       // Opening an existing class is free. A specific activity is selected inside the class.
       const initial = old ? '' : text
-      const pendingSetup = models.store.getSnapshot().routable !== true || !!options.synced
+      const needsEditor=()=>models.store.getSnapshot().routable !== true || !!options.synced ||
+        (!old && (view.hasUnsavedOpening?.(workspace,sessionId,meta) || hasOpeningDraft(workspace,sessionId,meta)))
+      let pendingSetup=needsEditor()
+      if(!old && !pendingSetup){
+        await withOpeningLock(workspace,meta,async()=>{
+          const marker=opening && await opening(text)
+          signal.throwIfAborted()
+          checkWorkspace(ctx,workspace)
+          if(view.closed())throw Error('课堂已关闭，未发出新请求。')
+          // A second launcher may have created a draft or already opened
+          // the same class while we were waiting for the model and skill.
+          marker?.verify()
+          if(needsEditor()){pendingSetup=true;return}
+          const history=ref.binding.eventSource?.getSnapshot()
+          if(history && (history.hasMore || history.entries.some(({event})=>
+            event?.type==='user/message' && event.data?.source?.kind==='user')))
+            throw Error('会话已有变化，请确认最新记录再提交。')
+          const sent = await session.prompt([{type:'text',text}], 'queue', signal)
+          if (!sent.ok || sent.value?.accepted !== true) throw Error('未收到 DSH 的接收确认，请先查看新会话，避免重复发送。')
+          marker?.accept()
+          void renameLesson(session,meta.course)
+          remember(workspace,meta,sessionId)
+        })
+      }
       // Forward only display fields from this launcher's workspace. A
       // direct recent-session entry has no catalog, and needs no extra RPC.
       const catalogHints = (options.catalogHints || []).map(({directory,title,course,kind})=>({
@@ -264,12 +309,6 @@ export async function startClass(ctx, windowManager, workspace, text, signal, on
       }))
       const info = {ctx, workspace, sessionId, meta, description, catalogHints, recovered:!!old, initial: pendingSetup ? initial : '',
         action: old || options.synced ? target.intent : null, topic:old ? target.topic : '', models}
-      if (!old && !pendingSetup) {
-        const sent = await session.prompt([{type:'text',text}], 'queue', signal)
-        if (!sent.ok || sent.value?.accepted !== true) throw Error('未收到 DSH 的接收确认，请先查看新会话，避免重复发送。')
-        void renameLesson(session,meta.course)
-      }
-      if(!old && !pendingSetup) remember(workspace,meta,sessionId)
       // The host may acknowledge after the waiting window was dismissed.
       // Keep the accepted session discoverable without changing the user's current page.
       if (signal.aborted || view.closed()) return

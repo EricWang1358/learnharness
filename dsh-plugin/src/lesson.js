@@ -5,9 +5,23 @@ export {containsGrade} from './grading.js'
 // The journal is DSH's. Rebuild the entire teaching view from committed, visible messages.
 // A native user reading the same session sees ordinary Markdown, never an opaque tool payload.
 export const confidenceStops = [0, 30, 50, 70, 90, 100]
+// v1 writes confidence directly after the tag or the single choice line.
+// The same words inside an option or the learner's prose are not metadata.
+const answerConfidence=/^【作答 #\d+】[ \t]*(?:\r?\n)?(?:选择[：:][^\r\n]*\r?\n)?把握度[：:][ \t]*(100|\d{1,2})%[ \t]*(?=\r?\n|$)/u
 export const lessonTitle = name => '学习课堂 · ' + name
 export const titlePrefix = lessonTitle('')
-export const isSlash = text => /(?:^|\s)\/[a-z0-9]+(?:-[a-z0-9]+)*(?=\s|$)/u.test(text)
+const slashToken=/(^|\s)(\/[a-z0-9]+(?:-[a-z0-9]+)*)(?=\s|$)/u
+export const isSlash = text => slashToken.test(text)
+// Text copied out of a teacher's question is a literal, never a command
+// the learner chose to run. Leave typed answers and chat validation alone.
+const slashTokens=new RegExp(slashToken.source,'gu')
+export function quoteQuestionText(text){
+  if(!isSlash(text))return text
+  // Adding inline backticks inside a code span or a fenced program would
+  // change that code. Use a single reversible string literal instead.
+  if(text.includes('`')||text.includes('~~~'))return JSON.stringify(text).replaceAll('/','\\/')
+  return text.replace(slashTokens,'$1`$2`')
+}
 
 export function courseFromText(text) {
   const found = /^\/learnharness (开课|续学|错题复测|整理课堂笔记)\r?\n课程名：(.+)\r?\n课程目录：(.+)\r?\n本次主题：(.+)$/u.exec(text.trim())
@@ -226,14 +240,14 @@ export function actionText(kind, question, {picks=[], thought='', confidence=50,
     if (question.choices.length && (!picks.length || (!question.multiple && picks.length !== 1)))
       throw Error(question.multiple ? '请至少选择一项。' : '单选题只能选择一项。')
     if (!question.choices.length && !thought.trim()) throw Error('请先填写回答。')
-    const answer = question.choices.filter(c => picks.includes(c.letter)).map(c => c.letter + '. ' + c.text)
+    const answer = question.choices.filter(c => picks.includes(c.letter)).map(c => c.letter + '. ' + quoteQuestionText(c.text))
     return [tag, answer.length && '选择：' + answer.join('；'), '把握度：' + confidence + '%', thought.trim() && '思路：' + thought.trim()].filter(Boolean).join('\n')
   }
   if (kind === '补充批改') return tag + ' 请只核对本会话中【作答 #'+question.id+'】及对应原题。首行单独写「### 批改 · 正确」或「### 批改 · 需复习」，再说明依据。找不到原题或原作答时请说明，不要猜测。保留当前题，不另出题。'
   if (kind === '先问老师') return tag + ' 先别判分或换题，解惑后留在原题。\n' + thought.trim()
   if (kind === '复测') {
     const pause = Number.isSafeInteger(pendingId) ? '先保留未答题 #'+pendingId+'，不要批改或跳过它。复测批改后回到原题，不另出题。' : ''
-    return tag + ' ' + pause + '请针对这道题的知识点换一个情境，出一道复测题，先不要透露答案。\n原题：' + question.stem
+    return tag + ' ' + pause + '请针对这道题的知识点换一个情境，出一道复测题，先不要透露答案。\n原题：' + quoteQuestionText(question.stem)
   }
   if (kind === '跳过') return tag + ' 跳过本题，不计对错。继续下一步。'
   if (kind === '我还不会') return tag + ' 请说明关键思路，记录为待复测。' + (thought.trim()?'\n思路：'+thought.trim():'')
@@ -273,6 +287,9 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
   const added=checkpoint?rows.slice(offset).map(row=>({...row})):rows
   const saved=resumeLesson(prior)
   const {questions,transcript,notes,map}=saved
+  // A supplement can resolve an older card after a newer one, even at
+  // the same timestamp. Keep the outcome's owner only in replay state.
+  let lastOutcomeId=prior?.lastOutcomeId??null
   // Keep the open failures for each original together. On resume these
   // must point at the copies, never at a previous render's question cards.
   const failures=new Map()
@@ -345,8 +362,9 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
         ask = false
         target.answer = row.text
         target.answeredAt = row.time
-        target.confidence = kind === '作答' ? row.text.match(/把握度：(\d+)%/u)?.[1] : undefined
+        target.confidence = kind === '作答' ? answerConfidence.exec(row.text)?.[1] : undefined
         target.status = kind === '跳过' ? '已跳过' : kind === '我还不会' ? '待复测' : '待批改'
+        lastOutcomeId=kind==='作答'?null:target.id
         awaiting = kind === '作答' ? target : undefined
         if(awaiting)gradeRequest={source:row.id,target}
         helped = kind === '我还不会' ? target : undefined
@@ -397,6 +415,7 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
         ask=false
       }
       target.status = result.passed ? '正确' : '待复测'
+      lastOutcomeId=target.id
       target.gradedAt = row.time
       target.feedback = row.text.slice(result.index).split(/\n(?=#{1,6} )/u,1)[0].trim()
       if (!result.passed) rememberFailure(target)
@@ -425,6 +444,7 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
     if (quiz && !pending && !ask) add(copy,quiz,retest)
   }
   function add(row,q,retest) {
+    lastOutcomeId=null
     pending = {...q,id:row.id,time:row.time,status:'待回答',parent:retest?.parent}
     if (retest?.sharedRetry) pending.sharedRetry = retest.sharedRetry
     // Older clients consumed the token on the next card regardless of turns.
@@ -448,11 +468,11 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
   if(checkpoint){
     checkpoint.current={
       rows:prior?prior.rows.concat(added):added,questions,transcript,notes,
-      pending,awaiting,gradeRequest,helped,parked,hintFor,ask,takingNotes,request,legacyShared,
+      pending,awaiting,gradeRequest,helped,parked,hintFor,ask,takingNotes,request,legacyShared,lastOutcomeId,
     }
     checkpoint.offset=offset
   }
-  return {questions, transcript, pending, parked, missed, notes, ungraded, awaiting, grading:awaiting??ungraded.at(-1)}
+  return {questions, transcript, pending, parked, missed, notes, ungraded, awaiting, lastOutcomeId, grading:awaiting??ungraded.at(-1)}
 }
 
 export function notebook(course, state) {

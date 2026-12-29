@@ -5,6 +5,7 @@ import {sections} from './sections.mjs'
 import {digest} from './store.mjs'
 import {draftCard} from '../src/draft.js'
 import {bindDraftReceipts} from './answer-drafts.mjs'
+import {bindPreviousReading} from './confidence-replay.mjs'
 
 export const pluginSource=id=>digest('plugin/'+id)
 const clock=value=>Number.isSafeInteger(value)&&value>=0 ? value : 0
@@ -260,10 +261,13 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
       const pass=firstPass.get(q.parent||q.id)
       if(pass)attempt.review={time:clock(pass.gradedAt)||clock(pass.time),outcome:'independent',answer:learnerText(pass.answer)}
     }
+    let evidence
     if(grade!=='ungraded' && grade!=='skipped'){
-      snap.mastery.push({name:topic,time,correct:grade==='unknown'?null:grade==='correct',
-        ...(grade==='unknown'&&{dontKnow:true}),confidence:attempt.confidence,detail:q.stem})
+      evidence={name:topic,time,correct:grade==='unknown'?null:grade==='correct',
+        ...(grade==='unknown'&&{dontKnow:true}),confidence:attempt.confidence,detail:q.stem}
+      snap.mastery.push(evidence)
     }
+    bindPreviousReading(q.answer,attempt,evidence)
     // Keep retry dialogue and its mastery evidence, but don't manufacture a
     // second unresolved question for the very same mistake.
     if (original && grade!=='ungraded'){

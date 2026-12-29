@@ -1,12 +1,39 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {answerSelection} from '../src/answer-selection.js'
-import {actionText,extractQuestion,learnerText,project} from '../src/lesson.js'
+import {actionText,extractQuestion,isSlash,learnerText,project} from '../src/lesson.js'
 
 const quiz='### 随堂题 · 单选\n下列哪项不属于多选题？\nA. 5\nB. 4\nC. 54'
 const one={id:7,...extractQuestion(quiz)}
 const many={...one,multiple:true}
 const selected=(q,answer)=>answerSelection({...q,answer})
+
+test('teacher-provided directories remain data in answers and retries, and v1 selections still replay',()=>{
+  const question={...many,stem:'比较 /var 和 /opt 的用途。',choices:[
+    {letter:'A',text:'/var'}, {letter:'B',text:'目录 /opt 和 /tmp'}, {letter:'C',text:'无'},
+  ]}
+  const picks=['A','B']
+  const answer=actionText('作答',question,{picks})
+  assert.equal(isSlash(answer),false)
+  assert.equal(isSlash(actionText('复测',question)),false)
+  assert.deepEqual(selected(question,answer),new Set(picks))
+  assert.deepEqual(selected(question,'选择：A. /var；B. 目录 /opt 和 /tmp'),new Set(picks))
+  assert.equal(selected(question,'选择：A. /opt'),null)
+  assert.equal(isSlash(actionText('作答',question,{picks,thought:'老师\n/other 1'})),true)
+})
+
+test('paths in code remain a single reversible literal, including quoted strings, lines and division',()=>{
+  const label='`ls /var /opt -l`'
+  const program='~~~python\nx = n /2 + 1\nprint("answer", x)\n~~~'
+  const q={...one,stem:program,choices:[{letter:'A',text:label},{letter:'B',text:'无'}]}
+  const answer=actionText('作答',q,{picks:['A']})
+  const retry=actionText('复测',q)
+  assert.equal(isSlash(answer)||isSlash(retry),false)
+  assert.equal(JSON.parse(answer.split('\n')[1].slice('选择：A. '.length)),label)
+  assert.equal(JSON.parse(retry.split('\n原题：')[1]),program)
+  assert.deepEqual(selected(q,answer),new Set(['A']))
+  assert.deepEqual(selected(q,'选择：A. '+label),new Set(['A']))
+})
 
 test('Only the answer field selects a row, even when the explanation quotes more fields',()=>{
   const raw=actionText('作答',one,{picks:['A'],confidence:90,thought:'不是 B. 4\n选择：C. 54\n【作答 #7】\n选择：B. 4'})

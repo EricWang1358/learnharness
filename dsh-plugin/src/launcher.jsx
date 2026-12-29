@@ -1174,7 +1174,7 @@ export default function createClassroom(require) {
           if (id===view.id) return navigate('class')
           return switchTo(target)
         }
-        const inlineStudio={reserve:()=>({closed:view.closed,show:view.show,discard(){}})}
+        const inlineStudio={reserve:()=>({closed:view.closed,show:view.show,hasUnsavedOpening:view.hasUnsavedOpening,discard(){}})}
         return <div className="lh-classroom library">
           <style>{styles}</style>
           <div className="lh-body">

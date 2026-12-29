@@ -13,6 +13,7 @@ import {currentReviews, decideRepair, detectRepairs, ignoreOldVerdicts, recordPr
   reviewChanges, reviewRule, sameJournal, withdrawn, validReview, storedReview} from './review-repair.mjs'
 import {indexReviewWrites,reviewVersions} from './review-versions.mjs'
 import {editDraft,finishDraft,finishPublishedDrafts,listDrafts} from './answer-drafts.mjs'
+import {previousConfidenceProjection} from './confidence-replay.mjs'
 import {retestAnswerLimit} from '../src/answer-limits.js'
 export {validReview}
 
@@ -394,7 +395,16 @@ function put(db, snap, payload, hash, target, replacedHash) {
         if(!previous || mapped?.course!==old.course)return old.course
         const upgrade=(previous.projection??1)<snap.projection && sameJournal(previous,snap.rows)
         const rewrite=snap.projection===3 && previous.projection===3 && replacedHash===old.hash
-        if(!upgrade && !rewrite)return old.course
+        if(!upgrade && !rewrite){
+          // A cold start has no prior in-memory receipt. Correct only a
+          // byte-identical legacy publication, including its shared reviews
+          // and course binding, using the host's own committed answer rows.
+          if(snap.projection!==3 || previous.projection!==3 || needsPrevious(snap))return old.course
+          const legacy=previousConfidenceProjection(snap)
+          if(!legacy)return old.course
+          const expected=serialize(legacy)
+          if(expected.payload!==priorBody || expected.hash!==old.hash)return old.course
+        }
       }
       // A sequence number is not proof that a rewritten card is the same
       // exercise. Keep the verified book and surface a conflict instead of
