@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import {teacherContext} from '../sync/context.mjs'
+import {lessonContext,teacherContext} from '../sync/context.mjs'
 import {createSync} from '../sync/host.mjs'
 import {lessonProjection} from '../sync/plugin.mjs'
 import {digest,withBook} from '../sync/store.mjs'
@@ -101,8 +101,61 @@ function host(t,snap,events=[user(0,opening)]){
     assert.equal(request.messages.length,1)
     return result.messages[1]?.content[0].text
   }
-  return Object.assign(send,{publish,base})
+  return Object.assign(send,{publish,base,root})
 }
+
+function mainLesson() {
+  return {source:digest('main-history'),channel:'desktop',directory:'DSHLearn/代数',title:'代数',
+    revision:1,updated:8,attempts:[quiz,{id:digest('skipped'),time:7,grade:'skipped',question:'SKIP-ME'}],
+    rows:['answer','feedback','question','note',undefined].map((tag,i)=>({
+      id:digest(String(i)),time:i+1,tag,who:i?'teacher':'user',
+      text:['OLD-ANSWER','OLD-GRADE','UNSUBMITTED','课堂笔记','老师讲解'][i],
+    })),mastery:[{name:'代数',time:2,correct:false,detail:'OLD-ANSWER'}]}
+}
+
+test('DSH receives one structured Main answer and updated verdicts without changing the learner book',async t=>{
+  const snap=mainLesson()
+  const send=host(t,snap)
+  const read=()=>withBook(send.root,b=>b.view(b.byPath(snap.directory)),send.base)
+  const original=read()
+  const text=await send('继续学习')
+  const data=JSON.parse(text.split('\n').at(-1))
+  const main=data.Main学习历史
+  assert.equal(main.统计.已作答,1)
+  assert.equal(main.统计.跳过,1)
+  assert.equal(main.已交卷摘录[0].复测结果,'提示后完成')
+  assert.equal(main.已交卷摘录[0].把握度,90)
+  assert.equal(data.笔记,'课堂笔记')
+  assert.deepEqual(data.最近对话,[['teacher','老师讲解']])
+  assert.equal(text.split('OLD-ANSWER').length,2)
+  assert.equal(text.split('OLD-GRADE').length,2)
+  assert.doesNotMatch(text,/UNSUBMITTED|SKIP-ME|OLD-REVIEW|待复测|掌握证据/u)
+  assert.equal(await send('继续'),undefined)
+  assert.deepEqual(read(),original)
+  assert.equal(original.rows.length,5)
+  assert.equal(original.mastery[0].detail,'OLD-ANSWER')
+  send.publish({...snap,revision:2,updated:9,rows:[...snap.rows,{id:digest('new'),time:9,
+    tag:'question',who:'teacher',text:'UNSUBMITTED-2'}]})
+  assert.equal(await send('继续'),undefined)
+  send.publish({...snap,revision:3,updated:10,attempts:[{...quiz,confidence:0},snap.attempts[1]]})
+  assert.match(await send('继续'),/"把握度":0/u)
+  assert.equal(await send('【补充批改 #1】请再批改。'),undefined)
+  assert.equal(selected(await send(sharedQuestion(id)))[0],quiz.question)
+  assert.equal(await send('继续'),undefined)
+})
+
+test('ordinary continuation fits the escaped budget, keeping Main counts and valid JSON',()=>{
+  const noisy='<>"'.repeat(1000)
+  const h={...history,rows:Array.from({length:8},()=>({who:'user',text:noisy})),
+    attempts:[{...quiz,channel:'desktop'},...Array.from({length:12},(_,i)=>({...quiz,
+      channel:'plugin',id:digest(String(i)),question:noisy,feedback:noisy,answer:noisy}))],
+    progress:noisy,plan:{nodes:Array.from({length:15},()=>({title:noisy,status:'upcoming'}))}}
+  const text=lessonContext(h)
+  assert.ok(text.length<=12288)
+  assert.doesNotMatch(text,/[<>]/u)
+  assert.equal(JSON.parse(text.split('\n').at(-1)).Main学习历史.统计.已作答,1)
+  assert.equal(lessonContext(history),teacherContext(history))
+})
 
 test('DSH attaches complete selected choices even after eight later turns, then suppresses ordinary replay',async t=>{
   const events=[user(0,opening),teacher(1,'### 随堂题 · 单选\n'+quiz.question+'\nA. x+x=x²\nB. x+x=2x'),
