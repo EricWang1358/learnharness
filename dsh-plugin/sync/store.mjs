@@ -603,7 +603,7 @@ function resolveReviewState(repairs,reviews,questions,local,bindings) {
   return {reviews,revoked:[...revoked]}
 }
 
-function contents(db,id,exclude,owner) {
+function contents(db,id,exclude,owner,forLesson=false) {
   const rows=[], attempts=[], mastery=[]
   const winners={}
   const noteRecovery={}
@@ -626,7 +626,14 @@ function contents(db,id,exclude,owner) {
       const flag=x.noteFiles?.[key]?.recovery
       if(flag==='older' || (flag==='same' && !noteRecovery[key]))noteRecovery[key]=flag
     }
-    for(const row of x.rows) rows.push({...row,channel:part.channel})
+    // Main publishes a transcript, mastery evidence and structured attempts
+    // for the same exercise. Only the last is an authoritative submission.
+    // Keep the complete book for the learner and for explicit retests.
+    const summarize=forLesson && part.channel==='desktop'
+    for(const row of x.rows) {
+      if(summarize && ['question','answer','feedback'].includes(row.tag))continue
+      rows.push({...row,channel:part.channel})
+    }
     for(const attempt of x.attempts) {
       // The shared winner has already resolved time ties, corrections
       // and alternate proofs. An embedded v1 copy is only a fallback.
@@ -635,7 +642,7 @@ function contents(db,id,exclude,owner) {
       else if(attempt.review!==undefined)delete attempt.review
       attempts.push({...attempt,channel:part.channel})
     }
-    for(const m of x.mastery) mastery.push(m)
+    if(!summarize)for(const m of x.mastery) mastery.push(m)
     mergeEvidence(winners,part,x)
   }
   // Do not duplicate the open session's dialogue or scores in the other
@@ -789,12 +796,12 @@ export function withBook(root,callback,base=privateDirectory()){
         for(const confirm of receipts)confirm()
       },
       version:id=>readCatalog(db,id)[0]?.version,
-      view:(id,exclude,owner)=>{
+      view:(id,exclude,owner,{forLesson=false}={})=>{
         if(!validId(id))return
         db.exec('BEGIN')
         try {
           const meta=catalog(db,id)[0]
-          return meta ? {...meta,...contents(db,id,exclude,owner)} : undefined
+          return meta ? {...meta,...contents(db,id,exclude,owner,forLesson)} : undefined
         } finally {db.exec('COMMIT')}
       },
       review:(id,key,value,expected)=>change(db,()=>{

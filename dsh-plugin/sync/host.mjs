@@ -6,7 +6,7 @@ import {digest,exerciseVersion,learningHeatmap,withBook,workspaceKey} from './st
 import {createCatalog} from './catalog.mjs'
 import {activeSharedReview,attemptSequence,lessonProjection,pluginSource} from './plugin.mjs'
 import {createSessionProjections} from './session-projections.mjs'
-import {teacherContext} from './context.mjs'
+import {lessonContext,teacherContext} from './context.mjs'
 import {draftTextLimit,retestAnswerLimit} from '../src/answer-limits.js'
 
 const endpoint='learnharness/sync'
@@ -219,7 +219,7 @@ export function createSync(ctx,base) {
       try {
         history=read(root,book=>{
           const id=book.byPath(directory)
-          return id ? book.view(id,pluginSource(session.header.id),true) : undefined
+          return id ? book.view(id,pluginSource(session.header.id),true,{forLesson:true}) : undefined
         })
       } catch {
         if(!retest && !follow)return decision
@@ -235,7 +235,7 @@ export function createSync(ctx,base) {
           for(const q of history.reopened)if(versions.has(exerciseVersion(q)))history.attempts.push(q)
         }
       }
-      const context=teacherContext(history)
+      const context=lessonContext(history)
       // Mark this version seen even for unavailable retests. Never append
       // the same history's answers to a retry or the very next learner step.
       const version=history?digest(context):null
