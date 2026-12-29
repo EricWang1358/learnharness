@@ -76,3 +76,47 @@ test('a closed heatmap aborts a slow read, a retry recovers and an obsolete repl
   await act(async()=>pending.resolve({...data,hours:[]}))
   assert.equal(total(),'5')
 })
+
+test('drag follows the front of the calendar in both directions without selecting, the rail remains chronological',async t=>{
+  const {find,click,selected}=await setup(t,()=>data)
+  await click('[data-testid="dsh-heatmap"]')
+  const map=find('.hm-map')
+  map.setPointerCapture=()=>{}
+  map.getBoundingClientRect=()=>({width:650})
+  const buttons=()=>[...find('.hm-rail').querySelectorAll('[data-rail]')]
+  const ordered=buttons().map(n=>n.dataset.rail)
+  assert.equal(ordered.length,31)
+  assert.deepEqual(ordered,[...ordered].sort())
+  assert.ok(buttons()[12].disabled)
+  const position=node=>node.getAttribute('transform').slice(10,-1).split(' ').map(Number)
+  function front(){
+    return [...map.querySelectorAll('.hm-block')].sort((a,b)=>position(b)[1]-position(a)[1])[0]
+  }
+  const pointer=(name,x,id=1)=>act(async()=>map.dispatchEvent(Object.assign(
+    new window.Event(name,{bubbles:true}),{pointerId:id,isPrimary:true,button:0,clientX:x})))
+  const key=key=>act(async()=>map.dispatchEvent(Object.assign(
+    new window.Event('keydown',{bubbles:true}),{key,shiftKey:true})))
+  for(const sign of [1,-1]){
+    const node=front(), [start]=position(node)
+    await pointer('pointerdown',160)
+    await pointer('pointermove',160+sign*32)
+    assert.ok((position(node)[0]-start)*sign>0,'front tile moves with the pointer')
+    await pointer('pointerup',160+sign*32)
+    assert.equal(selected(),'5')
+    await click('[aria-label="复位视角"]')
+    assert.equal(position(node)[0],start)
+    await key(sign>0?'ArrowRight':'ArrowLeft')
+    assert.ok((position(node)[0]-start)*sign>0,'keyboard matches pointer')
+    await click('[aria-label="复位视角"]')
+  }
+  const node=front(),[start]=position(node)
+  await pointer('pointerdown',150)
+  await pointer('pointercancel',150)
+  await pointer('pointermove',200)
+  assert.equal(position(node)[0],start)
+  assert.deepEqual(buttons().map(n=>n.dataset.rail),ordered)
+  await click('[data-rail="2024-03-01"]')
+  assert.equal(selected(),'0')
+  await click('[data-rail="2024-03-02"]')
+  assert.equal(selected(),'5')
+})
