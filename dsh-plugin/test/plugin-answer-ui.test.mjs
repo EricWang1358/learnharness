@@ -25,10 +25,10 @@ async function focusField(node){
 // Exercise the generated classroom in its actual shadow DOM. Only the native
 // DSH services are fakes. The gate separates acquiring a shared claim from
 // queuing the native prompt so races are deterministic.
-async function harness(t,state='editing'){
+async function harness(t,state='editing',draft={}){
   const foreign=state==='foreign'
   let row={id,rev:state==='empty'?null:'r1',state:foreign?'editing':state,
-    card,channel:foreign?'desktop':'plugin',value:state==='empty'?undefined:answer}
+    card,channel:foreign?'desktop':'plugin',value:state==='empty'?undefined:answer,...draft}
   const writes=[],claims=[],polls=new Set()
   let gate,closed
   const connection={isLoopback:true,rpc:{async call(api,name,payload){
@@ -64,6 +64,53 @@ async function harness(t,state='editing'){
   const poll=()=>act(async()=>{for(const fn of [...polls])fn()})
   return {...app,openCard:open,show,writes,claims,read,poll,closeRow:()=>{closed=true},hold:()=>gate=Promise.withResolvers()}
 }
+
+async function peerKey(target,key,modifiers={}){
+  const event=Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{key,...modifiers})
+  await act(async()=>target.dispatchEvent(event))
+  return event
+}
+
+test('a peer text answer has no numbered choices even when it supports an explicit unknown answer',async t=>{
+  const h=await harness(t,'foreign',{
+    card:{...card,options:[]},
+    value:{...answer,picks:[],thinking:'',text:'五'}
+  })
+  const panel=h.shadow.querySelector('[data-testid="shared-answer"]')
+  const unknown=panel.querySelector('.dont-know')
+  assert.equal((await peerKey(unknown,'1')).defaultPrevented,false)
+  assert.equal(unknown.getAttribute('aria-pressed'),'false')
+  assert.equal(panel.querySelector('textarea').defaultValue,'五')
+  assert.deepEqual(h.writes,[])
+  await act(async()=>unknown.click())
+  assert.equal(unknown.getAttribute('aria-pressed'),'true')
+})
+
+test('peer confidence and choice shortcuts respect modifiers and unfinished IME input',async t=>{
+  const h=await harness(t,'foreign')
+  const panel=h.shadow.querySelector('[data-testid="shared-answer"]')
+  const slider=panel.querySelector('input[type="range"]')
+  const first=panel.querySelector('[data-peer-choice="0"]')
+  const handIn=panel.querySelector('.quiz-actions button.primary')
+  await peerKey(handIn,'2')
+  assert.equal(first.getAttribute('aria-checked'),'true','submission controls do not own choice shortcuts')
+  await focusField(slider)
+  for(const mod of [{altKey:true},{shiftKey:true},{ctrlKey:true},{metaKey:true},{isComposing:true},{keyCode:229}]){
+    for(const key of ['ArrowLeft','Home','End','PageUp','PageDown']){
+      const event=await peerKey(slider,key,mod)
+      assert.equal(event.defaultPrevented,true,'the native range still moves on '+key)
+    }
+    assert.equal((await peerKey(slider,'Tab',mod)).defaultPrevented,false)
+    assert.equal(slider.value,'70',JSON.stringify(mod))
+    await peerKey(first,'2',mod)
+    assert.equal(first.getAttribute('aria-checked'),'true',JSON.stringify(mod))
+  }
+  assert.deepEqual(h.writes,[])
+  await peerKey(slider,'ArrowRight')
+  assert.equal(slider.value,'90')
+  await peerKey(first,'2')
+  assert.equal(panel.querySelector('[data-peer-choice="1"]').getAttribute('aria-checked'),'true')
+})
 
 for(const cas of [true,false]){
   test('a peer retains unsaved edits for copying after '+(cas?'a closed write':'a missing row'),async t=>{

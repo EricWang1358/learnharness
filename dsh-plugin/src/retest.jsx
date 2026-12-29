@@ -2,6 +2,7 @@ import React,{useId,useMemo,useRef,useState} from 'react'
 import {ChevronLeft,ChevronRight,RotateCcw} from 'lucide-react'
 import {makeRetestProblem,retestResponse} from '../../components/dsh/retest-core.ts'
 import {actionText} from './lesson.js'
+import {retestAnswerLimit} from './answer-limits.js'
 import {sharedQuestion} from './sync.js'
 import {Prose} from './prose.jsx'
 import {Record,submitKey} from './question.jsx'
@@ -31,7 +32,10 @@ function QuestionText({row}){
 function Original({row,shared,drafts,next,close,pin}){
   const key=practiceKey(row)
   const name=useId()
-  const [draft,setDraft]=useState(()=>drafts.get(key)??fresh(row))
+  // Only an interaction pins a snapshot. A card opened before another
+  // host's save must not count an untouched, independent attempt as helped.
+  const [local,setDraft]=useState(()=>drafts.get(key))
+  const draft=local??fresh(row)
   const [error,fail]=useState('')
   const saving=useRef(false)
   const question=makeRetestProblem({prompt:row.question,multiple:!!row.multiple,
@@ -41,7 +45,7 @@ function Original({row,shared,drafts,next,close,pin}){
   const reading=assessing||done
   const reveal=!question.thinkFirst||draft.revealed
   const answer=retestResponse(question,reveal?draft.picks:[],draft.text)
-  const tooLong=answer.length>32000
+  const tooLong=answer.length>retestAnswerLimit
   const stale=!sameReview(draft.expected,row.review)
   const unavailable=!shared?.record||shared.offline||shared.saving
   const locked=unavailable||stale
@@ -50,6 +54,12 @@ function Original({row,shared,drafts,next,close,pin}){
     const value={...draft,...change}
     drafts.set(key,value)
     setDraft(value)
+    fail('')
+  }
+  function restart(){
+    pin()
+    drafts.delete(key)
+    setDraft(undefined)
     fail('')
   }
   function check(){
@@ -118,7 +128,7 @@ function Original({row,shared,drafts,next,close,pin}){
         {assessing?<><button disabled={locked} data-testid="retest-assess-fail" onClick={()=>void record('incorrect')}>仍需复测</button>
           <button className="primary" disabled={locked} data-testid="retest-assess-pass"
             onClick={()=>void record(draft.helped?'assisted':'independent')}>{draft.helped?'在帮助下答对了':'我独立答对了'}</button></>:
-          <>{row.status!=='passed'&&<button disabled={locked} onClick={()=>patch(fresh(row))}>独立重做</button>}
+          <>{row.status!=='passed'&&<button disabled={locked} onClick={restart}>独立重做</button>}
             {next&&<button className="primary" disabled={shared?.saving} onClick={next}>下一题<ChevronRight/></button>}</>}
       </div>
     </>}
@@ -171,16 +181,16 @@ export function PracticeLedger({reviews,...props}){
   return <LedgerBody key={reviews?'review':'history'} reviews={reviews} {...props}/>
 }
 
-function LedgerBody({state,shared,verified,attempts,course,reviews,drafts,setTab,...actions}){
+function LedgerBody({state,shared,verified,attempts,course,reviews,reviewKey,drafts,setTab,...actions}){
   const [filter,change]=useState(initial)
   const [tab,select]=useState(reviews?'pending':'all')
-  const [active,choose]=useState(null)
-  const [page,move]=useState(0)
+  const [active,choose]=useState(reviews?reviewKey:null)
   const rows=useMemo(()=>ledgerRows(state,attempts,verified),[state,attempts,verified])
   const matches=useMemo(()=>filterRows(rows,{...filter,course}),[rows,filter,course])
   const entries=reviews?tabs:historyTabs
   const groups=Object.fromEntries(Object.keys(entries).map(k=>[k,k==='all'?matches:matches.filter(q=>k==='ungraded'?q.grade===k:q.status===k)]))
   const selected=groups[tab]
+  const [page,move]=useState(()=>active?Math.floor(Math.max(0,selected.findIndex(q=>q.key===active))/pageSize):0)
   const last=Math.max(0,Math.ceil(selected.length/pageSize)-1)
   const offset=Math.min(page,last)*pageSize
   const shown=selected.slice(offset,offset+pageSize)

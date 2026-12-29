@@ -13,6 +13,7 @@ import {currentReviews, decideRepair, detectRepairs, ignoreOldVerdicts, recordPr
   reviewChanges, reviewRule, sameJournal, withdrawn, validReview, storedReview} from './review-repair.mjs'
 import {indexReviewWrites,reviewVersions} from './review-versions.mjs'
 import {editDraft,finishDraft,finishPublishedDrafts,listDrafts} from './answer-drafts.mjs'
+import {retestAnswerLimit} from '../src/answer-limits.js'
 export {validReview}
 
 // Sources, row IDs and question IDs are already whole strings or bytes.
@@ -156,7 +157,7 @@ function validateReview(key,value) {
 // winner and the exact exercise under the same writer lock as saveReview.
 function recordRetest(db,course,version,{id,card,expected,outcome,answer}) {
   check(validId(id) && validId(version) && card && (expected===null || asTime(expected)))
-  check(answer===undefined || (typeof answer==='string' && answer.trim() && answer.length<=32000))
+  check(answer===undefined || (typeof answer==='string' && answer.trim() && answer.length<=retestAnswerLimit))
   check(outcome==='incorrect' || (outcome==='skipped' ? answer===undefined :
     (outcome==='independent' || outcome==='assisted') && answer!==undefined))
   const matches=contents(db,course).attempts.filter(q=>q.id===id)

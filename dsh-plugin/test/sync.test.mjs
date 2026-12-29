@@ -6,7 +6,7 @@ import path from 'node:path'
 import {withBook,digest,scanNotes,workspaceKey,privateDirectory} from '../sync/store.mjs'
 import {lessonProjection,pluginSource} from '../sync/plugin.mjs'
 import {teacherContext} from '../sync/context.mjs'
-import {createSync,installSync} from '../sync/host.mjs'
+import {createSync,installSync,syncRoute} from '../sync/host.mjs'
 import {discoverLocalCourses,sharedQuestion} from '../src/sync.js'
 import {draftCard} from '../src/draft.js'
 import {messages,project} from '../src/lesson.js'
@@ -44,6 +44,59 @@ function env(t){
   const book=fn=>withBook(root,fn,base)
   return {root,tmp,base,registry,ws,ctx,api,call,book,session,opened,closed}
 }
+
+test('the DSH route accepts full length answers with escaped content and bounds unrelated data',async t=>{
+  const {root,session,api}=env(t)
+  const history=events.slice(0,2)
+  session.readEvents=async()=>history
+  const {pending}=project(messages(history.map(event=>({event}))).rows)
+  const native=draftCard(pending),directory='DSHLearn/代数'
+  const route=syncRoute(api)
+  async function post(payload){
+    const body=JSON.stringify({type:'client-request',method:'learnharness/sync',rpcId:'qa',
+      payload:{workspaceId:'w',workspacePath:root,directory,...payload}})
+    const response=await route.fetch(new Request('http://localhost'+route.path,{method:'POST',body}))
+    return (await response.json()).result
+  }
+  const base={action:'answer-drafts',sessionId:'s',native}
+  const own=(await post({...base,command:{op:'list'}})).value.own
+  const value={picks:[0],text:'',thinking:'算'.repeat(65536),confidence:90,dontKnow:false,followup:''}
+  const command={op:'save',id:own.id,base:null,value}
+  const first=await post({...base,command})
+  assert.equal(first.ok,true)
+  assert.deepEqual(first.value.row.value,value)
+  command.base=first.value.row.rev
+  value.thinking='\n"\\题'.repeat(16384)
+  value.followup='\u0001'.repeat(65536)
+  const next=await post({action:'answer-drafts',command})
+  assert.equal(next.ok,true)
+  assert.deepEqual(next.value.row.value,value)
+  command.base=next.value.row.rev
+  const padding='z'.repeat(65536)
+  for(const request of [{...base,command,padding},{action:'view',padding},
+    {...base,command:{...command,value:{...value,thinking:value.thinking+'!'}}},
+    {...base,command:{op:'list',value}}]){
+    assert.equal((await post(request)).ok,false)
+  }
+  const retained=await post({...base,command:{op:'list'}})
+  assert.deepEqual(retained.value.own,next.value.row)
+})
+
+test('an escaped retest answer uses its own limit without enlarging the rest of the envelope',async()=>{
+  let calls=0
+  const route=syncRoute({request:payload=>{calls++;return payload.retest.answer}})
+  const send=async retest=>{
+    const body=JSON.stringify({type:'client-request',method:'learnharness/sync',rpcId:'test',
+      payload:{action:'retest-record',retest}})
+    const response=await route.fetch(new Request('http://localhost'+route.path,{method:'POST',body}))
+    return (await response.json()).result
+  }
+  const answer='题\u0001'.repeat(16000)
+  assert.deepEqual(await send({answer}),{ok:true,value:answer})
+  assert.equal((await send({answer:answer+'!'})).ok,false)
+  assert.equal((await send({answer,padding:'x'.repeat(65536)})).ok,false)
+  assert.equal(calls,1)
+})
 
 test('three client draft relay checks the native lesson, never injects a draft and closes only on journal delivery',async t=>{
   const {call,session,ws}=env(t)

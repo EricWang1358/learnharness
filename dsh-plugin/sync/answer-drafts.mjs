@@ -2,12 +2,13 @@
 // drafts to source.body, its version, review evidence or model context.
 // Keep old books read-only until the first successful edit.
 import {createHash,randomUUID} from 'node:crypto'
+import {draftTextLimit} from '../src/answer-limits.js'
 
 const assert=value=>{if(!value)throw Error('草稿数据无效或课程已变更，请重新打开课堂。')}
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const available=db=>!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='answer_draft'").get()
 const bool=v=>typeof v==='boolean'
-const text=v=>typeof v==='string' && v.length<=65536
+const text=v=>typeof v==='string' && v.length<=draftTextLimit
 const id=v=>typeof v==='string' && /^[0-9a-f]{64}$/u.test(v)
 const channel=v=>v==='desktop'||v==='plugin'
 

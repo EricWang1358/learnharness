@@ -7,6 +7,7 @@ import {createCatalog} from './catalog.mjs'
 import {activeSharedReview,attemptSequence,lessonProjection,pluginSource} from './plugin.mjs'
 import {createSessionProjections} from './session-projections.mjs'
 import {teacherContext} from './context.mjs'
+import {draftTextLimit,retestAnswerLimit} from '../src/answer-limits.js'
 
 const endpoint='learnharness/sync'
 const requireValue=value=>{if(!value)throw new Error('当前工作区不可用。')}
@@ -267,9 +268,26 @@ export function createSync(ctx,base) {
   return {request,observe,before}
 }
 
-export function installSync(ctx) {
-  const api=createSync(ctx)
-  ctx.connection.fetch.register({
+// The transport limit covers the envelope, not the encoded contents of
+// validated answer fields. One UTF-16 unit can take six JSON characters.
+// Only an answer OR a thought and an optional follow-up fit a v1 record.
+const envelopeLimit=65536
+function answerSize(payload){
+  const size=(s,limit)=>{
+    requireValue(typeof s==='string' && s.length<=limit)
+    return JSON.stringify(s).length-2
+  }
+  if(payload?.action==='retest-record' && payload.retest?.answer!==undefined)
+    return size(payload.retest.answer,retestAnswerLimit)
+  const command=payload?.command
+  if(payload?.action!=='answer-drafts'||!['save','queue','claim'].includes(command?.op)||!command.value)return 0
+  const {text,thinking,followup}=command.value
+  requireValue(!text||!thinking)
+  return size(text,draftTextLimit)+size(thinking,draftTextLimit)+size(followup,draftTextLimit)
+}
+
+export function syncRoute(api) {
+  return {
     path:'/api/'+endpoint,methods:['POST'],requestBody:'buffered',
     async fetch(request) {
       // DSH exact routes are owner-only; keep method & payload validation
@@ -277,9 +295,10 @@ export function installSync(ctx) {
       let rpcId=''
       try {
         const raw=await request.text()
-        requireValue(raw.length<=65536)
+        requireValue(raw.length<=envelopeLimit+2*6*draftTextLimit)
         const body=JSON.parse(raw)
         requireValue(body.type==='client-request' && body.method===endpoint && isId(body.rpcId))
+        requireValue(raw.length<=envelopeLimit || raw.length-answerSize(body.payload)<=envelopeLimit)
         rpcId=body.rpcId
         const value=await api.request(body.payload,request.signal)
         return Response.json({type:'server-response',rpcId,result:{ok:true,value}})
@@ -288,7 +307,12 @@ export function installSync(ctx) {
           error:{code:'gateway/internal',message:'本机课程同步暂不可用，请核对所选工作区。',details:{}}}})
       }
     },
-  })
+  }
+}
+
+export function installSync(ctx) {
+  const api=createSync(ctx)
+  ctx.connection.fetch.register(syncRoute(api))
   ctx.on('session/event',api.observe)
   ctx.on('agent/pre-step',api.before,{prepend:true})
 }

@@ -32,6 +32,23 @@ async function exercise(toolName: "quiz" | "ask_user_question", multiSelect: boo
 }
 const row = (host: HTMLElement, index: number) => host.querySelector<HTMLElement>(`[data-kbdrow="${index}"]`)!;
 
+test("native confidence shortcuts leave modified, consumed and composing arrows alone", async () => {
+	await exercise("quiz", false, async (host, key) => {
+		const slider = host.querySelector<HTMLInputElement>('[data-testid="confidence-slider"]')!;
+		const target = row(host, 0);
+		assert.equal(slider.value, "50");
+		for (const extra of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }, { isComposing: true }, { keyCode: 229 }]) {
+			assert.equal((await key("ArrowRight", target, extra)).defaultPrevented, false, JSON.stringify(extra));
+			assert.equal(slider.value, "50", JSON.stringify(extra));
+		}
+		target.addEventListener("keydown", event => event.preventDefault(), { once: true });
+		await key("ArrowLeft", target);
+		assert.equal(slider.value, "50");
+		await key("ArrowRight", target);
+		assert.equal(slider.value, "70");
+	});
+});
+
 test("number keys select quiz rows without visible hints and leave submission for Enter", async () => {
 	await exercise("quiz", false, async (host, key, submissions) => {
 		assert.equal(host.querySelectorAll("[data-kbdrow] kbd").length, 0, "no hints on options or I don't know");

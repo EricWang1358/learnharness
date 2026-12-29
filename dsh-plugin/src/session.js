@@ -132,6 +132,16 @@ export async function originalLesson(binding, signal) {
   return validBinding(meta) ? meta : undefined
 }
 
+// A retained session can be replayed in place under the same native id.
+// Only the first real user entry can identify its course. A partial page,
+// blank session, or a newly authored opening topic is not a different course.
+export function directoryConflict(history, meta) {
+  if (history.hasMore) return false
+  const first=history.entries.find(({event})=>event?.type==='user/message' && event.data?.source?.kind==='user')
+  const actual=first && initialRequest([first.event])?.meta
+  return !!actual && actual.directory!==meta.directory
+}
+
 // An older launcher or a user rename may have left no recognisable title.
 // Only probe the particular conversation the learner has already opened.
 export async function identifyActiveLesson(ctx, workspace, sessionId, signal) {
@@ -154,7 +164,7 @@ export async function findLesson(ctx, workspace, target, signal, specified) {
     const meta = await ctx.sessions.using(sessionId,{source:'learnharness',signal},ref=>originalLesson(ref.binding,signal))
     signal.throwIfAborted()
     if (!meta) markUnverified(ctx,workspace,sessionId)
-    if (meta && meta.course === target.course && (specified || meta.directory === target.directory)) {
+    if (meta && meta.course === target.course && (meta.directory===target.directory || (specified && !target.directory))) {
       return {sessionId,meta}
     }
   }
@@ -223,7 +233,10 @@ export async function startClass(ctx, windowManager, workspace, text, signal, on
     if (!specified) await refreshLessonTitles(ctx,[workspace],signal)
     signal.throwIfAborted()
     checkWorkspace(ctx,workspace)
-    const old = await findLesson(ctx,workspace,target,signal,specified)
+    // On a cold launcher the default output in the serialized request is
+    // a placeholder. A directory actually shown to the learner is binding.
+    const expected=specified && options.directoryKnown===false ? {course:target.course} : target
+    const old = await findLesson(ctx,workspace,expected,signal,specified)
     if (old && target.intent === '开课' && !specified) throw Error('已有同名课堂，请选择「续学」，或更换课程名。')
     const meta = old?.meta || target
     if (!validBinding(meta)) throw Error('课程记录不完整，请从 DSH 核对原会话。')
@@ -249,18 +262,20 @@ export async function startClass(ctx, windowManager, workspace, text, signal, on
       const catalogHints = (options.catalogHints || []).map(({directory,title,course,kind})=>({
         directory,title:title || course,kind,
       }))
-      const info = {ctx, workspace, sessionId, meta, description, catalogHints, initial: pendingSetup ? initial : '',
+      const info = {ctx, workspace, sessionId, meta, description, catalogHints, recovered:!!old, initial: pendingSetup ? initial : '',
         action: old || options.synced ? target.intent : null, topic:old ? target.topic : '', models}
       if (!old && !pendingSetup) {
         const sent = await session.prompt([{type:'text',text}], 'queue', signal)
         if (!sent.ok || sent.value?.accepted !== true) throw Error('未收到 DSH 的接收确认，请先查看新会话，避免重复发送。')
         void renameLesson(session,meta.course)
       }
-      if(old || !pendingSetup) remember(workspace,meta,sessionId)
+      if(!old && !pendingSetup) remember(workspace,meta,sessionId)
       // The host may acknowledge after the waiting window was dismissed.
       // Keep the accepted session discoverable without changing the user's current page.
       if (signal.aborted || view.closed()) return
-      view.show(info)
+      await view.show(info)
+      if (signal.aborted || view.closed() || (view.id && view.id!==sessionId)) return
+      if(old) remember(workspace,meta,sessionId)
       onAccepted(sessionId,view)
     })
   } catch (error) {
