@@ -24,6 +24,34 @@ function fixture(own,local){
   return {link,ops,sent,options,get:()=>own,peer:r=>{own=r},last:()=>seen.at(-1)}
 }
 
+test('a failed in-flight save vetoes this close without an implicit retry',async()=>{
+  const f=fixture(row('14','v1'),value('14'))
+  await f.link.refresh()
+  f.options.value=value('16')
+  const gate=Promise.withResolvers(),seen=Promise.withResolvers()
+  let count=0
+  const rpc=f.options.rpc
+  f.options.rpc=async cmd=>{
+    if(cmd.op!=='save')return rpc(cmd)
+    count++
+    seen.resolve()
+    await gate.promise
+    throw Error('offline')
+  }
+  const write=f.link.flush()
+  await seen.promise
+  const close=f.link.prepareClose()
+  gate.resolve()
+  assert.equal(await write,false)
+  assert.equal(await close,false)
+  assert.equal(count,1)
+  assert.equal(f.last().failed,true)
+  assert.equal(f.options.value.text,'16')
+  f.options.rpc=rpc
+  assert.equal(await f.link.prepareClose(),true)
+  assert.equal(f.get().value.text,'16')
+})
+
 function holdSave(f){
   const started=Promise.withResolvers(),resume=Promise.withResolvers()
   const rpc=f.options.rpc

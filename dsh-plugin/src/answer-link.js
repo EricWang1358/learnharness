@@ -19,7 +19,7 @@ async function known(scope,row,value){
 function writable(row){return row.state==='empty'||row.state==='editing'}
 
 export function answerLink(notify){
-  let config,active=false,tail=Promise.resolve(),reading=false,skipPoll,closing=0
+  let config,active=false,tail=Promise.resolve(),reading=false,skipPoll,closing=0,failures=0
   let own,pending,conflict=false,failed=false,items=[],claiming,ack,installing
   const actions=new Set(),withdrawals=new Map()
   function update(){
@@ -38,7 +38,7 @@ export function answerLink(notify){
     const task=tail.then(async()=>{
       if(!active&&!dispatched)return false
       try{return await fn()}
-      catch{failed=true;update();return false}
+      catch{failures++;failed=true;update();return false}
     })
     tail=task.then(()=>{},()=>{})
     return task
@@ -159,7 +159,7 @@ export function answerLink(notify){
     items=result.items
     await reconcile(result.own)
     update()
-    if(!active||config.reviewLocal||pending||!own||conflict||installing||
+    if(!active||(allowQueue&&closing)||config.reviewLocal||pending||!own||conflict||installing||
       actions.has(own.id)||withdrawals.has(own.id))return
     if(own.state==='queued' && allowQueue && !closing && !config.paused && !config.privateInput && sameAnswer(config.value,own.value)){
       const value=own.value
@@ -186,16 +186,18 @@ export function answerLink(notify){
     },
     stop(){active=false},
     refresh,release:()=>release(),
-    flush(){return serial(()=>own?save():load())},
+    flush(){return closing?Promise.resolve(false):serial(()=>own?save():load())},
     // Closing is a save barrier, never a request to take a queued exam.
     // Wait for any dispatched write and recheck the exact visible version.
     prepareClose(){
       const snapshot=body(config?.value)
+      const priorFailures=failures
       closing++
       skipPoll?.()
       return serial(async()=>{
         const current=()=>active&&body(config.value)===snapshot&&!config.reviewLocal&&!conflict
-        if(!current())return false
+        // A failed in-flight write vetoes this close. Only a new close can retry.
+        if(!current()||failures!==priorFailures)return false
         if(!snapshot)return true
         if(!own||failed)await load(false)
         else if(!pending&&writable(own)&&!sameAnswer(own.value,config.value))await save()
