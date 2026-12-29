@@ -19,7 +19,7 @@ async function known(scope,row,value){
 function writable(row){return row.state==='empty'||row.state==='editing'}
 
 export function answerLink(notify){
-  let config,active=false,tail=Promise.resolve(),reading=false,skipPoll
+  let config,active=false,tail=Promise.resolve(),reading=false,skipPoll,closing=0,failures=0
   let own,pending,conflict=false,failed=false,items=[],claiming,ack,installing
   const actions=new Set(),withdrawals=new Map()
   function update(){
@@ -38,7 +38,7 @@ export function answerLink(notify){
     const task=tail.then(async()=>{
       if(!active&&!dispatched)return false
       try{return await fn()}
-      catch{failed=true;update();return false}
+      catch{failures++;failed=true;update();return false}
     })
     tail=task.then(()=>{},()=>{})
     return task
@@ -146,7 +146,7 @@ export function answerLink(notify){
   async function load(allowQueue=true){
     // An explicit click can supersede a background read. Do not wait for
     // stale I/O or apply its result after the user's revision has changed.
-    if(allowQueue&&actions.size)return
+    if(allowQueue&&(actions.size||closing))return
     let result
     if(allowQueue){
       const skipped=new Promise(resolve=>{skipPoll=resolve})
@@ -159,12 +159,12 @@ export function answerLink(notify){
     items=result.items
     await reconcile(result.own)
     update()
-    if(!active||config.reviewLocal||pending||!own||conflict||installing||
+    if(!active||(allowQueue&&closing)||config.reviewLocal||pending||!own||conflict||installing||
       actions.has(own.id)||withdrawals.has(own.id))return
-    if(own.state==='queued' && allowQueue && !config.paused && !config.privateInput && sameAnswer(config.value,own.value)){
+    if(own.state==='queued' && allowQueue && !closing && !config.paused && !config.privateInput && sameAnswer(config.value,own.value)){
       const value=own.value
       if(!await write('claim',own,value))return
-      if(!active||config.reviewLocal||config.paused||config.privateInput||!sameAnswer(config.value,value)){
+      if(!active||closing||config.reviewLocal||config.paused||config.privateInput||!sameAnswer(config.value,value)){
         await release(true)
         return
       }
@@ -174,7 +174,7 @@ export function answerLink(notify){
     }else if(writable(own))await save()
   }
   function refresh(){
-    if(reading)return
+    if(reading||closing)return
     reading=true
     return serial(()=>load()).finally(()=>{reading=false})
   }
@@ -186,7 +186,29 @@ export function answerLink(notify){
     },
     stop(){active=false},
     refresh,release:()=>release(),
-    flush(){return serial(()=>own?save():load())},
+    flush(){return closing?Promise.resolve(false):serial(()=>own?save():load())},
+    // Closing is a save barrier, never a request to take a queued exam.
+    // Wait for any dispatched write and recheck the exact visible version.
+    prepareClose(){
+      const snapshot=body(config?.value)
+      const priorFailures=failures
+      closing++
+      skipPoll?.()
+      return serial(async()=>{
+        const current=()=>active&&body(config.value)===snapshot&&!config.reviewLocal&&!conflict
+        // A failed in-flight write vetoes this close. Only a new close can retry.
+        if(!current()||failures!==priorFailures)return false
+        if(!snapshot)return true
+        if(!own||failed)await load(false)
+        else if(!pending&&writable(own)&&!sameAnswer(own.value,config.value))await save()
+        if(!current()||pending||installing)return false
+        if(own?.rev&&own.state!=='closed'&&sameAnswer(own.value,config.value))return true
+        // An absent or incomplete acknowledgement must surface the retry UI.
+        failed=true
+        update()
+        return false
+      }).finally(()=>{closing--})
+    },
     claim(value){
       if(!active)return Promise.resolve(false)
       const submitted=value??config.value??blankAnswer()

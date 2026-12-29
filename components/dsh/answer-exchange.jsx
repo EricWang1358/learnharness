@@ -319,5 +319,6 @@ export function useAnswerExchange(config){
         <button type="button" style={action} onClick={()=>buffer.set(id)}>确认丢弃本地修改</button>
       </div>)}
     </section>
-  return {panel,answering,blocked,reviewing,receipt,claim:enabled?link.claim:async()=>true,release:link.release}
+  return {panel,answering,blocked,reviewing,receipt,claim:enabled?link.claim:async()=>true,release:link.release,
+    prepareClose:link.prepareClose}
 }
