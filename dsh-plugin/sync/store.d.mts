@@ -6,6 +6,8 @@ export function learningHeatmap(root: string, base?: string): {
   today: string; zone: string; ignored: number;
   hours: { day: string; hour: number; channel: "desktop" | "plugin"; total: number; correct: number; ungraded: number }[];
 };
+export function allLearningHeatmap(roots: string[], base?: string, signal?: AbortSignal):
+  Promise<ReturnType<typeof learningHeatmap> & { unavailable: number }>;
 export function validReview(value: unknown): value is Review;
 
 export interface Book {

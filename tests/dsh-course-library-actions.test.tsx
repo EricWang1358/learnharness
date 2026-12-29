@@ -147,6 +147,37 @@ test("Main opens the registered workspace heatmap and returns to the lesson with
 	assert.deepEqual(navigation, []);
 });
 
+test("the Main heatmap keeps workspace scope local to its title control", async t => {
+	const other = { id: "second", root: "Second fixture", name: target.name };
+	const namedAll = { id: "third", root: "Third fixture", name: "全部工作区" };
+	const calls: object[] = [];
+	const { get, count, navigation } = await mount(t, "zh", null, async payload => {
+		calls.push(payload);
+		return Response.json({ today: "2024-03-01", zone: "Asia/Shanghai", ignored: 0, hours: [] });
+	}, false, (url, init) => {
+		if (url === "/api/dsh-workspace" && init?.method !== "POST")
+			return Response.json({ active: target.id, spaces: [target, other, namedAll], approvals: [], tasks: [], courses: {} });
+	});
+	const picker = get<HTMLSelectElement>(".hm-space select");
+	assert.ok(picker);
+	assert.deepEqual(Array.from(picker.options, o => o.textContent), ["全部工作区", target.root, other.root, namedAll.root]);
+	for (const id of ["", other.id]) {
+		await act(async () => {
+			const option = Array.from(picker.options).find(o => o.value === id);
+			assert.ok(option);
+			option.selected = true;
+			assert.equal(picker.value, id);
+			picker.dispatchEvent(new window.Event("change", { bubbles: true }));
+		});
+		assert.equal(count(".hm-month [data-date]"), 31);
+		assert.equal(count(".hm-choose"), 0);
+	}
+	assert.deepEqual(calls, [{ action: "learning-heatmap", space: target.id },
+		{ action: "learning-heatmap-all" }, { action: "learning-heatmap", space: other.id }]);
+	await act(async () => get('[aria-label="关闭学习热力图"]')!.click());
+	assert.deepEqual(navigation, []);
+});
+
 test("legacy preview failure is announced in the existing footer while focus stays on Open", async t => {
 	const refused = deferredResponse();
 	let reads = 0;

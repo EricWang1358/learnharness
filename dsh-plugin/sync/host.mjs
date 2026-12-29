@@ -2,7 +2,7 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {courseFromText, initialRequest, messages} from '../src/lesson.js'
 import {validBinding,validRoot} from '../src/course-files.js'
-import {digest,exerciseVersion,learningHeatmap,withBook,workspaceKey} from './store.mjs'
+import {allLearningHeatmap,digest,exerciseVersion,learningHeatmap,withBook,workspaceKey} from './store.mjs'
 import {createCatalog} from './catalog.mjs'
 import {activeSharedReview,attemptSequence,lessonProjection,pluginSource} from './plugin.mjs'
 import {createSessionProjections} from './session-projections.mjs'
@@ -83,6 +83,12 @@ export function createSync(ctx,base) {
   const catalog=createCatalog(read,fromSession,publishPlugin,confirmedHash,base)
   async function request(payload,signal) {
     signal?.throwIfAborted()
+    if(payload.action==='learning-heatmap-all'){
+      const roots=registry.list().map(ws=>{
+        try{return location(registry,ws)}catch{return null}
+      })
+      return allLearningHeatmap(roots,base,signal)
+    }
     const {root,ws,key}=rootOf(registry,payload)
     const {action,output='DSHLearn',sessionIds=[],directory,sessionId}=payload
     if(action==='learning-heatmap')return learningHeatmap(root,base)

@@ -750,7 +750,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
   ]
   const tools=[['class',GraduationCap,'课堂'],['review',ListChecks,'错题复测'],['history',History,'学习记录']]
   return <div ref={study} className={['study',sidebar?'show-side':'',folded?'folded':'',asking?'asking':''].join(' ')} data-tone={theme}>
-    {chart&&<HeatmapDialog key={workspace.workspaceId} workspaces={[workspace]} current={workspace.workspaceId}
+    {chart&&<HeatmapDialog key={workspace.workspaceId} workspaces={spaces.items} current={workspace.workspaceId}
       call={(ws,params,signal)=>localCourses(ctx,ws,params,signal)} theme={theme} close={()=>setChart(false)}/>}
     {sidebar&&<button inert={modal} className="scrim" onClick={()=>setSidebar(false)} aria-label="关闭课程菜单"/>}
     <aside inert={modal}>

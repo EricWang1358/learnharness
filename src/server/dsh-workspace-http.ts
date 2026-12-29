@@ -11,7 +11,7 @@ import { mastery } from "./dsh-evidence.ts";
 import { classroomSync } from "./dsh-classroom-sync.ts";
 import { sharedHistory, useCourseBook } from "./dsh-sync-book.ts";
 import { desktopPending } from "./dsh-answer-drafts.ts";
-import { learningHeatmap } from "../../dsh-plugin/sync/store.mjs";
+import { allLearningHeatmap, learningHeatmap } from "../../dsh-plugin/sync/store.mjs";
 import type { DraftCommand } from "../../dsh-plugin/sync/answer-drafts.mjs";
 import { coursePhoneRequest, exportRetestQuestions, retestCandidates, retestRequest } from "./dsh-retest.ts";
 import { suggestRetest } from "./dsh-retest-order.ts";
@@ -88,6 +88,9 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		return respond({ idle: !busy && reserveIdleRestart() });
 	}
 	requireCourse(!restartPending(), "应用即将重启，请稍后再试。", 409);
+	if (action === "learning-heatmap-all") {
+		return respond(await allLearningHeatmap(courses.read().spaces.map(s => s.root), courses.syncRoot, req.signal));
+	}
 	if (action === "learning-heatmap") {
 		const space = spaceById(courses.read(), checkedString(b.space));
 		return respond(learningHeatmap(space.root, courses.syncRoot));
