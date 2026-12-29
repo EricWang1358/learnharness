@@ -8,6 +8,22 @@ import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { LanguageProvider } from "../components/ui-language.tsx";
 
 describe("the reading-thinking field (owner round, 2026-10-07)", () => {
+	it("keeps a reserved reading note visible and only enables the mic to finish an existing recording", () => {
+		const noop = () => {};
+		for (const active of [false, true]) {
+			const { document } = parseHTML(renderToStaticMarkup(
+				<ReadingThinkingField value="saved note" revision={0} onChange={noop} claim readOnly
+					dictation={{ active, phase: active ? "recording" : "idle", destinationId: "reading", levelRef: { current: 0 },
+						error: null, cancel: noop, clearError: noop, toggle: noop, stop: noop, toggleFor: noop,
+						finish: async () => {}, finishFor: async () => {} }} />,
+			));
+			const field = document.querySelector('[role="textbox"]')!;
+			assert.equal(field.getAttribute("aria-readonly"), "true");
+			assert.equal(field.textContent, "saved note");
+			assert.equal(document.querySelector('[data-testid="reading-dictation-toggle"]')?.hasAttribute("disabled"), !active);
+		}
+	});
+
 	it("carries vertical padding — the 1px-scrollbar absorption", () => {
 		const html = renderToStaticMarkup(
 			<ReadingThinkingField value="" revision={0} onChange={() => {}} claim={false} />,

@@ -3227,7 +3227,9 @@ export function Chat({
 					pricing={pricing}
 					managedDshBeta={managedDshBeta}
 					onReserve={reportDockReserve}
-					dictationSlot={managedDshBeta ? undefined : dictationStrip(<CourseActions course={chatId} />, dictation, pluginOwnsDock && !pluginMicAvailable)}
+					dictationActive={recording.active}
+					renderDictationSlot={managedDshBeta ? undefined : frozen => dictationStrip(<CourseActions course={chatId} />, dictation,
+						(pluginOwnsDock && !pluginMicAvailable) || (frozen && !dictation.active))}
 					dictationCancel={dictation.cancel}
 					readingDictation={process.env.LH_RELEASE_PREFIX === "dsh-" && recording.controls?.readingMic !== false && !managedDshBeta && (!pluginOwnsDock || pluginMicAvailable) ? recording : undefined}
 					queuedSteers={queuedSteers}
@@ -3640,7 +3642,8 @@ export function DockOverlay({
 	onReserve,
 	plan,
 	onOpenPlan,
-	dictationSlot,
+	dictationActive,
+	renderDictationSlot,
 	dictationCancel,
 	readingDictation,
 	setupCta,
@@ -3726,7 +3729,8 @@ export function DockOverlay({
 	onOpenPlan: () => void;
 	/** The dictation strip (STT wave): rendered in the stats bar's middle
 	 *  slot — the mic button + live meter (components/dictation.tsx). */
-	dictationSlot?: ReturnType<typeof dictationStrip>;
+	dictationActive?: boolean;
+	renderDictationSlot?: (frozen: boolean) => ReturnType<typeof dictationStrip>;
 	/** Esc in a pending question's field stops dictation (the strip is the
 	 *  stats bar's; the stop belongs to the page-owned hook, threaded down). */
 	dictationCancel?: () => void;
@@ -3767,9 +3771,11 @@ export function DockOverlay({
 	const parentViewReader = useRef(viewReader);
 	parentViewReader.current = viewReader;
 	const [nativeViewReader] = useState<ViewReaderRef<NativeQuestionViewState>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
+	// The reading mic can be hidden independently. A live answer recording
+	// must still finish in its original field before a peer can replace it.
 	const handoff = useAnswerHandoff(chatId, answerHandoff, pending, !!draftReview,
 		preparing || compactionRunning || !!classroomActions?.busy || !!classroomActions?.paused ||
-			!!readingDictation?.active,
+			!!dictationActive,
 		classroomActions?.defaultConfidence, nativeViewReader, onSaveQuestionDraft, onPrepareBuiltin);
 	const [practiceViewReader] = useState<ViewReaderRef<string>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
 	const [customViewReader] = useState<ViewReaderRef<{ available: boolean }>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
@@ -4261,6 +4267,7 @@ export function DockOverlay({
 					{(pending || pluginQuestion) && requiresReveal && !(client && draftReview) && (
 						<ReadingThinkingField
 							key={pendingId}
+							readOnly={handoff.blocked}
 							dictation={readingDictation}
 							inputRef={readingInputRef}
 							value={readingThinking}
@@ -4315,7 +4322,8 @@ export function DockOverlay({
 									onPrepareSubmission={managedDshBeta ? undefined : handoff.submit}
 									imageDraft={answerImageDraft}
 									hasPendingInput={onBuiltinPendingInput}
-									preparing={preparing || handoff.blocked}
+									preparing={preparing}
+									frozen={handoff.blocked}
 									initialDraft={handoff.native ? handoff.form : initialQuestionDraft}
 									draftReview={draftReview}
 									onResolveDraft={onResolveDraft}
@@ -4365,7 +4373,7 @@ export function DockOverlay({
 						contextTokens={contextTokens}
 						cliContextWindow={cliContextWindow}
 						pricing={pricing}
-						dictationSlot={dictationSlot}
+						dictationSlot={renderDictationSlot?.(handoff.blocked)}
 						chatId={chatId}
 						onModelChange={onModelChange}
 						initialSessionModel={initialSessionModel}

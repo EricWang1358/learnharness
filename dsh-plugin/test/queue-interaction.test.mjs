@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
+import test from 'node:test'
+import {act} from 'react'
+import {editDraft,finishDraft,listDrafts} from '../sync/answer-drafts.mjs'
+import {fixture} from './studio-fixture.mjs'
+
+const answer={picks:[0,2],thinking:'只看个位',text:'',confidence:0,dontKnow:false,followup:''}
+const card={stem:'哪些是偶数？',options:['二','三','四'],multi:true,confidence:true,canSkip:true}
+const click=el=>act(async()=>el.click())
+const button=(root,name)=>[...root.querySelectorAll('button')].find(el=>el.textContent.trim()===name)
+// LinkeDOM retains React's property casing. Chromium normalizes it to readonly.
+const locked=el=>el.disabled||el.readOnly||el.hasAttribute('readOnly')||el.hasAttribute('readonly')
+const key=(el,key)=>act(async()=>el.dispatchEvent(Object.assign(
+  new window.Event('keydown',{bubbles:true,cancelable:true}),{key})))
+
+// Hold a renderer request before the real revision check so the classroom
+// can win a claim in the meantime. No clock or model is needed.
+async function room(t,state='editing',paused=false){
+  const db=new DatabaseSync(':memory:')
+  db.exec("CREATE TABLE course(id TEXT PRIMARY KEY); INSERT INTO course VALUES('c');"+
+    'CREATE TABLE source(id TEXT PRIMARY KEY,course TEXT,channel TEXT)')
+  const source='a'.repeat(64),channel=paused?'plugin':'desktop'
+  db.prepare("INSERT INTO source VALUES (?,'c',?)").run(source,channel)
+  const owner=n=>({source,channel,occurrence:'q'+n,card:n===1?card:{...card,stem:'第二题'}})
+  const read=(n=1)=>listDrafts(db,'c',owner(n)).own
+  function write(command,native){
+    db.exec('BEGIN IMMEDIATE')
+    try{return editDraft(db,'c',command,native)}
+    finally{db.exec('COMMIT')}
+  }
+  function other(op,n=1){
+    const {id,rev:base}=read(n)
+    assert.ok(write({op,id,base,value:answer},owner(n)).ok)
+  }
+  other('save')
+  if(state!=='editing')other('queue')
+  if(state==='sending')other('claim')
+  const writes=[],polls=new Set()
+  let gate
+  const app=await fixture(t,{timers:{
+    setInterval(fn){polls.add(fn);return fn},clearInterval(fn){polls.delete(fn)},
+  },connection:{isLoopback:true,rpc:{async call(api,name,{action,command,native,directory}){
+    const reply=value=>({ok:true,value})
+    if(action==='view')return reply({answerDrafts:true,rows:[],mastery:[],passed:[]})
+    if(action==='list')return reply([])
+    if(directory!=='DSHLearn/甲'||paused&&!native)return reply({items:[]})
+    const local=native?owner(1):undefined
+    if(command.op==='list')return reply(listDrafts(db,'c',local))
+    writes.push(command.op)
+    if(gate){const hold=gate;gate=undefined;await hold.promise}
+    return reply(write(command,local))
+  }}}})
+  t.after(()=>db.close())
+  if(paused){
+    await act(async()=>app.models.store.publish({routable:false}))
+    const {eventSource}=app.bindings.get('甲')
+    const content='### 随堂题 · 多选\n哪些是偶数？\nA. 二\nB. 三\nC. 四'
+    const teacher={event:{seq:2,type:'assistant/message',data:{message:{content}}}}
+    await act(async()=>eventSource.publish({entries:[...eventSource.getSnapshot().entries,teacher]}))
+  }
+  const peer=(n=1)=>app.shadow.querySelectorAll('[data-testid="shared-answer"]')[n-1]
+  return {...app,read,other,peer,writes,hold:()=>gate=Promise.withResolvers(),
+    poll:()=>act(async()=>{for(const fn of [...polls])fn()}),
+    retire:n=>finishDraft(db,'c',source,owner(n).occurrence),
+    use:name=>click(button(app.shadow,name))}
+}
+
+for(const state of ['queued','sending'])test(state+' keeps the whole ungraded question read-only',async t=>{
+  const h=await room(t,state)
+  const peer=h.peer()
+  for(const text of [card.stem,...card.options,answer.thinking,'0%'])assert.ok(peer.textContent.includes(text),text)
+  assert.ok(!peer.querySelector('[data-mark]'))
+  assert.ok([...peer.querySelectorAll('[data-peer-choice],textarea,input')].every(locked))
+  assert.equal(!!button(peer,'撤回交卷'),state==='queued')
+  assert.ok(!button(peer,'长时间未收到回执'))
+  assert.equal(h.prompts.length,0)
+})
+
+test('confirmation locks the reviewed answer until the queue request completes',async t=>{
+  const h=await room(t)
+  await h.use('交卷到原课堂')
+  const gate=h.hold(),submit=button(h.peer(),'确认交卷')
+  await click(submit)
+  await click(submit)
+  const editable=[...h.peer().querySelectorAll('[data-peer-choice],textarea,input')].filter(el=>!locked(el))
+  const first=h.peer().querySelector('[data-peer-choice="0"]')
+  if(first)await key(first,'2')
+  await act(async()=>gate.resolve())
+  assert.deepEqual(h.writes,['queue'])
+  assert.deepEqual(editable.map(el=>el.outerHTML),[])
+  assert.deepEqual(h.read().value,answer)
+  await h.use('撤回交卷')
+  assert.deepEqual([...h.peer().querySelectorAll('[aria-checked=true]')].map(el=>el.getAttribute('aria-label')),['二','四'])
+  assert.equal(h.peer().querySelector('textarea').defaultValue,answer.thinking)
+})
+
+test('double withdrawal sends one cancel and cannot release a winning classroom claim',async t=>{
+  const h=await room(t,'queued')
+  const gate=h.hold(),cancel=button(h.peer(),'撤回交卷')
+  await click(cancel)
+  await click(cancel)
+  h.other('claim')
+  await act(async()=>gate.resolve())
+  assert.deepEqual(h.writes,['cancel'])
+  assert.equal(h.read().state,'sending')
+  assert.ok(!button(h.peer(),'撤回交卷'))
+  assert.ok(!button(h.peer(),'长时间未收到回执'))
+  assert.equal(h.prompts.length,0)
+})
+
+for(const automatic of [false,true])test('closing a card clears confirmation, automatic='+automatic,async t=>{
+  const h=await room(t)
+  await h.use('交卷到原课堂')
+  assert.ok(button(h.peer(),'确认交卷'))
+  const toggle=()=>click(h.peer().querySelector('summary'))
+  if(automatic){h.other('save',2);await h.poll()}else await toggle()
+  assert.ok(!h.peer().hasAttribute('open'))
+  if(automatic){h.retire(2);await h.poll()}else await toggle()
+  assert.ok(h.peer().hasAttribute('open'))
+  assert.ok(button(h.peer(),'交卷到原课堂'))
+  assert.ok(!button(h.peer(),'确认交卷'))
+  assert.deepEqual(h.writes,[])
+})
+
+function trackFocus(h){
+  // LinkeDOM has no native focus tracking inside a shadow root.
+  let active
+  Object.defineProperty(h.shadow,'activeElement',{get:()=>active&&h.shadow.contains(active)?active:null})
+  for(const summary of h.shadow.querySelectorAll('summary'))summary.focus=()=>{active=summary}
+  return el=>{active=el}
+}
+
+test('queue and withdrawal return keyboard focus to the same summary',async t=>{
+  const h=await room(t)
+  const focus=trackFocus(h)
+  await h.use('交卷到原课堂')
+  for(const label of ['确认交卷','撤回交卷']){
+    const control=button(h.peer(),label)
+    focus(control)
+    await click(control)
+    assert.ok(h.shadow.activeElement===h.peer().querySelector('summary'),label)
+  }
+})
+
+test('a late withdrawal reply keeps focus on the other card the learner moved to',async t=>{
+  const h=await room(t,'queued')
+  h.other('save',2)
+  await h.poll()
+  await click(h.peer().querySelector('summary'))
+  const focus=trackFocus(h),gate=h.hold(),cancel=button(h.peer(),'撤回交卷')
+  focus(cancel)
+  await click(cancel)
+  const second=h.peer(2).querySelector('summary')
+  second.focus()
+  await click(second)
+  await act(async()=>gate.resolve())
+  assert.equal(h.read().state,'editing')
+  assert.ok(h.peer(2).hasAttribute('open'))
+  assert.ok(h.shadow.activeElement===second)
+})
+
+test('a second card owns its withdrawal and keeps shortcut keys out of the host',async t=>{
+  const h=await room(t)
+  h.other('save',2);h.other('queue',2);await h.poll()
+  const second=h.peer(2)
+  await click(second.querySelector('summary'))
+  const cancel=button(second,'撤回交卷')
+  let escaped=false
+  h.shadow.addEventListener('keydown',()=>{escaped=true})
+  for(const k of ['2','ArrowDown','Enter'])await key(cancel,k)
+  assert.equal(escaped,false)
+  await click(cancel)
+  assert.equal(h.read(2).state,'editing')
+  assert.equal(h.read().state,'editing')
+  assert.deepEqual(h.writes,['cancel'])
+})
+
+test('a paused classroom can see and withdraw a queue before its first claim',async t=>{
+  const h=await room(t,'queued',true)
+  await h.poll()
+  assert.ok(button(h.shadow,'撤回交卷'))
+  assert.deepEqual(h.writes,[])
+  await h.use('撤回交卷')
+  await act(async()=>h.models.store.publish({routable:true}))
+  await h.poll()
+  assert.deepEqual(h.writes,['cancel'])
+  assert.equal(h.read().state,'editing')
+  assert.deepEqual(h.read().value,answer)
+  assert.equal(h.prompts.length,0)
+})

@@ -202,6 +202,9 @@ export interface QuestionDockProps {
 	imageDraft?: ClipboardImageDraft;
 	hasPendingInput?: (question: QuestionData) => boolean;
 	preparing?: boolean;
+	/** A shared answer is reserved or needs review. Keep its live reader,
+	 * selection and draft mounted until the same question is editable again. */
+	frozen?: boolean;
 	/** Restore only this call's unconfirmed submission after recovery. */
 	initialDraft?: QuestionFormDraft;
 	draftReview?: DraftReview;
@@ -249,6 +252,7 @@ export function QuestionDock({
 	imageDraft,
 	hasPendingInput,
 	preparing,
+	frozen = false,
 	initialDraft,
 	draftReview,
 	onResolveDraft,
@@ -343,13 +347,14 @@ export function QuestionDock({
 					toolCallId={toolCallId}
 					input={parsed}
 					phase={phase}
-					active={active}
+					active={active && !frozen}
 					onSubmit={onSubmit}
 					classroomActions={classroomActions}
 					onPrepareSubmission={onPrepareSubmission}
 					imageDraft={imageDraft}
 					hasPendingInput={hasPendingInput}
-					preparing={preparing}
+					preparing={preparing || frozen}
+					frozen={frozen}
 					initialDraft={restoring ? undefined : initialDraft}
 					onSaveDraft={restoring ? undefined : onSaveDraft}
 					onEscape={onEscape}
@@ -448,6 +453,7 @@ function QuestionDockForm({
 	imageDraft,
 	hasPendingInput,
 	preparing,
+	frozen = false,
 	initialDraft,
 	onSaveDraft,
 	onEscape,
@@ -552,7 +558,7 @@ function QuestionDockForm({
 	const configured = preferredIndex < 0 ? DEFAULT_CONFIDENCE_INDEX : preferredIndex;
 	const [chosen, setConfIdx] = useState(initialDraft?.confidenceIndex ?? (preference === null ? undefined : configured));
 	const confIdx = chosen ?? configured;
-	if (chosen === undefined && preference !== null) setConfIdx(confIdx);
+	if (!frozen && chosen === undefined && preference !== null) setConfIdx(confIdx);
 	const snapshot = useRef(onSaveDraft);
 	snapshot.current = onSaveDraft;
 	const hasDraftSnapshot = useRef(!!initialDraft);
@@ -598,6 +604,7 @@ function QuestionDockForm({
 		// Released while a teach check sits unrevealed (owner 2026-10-03):
 		// the reading-thinking field owns dictated speech during the reading.
 		dictationClaim,
+		frozen,
 	);
 
 	const toggle = (idx: number) => setSel(toggleOption(selectMode, sel, idx));
@@ -953,8 +960,8 @@ function QuestionDockForm({
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
 				<ConfidenceControl label={dshCourse ? uiText("把握度") : uiText("Confidence")} ariaLabel={dshCourse ? uiText("你有多大把握选对了") : "Confidence — the probability your selected answer is correct"}
 					title={uiText("The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→.")}
-					value={CONFIDENCE_STOPS[confIdx]!} disabled={sel.dontKnow}
-					onChange={value => setConfIdx(CONFIDENCE_STOPS.indexOf(value))} />
+					value={CONFIDENCE_STOPS[confIdx]!} disabled={frozen || sel.dontKnow}
+					onChange={value => { if (!frozen) setConfIdx(CONFIDENCE_STOPS.indexOf(value)); }} />
 			</div>
 	) : null;
 
@@ -986,7 +993,7 @@ function QuestionDockForm({
 					const letter = optionBadgeLetter(displayedOptionLetter(qd.optionOrder, i + 1), opt.label);
 					return (
 						<QuestionOptionRow key={opt.value} multiple={qd.mode === "multi-select"} selected={isSel}
-							highlighted={i === kbdIdx} letter={letter} data-kbdrow={i} onClick={() => toggle(i)}
+							highlighted={!frozen && i === kbdIdx} letter={letter} data-kbdrow={i} disabled={frozen} onClick={() => toggle(i)}
 							className="transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985] motion-reduce:transition-none motion-reduce:active:scale-100">
 								<HostMarkdown className="lh-question-text" text={opt.label} passiveLinks />
 								{kind !== "quiz" && opt.description && (
@@ -1006,6 +1013,7 @@ function QuestionDockForm({
 				{kind === "quiz" && (
 					<button
 						type="button"
+						disabled={frozen}
 						onClick={(e) => {
 							if (rippleEnabled) spawnRipple(e.currentTarget, e.clientX, e.clientY);
 							setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
@@ -1018,7 +1026,7 @@ function QuestionDockForm({
 							QC_OPTION_ROW, "border-dashed transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.985] motion-reduce:transition-none motion-reduce:active:scale-100",
 							rippleEnabled && "relative overflow-hidden",
 							sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
-							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
+							!frozen && kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
 						)}
 					>
 						<QuestionOptionMark multiple={false} selected={sel.dontKnow} />
@@ -1032,7 +1040,8 @@ function QuestionDockForm({
 						aria-checked={sel.otherSelected}
 						data-testid="other-option"
 						data-kbdrow={optionCount}
-						onClick={selectOther}
+						aria-disabled={frozen || undefined}
+						onClick={frozen ? undefined : selectOther}
 						className={cn(
 							QC_OPTION_ROW,
 							sel.otherSelected ? "border-primary bg-accent" : "border-dashed hover:bg-accent/50",
@@ -1042,6 +1051,7 @@ function QuestionDockForm({
 						<QuestionOptionMark multiple={qd.mode === "multi-select"} selected={sel.otherSelected} />
 						<PathInput
 							ref={otherInputRef}
+							readOnly={frozen}
 							singleLine
 							value={other}
 							onValueChange={(value) => {
@@ -1159,10 +1169,11 @@ function QuestionDockForm({
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						{dshCourse ? qd.mode === "text" ? uiText("你的回答") : uiText("你的思路") : qd.mode === "text" ? uiText("Your answer") : uiText("YOUR THINKING")}
 					</div>
-					<LearnerImageStrip clipboard={clipboard} />
+					<LearnerImageStrip clipboard={clipboard} locked={frozen} />
 					{qd.mode === "text" ? (
 						<PathInput
 							ref={answerRef}
+							readOnly={frozen}
 							onPasteImages={clipboard.onPasteImages}
 							value={text}
 							onValueChange={(value) => {
@@ -1203,6 +1214,7 @@ function QuestionDockForm({
 						<PathInput
 							onPasteImages={clipboard.onPasteImages}
 							ref={thinkingRef}
+							readOnly={frozen}
 							value={thinking}
 							onValueChange={(value) => {
 								thinkingTextRef.current = value;

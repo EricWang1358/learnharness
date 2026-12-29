@@ -20,9 +20,9 @@ function writable(row){return row.state==='empty'||row.state==='editing'}
 
 export function answerLink(notify){
   let config,active=false,tail=Promise.resolve(),reading=false
-  let own,conflict=false,failed=false,items=[],claiming,ack,installing
+  let own,waiting,conflict=false,failed=false,items=[],claiming,ack,installing
   function update(){
-    if(active)notify({own,conflict,failed,items})
+    if(active)notify({own:waiting??own,conflict,failed,items})
   }
   function serial(fn){
     const task=tail.then(async()=>{
@@ -44,6 +44,7 @@ export function answerLink(notify){
   }
   async function reconcile(row){
     if(!active||!row)return
+    waiting=undefined
     // A v1 draft under review has no trusted mapping to this card. Still
     // expose the shared revision and allow withdrawal of a queued hand-in.
     // Do not adopt, acknowledge or publish either version until re-bound.
@@ -67,14 +68,19 @@ export function answerLink(notify){
       conflict=!!local&&!clean
     }else if(row.state==='empty'||sameAnswer(local,row.value)){
       conflict=false
+      // A synchronous host can rebind inside replace(), before installing
+      // is assigned. The next matching read also acknowledges that render.
+      if(installing&&sameAnswer(local,installing.value))installing=undefined
       await remember(row)
     }else if(clean && !config.paused){
       conflict=config.replace(row.value)===false
       if(!conflict){ack=undefined;installing=row}
-    }else if(!clean && (conflict||!prior||prior.rev!==row.rev)){
+    }else if(!clean && (conflict||!prior||prior.rev!==row.rev||!writable(row))){
       conflict=true
     }else if(clean && config.paused){
-      // Don't lose the base of a paused editor before it can adopt the peer.
+      // Show an incoming hand-in, including the option to withdraw, without
+      // treating its value as the base of an editor that cannot adopt it yet.
+      if(!writable(row))waiting=row
       own=prior
     }
     update()
@@ -106,7 +112,7 @@ export function answerLink(notify){
     return !!result.ok
   }
   async function save(){
-    if(!active||config.reviewLocal||!own||!writable(own)||conflict||installing)return false
+    if(!active||config.reviewLocal||waiting||!own||!writable(own)||conflict||installing)return false
     const value=config.value
     if(!value||sameAnswer(value,own.value)){await remember(own);return true}
     return write('save',own,value)
@@ -129,7 +135,7 @@ export function answerLink(notify){
     items=result.items
     await reconcile(result.own)
     update()
-    if(!active||config.reviewLocal||!own||conflict||installing)return
+    if(!active||config.reviewLocal||waiting||!own||conflict||installing)return
     if(own.state==='queued' && allowQueue && !config.paused && !config.privateInput && sameAnswer(config.value,own.value)){
       const value=own.value
       if(!await write('claim',own,value))return
@@ -161,7 +167,7 @@ export function answerLink(notify){
       const submitted=value??config.value??blankAnswer()
       return serial(async()=>{
         if(!own)await load(false)
-        if(!active||!own||conflict||installing||!writable(own))return false
+        if(!active||waiting||!own||conflict||installing||!writable(own))return false
         if(config.reviewLocal&&own.state!=='empty')return false
         if(!sameAnswer(config.value??blankAnswer(),submitted))return false
         if(!await write('claim',own,submitted))return false
@@ -204,7 +210,7 @@ export function answerLink(notify){
         const result=await call({op,id:row.id,base:row.rev,value,...(op==='save'&&{edited:true})})
         if(result.row?.id!==row.id)throw Error('草稿已变更')
         if(active){
-          if(own?.id===row.id)await reconcile(result.row)
+          if((waiting??own)?.id===row.id)await reconcile(result.row)
           else items=items.map(item=>item.id===row.id?result.row:item)
           update()
         }
