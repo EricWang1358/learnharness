@@ -105,14 +105,25 @@ async function mount(t: TestContext, language: "en" | "zh", selected: boolean | 
 
 test("Main opens the registered workspace heatmap and returns to the lesson without a navigation", async t => {
 	const calls: object[] = [];
-	const { get, navigation } = await mount(t, "zh", null, async payload => {
+	const { get, navigation, count } = await mount(t, "zh", null, async payload => {
 		calls.push(payload);
 		return Response.json({ today: "2024-03-01", zone: "Asia/Shanghai", ignored: 0,
 			hours: [{ day: "2024-02-29", hour: 18, channel: "desktop", total: 4, correct: 3, ungraded: 0 }] });
 	});
 	assert.deepEqual(calls, [{ action: "learning-heatmap", space: target.id }]);
 	assert.equal(get('[data-testid="heatmap-total"]')?.textContent, "4");
-	assert.ok(get('[data-day="2024-02-29"]'));
+	assert.equal(count(".hm-month [data-date]"), 29);
+	assert.equal(count(".hm-month > span:nth-child(-n+7)"), 7);
+	assert.ok(get('.hm-month [data-date="2024-02-29"][aria-pressed="true"]'));
+	assert.equal(get(".hm-hour-title span")?.textContent, "峰值 18:00 · 4 次");
+	assert.equal(get(".hm-map"), null);
+	const terrain = get<HTMLButtonElement>('.hm-tabs[aria-label="视图"] button:nth-child(2)');
+	assert.ok(terrain);
+	await act(async () => terrain.click());
+	assert.equal(get(".hm-map")?.getAttribute("data-elevation"), "70");
+	assert.ok(get('.hm-picked[data-day="2024-02-29"]'));
+	assert.equal(count(".hm-rail"), 0);
+	assert.equal(calls.length, 1);
 	await act(async () => get('[aria-label="关闭学习热力图"]')!.click());
 	assert.equal(get('[data-testid="learning-heatmap"]'), null);
 	assert.deepEqual(navigation, []);
