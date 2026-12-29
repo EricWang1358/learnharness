@@ -6,6 +6,7 @@ import {answerLink,sameAnswer} from '../../dsh-plugin/src/answer-link.js'
 import {draftTextLimit} from '../../dsh-plugin/src/answer-limits.js'
 import {peerEdits} from '../../dsh-plugin/src/peer-edits.js'
 import {AnswerStem} from './answer-stem'
+import {useAnswerText} from './answer-text'
 
 const action={padding:'4px 10px',border:'1px solid #8994a566',borderRadius:7,background:'transparent',color:'inherit',cursor:'pointer'}
 const line={display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBlock:6}
@@ -93,6 +94,16 @@ function DisclosureChevron(){
   return <svg className="peer-chevron" aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5">
     <path d="m3.75 6 4.25 4.25L12.25 6" strokeLinecap="round" strokeLinejoin="round"/>
   </svg>
+}
+
+// A receipt can replace just the textarea with a conflict panel. Tie the
+// temporary IME state and poll pause to the field, not the persistent card.
+function PeerInput({row,link,value,update,submitting}){
+  const field=row.card.options.length?'thinking':'text'
+  const input=useAnswerText(value[field],next=>update({[field]:next}),link.holdInput)
+  return <textarea id={'peer-'+row.id} className="block max-h-36 w-full resize-y bg-transparent px-3 py-2 text-base"
+    rows={2} readOnly={submitting} maxLength={draftTextLimit} placeholder={row.card.options.length?'你是怎么想的？':'写下你的回答…'}
+    {...input}/>
 }
 
 // A foreign answer is edited against the revision the learner actually saw.
@@ -214,10 +225,7 @@ function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed,failed}){
     {!conflict&&row.state==='editing'&&<div className="peer-input border-t p-1.5">
       <div className="answer-box rounded-xl border">
         <label className="block px-3 pt-2 text-xs" htmlFor={'peer-'+row.id}>{card.options.length?'你的思路':'你的回答'}</label>
-        <textarea id={'peer-'+row.id} className="block max-h-36 w-full resize-y bg-transparent px-3 py-2 text-base"
-          rows={2} readOnly={submitting} maxLength={draftTextLimit} placeholder={card.options.length?'你是怎么想的？':'写下你的回答…'}
-          value={card.options.length?value.thinking:value.text}
-          onChange={e=>update({[card.options.length?'thinking':'text']:e.target.value})}/>
+        <PeerInput row={row} link={link} value={value} update={update} submitting={submitting}/>
         {review&&<p ref={prompt} tabIndex={-1} className="peer-confirm px-3 text-sm" role="status">{origin(row)}打开后会按此版本交卷。领卷前可撤回。</p>}
         <div className="quiz-actions flex flex-wrap items-center gap-2 p-1">
           {edit&&<button type="button" className="px-2 py-1" disabled={busy} onClick={()=>void commit('save')}>保存草稿</button>}
@@ -262,11 +270,14 @@ export function useAnswerExchange(config){
     }
   },[link,enabled,buffer,lifetime])
   const local=JSON.stringify(value)
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!enabled||!native||!local)return
+    // Desktop may stop the backend before pagehide. Send the current edit
+    // while it can still be saved, coalescing behind any outstanding write.
+    if(config.liveSave&&lifetime?.dirty)link.saveLatest()
     const timer=setTimeout(()=>void link.flush(),210)
     return ()=>clearTimeout(timer)
-  },[link,enabled,native,local])
+  },[link,enabled,native,local,lifetime,config.liveSave])
   const active=enabled&&state?.link===link?state:undefined
   const {items=[],pending,failed,conflict,withdrawFailedIds=[]}=active??{}
   // A paused classroom has seen the revision but has not installed it.
@@ -319,6 +330,6 @@ export function useAnswerExchange(config){
         <button type="button" style={action} onClick={()=>buffer.set(id)}>确认丢弃本地修改</button>
       </div>)}
     </section>
-  return {panel,answering,blocked,reviewing,receipt,claim:enabled?link.claim:async()=>true,release:link.release,
+  return {panel,answering,blocked,reviewing,receipt,editBase:link.editBase,holdInput:link.holdInput,claim:enabled?link.claim:async()=>true,release:link.release,
     prepareClose:link.prepareClose}
 }

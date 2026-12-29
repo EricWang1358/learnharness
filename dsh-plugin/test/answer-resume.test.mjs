@@ -16,20 +16,22 @@ const button=(root,name)=>[...root.querySelectorAll('button')].find(el=>el.textC
 
 // Use the shipped client in the real classroom dialog. The synthetic host
 // keeps edits by revision. Detaching a renderer must not dispose this state.
-async function lesson(t,{peer=false,question=multi,value=answer,queued=false,legacy,empty=false,beforeSave,beforeClaim,locks}={}){
+async function lesson(t,{peer=false,desktop=false,question=multi,value=answer,queued=false,legacy,empty=false,beforeSave,beforeClaim,locks}={}){
   const q={...extractQuestion(question),id:2}
   const card={stem:q.stem,options:q.choices.map(c=>c.text),confidence:true,canSkip:true,multi:q.multiple}
   const id='a'.repeat(64)
   let row={id,rev:'r1',card,value,state:queued?'queued':'editing',channel:peer?'desktop':'plugin'}
   if(empty)row={id,rev:null,card,state:'empty',channel:'plugin'}
-  const commands=[],delayed=new Set(),polls=new Set()
+  const commands=[],delayed=new Map(),polls=new Set()
   let disconnected=false
   const timers={
+    // desktopSurface reads the host signature from the VM's globalThis.
+    ...(desktop&&{globalThis:{window:{navigator:{userAgent:'Chrome/145.0.0 Electron/40.0.0'}}}}),
     setInterval(fn){polls.add(fn);return fn},
     clearInterval(id){polls.delete(id)},
     setTimeout(fn,ms,...args){
       if(ms!==210&&ms!==320)return setTimeout(fn,ms,...args)
-      delayed.add(fn)
+      delayed.set(fn,ms)
       return fn
     },
     clearTimeout(id){if(!delayed.delete(id))clearTimeout(id)},
@@ -59,13 +61,98 @@ async function lesson(t,{peer=false,question=multi,value=answer,queued=false,leg
   if(legacy)app.localStorage.setItem(key,JSON.stringify(legacy))
   if(!peer)await act(async()=>journal.publish({entries:[...journal.getSnapshot().entries,teacher(question)]}))
   const poll=()=>act(async()=>{for(const tick of [...polls])tick()})
-  const save=()=>act(async()=>{for(const fn of [...delayed]){delayed.delete(fn);fn()}})
+  const save=ms=>act(async()=>{
+    for(const [fn,delay] of [...delayed])if(ms===undefined||ms===delay){delayed.delete(fn);fn()}
+  })
   const read=()=>app.localStorage.getItem(key)
   const writes=()=>commands.filter(c=>c.op!=='list')
   const choose=i=>click(app.shadow.querySelector('.quiz [data-kbdrow="'+i+'"]'))
   const replace=patch=>{row={...row,rev:'remote',...patch}}
   return {...app,poll,save,read,writes,commands,current:()=>row,choose,replace,disconnect:value=>{disconnected=value}}
 }
+
+for(const desktop of [true,false]){
+  test((desktop?'Electron sends the first edit immediately':'Web waits for debounce')+' and coalesces input under load',async t=>{
+    const gate=Promise.withResolvers()
+    const h=await lesson(t,{desktop,beforeSave:()=>gate.promise})
+    assert.equal(h.shadow.host.hasAttribute('data-desktop'),desktop)
+    const field=h.shadow.querySelector('#lh-answer')
+    // React in LinkeDOM observes the textarea via the legacy keyup adapter.
+    Object.assign(field,{attachEvent(){},detachEvent(){}})
+    await act(async()=>field.dispatchEvent(new window.Event('focusin',{bubbles:true})))
+    const type=text=>act(async()=>{
+      field.textContent=text
+      field.dispatchEvent(new window.Event('keyup',{bubbles:true}))
+    })
+    assert.equal(h.writes().length,0)
+    try{
+      await type('先试除')
+      assert.equal(JSON.parse(h.read()).thought,'先试除')
+      assert.equal(h.writes().length,desktop?1:0)
+      for(let i=1;i<=20;i++)await type('先试除再验算 '+i)
+      await h.choose(0)
+      await type('')
+      assert.equal(h.writes().length,desktop?1:0)
+    }finally{await act(async()=>gate.resolve())}
+    assert.equal(h.writes().length,desktop?2:0)
+    await h.save(210)
+    assert.equal(h.writes().length,desktop?2:1)
+    assert.deepEqual(h.current().value,{...answer,picks:[],thinking:''})
+    await h.choose(2)
+    assert.equal(h.writes().length,desktop?3:1)
+    await h.save(210)
+    assert.deepEqual(h.current().value.picks,[2])
+    assert.deepEqual(h.writes().map(c=>c.op),desktop?['save','save','save']:['save','save'])
+    assert.equal(h.prompts.length,0)
+  })
+}
+
+test('an immediate desktop undo follows its outstanding first save even before debounce',async t=>{
+  const gate=Promise.withResolvers()
+  const h=await lesson(t,{desktop:true,beforeSave:()=>gate.promise})
+  await h.choose(2)
+  await h.choose(2)
+  assert.equal(h.writes().length,1)
+  await act(async()=>gate.resolve())
+  assert.deepEqual(h.current().value.picks,[0])
+  await h.save(210)
+  assert.deepEqual(h.writes().map(c=>c.op),['save','save'])
+  assert.equal(h.prompts.length,0)
+})
+
+for(const leave of [true,false])test('undoing before debounce acknowledges the local ticket without another write, leave: '+leave,async t=>{
+  const h=await lesson(t)
+  await h.choose(1)
+  await h.choose(1)
+  const edited=JSON.parse(h.read())
+  assert.deepEqual(edited.picks,['A'])
+  if(leave)await h.click('乙')
+  else await h.save(210)
+  assert.deepEqual(h.writes(),[])
+  const marks=new Map(JSON.parse(h.localStorage.getItem('lh.answer.synced.'+JSON.stringify(['ws','C:/Synthetic','甲']))))
+  assert.equal(marks.get(2),edited.revision)
+  assert.equal(h.prompts.length,0)
+})
+
+test('Electron submits the latest selection once after an in-flight first save',async t=>{
+  const gate=Promise.withResolvers()
+  const h=await lesson(t,{desktop:true,empty:true,beforeSave:()=>gate.promise})
+  await h.choose(0)
+  assert.deepEqual(h.writes().map(c=>c.op),['save'])
+  await h.choose(2)
+  const accepted=h.pause('甲','prompt')
+  await act(async()=>h.shadow.querySelector('.quiz form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true})))
+  assert.equal(h.prompts.length,0)
+  await act(async()=>gate.resolve())
+  assert.equal(h.prompts.length,1)
+  assert.match(h.prompts[0].content[0].text,/选择：A\. 2；C\. 4/u)
+  await act(async()=>accepted.resolve({ok:true,value:{accepted:true}}))
+  await h.save(210)
+  assert.deepEqual(h.writes().map(c=>c.op),['save','claim'])
+  assert.deepEqual(h.current().value.picks,[0,2])
+  assert.equal(h.current().state,'sending')
+  assert.equal(h.prompts.length,1)
+})
 
 test('a loaded shared answer is not a local edit after a failed background read',async t=>{
   const h=await lesson(t)
@@ -281,6 +368,44 @@ for(const legacy of [{question:'未发送的追问',confidence:90},{thought:'独
     assert.equal(h.read(),JSON.stringify(legacy))
   })
 }
+
+test('a peer conflict replacing an IME editor releases the pause and drops only its candidate',async t=>{
+  const gate=Promise.withResolvers()
+  const h=await lesson(t,{peer:true,beforeSave:()=>gate.promise})
+  const field=()=>h.shadow.querySelector('[data-testid="shared-answer"] textarea')
+  // React's LinkeDOM adapter observes textarea changes on keyup.
+  async function type(input,text,isComposing){
+    Object.assign(input,{attachEvent(){},detachEvent(){}})
+    await act(async()=>input.dispatchEvent(new window.Event('focusin',{bubbles:true})))
+    await act(async()=>{
+      input.textContent=text
+      input.dispatchEvent(Object.assign(new window.Event('keyup',{bubbles:true}),{isComposing}))
+    })
+  }
+  await click(h.shadow.querySelector('[data-peer-choice="1"]'))
+  await h.save(320)
+  try{
+    assert.equal(h.writes().length,1)
+    await type(field(),'逐项排除zhong',true)
+    const count=h.commands.length
+    await h.poll()
+    assert.equal(h.commands.length,count)
+    h.replace({value:{...answer,thinking:'远端思路'}})
+  }finally{await act(async()=>{gate.resolve();await new Promise(resolve=>setImmediate(resolve))})}
+  // The in-flight save replaced the field without a compositionend event.
+  assert.ok(!field())
+  assert.match(h.shadow.querySelector('.answer-exchange').textContent,/逐项排除/u)
+  await click(button(h.shadow,'载入共享版本'))
+  assert.equal(field().defaultValue,'远端思路')
+  const count=h.commands.length
+  await h.poll()
+  assert.ok(h.commands.length>count)
+  await type(field(),'继续作答',false)
+  await h.save(320)
+  assert.deepEqual(h.current().value,{...answer,thinking:'继续作答'})
+  assert.deepEqual(h.writes().map(c=>c.op),['save','save','save'])
+  assert.equal(h.prompts.length,0)
+})
 
 for(const path of ['switch','close','confirm then close','after autosave']){
   test('a Main multi-select edit survives '+path+' without an implicit hand-in',async t=>{

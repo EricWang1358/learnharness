@@ -20,7 +20,7 @@ function writable(row){return row.state==='empty'||row.state==='editing'}
 
 export function answerLink(notify){
   let config,active=false,tail=Promise.resolve(),reading=false,skipPoll,closing=0,failures=0,visit=0
-  let own,pending,conflict=false,failed=false,items=[],claiming,ack,installing,accepts
+  let own,pending,conflict=false,failed=false,items=[],claiming,ack,installing,accepts,nextSave,composition
   const actions=new Set(),withdrawals=new Map()
   function update(){
     if(!active)return
@@ -44,7 +44,13 @@ export function answerLink(notify){
     return task
   }
   async function remember(row){
-    if(!active||!row?.value||row.rev===ack||!sameAnswer(config.value,row.value))return
+    if(!active||!row?.value||!sameAnswer(config.value,row.value))return
+    if(row.rev===ack){
+      // Undo within the debounce interval still created a new local ticket.
+      // Acknowledge it without advancing the shared revision or hashing again.
+      if(config.lifetime?.dirty)config.onSynced?.(row.value,row.rev)
+      return
+    }
     ack=row.rev
     config.onSynced?.(row.value,row.rev)
     try{
@@ -68,9 +74,13 @@ export function answerLink(notify){
     }
     const prior=own
     const local=config.value
+    // An interrupted local edit can resume only from the exact revision
+    // it was typed against. A changed revision (even A → B → A) needs review.
+    const base=!prior&&local&&config.lifetime?.pendingBase?.(local)
+    const resume=base&&row.state==='editing'&&row.rev&&base.id===row.id&&base.rev===row.rev
     const clean=!local||sameAnswer(row.value,local)||sameAnswer(prior?.value,local)&&!conflict||
-      !prior&&await known(config.scope,row,local)
-    if(!active)return
+      !prior&&!base&&await known(config.scope,row,local)
+    if(!active||composition&&!config.parked)return
     if(config.reviewLocal||!sameAnswer(local,config.value))return reconcile(row)
     own=row
     if(row.state==='closed'){
@@ -86,7 +96,7 @@ export function answerLink(notify){
     }else if(clean && !config.paused){
       conflict=config.replace(row.value)===false
       if(!conflict){ack=undefined;installing=row}
-    }else if(!clean && (conflict||!prior||prior.rev!==row.rev||!writable(row))){
+    }else if(!clean && !resume && (conflict||!prior||prior.rev!==row.rev||!writable(row))){
       conflict=true
     }else if(clean && config.paused){
       // A paused form still belongs to its previous revision. Display the
@@ -122,6 +132,8 @@ export function answerLink(notify){
     if(result.ok && op!=='release'){
       own=result.row
       conflict=false
+      if(op==='save'&&own.state==='editing'&&own.rev&&sameAnswer(own.value,value)&&!sameAnswer(value,config.value))
+        config.lifetime?.advance?.(row,own)
       await remember(own)
       update()
     }else await reconcile(result.row)
@@ -133,6 +145,10 @@ export function answerLink(notify){
     const value=config.value
     if(!value||sameAnswer(value,own.value)){await remember(own);return true}
     return write('save',own,value)
+  }
+  function editBase(){
+    if(active&&!config.parked&&!config.reviewLocal&&!conflict&&!pending&&!installing&&own&&writable(own))
+      return {id:own.id,rev:own.rev}
   }
   async function release(unsent=false){
     const ticket=claiming
@@ -149,25 +165,25 @@ export function answerLink(notify){
     // An explicit click can supersede a background read. Do not wait for
     // stale I/O or apply its result after the user's revision has changed.
     const opened=visit
-    if(allowQueue&&(actions.size||closing||config.parked))return
+    if(allowQueue&&(actions.size||closing||config.parked||composition))return
     let result
     if(allowQueue){
       const skipped=new Promise(resolve=>{skipPoll=resolve})
       try{result=await Promise.race([request({op:'list'}),skipped])}
       finally{skipPoll=undefined}
     }else result=await request({op:'list'})
-    if(!active||!result||opened!==visit)return
+    if(!active||!result||opened!==visit||allowQueue&&composition)return
     if(!Array.isArray(result.items))throw Error('草稿格式错误')
     failed=false
     items=config.parked?[]:result.items
     await reconcile(result.own)
     update()
-    if(!active||opened!==visit||(allowQueue&&closing)||config.reviewLocal||pending||!own||conflict||installing||
+    if(!active||opened!==visit||(allowQueue&&(closing||composition))||config.reviewLocal||pending||!own||conflict||installing||
       actions.has(own.id)||withdrawals.has(own.id))return
     if(own.state==='queued' && allowQueue && !closing && !config.paused && !config.privateInput && sameAnswer(config.value,own.value)){
       const value=own.value
       if(!await write('claim',own,value))return
-      if(!active||opened!==visit||closing||config.reviewLocal||config.paused||config.privateInput||!sameAnswer(config.value,value)){
+      if(!active||opened!==visit||closing||composition||config.reviewLocal||config.paused||config.privateInput||!sameAnswer(config.value,value)){
         await release(true)
         return
       }
@@ -196,17 +212,36 @@ export function answerLink(notify){
     // UI callbacks and invalidate pending submit/claim work, even on A→B→A.
     park(value,rpc,validate,onSynced){
       if(!active||!value||config.reviewLocal)return false
+      nextSave=undefined
       visit++
       skipPoll?.()
       notify=undefined
       items=[]
       accepts??=validate
       config={scope:config.scope,parked:true,paused:true,privateInput:true,
-        value,rpc,onSynced,replace:()=>false}
+        value,rpc,onSynced,lifetime:{advance:config.lifetime?.advance},replace:()=>false}
       return true
     },
-    stop(){active=false;visit++;skipPoll?.()},
-    refresh,release:()=>release(),
+    stop(){active=false;visit++;nextSave=undefined;skipPoll?.()},
+    refresh,editBase,release:()=>release(),
+    holdInput(){
+      const ticket=composition={}
+      skipPoll?.()
+      return ()=>{if(composition===ticket)composition=undefined}
+    },
+    saveLatest(){
+      if(closing||nextSave||!editBase()||!config.value)return false
+      skipPoll?.()
+      // One dispatched save, at most one pending. Read the latest value at
+      // dispatch, including an undo to the previous acknowledged value.
+      const ticket=nextSave={}
+      void serial(()=>{
+        if(nextSave!==ticket)return
+        nextSave=undefined
+        return save()
+      })
+      return true
+    },
     flush(){return closing?Promise.resolve(false):serial(()=>own?save():load())},
     // Closing is a save barrier, never a request to take a queued exam.
     // Wait for any dispatched write and recheck the exact visible version.
@@ -225,7 +260,10 @@ export function answerLink(notify){
         if(!own||failed)await load(false)
         else if(!pending&&writable(own)&&!sameAnswer(own.value,config.value))await save()
         if(!current()||pending||installing)return false
-        if(own?.rev&&own.state!=='closed'&&sameAnswer(own.value,config.value))return true
+        if(own?.rev&&own.state!=='closed'&&sameAnswer(own.value,config.value)){
+          if(config.parked)config.onSynced?.(own.value,own.rev)
+          return true
+        }
         // An absent or incomplete acknowledgement must surface the retry UI.
         failed=true
         update()
@@ -234,6 +272,7 @@ export function answerLink(notify){
     },
     claim(value){
       if(!active||config.parked)return Promise.resolve(false)
+      nextSave=undefined
       const opened=visit
       const submitted=value??config.value??blankAnswer()
       return serial(async()=>{

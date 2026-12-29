@@ -7,6 +7,7 @@ import {Prose} from './prose.jsx'
 import {draftTextLimit} from './answer-limits.js'
 import {answerSelection} from './answer-selection.js'
 import {AnswerStem} from '../../components/dsh/answer-stem.jsx'
+import {useAnswerText} from '../../components/dsh/answer-text.ts'
 import {useQuestionColumns, useQuestionHistory} from './question-view.js'
 
 // Both the document listener and React controls receive these shortcuts.
@@ -45,8 +46,9 @@ function label(q) {
   return title+(q.multiple?' · 多选':' · 单选')
 }
 
-export function Question({q,draft,update,blocked,send,asking,setAsking,running,stop,frozen=false,accepted=false,repair,conflictPending,journal}) {
+export function Question({q,draft,update,holdInput,blocked,send,asking,setAsking,running,stop,frozen=false,accepted=false,repair,conflictPending,journal}) {
   const {picks,confidence,dontKnow,thought}=draft
+  const input=useAnswerText(thought,text=>{if(!frozen)update({thought:text})},holdInput)
   const [skip,setSkip]=useState(false)
   const [checking,setChecking]=useState(false)
   const dock=useRef()
@@ -163,7 +165,7 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
       <div className="answer-box">
         <label htmlFor="lh-answer">{q.choices.length?'你的思路':'你的回答'}</label>
         <textarea rows="1" id="lh-answer" maxLength={draftTextLimit} placeholder={q.choices.length?'你是怎么想的？':'写下你的回答…'}
-          value={thought} readOnly={frozen||!!repair} onChange={e=>{if(!frozen)update({thought:e.target.value})}} onKeyDown={e=>submitKey(e,submit)}/>
+          {...input} readOnly={frozen||!!repair} onKeyDown={e=>submitKey(e,submit)}/>
         <div className="quiz-actions">
           {skip?<><button type="button" className="danger" disabled={blocked||frozen} onClick={()=>void send(actionText('跳过',q),q)}>确认跳过</button>
             <button type="button" disabled={frozen} onClick={()=>setSkip(false)}>取消</button></>:<>
@@ -179,12 +181,13 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
   </section>
 }
 
-export function Discussion({q,draft,update,send,blocked,close,state,streaming,busy,running,stop,go,modal,warning,approval}) {
+export function Discussion({q,draft,update,holdInput,send,blocked,close,state,streaming,busy,running,stop,go,modal,warning,approval}) {
   const end=useRef(null)
   const panel=useRef(null)
   const field=useRef(null)
   const [reading,setReading]=useState(false)
   const canSend=!blocked&&!!draft.question.trim()
+  const input=useAnswerText(draft.question,text=>update({question:text}),holdInput)
   const turns=state.transcript.filter(row=>row.hintFor===q.id)
   useLayoutEffect(()=>{
     if(!reading)end.current.scrollTop=end.current.scrollHeight
@@ -243,7 +246,7 @@ export function Discussion({q,draft,update,send,blocked,close,state,streaming,bu
       <ArrowDown/>回到最新回复</button>}
     <form onSubmit={submit}>
       <textarea ref={field} autoFocus rows="3" aria-label="问主老师" maxLength={draftTextLimit} placeholder="哪里没想明白？"
-        value={draft.question} onChange={e=>update({question:e.target.value})} onKeyDown={e=>submitKey(e,submit)}/>
+        {...input} onKeyDown={e=>submitKey(e,submit)}/>
       <div className="actions">
         <button type="button" onClick={close}>继续答题</button>
         {(busy||warning)&&<button type="button" onClick={go}>{approval?'去 DSH 确认':'查看 DSH'}</button>}
