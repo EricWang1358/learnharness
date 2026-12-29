@@ -1,7 +1,7 @@
 /* Shared by the main window, the DSH launcher and the classroom ShadowRoot. */
 .hm-window,.hm-window.hm-window[open]{
   color:inherit;background:transparent;border:0;padding:0;margin:auto;
-  width:min(1100px,96vw);height:auto;max-width:none;max-height:94dvh;
+  width:min(1100px,96vw);height:fit-content;max-width:none;max-height:94dvh;
   border-radius:15px;box-shadow:0 18px 68px #0004;
   overflow:auto;overscroll-behavior:contain;-webkit-app-region:no-drag;
 }
