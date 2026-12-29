@@ -74,9 +74,9 @@
 .lhm .hm-block{cursor:pointer;transition:opacity .15s}
 .lhm .hm-cap text{font-size:14px;fill:var(--sub);font-weight:500;pointer-events:none}
 .lhm .hm-ice .hm-cap text,.lhm .hm-picked .hm-cap text{font-size:16px;font-weight:650;fill:#0b3659}
-.lhm .hm-picked .hm-cap path{fill:var(--ice-tip);stroke:var(--ice-line)}
-.lhm .hm-picked .hm-cap polygon{stroke:var(--pin)}
-.lhm .hm-hover .hm-cap :is(polygon,path){stroke:var(--accent);stroke-width:2}
+.lhm .hm-picked .hm-cap>path{fill:var(--ice-tip);stroke:var(--ice-line)}
+.lhm .hm-picked .hm-cap>polygon{stroke:var(--pin)}
+.lhm .hm-hover .hm-cap>:is(polygon,path){stroke:var(--accent);stroke-width:2}
 .lhm .hm-tag{color:var(--pin)}
 .lhm .hm-tag rect{fill:var(--paper);stroke:currentColor;stroke-opacity:.58}
 .lhm .hm-tag text{fill:var(--ink);font-size:15px;font-weight:550}

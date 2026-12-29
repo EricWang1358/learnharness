@@ -48,21 +48,47 @@ function bevel(plate){
 
 function Glass({id}){
   return <defs>
-    <linearGradient id={id+'-left'} x1="0" y1="1" x2=".2" y2="0">
-      <stop stopColor="#387ee8" stopOpacity=".47"/>
-      <stop offset=".74" stopColor="#63c2ff" stopOpacity=".72"/>
-      <stop offset="1" stopColor="#c6f7ff" stopOpacity=".92"/>
+    <linearGradient id={id+'-left'} x1="0" y1="0" x2=".66" y2="1">
+      <stop stopColor="#daffff"/>
+      <stop offset=".19" stopColor="#6eecff" stopOpacity=".89"/>
+      <stop offset=".62" stopColor="#259bfa" stopOpacity=".66"/>
+      <stop offset="1" stopColor="#335bff" stopOpacity=".76"/>
     </linearGradient>
-    <linearGradient id={id+'-right'} x1=".9" y1="1" x2=".65" y2="0">
-      <stop stopColor="#214cb5" stopOpacity=".52"/>
-      <stop offset=".78" stopColor="#228bf1" stopOpacity=".63"/>
-      <stop offset="1" stopColor="#79d5ff" stopOpacity=".92"/>
+    <linearGradient id={id+'-right'} x1=".3" y1="0" x2=".52" y2="1">
+      <stop stopColor="#9de7ff"/>
+      <stop offset=".36" stopColor="#096bd4" stopOpacity=".85"/>
+      <stop offset=".8" stopColor="#1344c9" stopOpacity=".61"/>
+      <stop offset="1" stopColor="#539fff" stopOpacity=".83"/>
     </linearGradient>
-    <linearGradient id={id+'-cap'} x1=".1" y1="0" x2=".86" y2="1">
-      <stop stopColor="#f1feff"/>
-      <stop offset=".44" stopColor="#aeebff"/>
-      <stop offset="1" stopColor="#65baff"/>
+    <linearGradient id={id+'-cap'} x1=".12" y1=".1" x2=".86" y2=".91">
+      <stop stopColor="#71f4ff"/>
+      <stop offset=".35" stopColor="#efffff"/>
+      <stop offset=".65" stopColor="#a6dcff"/>
+      <stop offset=".94" stopColor="#b4a0ff"/>
+      <stop offset="1" stopColor="#ffcbf2"/>
     </linearGradient>
+    <linearGradient id={id+'-fire'} x1="0" y1=".85" x2="1" y2=".1">
+      <stop stopColor="#2b64ff" stopOpacity="0"/>
+      <stop offset=".22" stopColor="#2decff"/>
+      <stop offset=".38" stopColor="#ddffff"/>
+      <stop offset=".46" stopColor="#fff2a3"/>
+      <stop offset=".54" stopColor="#ff9580"/>
+      <stop offset=".63" stopColor="#fa71ff"/>
+      <stop offset=".77" stopColor="#9562ff"/>
+      <stop offset="1" stopColor="#459bff" stopOpacity=".22"/>
+    </linearGradient>
+    <linearGradient id={id+'-flash'} x1=".1" y1=".95" x2=".76" y2="0">
+      <stop stopColor="#5b57ff"/>
+      <stop offset=".41" stopColor="#10dfff"/>
+      <stop offset=".66" stopColor="#fff" stopOpacity=".84"/>
+      <stop offset="1" stopColor="#6bcdff" stopOpacity="0"/>
+    </linearGradient>
+    <radialGradient id={id+'-glint'}>
+      <stop stopColor="white"/>
+      <stop offset=".18" stopColor="#fbffff" stopOpacity=".9"/>
+      <stop offset=".49" stopColor="#64edff" stopOpacity=".41"/>
+      <stop offset="1" stopColor="#3d8eff" stopOpacity="0"/>
+    </radialGradient>
     <linearGradient id={id+'-edge'} x1="0" y1="0" x2="0" y2="1">
       <stop stopColor="#f4ffff"/>
       <stop offset="1" stopColor="#91ddff" stopOpacity=".12"/>
@@ -74,30 +100,72 @@ function Glass({id}){
   </defs>
 }
 
-function Block({tile,plate,unit,id,selected,hovered,onHover,obscures,hiddenLabel,future}){
-  const {date,x,y,height,count}=tile
-  const glass='url(#'+id+'-'
-  const sides=count>0&&plate.map((a,i)=>{
+// A unit square on each visible face maps to its projected parallelogram.
+// Facets stay fixed to the glass. Highlights shift with the viewing angle.
+function Facets({plate,unit,glass,height,day}){
+  return plate.map((a,i)=>{
     const b=plate[(i+1)%4]
-    if(b[0]>=a[0]-.01)return null
+    const width=a[0]-b[0]
+    if(width<.01)return null
     const top=raised(a,height),end=raised(b,height)
+    const phase=day*2.4+i*Math.PI/2
+    const flare=.5+.5*Math.cos(phase+width*3/(unit*.816))
+    const focus=point([.76+.11*Math.cos(phase),.53+.21*Math.sin(phase)])
+    const face=[width,a[1]-b[1],0,height,...end].map(num).join(' ')
     return <g key={i}>
-      <polygon points={points([top,end,b,a])} fill={glass+(b[1]>a[1]?'left)':'right)')}/>
+      <g transform={'matrix('+face+')'}>
+        <rect width="1" height="1" fill={glass+(i%2?'left)':'right)')}/>
+        <g transform={i%2?'translate(1 0) scale(-1 1)':undefined}>
+          <path d="M0 0L1 .08 .18 .46 0 .86Z" fill={glass+'flash)'} opacity=".51"/>
+          <path d={'M0 1L.32 .38 1 0 '+focus+'Z'} fill="#0a47c6" opacity=".18"/>
+          <path d={'M0 1L'+focus+' 1 .18V1Z'} fill={glass+'flash)'} opacity=".66"/>
+          <path d={'M0 .94L1 .14 '+focus+' .24 .84Z'} fill={glass+'fire)'} opacity={.27+.69*flare}/>
+          <path d={'M'+focus+'L1 0V1Z'} fill={glass+'fire)'} opacity={.94-.55*flare}/>
+          <path d={'M0 1L'+focus+' .19 .94Z'} fill="white" opacity={.23+.6*flare}/>
+          <path d="M0 0L.19 0 .04 .8 0 1Z" fill={glass+'edge)'} opacity=".7"/>
+        </g>
+      </g>
       <line x1={a[0]} x2={a[0]} y1={top[1]} y2={a[1]} stroke={glass+'edge)'} strokeOpacity=".86"/>
       <line x1={b[0]} x2={b[0]} y1={end[1]} y2={b[1]} stroke={glass+'edge)'} strokeOpacity=".58"/>
     </g>
   })
+}
+
+function Crown({plate,glass,unit,lit}){
+  return <>
+    <polygon points={points(plate)} fill={glass+'cap)'} stroke="var(--ice-rim)"
+      strokeWidth={lit?2:1} strokeLinejoin="round"/>
+    <g pointerEvents="none">
+      {plate.map((p,i)=>{
+        const next=plate[(i+1)%4]
+        const intensity=Math.max(0,(-p[0]*.8-p[1]*1.54)/unit)
+        return <g key={i}>
+          <polygon points={points([p,next,between(next,[0,0],.21),between(p,[0,0],.12)])}
+            fill={glass+(next[0]>p[0]?'flash)':'fire)')} opacity=".76"/>
+          {lit&&intensity>0&&<g transform={'translate('+point(p)+')'} opacity={Math.min(1,intensity*1.65)}>
+            <circle r="19" fill={glass+'glint)'}/>
+            <path d="M-15 0L-1 -1 0 -11 1 -1 15 0 1 1 0 11 -1 1Z" fill="white"/>
+          </g>}
+        </g>
+      })}
+    </g>
+  </>
+}
+
+function Block({tile,plate,unit,id,selected,hovered,onHover,obscures,hiddenLabel,future}){
+  const {date,x,y,height,count}=tile
+  const glass='url(#'+id+'-'
+  const day=Number(date.slice(-2))
   return <g transform={'translate('+num(x)+' '+num(y)+')'} data-day={date}
     className={'hm-block'+(count?' hm-ice':'')+(selected?' hm-picked':'')+(hovered?' hm-hover':'')}
     opacity={obscures ? .24 : future ? .46 : 1} onPointerEnter={onHover}>
     {count>0&&<ellipse rx={unit*.86} ry={unit*.39} cy="4" fill={glass+'pool)'} pointerEvents="none"/>}
     {count>0&&<polygon points={points(plate)} fill="var(--ice-base)" stroke="var(--ice-line)"/>}
-    {sides}
+    {count>0&&<Facets plate={plate} unit={unit} glass={glass} height={height} day={day}/>}
     <g className="hm-cap" transform={'translate(0 '+num(-height)+')'}>
-      {count?<polygon points={points(plate)} fill={selected?'var(--ice-tip)':glass+'cap)'}
-        stroke="var(--ice-rim)" strokeWidth={selected||hovered?2:1} strokeLinejoin="round"/>:
+      {count?<Crown plate={plate} glass={glass} unit={unit} lit={selected||hovered}/>:
         <path d={bevel(plate)} fill="var(--tile)" stroke="var(--tile-edge)" strokeWidth="1"/>}
-      {(!hiddenLabel||selected||hovered)&&<text textAnchor="middle" y="5">{Number(date.slice(-2))}</text>}
+      {(!hiddenLabel||selected||hovered)&&<text textAnchor="middle" y="5">{day}</text>}
     </g>
   </g>
 }
