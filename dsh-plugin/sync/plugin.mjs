@@ -153,19 +153,26 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
   const first=rows[0]
   const source=pluginSource(id)
   let detached=[], ignored=new Map()
+  const priorFeedback=new Map()
   const state=project(rows,entry=>detached.push(entry),(q,row,passed)=>{
     // The old parser consumed only the first verdict. Keep its exact
     // signature for the upgrade even if a later, genuine grade follows.
     if(!q.answer || ignored.has(q.id))return
     ignored.set(q.id,{verdict:digest(source+'/'+row.id),review:{
       time:clock(row.time),answer:learnerText(q.answer),outcome:passed?'independent':'incorrect'}})
-  },cache?.checkpoint)
+  },cache?.checkpoint,(q,raw)=>{
+    // Reproduce the shipped v3 cutoff from the original verified reply.
+    // The older field may have included a subsequent indented question.
+    const prior=raw.split(/\n(?=#{1,6} )/u,1)[0].trim()
+    if(prior!==q.feedback)priorFeedback.set(q.id,prior)
+  })
   // The teaching engine checks every scalar of the prefix before resuming.
   // Its callbacks then cover only the suffix. Preserve the first ignored
   // verdict per question and never mutate an earlier snapshot's audit data.
   const prior=cache?.checkpoint.offset ? old : undefined
   if(prior){
     detached=prior.detached.concat(detached)
+    for(const [id,text] of prior.priorFeedback)priorFeedback.set(id,text)
     const all=new Map(prior.ignored)
     for(const [id,entry] of ignored)if(!all.has(id))all.set(id,entry)
     ignored=all
@@ -220,7 +227,7 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
   // A new grade, retry or supplement can change an older attempt. Derive
   // all outcomes from current state, keeping only stable question digests.
   const ids=cache && new Map(prior?.ids)
-  if(cache)Object.assign(cache,{detached,ignored,ids,details:snap.mastery.length})
+  if(cache)Object.assign(cache,{detached,ignored,priorFeedback,ids,details:snap.mastery.length})
   const key=seq=>{
     const saved=ids?.get(seq)
     if(saved)return saved
@@ -267,7 +274,7 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
         ...(grade==='unknown'&&{dontKnow:true}),confidence:attempt.confidence,detail:q.stem}
       snap.mastery.push(evidence)
     }
-    bindPreviousReading(q.answer,attempt,evidence)
+    bindPreviousReading(q.answer,attempt,evidence,priorFeedback.get(q.id))
     // Keep retry dialogue and its mastery evidence, but don't manufacture a
     // second unresolved question for the very same mistake.
     if (original && grade!=='ungraded'){
