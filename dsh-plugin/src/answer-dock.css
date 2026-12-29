@@ -14,10 +14,6 @@
 }
 .dock .answer-exchange:not(:has(.peer-card)) {border-radius:12px;margin-bottom:5px}
 .peer-card+.peer-card{border-top:1px solid var(--line)}
-.peer-card summary{cursor:pointer;color:var(--sub);padding:10px 16px;font-size:13px}
-.peer-card summary:focus-visible{outline-offset:-3px}
-.peer-card:not([open]) summary:hover{background:var(--accent);color:var(--foreground)}
-.peer-card[open] summary{padding-bottom:4px}
 .peer-card .peer-surface{display:flex;flex-direction:column;max-height:calc(var(--peer-height) - 40px)}
 .peer-card .question-body{font-size:16px;max-height:none;overflow:auto;padding-top:0;min-height:68px}
 .peer-card .peer-stem{white-space:pre-wrap;font-weight:500;margin-bottom:12px}

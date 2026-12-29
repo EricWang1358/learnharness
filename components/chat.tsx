@@ -4288,7 +4288,7 @@ export function DockOverlay({
 					)}
 					{/* The peer editor has its own scroll area. Keep it in the measured
 					    pre-shell region so it cannot clip the local answer or submit row. */}
-					{handoff.panel && <div className="mb-2 rounded-2xl bg-card">{handoff.panel}</div>}
+					{handoff.panel && <div className="handoff-host mb-2 rounded-2xl bg-card">{handoff.panel}</div>}
 					<div ref={shellRef} data-attachment-composer="" data-working={(mode === "chat" && composerWorking) || undefined}
 						className={cn("pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg", glassEnabled && "lh-fx-glass")}>
 						{preparationStatus}

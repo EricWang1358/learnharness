@@ -6,6 +6,7 @@ import {actionText, resultLabel} from './lesson.js'
 import {Prose} from './prose.jsx'
 import {draftTextLimit} from './answer-limits.js'
 import {answerSelection} from './answer-selection.js'
+import {AnswerStem} from '../../components/dsh/answer-stem.jsx'
 import {useQuestionColumns, useQuestionHistory} from './question-view.js'
 
 // Both the document listener and React controls receive these shortcuts.
@@ -102,7 +103,7 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
   })
   return <section ref={dock} className="quiz" data-testid="question-dock" data-dock-viewport="" aria-label="待回答题卡">
     {collapsed&&<button type="button" className="question-strip" data-testid="question-dock-bar" onClick={expand} aria-expanded="false">
-      <span>{label(q)}</span><span>{q.stem}</span><strong>继续答题 <ArrowDown/></strong>
+      <span>{label(q)}</span><span dir="auto"><AnswerStem text={q.stem}/></span><strong>继续答题 <ChevronDown aria-hidden="true"/></strong>
     </button>}
     {conflict&&<div role="alert" className="notice draft-review">
       <span>{repair?.damaged?'旧草稿存在异常字段，请核对可用内容。':repair?.stem?'题目或选项已更新。':repair?'旧草稿未记录原题。':''}

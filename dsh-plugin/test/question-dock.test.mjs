@@ -8,7 +8,7 @@ const accepted={ok:true,value:{accepted:true}}
 const teacher=(seq,content)=>({event:{seq,type:'assistant/message',data:{message:{content}}}})
 const learner=(seq,content)=>({event:{seq,type:'user/message',data:{source:{kind:'user'},content}}})
 
-async function classroom(t) {
+async function classroom(t,stem='每排七颗，四排共多少颗？') {
   const app=await fixture(t)
   const {eventSource,session}=app.bindings.get('甲')
   const add=(...rows)=>act(async()=>eventSource.publish({entries:[...eventSource.getSnapshot().entries,...rows]}))
@@ -17,10 +17,22 @@ async function classroom(t) {
   const click=name=>act(async()=>[...app.shadow.querySelectorAll('.quiz button,.discussion button')].find(el=>el.textContent===name).click())
   const submit=selector=>act(async()=>find(selector+' form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true})))
   app.localStorage.setItem(key,JSON.stringify({thought:'四个七相加',question:'为什么不能直接相加？',confidence:70}))
-  await add(teacher(2,'### 随堂题 · 单选\n每排七颗，四排共多少颗？\nA. 11\nB. 28'))
+  await add(teacher(2,'### 随堂题 · 单选\n'+stem+'\nA. 11\nB. 28'))
   await act(async()=>find('.quiz [data-kbdrow="1"]').click())
   return {...app,find,read,click,submit,add,session}
 }
+
+test('the folded native question uses the same inert code preview as a shared answer',async t=>{
+  const {find,click,read,prompts}=await classroom(t,'`print(4 * 7)` 输出多少？')
+  const draft=read()
+  await act(async()=>find('.quiz [aria-label="收起题卡"]').click())
+  assert.equal(find('.question-strip code').textContent,'print(4 * 7)')
+  assert.ok(!find('.question-strip').textContent.includes('`'))
+  await click(find('.question-strip').textContent)
+  assert.equal(find('.question-strip'),null)
+  assert.deepEqual(read(),draft)
+  assert.equal(prompts.length,0)
+})
 
 test('reading the transcript folds the native card without discarding, submitting or remounting its answer',async t=>{
   const {find,submit,read,prompts}=await classroom(t)

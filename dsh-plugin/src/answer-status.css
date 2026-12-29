@@ -12,10 +12,10 @@
   max-height:40dvh;overflow:auto;flex:0 0 auto;overscroll-behavior:contain;
   font-size:13px;line-height:1.55;padding:6px 14px;overflow-wrap:anywhere
 }
-.answer-exchange[data-surface=main]:has(.peer-card[data-handoff]){
+.answer-exchange[data-surface=main]:has(.peer-card){
   padding:0;border:1px solid var(--handoff-rule);border-radius:inherit
 }
-.answer-exchange[data-surface=main]:has(.peer-card[data-handoff])>:not(.peer-card){display:block;padding:8px var(--handoff-pad)}
+.answer-exchange[data-surface=main]:has(.peer-card)>:is(span,[role=alert],.handoff-deferred){display:block;padding:8px var(--handoff-pad)}
 .answer-exchange[data-surface=main] .peer-card+.peer-card{border-top:1px solid var(--handoff-rule)}
 /* The outer viewport is the only scrollable area of a submitted card.
    Sticky positioning remains bounded by its own details in a multi-card list. */
@@ -28,20 +28,37 @@
   .desk .dock:has(.peer-card[data-handoff][open]){max-height:calc(100dvh - 84px)}
   .dock .answer-exchange:has(~.quiz):has(.peer-card[data-handoff][open]){--peer-height:28dvh}
 }
-.answer-exchange .peer-card[data-handoff]{font:14px/1.5 var(--reading,var(--font-sans,system-ui)),sans-serif;color:var(--foreground)}
-.answer-exchange .peer-card[data-handoff] summary{
+.answer-exchange .peer-card{
+  font:14px/1.5 var(--ds-font,var(--reading,var(--font-sans,system-ui))),sans-serif;color:var(--foreground)
+}
+/* The same disclosure represents both editable and submitted work.
+   Only the stem may shrink. Preserve the complete state at either end. */
+.answer-exchange .peer-card>summary{
   display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;
   padding:12px var(--handoff-pad);font-size:13px;line-height:20px;
-  color:var(--handoff-ink);white-space:nowrap
+  color:var(--handoff-ink);white-space:nowrap;min-width:0;letter-spacing:normal
 }
-.answer-exchange .peer-card[data-handoff] summary::-webkit-details-marker{display:none}
-.answer-exchange .peer-card[data-handoff][open] summary{padding-bottom:4px}
-.answer-exchange .peer-card[data-handoff] summary svg{margin-left:auto;flex:none}
-.answer-exchange .peer-card[data-handoff][open] summary svg{transform:rotate(180deg)}
-.answer-exchange .peer-card[data-handoff] .handoff-title{flex:1;overflow:hidden;text-overflow:ellipsis}
-.answer-exchange .peer-card[data-handoff] .handoff-type{
-  padding-right:10px;border-right:1px solid var(--handoff-rule);line-height:14px
+.answer-exchange :is(.peer-card,.handoff-deferred)>summary::-webkit-details-marker{display:none}
+.answer-exchange .peer-card:not([open])>summary:hover{background:color-mix(in srgb,var(--foreground) 4%,transparent)}
+.answer-exchange .peer-card[open]>summary{padding-bottom:4px}
+.answer-exchange .peer-chevron{flex:none;color:var(--handoff-ink)}
+.answer-exchange details[open]>summary .peer-chevron{transform:rotate(180deg)}
+.answer-exchange :is(.peer-source,.handoff-type,.peer-status){flex:none}
+.answer-exchange .peer-card[open] .peer-source{margin-right:auto}
+.answer-exchange .peer-card:not([open]) .peer-source,.answer-exchange .handoff-type{
+  padding-right:10px;border-right:1px solid var(--handoff-rule);line-height:15px;font-weight:500
 }
+.answer-exchange .peer-title{
+  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--foreground);font-size:14px;line-height:22px
+}
+.answer-exchange .peer-status{font-weight:500;color:var(--handoff-blue)}
+.answer-exchange .peer-status[data-alert]{color:var(--ds-warn,var(--warn,var(--foreground)))}
+.answer-exchange .peer-card[open] .peer-status:not([data-alert]){color:var(--handoff-ink)}
+.answer-exchange .peer-card code,.quiz .question-strip code{
+  padding:0.04em 0.28em;border-radius:4px;color:inherit;background:color-mix(in srgb,currentColor 8%,transparent);
+  font:500 0.94em/1.2 var(--mono,var(--font-mono,Consolas)),monospace
+}
+.answer-exchange .peer-title code,.quiz .question-strip code{white-space:pre}
 .answer-exchange .peer-card[data-handoff] .peer-surface{max-height:none;display:block}
 .answer-exchange .peer-card[data-handoff] .question-body{
   padding:0 var(--handoff-pad) 14px;max-height:none;min-height:0;overflow:visible;
@@ -58,7 +75,10 @@
 .answer-exchange .handoff-confidence{margin-left:auto}
 .answer-exchange .handoff-confidence b{font-weight:500;color:var(--foreground)}
 .answer-exchange .handoff-deferred{color:var(--foreground);font-size:14px;line-height:1.55}
-.answer-exchange .handoff-deferred summary{cursor:pointer;color:var(--handoff-ink)}
+.answer-exchange .handoff-deferred summary{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;
+  list-style:none;color:var(--handoff-ink);min-height:30px
+}
 .dock .answer-exchange .handoff-deferred{padding:8px var(--handoff-pad)}
 .answer-exchange .handoff-receipt ol{display:grid;gap:4px;list-style:none;margin:0;padding:0}
 .answer-exchange .handoff-receipt li{
@@ -88,17 +108,20 @@
 }
 .answer-exchange .handoff-wait button:enabled:hover{background:var(--accent)}
 .answer-exchange .handoff-wait button:disabled{cursor:progress}
-.answer-exchange .handoff-wait button:focus-visible,.answer-exchange .peer-card summary:focus-visible{
-  outline:0;box-shadow:inset 0 0 0 2px var(--handoff-blue)
+.answer-exchange .handoff-wait button:focus-visible,.answer-exchange :is(.peer-card,.handoff-deferred)>summary:focus-visible{
+  outline:2px solid transparent;outline-offset:-2px;box-shadow:inset 0 0 0 2px var(--handoff-blue)
 }
 @container handoff (max-width:360px){
-  .answer-exchange .peer-card[data-handoff],.answer-exchange>.handoff-wait{--handoff-pad:12px}
+  .answer-exchange .peer-card,.answer-exchange>.handoff-wait{--handoff-pad:12px}
+  .answer-exchange .peer-card>summary{gap:6px}
+  .answer-exchange .peer-card:not([open]) .peer-source,.answer-exchange .handoff-type{padding-right:6px}
   .answer-exchange .handoff-receipt>div{gap:6px 10px;flex-wrap:wrap}
   .answer-exchange .handoff-wait .handoff-source{display:none}
   .answer-exchange .handoff-wait button{padding-inline:9px}
-  .answer-exchange .peer-card[data-handoff]:not([open]) .handoff-type{display:none}
 }
 @container handoff (max-width:264px){
+  .answer-exchange .peer-card>summary{gap:4px;padding-inline:8px}
+  .answer-exchange .peer-card[open] .handoff-type{display:none}
   .answer-exchange .handoff-reason svg{display:none}
   .answer-exchange .handoff-wait{gap:4px;padding-inline:8px}
   .answer-exchange .handoff-wait button{padding-inline:6px}
