@@ -2,7 +2,7 @@
 // drafts to source.body, its version, review evidence or model context.
 // Keep old books read-only until the first successful edit.
 import {createHash,randomUUID} from 'node:crypto'
-import {draftTextLimit} from '../src/answer-limits.js'
+import {draftTextLimit,draftValue} from '../src/answer-limits.js'
 
 const assert=value=>{if(!value)throw Error('草稿数据无效或课程已变更，请重新打开课堂。')}
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -34,15 +34,10 @@ function display({stem,options,multi,confidence,canSkip,context}){
   return card
 }
 
-function answer({text:response,thinking,picks,dontKnow,confidence,followup},card,kind){
-  assert(text(response)&&text(thinking)&&text(followup)&&bool(dontKnow) &&
-    !(card.options.length?response:thinking) && (kind!=='desktop'||!followup) &&
-    (card.confidence||confidence===50) &&
-    [0,30,50,70,90,100].includes(confidence) &&
-    Array.isArray(picks) && picks.length<=card.options.length && (card.multi||picks.length<=1) &&
-    picks.every(n=>Number.isSafeInteger(n)&&n>=0&&n<card.options.length) &&
-    new Set(picks).size===picks.length && (!dontKnow || (card.canSkip&&!picks.length)))
-  return {text:response,thinking,picks,dontKnow,confidence,followup}
+function answer(value,card,kind){
+  const result=draftValue(value,card,kind)
+  assert(result)
+  return result
 }
 
 function owner(db,course,native){
@@ -89,7 +84,7 @@ export function listDrafts(db,course,native){
 // Caller holds BEGIN IMMEDIATE through the read, comparison and write.
 // All paths including an explicit overwrite compare the reviewed revision.
 // No clock or automatic expiry may release a possibly accepted hand-in.
-export function editDraft(db,course,{op,id:key,base,value},native){
+export function editDraft(db,course,{op,id:key,base,value,edited},native){
   assert(db.isTransaction && id(key) && (base===null || (text(base)&&base)) &&
     ['save','claim','queue','cancel','release'].includes(op))
   const own=owner(db,course,native)
@@ -107,7 +102,10 @@ export function editDraft(db,course,{op,id:key,base,value},native){
   if(op==='save'){
     if(state!=='empty'&&state!=='editing')return conflict
     body=answer(value,card,kind)
-    if(JSON.stringify(body)===JSON.stringify(current.value))return {ok:true,row:current}
+    // An explicit undo in a re-opened peer can equal the last listed
+    // value while an older write is still in flight. Advance its revision
+    // to fence that write. Native polling and v1 saves stay idempotent.
+    if(edited!==true&&JSON.stringify(body)===JSON.stringify(current.value))return {ok:true,row:current}
     next='editing'
   }else if(op==='queue'){
     if(state!=='editing')return conflict

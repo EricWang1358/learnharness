@@ -379,8 +379,11 @@ export default function createClassroom(require) {
       const directory = selectedItem?.directory || `${activeRoot}/${activeCourse}`
       // A local hint must never override the catalog's directory. Only the
       // already retained classroom has a verified live binding here.
-      const resumeTarget=selectedItem && activeIntent==='续学' && !topic.trim() &&
-        activeLesson?.directory===directory && activeLesson.course===activeCourse ? activeLesson : undefined
+      const selectedLesson=activeIntent!=='开课' && activeLesson?.directory===directory &&
+        activeLesson.course===activeCourse ? activeLesson : undefined
+      // A topic or activity needs the launcher, but it still belongs to the
+      // retained conversation, even if a sibling was used more recently.
+      const resumeTarget=activeIntent==='续学' && !topic.trim() ? selectedLesson : undefined
       const canScan = !!(scanSessionId || syncCourses)
       // Catalog discovery depends on membership, not the order in which
       // lessons were last used. A sibling lesson may finish while typing.
@@ -523,7 +526,8 @@ export default function createClassroom(require) {
 
       async function submit(event, previous=resumeTarget) {
         event.preventDefault()
-        if ((!allowed && !previous) || pending.current || sent) return
+        const selectedSession=previous || selectedLesson
+        if ((!allowed && !selectedSession) || pending.current || sent) return
         if (!previous && mode === 'courses' && !activeCourse) {
           setProblem(['course', '请先从列表中选择一门课程。'])
           return
@@ -553,7 +557,7 @@ export default function createClassroom(require) {
           await startLesson(workspace, instruction, controller.signal, (nextSessionId,view) => {
             if(!inside) setSent(nextSessionId)
             if(open(nextSessionId) && !inside) view?.onClose?.(()=>setSent(null))
-          }, { sessionId: previous?.sessionId, directoryKnown:!!previous?.directory, inline, synced: !!selectedItem?.id, catalogHints: scan.courses })
+          }, { sessionId: selectedSession?.sessionId, directoryKnown:!!selectedSession?.directory, inline, synced: !!selectedItem?.id, catalogHints: scan.courses })
         } catch (error) {
           if (!controller.signal.aborted) {
             if (error instanceof LessonError && error.code === 'workspace-changed') {
@@ -658,11 +662,11 @@ export default function createClassroom(require) {
                 }),
                 h('p', { className: 'lh-files' }, h('code', null, `${activeRoot || '…'}/${activeCourse || '课程名'}/`), ` 下的 ${notesFile} 和 ${progressFile}`)),
             ],
-          !allowed && !resumeTarget && h('p', { role: 'alert', className: 'lh-error' }, '没有在此工作区新建会话的权限，请切换工作区。'),
+          !allowed && !selectedLesson && h('p', { role: 'alert', className: 'lh-error' }, '没有在此工作区新建会话的权限，请切换工作区。'),
           problem && h('p', { role: 'alert', id: `${uid}-error`, className: 'lh-error' }, problem[1], openFailed()),
           sent
             ? h('button', { type: 'button', className: 'lh-primary', onClick: () => open(sent) }, '打开已发送的会话')
-            : h('button', { type: 'submit', className: 'lh-primary', disabled: busy || (!allowed && !resumeTarget) },
+            : h('button', { type: 'submit', className: 'lh-primary', disabled: busy || (!allowed && !selectedLesson) },
               busy ? '正在打开课堂…' : activeIntent === '开课' ? '开始上课' : activeIntent === '续学' ? '进入课堂' : activeIntent))
       }
 
@@ -1174,7 +1178,10 @@ export default function createClassroom(require) {
           if (id===view.id) return navigate('class')
           return switchTo(target)
         }
-        const inlineStudio={reserve:()=>({closed:view.closed,show:view.show,hasUnsavedOpening:view.hasUnsavedOpening,discard(){}})}
+        const inlineStudio={reserve:()=>({
+          get id(){return view.id},
+          closed:view.closed,show:view.show,hasUnsavedOpening:view.hasUnsavedOpening,discard(){},
+        })}
         return <div className="lh-classroom library">
           <style>{styles}</style>
           <div className="lh-body">

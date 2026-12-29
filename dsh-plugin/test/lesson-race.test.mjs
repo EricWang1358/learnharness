@@ -27,6 +27,10 @@ async function blank(app,host,id,connection){
     remote:{skills:{list:async()=>({ok:true,value:{skills:[{name:'learnharness',description,modelInvocable:true}]}})}},
   }
   await act(async()=>app.bindings.get(id).eventSource.publish({entries:[]}))
+  // All blank editors in this race belong to 甲. The fixture initially
+  // mounts each window with its native id as a temporary course name.
+  app.localStorage.setItem(JSON.stringify(['learnharness-v1','ws','C:/Synthetic',id]),
+    JSON.stringify({course:'甲',directory:'DSHLearn/甲'}))
   await act(async()=>host.view.show({ctx,workspace:app.spaces.items[0],sessionId:id,initial,
     action:'续学',topic:'',description,meta:courseFromText(initial),models:app.models}))
 }

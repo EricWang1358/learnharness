@@ -5,10 +5,12 @@ import {courseFromText} from '../src/lesson.js'
 import {startClass} from '../src/session.js'
 import {fixture} from './studio-fixture.mjs'
 
-const directory='DSHLearn/极限'
+// The window fixture opens 乙 before it replays a blank journal. Keep
+// that binding here. session-rebound covers reuse by a different course.
+const directory='DSHLearn/乙'
 const thought='先讲一下左极限'
 const request=(topic,intent='续学',path=directory)=>
-  '/learnharness '+intent+'\n课程名："极限"\n课程目录：'+JSON.stringify(path)+'\n本次主题：'+JSON.stringify(topic)
+  '/learnharness '+intent+'\n课程名："乙"\n课程目录：'+JSON.stringify(path)+'\n本次主题：'+JSON.stringify(topic)
 const opening=(intent='续学',topic='')=>JSON.stringify(['lh-opening-v1','ws','C:/Synthetic',directory,intent,topic])
 const event=type=>new window.Event(type,{bubbles:true,cancelable:true})
 const field=host=>host.shadow.querySelector('form.chat textarea')
@@ -181,7 +183,7 @@ test('model recovery restores an opening retained in memory after a failed brows
 for(const [label,content,valid] of [
   ['plain text','在原会话中先发的普通消息',false],
   ['an image only',[{type:'image'}],false],
-  ['a different directory',request('右极限','续学','其他目录/极限'),false],
+  ['a different directory',request('右极限','续学','其他目录/乙'),false],
   ['a new topic in the same directory',request('右极限'),true],
 ]){
   test('a blank session receives '+label+' before the opening is submitted',async t=>{

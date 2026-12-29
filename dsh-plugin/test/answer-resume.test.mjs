@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {act} from 'react'
+import {draftTextLimit} from '../src/answer-limits.js'
+import {draftCard} from '../src/draft.js'
+import {extractQuestion} from '../src/lesson.js'
+import {fixture} from './studio-fixture.mjs'
+
+const multi='### 随堂题 · 多选\n哪些是偶数？\nA. 2\nB. 3\nC. 4'
+const short='### 练习题 · 简答\n请写出每一步。'
+const answer={picks:[0],confidence:0,thinking:'逐项排除',text:'',followup:'',dontKnow:false}
+const key=JSON.stringify(['lh-draft-v1','ws','C:/Synthetic','甲',2])
+const teacher=content=>({event:{seq:2,type:'assistant/message',data:{message:{content}}}})
+const click=el=>act(async()=>el.click())
+const button=(root,name)=>[...root.querySelectorAll('button')].find(el=>el.textContent===name)
+
+// Use the shipped client in the real classroom dialog. The synthetic host
+// keeps edits by revision. Detaching a renderer must not dispose this state.
+async function lesson(t,{peer=false,question=multi,value=answer,queued=false,legacy,empty=false}={}){
+  const q={...extractQuestion(question),id:2}
+  const card={stem:q.stem,options:q.choices.map(c=>c.text),confidence:true,canSkip:true,multi:q.multiple}
+  const id='a'.repeat(64)
+  let row={id,rev:'r1',card,value,state:queued?'queued':'editing',channel:peer?'desktop':'plugin'}
+  if(empty)row={id,rev:null,card,state:'empty',channel:'plugin'}
+  const commands=[],delayed=new Set(),polls=new Set()
+  const timers={
+    setInterval(fn){polls.add(fn);return fn},
+    clearInterval(id){polls.delete(id)},
+    setTimeout(fn,ms,...args){
+      if(ms!==320)return setTimeout(fn,ms,...args)
+      delayed.add(fn)
+      return fn
+    },
+    clearTimeout(id){if(!delayed.delete(id))clearTimeout(id)},
+  }
+  const connection={isLoopback:true,rpc:{async call(api,name,payload){
+    const reply=value=>({ok:true,value})
+    if(payload.action==='view')return reply({answerDrafts:true,rows:[],mastery:[],passed:[]})
+    if(payload.action==='list')return reply([])
+    assert.equal(payload.action,'answer-drafts')
+    const {command,native,sessionId,directory}=payload
+    if(directory!=='DSHLearn/甲')return reply({items:[]})
+    assert.equal(sessionId,'甲')
+    if(native)assert.equal(native,draftCard(q))
+    commands.push({op:command.op,native})
+    if(command.op==='list')return reply(native?{own:row,items:[]}:{items:peer?[row]:[]})
+    if(command.base!==row.rev||command.id!==id||row.state==='queued'&&command.op!=='cancel'&&command.op!=='claim')
+      return reply({ok:false,row})
+    const state=command.op==='queue'?'queued':command.op==='claim'?'sending':'editing'
+    row={...row,state,rev:'r'+(commands.length+1),value:structuredClone(command.value??row.value)}
+    return reply({ok:true,row})
+  }}}
+  const app=await fixture(t,{timers,connection})
+  const journal=app.bindings.get('甲').eventSource
+  if(legacy)app.localStorage.setItem(key,JSON.stringify(legacy))
+  if(!peer)await act(async()=>journal.publish({entries:[...journal.getSnapshot().entries,teacher(question)]}))
+  const poll=()=>act(async()=>{for(const tick of [...polls])tick()})
+  const save=()=>act(async()=>{for(const fn of [...delayed]){delayed.delete(fn);fn()}})
+  const read=()=>app.localStorage.getItem(key)
+  const writes=()=>commands.filter(c=>c.op!=='list')
+  return {...app,poll,save,read,writes,commands,current:()=>row}
+}
+
+for(const legacy of [{question:'未发送的追问',confidence:90},{thought:'独立的旧思路',confidence:30}]){
+  test('an unbound v1 '+Object.keys(legacy)[0]+' cannot skip over a queued selection',async t=>{
+    const value={...answer,picks:[2,0]}
+    const h=await lesson(t,{queued:true,legacy,value})
+    await h.poll()
+    assert.equal(h.read(),JSON.stringify(legacy))
+    assert.deepEqual(h.writes(),[])
+    const quiz=h.shadow.querySelector('.quiz')
+    const skip=button(quiz,'跳过本题')
+    if(skip&&!skip.disabled)await click(skip)
+    const confirm=button(quiz,'确认跳过')
+    if(confirm&&!confirm.disabled)await click(confirm)
+    assert.equal(h.prompts.length,0,'a skip must not retire an unseen queued answer')
+    assert.ok(h.commands.some(c=>c.native&&c.op==='list'),'verify the shared state even without uploading the v1 draft')
+    assert.ok(h.shadow.querySelector('[aria-label="跨端草稿"]'),'let the learner review the queue')
+    assert.deepEqual(h.writes(),[])
+    assert.equal(h.current().state,'queued')
+    assert.deepEqual(h.current().value,value)
+    assert.equal(h.read(),JSON.stringify(legacy))
+  })
+}
+
+for(const path of ['switch','close','confirm then close','after autosave']){
+  test('a Main multi-select edit survives '+path+' without an implicit hand-in',async t=>{
+    const h=await lesson(t,{peer:true})
+    const panel=root=>root.querySelector('[data-testid="shared-answer"]')
+    const selected=(root,i)=>panel(root).querySelector('[data-peer-choice="'+i+'"]').getAttribute('aria-checked')
+    let root=h.shadow
+    assert.equal(selected(root,0),'true')
+    await click(panel(root).querySelector('[data-peer-choice="2"]'))
+    assert.equal(selected(root,2),'true')
+    if(path==='confirm then close'){
+      await click(button(panel(root),'交卷到原课堂'))
+      assert.ok(panel(root).querySelector('.peer-confirm'))
+    }
+    if(path==='confirm then close'||path==='after autosave')await h.save()
+    if(path.includes('close')){
+      await click(root.querySelector('[aria-label="关闭课堂"]'))
+      root=(await h.open('甲')).shadow
+    }else{
+      await h.click('乙')
+      assert.equal(panel(root),null)
+      await h.click('甲')
+    }
+    await h.save()
+    await h.poll()
+    assert.equal(selected(root,0),'true')
+    assert.equal(selected(root,2),'true')
+    assert.equal(panel(root).querySelector('.peer-confirm'),null)
+    assert.equal(h.current().state,'editing')
+    assert.deepEqual(h.current().value,{...answer,picks:[0,2]})
+    assert.ok(h.writes().every(c=>c.op==='save'))
+    assert.equal(h.prompts.length,0)
+  })
+}
+
+test('partially damaged native answer cannot be claimed as an empty selection',async t=>{
+  const legacy={card:draftCard({...extractQuestion(multi),id:2}),picks:['A','C'],confidence:'bad',thought:'逐项验算'}
+  const h=await lesson(t,{legacy,empty:true})
+  const form=h.shadow.querySelector('.quiz form')
+  assert.ok(form.querySelector('button[type=submit]').disabled)
+  assert.equal(h.read(),JSON.stringify(legacy))
+  await click(button(h.shadow,'核对旧稿'))
+  assert.match(h.shadow.querySelector('.draft-review').textContent,/把握度 50%/u)
+  await click(button(h.shadow,'确认保留可用内容'))
+  const gate=h.pause('甲','prompt')
+  await act(async()=>form.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true})))
+  assert.equal(h.prompts.length,1)
+  assert.deepEqual(h.current().value,{...answer,picks:[0,2],thinking:'逐项验算',confidence:50})
+  await act(async()=>gate.resolve({ok:true,value:{accepted:false}}))
+  assert.equal(h.current().state,'editing')
+  assert.deepEqual(h.current().value.picks,[0,2])
+})
+
+for(const field of ['text','thinking','followup']){
+  test('the DSH owner can keep editing a shared '+field+' past 8000 characters',async t=>{
+    const long='答'.repeat(field==='thinking'?draftTextLimit:8001)
+    const value=field==='text'?{...answer,picks:[],thinking:'',text:long}:{...answer,[field]:long}
+    const h=await lesson(t,{question:field==='text'?short:multi,value})
+    if(field==='followup')await click(button(h.shadow.querySelector('.quiz'),'先问老师'))
+    const input=h.shadow.querySelector(field==='followup'?'.discussion textarea':'#lh-answer')
+    assert.equal(input.defaultValue.length,long.length)
+    assert.equal(input.defaultValue,long)
+    assert.equal(Number(input.getAttribute('maxlength')??input.getAttribute('maxLength')),draftTextLimit)
+    assert.deepEqual(h.writes(),[])
+    assert.equal(h.prompts.length,0)
+  })
+}

@@ -35,6 +35,8 @@
 .question-strip strong{flex:none;display:flex;align-items:center;gap:4px;font-weight:500}
 
 /* In the narrow classroom the follow-up sheet covers the source card. */
+.discussion[aria-modal=true]{overflow-y:auto}
+.discussion .notice{display:block;overflow-wrap:anywhere}
 .discussion .question-context{
   flex:none;max-height:28dvh;overflow:auto;overscroll-behavior:contain;
   border-block:1px solid var(--ds-line);padding-block:8px
