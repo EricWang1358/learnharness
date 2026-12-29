@@ -48,59 +48,54 @@ function bevel(plate){
 
 function Glass({id}){
   return <defs>
-    <linearGradient id={id+'-glass'} x1="0" y1="0" x2="0" y2="1">
-      <stop stopColor="#f4fdff" stopOpacity=".94"/>
-      <stop offset=".08" stopColor="#a8dcf4" stopOpacity=".79"/>
-      <stop offset=".46" stopColor="#65a7d2" stopOpacity=".58"/>
-      <stop offset=".86" stopColor="#427ca9" stopOpacity=".48"/>
-      <stop offset=".99" stopColor="#9ad4ec" stopOpacity=".7"/>
+    <linearGradient id={id+'-cap'} x1=".06" y1="0" x2=".88" y2="1">
+      <stop stopColor="#f6ffff"/>
+      <stop offset=".15" stopColor="#92dafb" stopOpacity=".76"/>
+      <stop offset=".29" stopColor="#357da9" stopOpacity=".67"/>
+      <stop offset=".30" stopColor="var(--ice-cap)" stopOpacity=".76"/>
+      <stop offset=".7" stopColor="var(--ice-cap)" stopOpacity=".62"/>
+      <stop offset=".96" stopColor="#82dfff" stopOpacity=".78"/>
+      <stop offset="1" stopColor="#fff"/>
     </linearGradient>
-    <linearGradient id={id+'-cap'} x1=".1" y1=".08" x2=".91" y2=".84">
-      <stop stopColor="#fbffff"/>
-      <stop offset=".38" stopColor="#d0ebf6"/>
-      <stop offset=".81" stopColor="#a9d4ec"/>
-      <stop offset="1" stopColor="#e2edfa"/>
+    <linearGradient id={id+'-side'} x1="0" y1="0" x2=".16" y2="1">
+      <stop stopColor="#ace4ff" stopOpacity=".55"/>
+      <stop offset=".055" stopColor="#4e9ede" stopOpacity=".14"/>
+      <stop offset=".39" stopColor="#007eeb" stopOpacity=".035"/>
+      <stop offset=".77" stopColor="#0770c8" stopOpacity=".22"/>
+      <stop offset="1" stopColor="#69e2ff" stopOpacity=".58"/>
     </linearGradient>
-    <linearGradient id={id+'-reflection'}>
-      <stop stopColor="white" stopOpacity=".68"/>
-      <stop offset=".045" stopColor="#dbf5ff" stopOpacity=".28"/>
-      <stop offset=".23" stopColor="#dbf5ff" stopOpacity="0"/>
-      <stop offset=".75" stopColor="#204876" stopOpacity=".16"/>
-      <stop offset=".94" stopColor="#a9e3ff" stopOpacity=".14"/>
-      <stop offset="1" stopColor="white" stopOpacity=".62"/>
+    <linearGradient id={id+'-reflex'} x1=".05" y1=".15" x2=".91" y2=".8">
+      <stop stopColor="#88bdff" stopOpacity=".04"/>
+      <stop offset=".52" stopColor="#b4f6ff" stopOpacity=".18"/>
+      <stop offset=".525" stopColor="#003888" stopOpacity=".09"/>
+      <stop offset="1" stopColor="#3c8fff" stopOpacity=".05"/>
     </linearGradient>
-    <linearGradient id={id+'-rim'} x1="0" y1="0" x2="0" y2="1">
-      <stop stopColor="white"/>
-      <stop offset=".24" stopColor="#f7e0b7"/>
-      <stop offset=".45" stopColor="#e0c3eb" stopOpacity=".63"/>
-      <stop offset=".74" stopColor="#9dbaff" stopOpacity=".33"/>
-      <stop offset="1" stopColor="#d3fcff"/>
+    <linearGradient id={id+'-edge'} x1="0" y1="0" x2="0" y2="1">
+      <stop stopColor="#fffffb"/>
+      <stop offset=".14" stopColor="#91f1ff"/>
+      <stop offset=".38" stopColor="#79baff" stopOpacity=".38"/>
+      <stop offset=".72" stopColor="#a998fa" stopOpacity=".54"/>
+      <stop offset=".89" stopColor="#fbdcb0"/>
+      <stop offset="1" stopColor="white"/>
     </linearGradient>
-    <radialGradient id={id+'-pool'}>
-      <stop stopColor="var(--shine)" stopOpacity=".33"/>
-      <stop offset="1" stopColor="var(--shine)" stopOpacity="0"/>
-    </radialGradient>
   </defs>
 }
 
-// Fit the reflection to the projected face. Only the polished bevel catches
-// a hint of color, strongest at a grazing angle. No idle animation is needed.
+// A lightly tinted face transmits the background. Restrict the stronger
+// reflections to the polished edges and vary them with the facing angle.
 function Faces({plate,unit,glass,height}){
   return plate.map((a,i)=>{
-    const b=plate[(i+1)%4]
-    const width=a[0]-b[0]
+    const b=plate[(i+1)%4], width=a[0]-b[0]
     if(width<.01)return null
-    const dy=a[1]-b[1]
-    const end=raised(b,height)
+    const dy=a[1]-b[1], end=raised(b,height)
     const face=[width,dy,0,height,...end].map(num).join(' ')
     const light=Math.min(1,Math.max(0,.5-dy*1.8/unit))
-    const rim=Math.min(.14,2.9/width)
+    const rim=Math.min(.16,1.65/width)
     return <g key={i} transform={'matrix('+face+')'}>
-      <rect width="1" height="1" fill={glass+'glass)'}/>
-      <rect width="1" height="1" fill="#153954" opacity={.31*(1-light)}/>
-      <rect width="1" height="1" fill={glass+'reflection)'}/>
-      <rect width="1" height="1" fill="#b9eeff" opacity={.21*light}/>
-      <rect width={rim} height="1" fill={glass+'rim)'} opacity={.22+.75*light}/>
+      <rect width="1" height="1" fill={glass+'side)'}/>
+      <rect width="1" height="1" fill={glass+'reflex)'} opacity={.35+light*.65}/>
+      <rect width={rim} height="1" fill={glass+'edge)'} opacity={.36+.58*light}/>
+      <rect x={1-rim} width={rim} height="1" fill={glass+'edge)'} opacity={.84-.56*light}/>
     </g>
   })
 }
@@ -111,12 +106,11 @@ function Block({tile,plate,unit,id,selected,hovered,onHover,obscures,hiddenLabel
   return <g transform={'translate('+num(x)+' '+num(y)+')'} data-day={date}
     className={'hm-block'+(count?' hm-ice':'')+(selected?' hm-picked':'')+(hovered?' hm-hover':'')}
     opacity={obscures ? .24 : future ? .46 : 1} onPointerEnter={onHover}>
-    {count>0&&<ellipse rx={unit*.86} ry={unit*.39} cy="3" fill={glass+'pool)'} pointerEvents="none"/>}
-    {count>0&&<polygon points={points(plate)} fill="var(--ice-base)" stroke="var(--ice-line)"/>}
+    {count>0&&<polygon points={points(plate)} fill="var(--ice-base)" fillOpacity=".49" stroke="var(--ice-line)" strokeOpacity=".8"/>}
     {count>0&&<Faces plate={plate} unit={unit} glass={glass} height={height}/>}
     <g className="hm-cap" transform={'translate(0 '+num(-height)+')'}>
       {count?<polygon points={points(plate)} fill={glass+'cap)'}
-        stroke="var(--ice-rim)" strokeWidth={selected||hovered?1.6:1} strokeLinejoin="round"/>:
+        stroke="var(--ice-rim)" strokeWidth={selected||hovered?1.4:1} strokeLinejoin="round"/>:
         <path d={bevel(plate)} fill="var(--tile)" stroke="var(--tile-edge)" strokeWidth="1"/>}
       {(!hiddenLabel||selected||hovered)&&<text textAnchor="middle" y="5">{Number(date.slice(-2))}</text>}
     </g>
