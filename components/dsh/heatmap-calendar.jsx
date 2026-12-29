@@ -54,18 +54,35 @@ export function moveDate(event,cursor,year,pick){
   return true
 }
 
+function Breakdown({title,type,items}){
+  const total=items.reduce((sum,[,count])=>sum+count,0)
+  return <section className={'hm-breakdown hm-'+type} aria-label={title}>
+    <h3>{title}</h3>
+    <div className="hm-bar" aria-hidden="true">
+      {total>0&&items.map(([label,count,tone])=>count>0?<i key={label} style={{flexGrow:count}} data-group={tone}/>:null)}
+    </div>
+    <div className="hm-keys">
+      {items.map(([label,count,tone])=><div key={label} data-group={tone}>
+        <i aria-hidden="true"/><span>{label}</span><b>{fmt(count)}</b>
+        <span className="hm-percent">{total?Math.round(100*count/total)+'%':'—'}</span>
+      </div>)}
+    </div>
+  </section>
+}
+
 function HourChart({day,hour,setHour}){
   const max=Math.max(1,...day.hours.map(h=>h.total))
+  const peak=day.hours.findIndex(b=>b.total===max)
   const active=hour===null?day:day.hours[hour]
   return <>
     <div className="hm-hour-title">
       <strong>{hour===null?'全天分布':two(hour)+':00 – '+two(hour+1)+':00'}</strong>
-      {hour===null?<span>每小时作答量</span>:
+      {hour===null?<span>{peak<0?'每小时作答量':'峰值 '+two(peak)+':00 · '+fmt(max)+' 次'}</span>:
         <button type="button" onClick={()=>setHour(null)}>{active.total} 次 · 看全天</button>}
     </div>
     <div className="hm-hours" role="group" aria-label="选择小时查看明细">
       {day.hours.map((bin,i)=><button key={i} type="button" aria-pressed={i===hour}
-        tabIndex={i===(hour??day.hours.findIndex(b=>b.total===max)) || (i===0&&hour===null&&!day.total)?0:-1}
+        data-count={bin.total} data-peak={i===peak} tabIndex={i===(hour??Math.max(0,peak))?0:-1}
         title={two(i)+':00 · '+bin.total+' 次'} aria-label={i+' 时，'+bin.total+' 次作答'}
         onKeyDown={e=>{
           if(!['ArrowLeft','ArrowRight'].includes(e.key))return
@@ -76,22 +93,15 @@ function HourChart({day,hour,setHour}){
           setHour(index)
         }}
         onClick={()=>setHour(i===hour?null:i)}>
-        <i style={{height:bin.total?Math.max(5,bin.total/max*100)+'%':'2px',opacity:bin.total?1:.28}}/>
+        <i style={{height:bin.total?Math.max(5,bin.total/max*100)+'%':'2px',opacity:bin.total?1:.35}}/>
       </button>)}
     </div>
     <div className="hm-ticks">{['00','06','12','18','24'].map(t=><span key={t}>{t}</span>)}</div>
-    <div className="hm-source">
-      <div><i/>Main <b>{fmt(active.desktop)}</b></div>
-      <div><i/>DSH <b>{fmt(active.plugin)}</b></div>
-    </div>
-    <div className="hm-split" aria-hidden="true">
-      <i style={{flex:active.desktop}}/><i style={{flex:active.plugin}}/>
-    </div>
-    <div className="hm-grade">
-      <span>判为正确<b>{fmt(active.correct)}</b></span>
-      <span>其他判定<b>{fmt(active.total-active.correct-active.ungraded)}</b></span>
-      <span>未判分<b>{fmt(active.ungraded)}</b></span>
-    </div>
+    <Breakdown title="作答来源" type="source" items={[['Main',active.desktop,'primary'],['DSH',active.plugin,'neutral']]}/>
+    <Breakdown title="判分分布" type="grade" items={[
+      ['判为正确',active.correct,'primary'],['其他判定',active.total-active.correct-active.ungraded,'secondary'],
+      ['未判分',active.ungraded,'neutral'],
+    ]}/>
   </>
 }
 
@@ -106,8 +116,8 @@ export function Details({days,cursor,pick,hour,setHour,today,peak,high}){
     <div className="hm-count" aria-live="polite" aria-atomic="true">
       <b data-testid="heatmap-day-total" key={cursor}>{fmt(day.total)}</b>次作答
     </div>
-    {peak?<button type="button" className="hm-peak" onClick={()=>pick(peak)}>
-      {cursor===peak?'当期峰值':'查看峰值'} · {forDate(peak)} · {fmt(high)} 次</button>:
+    {peak?<button type="button" className="hm-peak" aria-label={'峰值日 '+forDate(peak)+'，'+fmt(high)+' 次'} onClick={()=>pick(peak)}>
+      {cursor===peak?'当期峰值':'峰值日 · '+forDate(peak)+' · '+fmt(high)+' 次'}</button>:
       <div className="hm-empty">该时段暂无作答</div>}
     <HourChart day={day} hour={hour} setHour={setHour}/>
   </section>
