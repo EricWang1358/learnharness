@@ -13,9 +13,13 @@
   --one:#cfeafa;--two:#a0dbff;--three:#78ceff;--four:#45baff;--five:#0a84ff;
   --onlow:#08284a;--onhigh:#06192b;--onpeak:#071729;--edge:#005dae;--tooltip:#fffffff5;
   --gutter:clamp(18px,3vw,34px);
-  font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;
+  /* A production optimizer can move the font shorthand after numeric
+     variants. Keep longhands so the host and the shadow root agree. */
+  font-size:14px;line-height:1.45;font-weight:400;font-style:normal;
+  /* The semibold Windows Segoe UI face has a narrower 7 even with tnum. */
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Arial,"Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;
   color:var(--ink);background:var(--paper);color-scheme:light;isolation:isolate;
-  font-variant-numeric:tabular-nums;letter-spacing:normal;text-align:left;position:relative;
+  letter-spacing:normal;text-align:left;position:relative;
   user-select:none;container-type:inline-size;overflow-wrap:normal;box-shadow:inset 0 0 0 1px var(--line)
 }
 .lhm[data-mode=dark]{
@@ -26,11 +30,13 @@
   --onlow:#f5f5f7;--onhigh:#031526;--onpeak:#031526;--edge:#dcf5ff;--tooltip:#292a2ff2;
   color-scheme:dark
 }
+.lhm,.lhm *{font-variant-numeric:tabular-nums}
 .lhm *{box-sizing:border-box}
 .lhm button{
   padding:0 8px;margin:0;min-width:0;min-height:32px;border:0;border-radius:8px;
   background:transparent;color:inherit;display:inline-flex;align-items:center;gap:6px;
-  justify-content:center;font:inherit;font-variant-numeric:tabular-nums;letter-spacing:normal;white-space:nowrap;cursor:pointer;
+  justify-content:center;font-family:inherit;font-size:inherit;font-weight:inherit;line-height:inherit;
+  letter-spacing:normal;white-space:nowrap;cursor:pointer;
   transition:background-color .14s,color .14s,transform .14s
 }
 .lhm button:not(:disabled):hover{background:var(--wash);color:var(--ink)}
@@ -117,7 +123,7 @@
 .lhm .hm-empty{color:var(--sub)}
 .lhm .hm-hour-title,.lhm .hm-breakdown{border-top:1px solid var(--rule);margin-top:20px;padding-top:16px}
 .lhm .hm-hour-title{justify-content:space-between;gap:5px;flex-wrap:wrap;margin-bottom:12px}
-.lhm .hm-hour-title strong,.lhm .hm-breakdown h3{font:inherit;color:var(--ink);font-size:15px;font-weight:600;margin:0}
+.lhm .hm-hour-title strong,.lhm .hm-breakdown h3{font-family:inherit;line-height:inherit;color:var(--ink);font-size:15px;font-weight:600;margin:0}
 .lhm .hm-hour-title span,.lhm .hm-hour-title button{font-size:13px;color:var(--accent);padding:0;min-height:20px}
 .lhm .hm-hours{height:97px;display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:0;
   background:repeating-linear-gradient(to top,var(--grid) 0 1px,transparent 1px 25%);border-top:1px solid var(--grid)}

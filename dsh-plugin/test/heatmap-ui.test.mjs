@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {act} from 'react'
 import {fixture} from './studio-fixture.mjs'
 
@@ -130,4 +131,12 @@ test('the overhead calendar follows a drag or keyboard rotation without selectin
   assert.ok(!find('.hm-details').textContent.includes('NaN'))
   await click('[data-date="2024-03-02"]')
   assert.equal(selected(),'5')
+})
+
+test('heatmap numbers survive CSS optimizers that move font shorthands after numeric variants',()=>{
+  const css=readFileSync(new URL('../src/learning-heatmap.css',import.meta.url),'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g,'').replace(/\s+/g,'')
+  assert.match(css,/\.lhm,\.lhm\*\{[^}]*font-variant-numeric:tabular-nums/)
+  assert.match(css,/font-family:-apple-system,BlinkMacSystemFont,"SFProText",Arial,/, 'prefer equal-width numerals before the Windows Segoe UI fallback')
+  assert.doesNotMatch(css,/[{;]font:/,'font shorthand resets font-variant-numeric to normal')
 })
