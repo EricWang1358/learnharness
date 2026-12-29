@@ -16,7 +16,7 @@ import {actionText, classroomStatus, learnerText, isSlash, messages, notebook} f
 import {classroomProjection,withSharedPasses} from './classroom-projection.js'
 import {sameRows} from './message-rows.js'
 import {createReceipts,draftCard,draftRepair,draftVersions,lessonDraftKey,openDraft,withSubmissionDeadline} from './draft.js'
-import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, renameLesson, originalLesson, desktopSurface, markUnverified, directoryConflict} from './session.js'
+import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, renameLesson, originalLesson, desktopSurface, markUnverified, directoryConflict, changedDirectory} from './session.js'
 import {Prose} from './prose.jsx'
 import {SharedLesson, ReviewCorrections, useSharedLesson} from './synced.jsx'
 import {hasSync,localCourses} from './sync.js'
@@ -162,6 +162,8 @@ export function createStudio(ctx, require, Library) {
           }
           const state=binding.session.getSnapshot()
           if(state.openState!=='open'||state.removed)throw Error('会话未能就绪，请检查 DSH 连接。')
+          if(changedDirectory(info.workspace,id,info.meta))
+            throw Error('课程目录已变更。请刷新课程列表，核对后再进入。')
           if(duplicate())return
           if(target)ctx.uiWorkspace.openSession(id)
           if(!current())return
@@ -370,14 +372,15 @@ function VerifiedStudy(props) {
 function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded,catalogHints,snapshot}) {
   const {session,eventSource}=binding
   const native=useStore(session)
-  const ownsLesson=()=>stillOwned(ctx,workspace,sessionId) && !directoryConflict(eventSource.getSnapshot(),meta)
+  const ownsLesson=()=>stillOwned(ctx,workspace,sessionId) && !changedDirectory(workspace,sessionId,meta) &&
+    !directoryConflict(eventSource.getSnapshot(),meta)
   const {history,local,streaming}=snapshot
   const {rows,revision}=local
   const model=useStore(models.store)
   const spaces=useStore(ctx.workspaces.list)
   const sessionList=useStore(ctx.sessions.list)
   const ws=spaces.items.find(w=>w.workspaceId===workspace.workspaceId)
-  const owned=stillOwned(ctx,workspace,sessionId)
+  const owned=stillOwned(ctx,workspace,sessionId) && !changedDirectory(workspace,sessionId,meta)
   const shared=useSharedLesson(ctx,workspace,owned&&!history.hasMore,meta,sessionId,!!rows.length,revision,local.state)
   const attempts=shared?.value?.attempts||[]
   const verified=shared?.revision===revision && !shared.value?.sourceUnconfirmed ? shared.value : undefined
@@ -469,12 +472,29 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
     return ()=>controller.abort()
   },[sessionId])
   useEffect(()=>{setAsking(false)},[card,ticket.other])
-  useEffect(()=>{
-    // A failed legacy decode can look like an empty editor. Preserve
-    // even the undecodable bytes until the learner chooses to edit.
-    if(topic && !pending && !initial && !draft.thought && rows.length &&
-      ticket.raw===null && !ticket.warning && !ticket.other && !ticket.dirty)update({thought:topic})
-  },[])
+  const [topicNotice,setTopicNotice]=useState()
+  const topicChecked=useRef(false)
+  useLayoutEffect(()=>{
+    if(topicChecked.current || !topic || initial || !rows.length || history.hasMore ||
+      native.historyLoadStatus==='error' || !ownsLesson())return
+    topicChecked.current=true
+    // The launcher supplies a chat draft, even when a question currently
+    // owns the dock. Never put a topic into an answer or overwrite an
+    // unsent opener recovered from a legacy first-turn review.
+    const chatKey=retryOnly(state.transcript,meta)?previousOpeningKey(workspace,sessionId,meta,unsavedDrafts):
+      lessonDraftKey(workspace,sessionId,null,false)
+    const chat=chatKey===draftKey?slot:openDraft(chatKey,unsavedDrafts)
+    const before=chat.getSnapshot()
+    if(before.raw===null && !before.warning && !before.other && !before.dirty && chat.ready(before)){
+      chat.edit({thought:topic})
+      const saved=chat.getSnapshot()
+      if(!saved.other && saved.value.thought===topic){
+        if(pending)setTopicNotice({card,message:saved.warning||'本次主题已保留，答完当前题后可在聊天框里修改或发送。'})
+        return
+      }
+    }
+    setTopicNotice({message:'已保留原有的课堂消息草稿，本次主题未写入。',unsaved:topic})
+  },[topic,initial,history.hasMore,native.historyLoadStatus,rows.length,owned])
   useEffect(()=>{
     if(!native.running) {setWaiting(false);return}
     const handle=setTimeout(()=>setWaiting(true),5500)
@@ -500,12 +520,17 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
   const supportsDrafts=hasSync(ctx) && owned && !history.hasMore && native.historyLoadStatus!=='error' &&
     !native.removed && native.openState==='open' && shared?.value?.answerDrafts===true
   const value=useMemo(()=>sharedAnswer(pending,ticket),[pending,ticket])
-  const exchangeable=supportsDrafts && !shared?.value?.sourceUnconfirmed &&
-    (!pending || (!repair && !ticket.other && (!ticket.raw&&!ticket.warning || !!value)))
+  const exchangeable=supportsDrafts && !shared?.value?.sourceUnconfirmed
+  // A protected local draft still needs a read and a conditional claim.
+  // In particular, skipping must never bypass an unseen queued answer.
+  const reviewLocal=!!pending && !!(repair || ticket.other || !value && (ticket.raw || ticket.warning))
   const exchange=useAnswerExchange({
     docked:true,preferPeer:!pending&&!busy&&!draft.thought&&!draft.format&&!writingChat&&!ticket.other&&!approval,
+    // DSH can allocate a different blank local session after a restart.
+    // The foreign row already binds its original classroom and occurrence.
+    peerScope:JSON.stringify([workspace.workspaceId,workspace.path,meta.directory]),
     scope:JSON.stringify([lessonKey,meta.directory]),enabled:exchangeable,native:card,value,
-    paused:localBlocked||asking||!!approval,
+    paused:localBlocked||asking||!!approval,reviewLocal,
     rpc:async command=>{
       if(!ownsLesson())throw Error('课程目录已变更，请核对后再进入。')
       return localCourses(ctx,workspace,{action:'answer-drafts',directory:meta.directory,
@@ -525,7 +550,10 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
     },
   })
   const exchangeBlocked=!!pending && exchangeable && exchange.blocked
-  const frozen=localFrozen || exchangeBlocked
+  const frozen=localFrozen || exchangeBlocked&&!exchange.reviewing
+  useLayoutEffect(()=>{
+    if(exchangeBlocked && asking)setAsking(false)
+  },[exchangeBlocked,asking])
   // No uncoordinated dispatch during host negotiation or while the shared
   // source is ambiguous. Legacy hosts that return a normal history without
   // the capability continue to use the original local ticket path.
@@ -779,6 +807,13 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
         <Journal scroll={journalRef} asking={asking} state={state} running={busy&&!asking&&!approval} streaming={asking?'':streaming} course={shared?.value?.title||meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
         <div className="dock">
           {exchange.panel}
+          {topicNotice&&(topicNotice.unsaved||topicNotice.card===card)&&<div className="waiting-note" role="status">
+            {topicNotice.message}
+            {topicNotice.unsaved&&<details><summary>查看本次主题</summary>
+              <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:'12dvh',overflow:'auto'}}>{topicNotice.unsaved}</div>
+            </details>}
+            <button type="button" onClick={()=>setTopicNotice()}>知道了</button>
+          </div>}
           {waiting&&!approval&&<div className="waiting-note">可在原会话查看处理进度。<button onClick={go}>查看 DSH</button></div>}
           {state.parked&&<div className="waiting-note" role="status">原题和草稿已暂存，复测批改后自动恢复。</div>}
           {pending&&state.ungraded.length>0&&<div className="waiting-note" role="status">有 {state.ungraded.length} 道题待批改。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
@@ -804,7 +839,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
           download={download} busy={busy&&!approval} go={go}/>}
       </WaitingGrade.Provider>
     </div>
-    {discussing&&<Discussion modal={modal} q={pending} draft={draft} update={update} send={send} blocked={blocked}
+    {discussing&&<Discussion modal={modal} error={error} q={pending} draft={draft} update={update} send={send} blocked={blocked}
       close={()=>setAsking(false)} state={state} streaming={streaming} busy={busy} running={native.running} stop={stop} go={go}/>}
   </div>
 }

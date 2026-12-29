@@ -3,6 +3,7 @@ import type { DraftCommand, DraftValue } from "../sync/answer-drafts.mjs";
 export type SharedValue = DraftValue;
 export function useAnswerExchange(options: {
   scope: string;
+  peerScope?: string;
   enabled: boolean;
   docked?: boolean;
   preferPeer?: boolean;
@@ -12,6 +13,7 @@ export function useAnswerExchange(options: {
   replace: (value: SharedValue | undefined) => void;
   submit: (value: SharedValue) => Promise<boolean | void> | boolean | void;
   paused?: boolean;
+  reviewLocal?: boolean;
   privateInput?: boolean;
   onSynced?: (value: SharedValue, rev: string) => void;
-}): { panel: ReactNode; answering: boolean; blocked: boolean; claim(value?: SharedValue): Promise<boolean>; release(): void };
+}): { panel: ReactNode; answering: boolean; blocked: boolean; reviewing: boolean; claim(value?: SharedValue): Promise<boolean>; release(): void };

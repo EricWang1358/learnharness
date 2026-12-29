@@ -47,9 +47,19 @@ export function draftVersions(ticket) {
 
 // Recovery is a preview, never a write. Offer a permutation only when all
 // labels match uniquely and the rest of the exercise is exactly the same.
-export function draftRepair({card,value},q,identity=draftCard(q)) {
-  if(!q || card===identity)return
+export function draftRepair({card,value,raw,warning,dirty},q,identity=draftCard(q)) {
+  if(!q)return
   const {picks,dontKnow,thought}=value
+  if(card===identity){
+    // A malformed field can leave a seemingly complete answer. Do not
+    // claim a blank hand-in for it while its original bytes need review.
+    if(raw&&warning&&!dirty&&(picks.length||dontKnow||!q.choices.length&&thought.trim())){
+      const valid=(q.multiple||picks.length<=1)&&(!dontKnow||!picks.length)&&
+        new Set(picks).size===picks.length&&picks.every(v=>q.choices.some(c=>c.letter===v))
+      return {damaged:true,stem:q.stem,selected:selection(q,picks),usable:valid}
+    }
+    return
+  }
   if(!card && !picks.length && !dontKnow && (q.choices.length || !thought.trim()))return
   const old=readCard(card)
   const repair={stem:old?.stem??'',selected:selection(old,picks)}

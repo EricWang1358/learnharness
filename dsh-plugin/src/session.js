@@ -19,6 +19,19 @@ export function remember(ws, course, sessionId) {
   writeCache(key(ws,sessionId),{course:course.course,directory:course.directory})
 }
 
+// A v1 draft is keyed by native session, not by directory. A temporary
+// gap in the journal must not turn a known course into a title-only match.
+function savedBinding(workspace,sessionId) {
+  const saved=readCache(key(workspace,sessionId))
+  const course=saved?.course, directory=saved?.directory
+  if(validBinding({course,directory,topic:''}))return {course,directory}
+}
+
+export function changedDirectory(workspace,sessionId,meta) {
+  const prior=savedBinding(workspace,sessionId)
+  return !!prior && prior.directory!==meta.directory
+}
+
 // Naming is optional on older hosts. An accepted opening remains accepted
 // even if the host throws immediately, rejects later or never replies.
 export async function renameLesson(session,course) {
@@ -34,7 +47,7 @@ export function desktopSurface(host=globalThis.window) {
 export function markUnverified(ctx, workspace, sessionId) {
   const item = ctx.sessions.list?.getSnapshot()?.byId?.[sessionId]
   if (item && stillOwned(ctx, workspace, sessionId)) {
-    writeCache(key(workspace,sessionId),{unverifiedAt:item.updatedAt || 0})
+    writeCache(key(workspace,sessionId),{...savedBinding(workspace,sessionId),unverifiedAt:item.updatedAt || 0})
   }
 }
 
@@ -111,12 +124,42 @@ export function recent(ctx, ws, archived=[]) {
   return rows
 }
 
+function excludedSession(ctx, snapshot, sessionId) {
+  return snapshot.archivedSessionIds?.includes(sessionId) ||
+    ctx.sessions.list?.getSnapshot()?.byId?.[sessionId]?.parentId ||
+    ctx.sessions.subagentAddress?.(sessionId)
+}
+
 export function stillOwned(ctx, workspace, sessionId) {
   const snapshot = ctx.workspaces.list.getSnapshot()
   const actual = snapshot.items?.find(row=>row.workspaceId === workspace.workspaceId)
   return snapshot.phase === 'ready' && snapshot.state === 'idle' && actual?.path === workspace.path &&
-    actual.sessionIds?.includes(sessionId) && !snapshot.archivedSessionIds?.includes(sessionId) &&
-    !ctx.sessions.subagentAddress?.(sessionId)
+    actual.sessionIds?.includes(sessionId) && !excludedSession(ctx,snapshot,sessionId)
+}
+
+// create() can resolve before a host lists its new blank session. Once it
+// has appeared, losing that membership during setup is no longer harmless.
+function launchGuard(ctx, workspace, sessionId, listed, meta) {
+  return (native,accepted=false)=>{
+    const snapshot=ctx.workspaces.list.getSnapshot()
+    let here=false, elsewhere=false
+    for(const row of snapshot.items || []){
+      if(!row.sessionIds?.includes(sessionId))continue
+      if(row.workspaceId===workspace.workspaceId && row.path===workspace.path)here=true
+      else elsewhere=true
+    }
+    // Even a blank id may have a v1 answer attached to an old exercise.
+    // A matching course name or identical new question cannot reassign it.
+    const rebound=changedDirectory(workspace,sessionId,meta)
+    if(rebound && !accepted)throw Error('这条会话的课程目录已变更。请在 DSH 核对原会话。')
+    if(native?.removed || elsewhere || (listed && !here) || rebound || excludedSession(ctx,snapshot,sessionId)){
+      throw Error(accepted
+        ? 'DSH 已接收开课请求，但会话归属已变更。请先在 DSH 核对原会话，避免重复发送。'
+        : '会话已移除、归档或变更归属，请刷新课程列表。')
+    }
+    if(native && !accepted && native.openState!=='open')throw Error('会话未能就绪，请检查 DSH 连接。')
+    listed ||= here
+  }
 }
 
 // Titles and browser hints are advisory. Confirm the original user request before opening
@@ -154,7 +197,7 @@ export async function identifyActiveLesson(ctx, workspace, sessionId, signal) {
   if (!item || item.blank || item.parentId) return
   const meta=await ctx.sessions.using(sessionId,{source:'learnharness',signal},ref=>originalLesson(ref.binding,signal))
   signal.throwIfAborted()
-  if(!meta || !stillOwned(ctx,workspace,sessionId)) return
+  if(!meta || !stillOwned(ctx,workspace,sessionId) || changedDirectory(workspace,sessionId,meta)) return
   remember(workspace,meta,sessionId)
   return {sessionId,course:meta.course,directory:meta.directory,time:item.updatedAt||0}
 }
@@ -163,17 +206,23 @@ export async function findLesson(ctx, workspace, target, signal, specified) {
   const list = recent(ctx, workspace, ctx.workspaces.list.getSnapshot().archivedSessionIds)
   const choices = specified ? [{sessionId:specified}] :
     list.filter(row=>row.course === target.course && (!row.directory || row.directory === target.directory))
+  let rebound=false
   for (const {sessionId} of choices) {
     if (!stillOwned(ctx,workspace,sessionId)) continue
     const meta = await ctx.sessions.using(sessionId,{source:'learnharness',signal},ref=>originalLesson(ref.binding,signal))
     signal.throwIfAborted()
     if (!meta) markUnverified(ctx,workspace,sessionId)
+    if (meta && changedDirectory(workspace,sessionId,meta)) {
+      rebound=true
+      continue
+    }
     if (meta && meta.course === target.course && (meta.directory===target.directory || (specified && !target.directory))) {
       return {sessionId,meta}
     }
   }
   if (specified) {
-    const error = Error('这条会话没有可核对的开课记录。请先在 DSH 查看排队消息或重试。')
+    const error = Error(rebound ? '这条会话的课程目录已变更。请在 DSH 核对原会话。' :
+      '这条会话没有可核对的开课记录。请先在 DSH 查看排队消息或重试。')
     if (stillOwned(ctx,workspace,specified)) error.originalSessionId=specified
     throw error
   }
@@ -266,15 +315,18 @@ export async function startClass(ctx, windowManager, workspace, text, signal, on
     checkWorkspace(ctx,workspace)
     const sessionId = old?.sessionId || await ctx.sessions.create({workspaceId:workspace.workspaceId,agentPreset:'standard'})
     signal.throwIfAborted()
+    const checkSession=launchGuard(ctx,workspace,sessionId,!!old,meta)
+    checkSession()
     await ctx.sessions.using(sessionId,{source:'skillCatalog',signal},async ref=>{
       const {session} = ref.binding
-      if (session.getSnapshot().openState !== 'open') throw Error('会话未能就绪，请检查 DSH 连接。')
+      let accepted=false
+      checkSession(session.getSnapshot())
       await checkSkill(ctx,sessionId,signal,description)
       const models = ctx.modelDirectories.directoryFor(sessionId)
       if (models.store.getSnapshot().routable == null) await models.load().catch(()=>{})
       signal.throwIfAborted()
       checkWorkspace(ctx,workspace)
-      if (old && !stillOwned(ctx,workspace,sessionId)) throw Error('原课堂已归档或移动，请刷新。')
+      checkSession(session.getSnapshot())
       if (view.closed()) throw Error('课堂已关闭，未发出新请求。')
       // Opening an existing class is free. A specific activity is selected inside the class.
       const initial = old ? '' : text
@@ -295,9 +347,12 @@ export async function startClass(ctx, windowManager, workspace, text, signal, on
           if(history && (history.hasMore || history.entries.some(({event})=>
             event?.type==='user/message' && event.data?.source?.kind==='user')))
             throw Error('会话已有变化，请确认最新记录再提交。')
+          checkSession(session.getSnapshot())
           const sent = await session.prompt([{type:'text',text}], 'queue', signal)
           if (!sent.ok || sent.value?.accepted !== true) throw Error('未收到 DSH 的接收确认，请先查看新会话，避免重复发送。')
           marker?.accept()
+          accepted=true
+          checkSession(session.getSnapshot(),accepted)
           void renameLesson(session,meta.course)
           remember(workspace,meta,sessionId)
         })
@@ -312,8 +367,10 @@ export async function startClass(ctx, windowManager, workspace, text, signal, on
       // The host may acknowledge after the waiting window was dismissed.
       // Keep the accepted session discoverable without changing the user's current page.
       if (signal.aborted || view.closed()) return
+      checkSession(session.getSnapshot(),accepted)
       await view.show(info)
       if (signal.aborted || view.closed() || (view.id && view.id!==sessionId)) return
+      checkSession(session.getSnapshot(),accepted)
       if(old) remember(workspace,meta,sessionId)
       onAccepted(sessionId,view)
     })

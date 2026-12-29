@@ -4,14 +4,16 @@
 export const blankAnswer=()=>({text:'',thinking:'',picks:[],dontKnow:false,confidence:50,followup:''})
 const body=v=>v?JSON.stringify([v.text,v.thinking,v.picks,v.dontKnow,v.confidence,v.followup]):''
 export const sameAnswer=(a,b)=>body(a)===body(b)
-const key=id=>'lh.answer.ack.'+id
+// A copied course may have identical source and exercise ids in two
+// workspaces. An old unscoped marker cannot authorize a replacement.
+const key=(scope,id)=>'lh.answer.ack.'+JSON.stringify([scope,id])
 async function fingerprint(value){
   const bytes=new TextEncoder().encode(body(value))
   const hash=await globalThis.crypto.subtle.digest('SHA-256',bytes)
   return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
 }
-async function known(row,value){
-  try{return window.localStorage.getItem(key(row.id))===await fingerprint(value)}
+async function known(scope,row,value){
+  try{return window.localStorage.getItem(key(scope,row.id))===await fingerprint(value)}
   catch{return false}
 }
 function writable(row){return row.state==='empty'||row.state==='editing'}
@@ -37,21 +39,31 @@ export function answerLink(notify){
     config.onSynced?.(row.value,row.rev)
     try{
       const hash=await fingerprint(row.value)
-      if(active&&ack===row.rev)window.localStorage.setItem(key(row.id),hash)
+      if(active&&ack===row.rev)window.localStorage.setItem(key(config.scope,row.id),hash)
     }catch{ /* A missing marker results in explicit review, never overwrite. */ }
   }
   async function reconcile(row){
     if(!active||!row)return
+    // A v1 draft under review has no trusted mapping to this card. Still
+    // expose the shared revision and allow withdrawal of a queued hand-in.
+    // Do not adopt, acknowledge or publish either version until re-bound.
+    if(config.reviewLocal){
+      own=row
+      conflict=row.state!=='empty'
+      installing=undefined
+      update()
+      return
+    }
     const prior=own
     const local=config.value
     const clean=!local||sameAnswer(row.value,local)||sameAnswer(prior?.value,local)&&!conflict||
-      !prior&&await known(row,local)
+      !prior&&await known(config.scope,row,local)
     if(!active)return
-    if(!sameAnswer(local,config.value))return reconcile(row)
+    if(config.reviewLocal||!sameAnswer(local,config.value))return reconcile(row)
     own=row
     if(row.state==='closed'){
       if(local&&clean)config.replace(undefined)
-      try{window.localStorage.removeItem(key(row.id))}catch{}
+      try{window.localStorage.removeItem(key(config.scope,row.id))}catch{}
       conflict=!!local&&!clean
     }else if(row.state==='empty'||sameAnswer(local,row.value)){
       conflict=false
@@ -85,7 +97,7 @@ export function answerLink(notify){
       if(op==='claim'&&result.ok)await release()
       return false
     }
-    if(result.ok){
+    if(result.ok && op!=='release'){
       own=result.row
       conflict=false
       await remember(own)
@@ -94,7 +106,7 @@ export function answerLink(notify){
     return !!result.ok
   }
   async function save(){
-    if(!active||!own||!writable(own)||conflict||installing)return false
+    if(!active||config.reviewLocal||!own||!writable(own)||conflict||installing)return false
     const value=config.value
     if(!value||sameAnswer(value,own.value)){await remember(own);return true}
     return write('save',own,value)
@@ -117,11 +129,11 @@ export function answerLink(notify){
     items=result.items
     await reconcile(result.own)
     update()
-    if(!active||!own||conflict||installing)return
+    if(!active||config.reviewLocal||!own||conflict||installing)return
     if(own.state==='queued' && allowQueue && !config.paused && !config.privateInput && sameAnswer(config.value,own.value)){
       const value=own.value
       if(!await write('claim',own,value))return
-      if(!active||config.paused||config.privateInput||!sameAnswer(config.value,value)){
+      if(!active||config.reviewLocal||config.paused||config.privateInput||!sameAnswer(config.value,value)){
         await release()
         return
       }
@@ -150,6 +162,7 @@ export function answerLink(notify){
       return serial(async()=>{
         if(!own)await load(false)
         if(!active||!own||conflict||installing||!writable(own))return false
+        if(config.reviewLocal&&own.state!=='empty')return false
         if(!sameAnswer(config.value??blankAnswer(),submitted))return false
         if(!await write('claim',own,submitted))return false
         if(!active){await release();return false}
@@ -158,19 +171,37 @@ export function answerLink(notify){
     },
     resolve(row,local){
       return serial(async()=>{
-        if(own?.rev!==row.rev||!conflict)return
+        if(config.reviewLocal||own?.rev!==row.rev||!conflict)return
         if(local){
           if(writable(row)&&config.value)await write('save',row,config.value)
-        }else if(row.state!=='closed'&&config.replace(row.value)!==false){
-          installing=row
-          conflict=false
+        }else if(row.state!=='closed'){
+          if(row.state==='editing'){
+            // Explicitly accepting the displayed shared version must also
+            // fence a delayed save from a previous instance of this card.
+            const before=config.value
+            const result=await call({op:'save',id:row.id,base:row.rev,value:row.value,edited:true})
+            if(!active||result.row?.id!==row.id)return
+            if(!result.ok||config.reviewLocal||!sameAnswer(before,config.value)||!sameAnswer(row.value,result.row.value))
+              return reconcile(result.row)
+            own=row=result.row
+          }
+          if(config.replace(row.value)!==false){
+            installing=row
+            conflict=false
+          }
           update()
         }
       })
     },
+    async saveOnLeave(row,op,value){
+      // A closing editor cannot wait for the poll queue. The original
+      // scope and revision still gate this edit at the workspace store.
+      if(op==='save'&&row.state==='editing')
+        return config.rpc({op:'save',id:row.id,base:row.rev,value,edited:true})
+    },
     change(row,op,value){
       return serial(async()=>{
-        const result=await call({op,id:row.id,base:row.rev,value})
+        const result=await call({op,id:row.id,base:row.rev,value,...(op==='save'&&{edited:true})})
         if(result.row?.id!==row.id)throw Error('草稿已变更')
         if(active){
           if(own?.id===row.id)await reconcile(result.row)

@@ -1,9 +1,10 @@
 "use client"
-import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
+import React,{useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react'
 import {QuestionOptionRow,QuestionOptionMark} from '../question-option-presentation'
 import {ConfidenceControl,confidenceForKey} from '../confidence-rail'
 import {answerLink,sameAnswer} from '../../dsh-plugin/src/answer-link.js'
 import {draftTextLimit} from '../../dsh-plugin/src/answer-limits.js'
+import {peerEdits} from '../../dsh-plugin/src/peer-edits.js'
 
 const box={maxHeight:'40dvh',overflow:'auto',flex:'0 0 auto',fontSize:13,lineHeight:1.55,padding:'6px 14px',borderBlock:'1px solid #8994a544',overflowWrap:'anywhere'}
 const action={padding:'4px 10px',border:'1px solid #8994a566',borderRadius:7,background:'transparent',color:'inherit',cursor:'pointer'}
@@ -45,7 +46,7 @@ function Progress({row,link,own=false}){
 
 // A foreign answer is edited against the revision the learner actually saw.
 // A new poll never resets the controlled text or the caret while typing.
-function Peer({row,link,edit,setEdit,open,toggle}){
+function Peer({row,link,edit,buffer,open,toggle}){
   const [busy,setBusy]=useState(false)
   const [confirm,setConfirm]=useState()
   const conflict=!!edit&&edit.base!==row.rev&&!sameAnswer(edit.value,row.value)
@@ -53,17 +54,15 @@ function Peer({row,link,edit,setEdit,open,toggle}){
   const card=row.card
   const update=patch=>{
     setConfirm(undefined)
-    setEdit({base:row.rev,card:row.card,value:{...value,...patch}})
+    buffer.set(row.id,{base:row.rev,card:row.card,value:{...value,...patch}})
   }
-  async function commit(op,reviewed=edit){
+  async function commit(op,useShared=false){
     setBusy(true)
-    try{
-      const result=await link.change(row,op,reviewed?.value??row.value)
-      if(result?.ok)setEdit(current=>current===reviewed?undefined:current?.base===row.rev?{...current,base:result.row.rev}:current)
-    }finally{setBusy(false);setConfirm(undefined)}
+    try{await buffer.commit(row,op,edit,link.change,useShared)}
+    finally{setBusy(false);setConfirm(undefined)}
   }
   useEffect(()=>{
-    if(!edit||conflict||busy||row.state!=='editing'||confirm)return
+    if(!edit||conflict||busy||row.state!=='editing'||confirm===row.rev)return
     const timer=setTimeout(()=>void commit('save'),320)
     return ()=>clearTimeout(timer)
   },[edit,busy,conflict,row.rev,confirm])
@@ -116,7 +115,8 @@ function Peer({row,link,edit,setEdit,open,toggle}){
     <div className="question-body px-4">
       {card.context&&<p className="whitespace-pre-wrap" style={{whiteSpace:'pre-wrap'}}>{card.context}</p>}
       <div className="peer-stem mb-3 whitespace-pre-wrap text-base font-medium">{card.stem}</div>
-      {conflict?<Conflict row={row} value={value} onChoice={mine=>mine?void commit('save'):setEdit(undefined)}/>:
+      {edit&&!edit.stored&&<p role="alert">本机暂存不可用，等草稿同步后再离开。</p>}
+      {conflict?<Conflict row={row} value={value} onChoice={mine=>row.state==='editing'?void commit('save',!mine):buffer.set(row.id)}/>:
         row.state==='editing'?<>
           <div className="choices flex flex-col gap-2 pb-2" role={card.multi||!card.options.length?'group':'radiogroup'} aria-label="选项">
             {card.options.map((label,i)=><QuestionOptionRow key={i} multiple={card.multi} selected={value.picks.includes(i)}
@@ -163,21 +163,34 @@ function Peer({row,link,edit,setEdit,open,toggle}){
 }
 
 export function useAnswerExchange(config){
-  const {enabled,scope,native,value}=config
+  const {enabled,scope,peerScope=scope,native,value}=config
   const [state,setState]=useState()
+  const buffer=useMemo(()=>peerEdits(peerScope,format),[peerScope])
+  const edits=useSyncExternalStore(buffer.subscribe,buffer.read,buffer.read)
   const link=useMemo(()=>{
-    const next=answerLink(result=>setState({...result,link:next}))
+    const next=answerLink(result=>{
+      if(!result.failed)buffer.observe(result.items)
+      setState({...result,link:next})
+    })
     return next
-  },[enabled,scope,native])
+  },[enabled,scope,buffer,native])
   useLayoutEffect(()=>{if(enabled)link.start(config)})
   useLayoutEffect(()=>{
     if(!enabled)return
     const poll=()=>void link.refresh()
+    const flush=()=>buffer.drain(link.saveOnLeave)
     poll()
     const timer=setInterval(poll,2400)
     window.addEventListener('focus',poll)
-    return ()=>{link.stop();clearInterval(timer);window.removeEventListener('focus',poll)}
-  },[link,enabled])
+    window.addEventListener('pagehide',flush)
+    return ()=>{
+      flush()
+      link.stop()
+      clearInterval(timer)
+      window.removeEventListener('focus',poll)
+      window.removeEventListener('pagehide',flush)
+    }
+  },[link,enabled,buffer])
   const local=JSON.stringify(value)
   useEffect(()=>{
     if(!enabled||!native||!local)return
@@ -189,15 +202,6 @@ export function useAnswerExchange(config){
   // An accepted native submission removes the row from the next listing.
   // Keep the learner's unacknowledged text outside the polled component so
   // it can still be copied, without restoring or writing a retired card.
-  const [buffer,setBuffer]=useState()
-  const edits=buffer?.scope===scope?buffer.edits:new Map()
-  const setEdit=id=>next=>setBuffer(previous=>{
-    const edits=new Map(previous?.scope===scope?previous.edits:[])
-    const change=typeof next==='function'?next(edits.get(id)):next
-    if(change)edits.set(id,change)
-    else edits.delete(id)
-    return {scope,edits}
-  })
   const peers=items.filter(row=>row.state!=='closed')
   // A sole remote question can take the idle DSH composer. Never displace
   // an active local answer, pick among several drafts, or auto-queue one.
@@ -207,24 +211,28 @@ export function useAnswerExchange(config){
     config.preferPeer&&!native&&peers.length===1?peers[0]:null
   const answering=!!expanded&&!!config.preferPeer&&!native&&expanded.state==='editing'
   const detached=[...edits].filter(([id])=>!peers.some(row=>row.id===id))
-  const blocked=!!(own&&(conflict||!['editing','empty'].includes(own.state)))
+  const reviewing=!!config.reviewLocal&&own?.state==='editing'
+  const blocked=!!(own&&(reviewing||conflict||!['editing','empty'].includes(own.state)))
   const panel=!active||(!peers.length&&!detached.length&&!blocked&&!failed&&own?.state!=='editing')?null:
     <section aria-label="跨端草稿" className="answer-exchange" style={config.docked?undefined:box} onKeyDown={event=>event.stopPropagation()} onKeyUp={event=>event.stopPropagation()}>
       {failed&&<div role="alert">暂时无法同步，未确认的修改请保留在此窗口。<button type="button" style={action} onClick={()=>void link.refresh()}>重试同步</button></div>}
       {own?.state==='closed'?<span role="status">原课堂已交卷，请刷新记录。{conflict?'本地另有未同步的修改，请先复制保留。':''}</span>:
         own&&<>
-          {conflict&&<Conflict row={own} value={value} onChoice={mine=>void link.resolve(own,mine)}/>}
-          {own.state==='editing'&&!conflict&&!failed&&<span role="status">{sameAnswer(value,own.value)?'草稿已同步，可在其他课堂接着答':'正在同步草稿…'}</span>}
+          {config.reviewLocal&&own.value?<div role="alert">
+            本端旧稿尚未核对，已暂停交卷。{reviewing?'请先核对或编辑本题草稿。':''}
+            <div style={{whiteSpace:'pre-wrap'}}>共享版本　{format(own.value,own.card)}</div>
+          </div>:conflict&&<Conflict row={own} value={value} onChoice={mine=>void link.resolve(own,mine)}/>}
+          {own.state==='editing'&&!reviewing&&!conflict&&!failed&&<span role="status">{sameAnswer(value,own.value)?'草稿已同步，可在其他课堂接着答':'正在同步草稿…'}</span>}
           <Progress row={own} link={link} own={!config.paused}/>
           {own.state==='queued'&&config.privateInput&&<span role="status">本端还有阅读笔记或附件，已暂停自动交卷。请先撤回交卷并核对。</span>}
         </>}
       {peers.map(row=><Peer key={row.id} row={row} link={link} open={expanded===row}
-        toggle={()=>select({scope,id:row.id,open:expanded!==row})} edit={edits.get(row.id)} setEdit={setEdit(row.id)}/>)}
+        toggle={()=>select({scope,id:row.id,open:expanded!==row})} edit={edits.get(row.id)} buffer={buffer}/>)}
       {detached.map(([id,edit])=><div key={id} role="alert">
         原题已交卷或不再可用，以下本地修改未同步，请先复制保留。
-        <div style={{whiteSpace:'pre-wrap'}}>{edit.card.stem}{'\n'}{format(edit.value,edit.card)}</div>
-        <button type="button" style={action} onClick={()=>setEdit(id)(undefined)}>确认丢弃本地修改</button>
+        <div style={{whiteSpace:'pre-wrap'}}>{edit.preview??(edit.card.stem+'\n'+format(edit.value,edit.card))}</div>
+        <button type="button" style={action} onClick={()=>buffer.set(id)}>确认丢弃本地修改</button>
       </div>)}
     </section>
-  return {panel,answering,blocked,claim:enabled?link.claim:async()=>true,release:link.release}
+  return {panel,answering,blocked,reviewing,claim:enabled?link.claim:async()=>true,release:link.release}
 }

@@ -4,6 +4,7 @@ import {ConfidenceControl, ConfidenceReadout, confidenceForKey} from '../../comp
 import {QuestionOptionRow, QuestionOptionMark, AnsweredOptionRow} from '../../components/question-option-presentation.tsx'
 import {actionText, resultLabel} from './lesson.js'
 import {Prose} from './prose.jsx'
+import {draftTextLimit} from './answer-limits.js'
 import {answerSelection} from './answer-selection.js'
 import {useQuestionColumns, useQuestionHistory} from './question-view.js'
 
@@ -104,12 +105,13 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
       <span>{label(q)}</span><span>{q.stem}</span><strong>继续答题 <ArrowDown/></strong>
     </button>}
     {conflict&&<div role="alert" className="notice draft-review">
-      <span>{repair?.stem?'题目或选项已更新。':repair?'旧草稿未记录原题。':''}
+      <span>{repair?.damaged?'旧草稿存在异常字段，请核对可用内容。':repair?.stem?'题目或选项已更新。':repair?'旧草稿未记录原题。':''}
         {picks.length>0&&<>旧草稿选了 {picks.map(v=>typeof v==='string'&&/^[A-H]$/u.test(v)?v:'无效选项').join('、')}。</>}
-        {!q.choices.length?'请核对后继续文字作答。':q.multiple?'请重新选择。':'本题为单选，请重新选择一项。'}</span>
+        {repair?.usable?'':!q.choices.length?'请核对后继续文字作答。':q.multiple?'请重新选择。':'本题为单选，请重新选择一项。'}</span>
       {repair&&<button type="button" aria-expanded={checking} onClick={()=>setChecking(!checking)}>{checking?'取消':'核对旧稿'}</button>}
       {repair&&checking&&<>
-        <div>{[repair.stem,repair.selected,dontKnow?'我还不会':'',thought,draft.question].filter(Boolean).join(' · ')}</div>
+        <div>{[repair.stem,repair.selected,dontKnow?'我还不会':'',thought,draft.question,repair.damaged?'把握度 '+confidence+'%':''].filter(Boolean).join(' · ')}</div>
+        {repair.usable&&<button type="button" disabled={frozen} onClick={()=>update({picks,dontKnow})}>确认保留可用内容</button>}
         {repair.proposal&&<button type="button" disabled={frozen} onClick={()=>update({picks:repair.proposal,dontKnow:false})}>
           按原文改选 {repair.proposal.join('、')}</button>}
       </>}
@@ -144,40 +146,41 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
     <form hidden={collapsed} onSubmit={submit}>
       <div className="answer-box">
         <label htmlFor="lh-answer">{q.choices.length?'你的思路':'你的回答'}</label>
-        <textarea rows="1" id="lh-answer" maxLength={8000} placeholder={q.choices.length?'你是怎么想的？':'写下你的回答…'}
+        <textarea rows="1" id="lh-answer" maxLength={draftTextLimit} placeholder={q.choices.length?'你是怎么想的？':'写下你的回答…'}
           value={thought} readOnly={frozen||!!repair} onChange={e=>{if(!frozen)update({thought:e.target.value})}} onKeyDown={e=>submitKey(e,submit)}/>
         <div className="quiz-actions">
           {skip?<><button type="button" className="danger" disabled={blocked||frozen} onClick={()=>void send(actionText('跳过',q),q)}>确认跳过</button>
             <button type="button" disabled={frozen} onClick={()=>setSkip(false)}>取消</button></>:<>
-            <button ref={askButton} type="button" aria-expanded={!!asking} disabled={frozen||!!repair}
+            <button ref={askButton} type="button" aria-expanded={!!asking} disabled={frozen||!!repair||conflictPending}
               onClick={()=>setAsking(!asking)}>{asking?'继续答题':'先问老师'}</button>
             <button type="button" disabled={blocked||frozen||asking||!!repair} onClick={()=>setSkip(true)}>跳过本题</button></>}
           <span>↵ 提交 · ⇧↵ 换行</span>
-          {running?<button type="button" className="stop" onClick={stop}><Square/>停止</button>:
-            <button type="submit" className="primary" disabled={!canSubmit}>提交答案</button>}
+          {running?<button key="stop" type="button" className="stop" onClick={stop}><Square/>停止</button>:
+            <button key="answer" type="submit" className="primary" disabled={!canSubmit}>提交答案</button>}
         </div>
       </div>
     </form>
   </section>
 }
 
-export function Discussion({q,draft,update,send,blocked,close,state,streaming,busy,running,stop,go,modal}) {
+export function Discussion({q,draft,update,send,blocked,close,state,streaming,busy,running,stop,go,modal,error}) {
   const end=useRef(null)
   const panel=useRef(null)
   const field=useRef(null)
   const [reading,setReading]=useState(false)
   const canSend=!blocked&&!!draft.question.trim()
+  const warning=modal&&error
   const turns=state.transcript.filter(row=>row.hintFor===q.id)
   useLayoutEffect(()=>{
     if(!reading)end.current.scrollTop=end.current.scrollHeight
   },[turns.length,streaming,reading,busy,modal])
   useLayoutEffect(()=>{
-    // A resize can cover the focused classroom. A running turn can also
-    // disable or replace the focused send button inside this shadow root.
+    // Switching to a sheet covers the classroom. Stop and Send have
+    // distinct keys so a held activation cannot follow focus to Send.
     if(!modal)return
     const el=panel.current,active=el.getRootNode().activeElement
     if(!el.contains(active)||active.disabled)field.current.focus()
-  },[modal,canSend,busy,running])
+  },[modal,canSend,busy,running,warning])
   function key(e) {
     if(e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229)return
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();return}
@@ -202,7 +205,8 @@ export function Discussion({q,draft,update,send,blocked,close,state,streaming,bu
   return <section ref={panel} className="discussion" aria-label="先问老师" role={modal?'dialog':'region'}
     aria-modal={modal||undefined} onKeyDown={key}>
     <div className="bar"><h2>先问老师</h2><button aria-label="关闭追问" onClick={close}><X/></button></div>
-    <p className="hint">追问不计入作答，返回后可接着写。</p>
+    {warning?<div role="alert" className="notice">{warning}</div>:
+      <p className="hint">追问不计入作答，返回后可接着写。</p>}
     {modal&&<details className="question-context">
       <summary>查看原题 · {label(q)}</summary>
       <Prose text={q.stem} passive/>
@@ -223,13 +227,13 @@ export function Discussion({q,draft,update,send,blocked,close,state,streaming,bu
     {reading&&<button type="button" className="thread-latest" onClick={()=>setReading(false)}>
       <ArrowDown/>回到最新回复</button>}
     <form onSubmit={submit}>
-      <textarea ref={field} autoFocus rows="3" aria-label="问主老师" maxLength={8000} placeholder="哪里没想明白？"
+      <textarea ref={field} autoFocus rows="3" aria-label="问主老师" maxLength={draftTextLimit} placeholder="哪里没想明白？"
         value={draft.question} onChange={e=>update({question:e.target.value})} onKeyDown={e=>submitKey(e,submit)}/>
       <div className="actions">
         <button type="button" onClick={close}>继续答题</button>
-        {busy&&<button type="button" onClick={go}>查看 DSH</button>}
-        {running?<button type="button" className="stop" onClick={stop}>停止</button>:
-          <button className="primary" disabled={!canSend}>发送追问</button>}
+        {(busy||warning)&&<button type="button" onClick={go}>查看 DSH</button>}
+        {running?<button key="stop" type="button" className="stop" onClick={stop}>停止</button>:
+          <button key="send" type="submit" className="primary" disabled={!canSend}>发送追问</button>}
       </div>
     </form>
   </section>

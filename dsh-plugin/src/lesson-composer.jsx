@@ -54,8 +54,8 @@ export function LessonComposer({state,setup,meta,kind,draft,update,blocked,busy,
         placeholder={placeholder} onFocus={()=>setWritingChat(true)} onBlur={()=>setWritingChat(false)}
         value={draft.thought} onInput={e=>update({thought:e.currentTarget.value})} onKeyDown={e=>submitKey(e,submit)}/>
       <div className="quiz-actions"><span>↵ {label} · ⇧↵ 换行</span>
-        {running?<button type="button" className="stop" onClick={stop}><Square/>停止</button>:
-          <button type="submit" className="primary" disabled={blocked||(!setup&&!thought&&!active&&!advance)}>
+        {running?<button key="stop" type="button" className="stop" onClick={stop}><Square/>停止</button>:
+          <button key="send" type="submit" className="primary" disabled={blocked||(!setup&&!thought&&!active&&!advance)}>
             {label}<ArrowUp/>
           </button>}
       </div>

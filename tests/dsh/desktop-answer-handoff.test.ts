@@ -159,6 +159,50 @@ test("local Main submit takes one lease for the latest value and releases it if 
 	assert.equal(draft.form?.thinking, "new");
 });
 
+for (const confirm of [false, true]) test("leaving Main saves the DSH multi-select without queuing it, confirmation " + confirm, async t => {
+	const { root, element, data } = setup(t);
+	const host: AnswerHandoff = {
+		space: "space", owner: true, read: () => undefined, clear: () => assert.fail(),
+		prepare: () => assert.fail("the peer cannot submit locally"),
+	};
+	let row: DraftRow = { ...ask, id: "b".repeat(64), channel: "plugin",
+		card: { ...ask.card, multi: true }, value: { ...value, confidence: 0, followup: "追问" } };
+	const writes: DraftCommand[] = [];
+	globalThis.fetch = async (_, init) => {
+		const { command, native } = JSON.parse(String(init?.body)) as { command: DraftCommand; native?: string };
+		assert.equal(native, undefined);
+		if (command.op === "list") return Response.json({ items: [row] });
+		writes.push(command);
+		assert.equal(command.op, "save");
+		assert.equal(command.base, row.rev);
+		row = { ...row, rev: "v2", value: command.value };
+		return Response.json({ ok: true, row });
+	};
+	function Peer() {
+		return useAnswerHandoff("course", host, null, false, false, 50, { current: null },
+			() => assert.fail(), () => assert.fail()).panel;
+	}
+	const press = (selector: string) => act(async () => element.querySelector<HTMLButtonElement>(selector)!.click());
+	const open = async () => {
+		await act(async () => root.render(createElement(Peer)));
+		await press("summary");
+	};
+	await open();
+	await press('[data-peer-choice="0"]');
+	if (confirm) {
+		await press("button.primary");
+		assert.ok(element.querySelector(".peer-confirm"));
+	}
+	await act(async () => root.render(null));
+	await open();
+	assert.deepEqual(writes.map(c => c.op), ["save"]);
+	assert.equal(row.state, "editing");
+	assert.deepEqual(row.value, { ...value, picks: [1, 0], confidence: 0, followup: "追问" });
+	assert.equal(element.querySelectorAll('[data-peer-choice][aria-checked="true"]').length, 2);
+	assert.equal(element.querySelector(".peer-confirm"), null);
+	assert.equal([...data.values()].some(raw => raw.includes("追问")), false);
+});
+
 test("Main imports a plugin-only draft, switches to a settled question and consumes an explicit queue exactly once", async t => {
 	const { root, element } = setup(t);
 	let pending: PendingQuestion | null = null;
