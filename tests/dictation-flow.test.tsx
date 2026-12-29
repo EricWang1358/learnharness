@@ -2,11 +2,14 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
-import { finishDictation, useDictation, useDictationTarget, type Dictation } from "../components/dictation.tsx";
+import { appendToPrimaryInput, finishDictation, useDictation, useDictationTarget, type Dictation } from "../components/dictation.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useDictationLanguage } from "../components/dictation-preference.ts";
 import { isDictationActive, useDictationActive } from "../components/dictation-state.ts";
 import type { UserSettings } from "../src/core/index.ts";
+
+const dsh = process.env.LH_RELEASE_PREFIX === "dsh-";
+const missingEngine = dsh ? "请先安装本机模型或配置语音服务" : "Choose a dictation engine in Settings.";
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -84,6 +87,8 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		stops: 0,
 		appends: [] as string[],
 		claimed: undefined as ((text: string) => void) | undefined,
+		focused: undefined as ((text: string) => void) | undefined,
+		readOnly: false,
 	};
 	let initialRead = delayedRead;
 	if (initialRead) void initialRead.then(() => { initialRead = undefined; });
@@ -134,7 +139,9 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 	let setting!: ReturnType<typeof useDictationLanguage>;
 	function Harness() {
 		const claimed = state.claimed;
-		useDictationTarget(React.useCallback((text: string) => claimed?.(text), [claimed]), !!claimed);
+		const focused = state.focused;
+		useDictationTarget(React.useCallback((text: string) => claimed?.(text), [claimed]), !!claimed, state.readOnly);
+		useDictationTarget(React.useCallback((text: string) => focused?.(text), [focused]), !!focused);
 		latest = useDictation({ append: (text) => state.appends.push(text) });
 		setting = useDictationLanguage();
 		state.active = useDictationActive();
@@ -343,7 +350,7 @@ test("removing a legacy Deepgram key in another window leaves no engine selected
 	await act(async () => { f.dictation.toggle(); });
 	assert.equal(f.state.captures, 0);
 	assert.equal(Socket.all.length, 0);
-	assert.match(f.dictation.error!, /Choose a dictation engine/);
+	assert.equal(f.dictation.error, missingEngine);
 	assert.equal(f.dictation.setupRow, "dictation");
 });
 
@@ -352,7 +359,7 @@ test("no engine chosen and no Deepgram key cannot open a mic or socket", async (
 	await act(async () => { f.dictation.toggle(); });
 	assert.equal(f.state.captures, 0);
 	assert.equal(Socket.all.length, 0);
-	assert.match(f.dictation.error!, /Choose a dictation engine/);
+	assert.equal(f.dictation.error, missingEngine);
 	assert.equal(f.dictation.setupRow, "dictation");
 });
 
@@ -402,9 +409,64 @@ test("main recording retains its starting question field when later focus/claims
 	f.state.claimed = (text) => first.push(text); await f.mount();
 	await act(async () => { f.dictation.toggle(); }); const socket = Socket.all[0]!;
 	await act(async () => { socket.open(); socket.final("Main reasoning"); });
-	f.state.claimed = (text) => later.push(text); await f.mount();
+	// The first editor remains mounted while another field gains focus.
+	f.state.focused = (text) => later.push(text); await f.mount();
 	await act(async () => { socket.end(); });
 	assert.deepEqual(first, ["Main reasoning"]); assert.deepEqual(later, []); assert.deepEqual(f.state.appends, []);
+	assert.equal(appendToPrimaryInput("next"), true);
+	assert.deepEqual(later, ["next"]);
+});
+
+test("replacing a question never redirects buffered speech to its successor", async () => {
+	const f = await fixture(); const first: string[] = []; const later: string[] = [];
+	f.state.claimed = (text) => first.push(text); await f.mount();
+	await act(async () => { f.dictation.toggle(); }); const socket = Socket.all[0]!;
+	await act(async () => { socket.open(); socket.final("Main reasoning"); });
+	f.state.claimed = (text) => later.push(text); await f.mount();
+	// DSH cancels the departing editor's microphone. The standard host
+	// retains its original appender until the recording ends.
+	assert.equal(f.dictation.active, !dsh);
+	assert.equal(f.state.stops, dsh ? 1 : 0);
+	await act(async () => { socket.end(); });
+	assert.deepEqual(first, dsh ? [] : ["Main reasoning"]);
+	assert.deepEqual(later, []); assert.deepEqual(f.state.appends, []);
+	assert.equal(f.state.stops, 1);
+});
+
+test("reserving a question preserves the live recording and blocks new speech or drops without redirecting them", async () => {
+	const f = await fixture();
+	const answer: string[] = [], side: string[] = [];
+	f.state.claimed = text => answer.push(text);
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	const socket = Socket.all[0]!;
+	await act(async () => { socket.open(); socket.final("Initial"); });
+	f.state.readOnly = true;
+	await f.mount();
+	assert.equal(f.dictation.active, true);
+	assert.equal(appendToPrimaryInput("while recording"), false);
+	let done!: Promise<void>;
+	await act(async () => { done = f.dictation.finish(); });
+	await act(async () => { socket.final("tail"); socket.end(); await done; });
+	assert.deepEqual(answer, ["Initial tail"]);
+	await act(async () => { f.dictation.toggle(); });
+	await act(async () => { window.dispatchEvent(new window.Event("lh:kbd-toggle-dictation")); });
+	assert.equal(f.state.captures, 1);
+	assert.equal(f.dictation.active, false);
+	assert.equal(appendToPrimaryInput("hidden chat"), false);
+	await act(async () => { f.dictation.toggleFor({ id: "side:open", append: text => { side.push(text); } }); });
+	const secondary = Socket.all[1]!;
+	await act(async () => { secondary.open(); secondary.final("Side"); secondary.end(); });
+	assert.deepEqual(side, ["Side"]);
+	assert.deepEqual(answer, ["Initial tail"]);
+	assert.deepEqual(f.state.appends, []);
+	f.state.readOnly = false;
+	await f.mount();
+	assert.equal(appendToPrimaryInput("after withdrawal"), true);
+	assert.deepEqual(answer, ["Initial tail", "after withdrawal"]);
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.captures, 3);
+	await act(async () => { f.dictation.cancel(); });
 });
 
 test("waits for the saved language; reconnect preserves it and finals still flush exactly once", async () => {
@@ -474,6 +536,17 @@ test("confirmed choices stay cached across navigation; failed explicit refreshes
 	assert.equal(Socket.all.length, 0);
 	f.state.readFails = false;
 	await act(async () => { f.dictation.toggle(); });
+	if (dsh) {
+		// After losing the confirmed route DSH requires another explicit
+		// action before sending audio to a rediscovered cloud service.
+		assert.equal(f.setting.selectedEngine, "deepgram");
+		assert.equal(f.dictation.error, "语音服务已更改，请确认后重新录音");
+		assert.equal(f.dictation.setupRow, "dictation");
+		assert.equal(f.state.captures, 0);
+		assert.equal(Socket.all.length, 0);
+		await act(async () => { f.dictation.toggle(); });
+	}
+	assert.equal(f.state.captures, 1);
 	assert.equal(Socket.all[0]!.language, "multi");
 });
 

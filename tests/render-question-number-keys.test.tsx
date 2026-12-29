@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { QuestionDock, questionCardStandIn } from "../components/question-dock.tsx";
+import { appendToPrimaryInput } from "../components/dictation.tsx";
+import type { NativeQuestionViewState, ViewReaderRef } from "../components/session-view-readers.ts";
 import type { QuestionAnswerData } from "../src/core/question-core.ts";
 
 const dom = parseHTML("<html><body></body></html>");
@@ -31,6 +33,61 @@ async function exercise(toolName: "quiz" | "ask_user_question", multiSelect: boo
 	} finally { await act(async () => root.unmount()); host.remove(); }
 }
 const row = (host: HTMLElement, index: number) => host.querySelector<HTMLElement>(`[data-kbdrow="${index}"]`)!;
+
+for (const toolName of ["quiz", "recall"] as const) test(`a reserved Main ${toolName} keeps its draft and becomes editable after withdrawal`, async () => {
+	const host = document.createElement("div"); document.body.append(host);
+	const root = createRoot(host);
+	const viewReader: ViewReaderRef<NativeQuestionViewState> = { current: null };
+	const input = toolName === "quiz"
+		? { question: "8 + 8?", options: [{ label: "16", value: "a" }, { label: "17", value: "b" }], correctAnswer: "a", explanation: "16" }
+		: { question: "8 + 8?", correctAnswer: "16" };
+	const changes: string[] = [];
+	const render = (frozen: boolean, preparing = false) => act(async () => {
+		root.render(<QuestionDock toolName={toolName} toolCallId="original" input={input} expanded viewReader={viewReader}
+			frozen={frozen} preparing={preparing} onExpand={() => {}} onSubmit={() => assert.fail("unexpected submission")}
+			classroomActions={{ paused: false, busy: false, skip: () => assert.fail("unexpected skip"), ask: () => assert.fail("unexpected discussion") }}
+			onSaveDraft={draft => changes.push(JSON.stringify(draft))}/>);
+	});
+	const key = async (key: string) => act(async () => {
+		document.body.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key }));
+	});
+	const field = () => host.querySelector<HTMLElement>('[role="textbox"]')!;
+	try {
+		await render(false);
+		if (toolName === "quiz") { await key("2"); await key("ArrowRight"); }
+		await act(async () => { assert.ok(appendToPrimaryInput("16")); });
+		const mounted = field(), reader = viewReader.current!;
+		const before = reader().draft;
+		assert.equal(toolName === "quiz" ? before.thinking : before.text, "16");
+		const writes = changes.length;
+		await render(true);
+		assert.equal(field().getAttribute("aria-readonly"), "true");
+		assert.equal(viewReader.current, reader);
+		for (const selector of ['button[type="submit"]', '[data-testid="dsh-ask-teacher"]', '[data-testid="dsh-skip-question"]']) {
+			assert.equal(host.querySelector(selector)?.hasAttribute("disabled"), true, selector);
+		}
+		if (toolName === "quiz") {
+			assert.equal(before.confidence, 70);
+			assert.ok(host.querySelector('[data-testid="confidence-slider"]')?.hasAttribute("disabled"));
+			for (const index of [0, 2]) {
+				assert.ok(row(host, index).hasAttribute("disabled"));
+				await act(async () => row(host, index).click());
+			}
+		}
+		for (const name of ["1", "ArrowUp", " ", "ArrowRight", "Enter"]) await key(name);
+		assert.equal(appendToPrimaryInput("blocked file"), false);
+		await act(async () => { host.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
+		assert.deepEqual(reader().draft, before);
+		assert.equal(changes.length, writes);
+		// Ordinary preparation deliberately still accepts newer edits.
+		await render(false, true);
+		assert.equal(field(), mounted);
+		assert.notEqual(field().getAttribute("aria-readonly"), "true");
+		if (toolName === "quiz") { await key("1"); assert.notDeepEqual(reader().draft.values, before.values); }
+		await act(async () => { assert.ok(appendToPrimaryInput("new")); });
+		assert.match(toolName === "quiz" ? reader().draft.thinking : reader().draft.text, /16.*new/);
+	} finally { await act(async () => root.unmount()); host.remove(); }
+});
 
 test("native confidence shortcuts leave modified, consumed and composing arrows alone", async () => {
 	await exercise("quiz", false, async (host, key) => {

@@ -103,3 +103,39 @@ test('remote replacement is not echoed before the owner finishes rendering',asyn
   await f.link.flush()
   assert.deepEqual(f.ops,['list','list'])
 })
+
+for(const state of ['queued','sending']){
+  test('a later local edit during a pause needs review even on the same '+state+' revision',async()=>{
+    const f=fixture(row('16','q1',state),value('16'))
+    f.options.paused=true
+    await f.link.refresh()
+    f.options.value=value('voice')
+    f.options.paused=false
+    await f.link.refresh()
+    assert(f.last().conflict)
+    assert.deepEqual(f.options.value,value('voice'))
+    assert.deepEqual(f.get().value,value('16'))
+    assert.equal(await f.link.claim(),false)
+    assert.deepEqual(f.ops,['list','list'])
+    assert.deepEqual(f.sent,[])
+  })
+
+  test('a paused '+state+' notice never advances the base of the local editor',async()=>{
+    const f=fixture(row('14','q1'),value('14'))
+    await f.link.refresh()
+    f.options.paused=true
+    f.peer(row('16','q2',state))
+    await f.link.refresh()
+    assert.equal(f.last().own.state,state)
+    assert.equal(f.options.value.text,'14')
+    assert.equal(await f.link.flush(),false)
+    assert.equal(await f.link.claim(),false)
+    assert.deepEqual(f.ops,['list','list'])
+    f.options.paused=false
+    await f.link.refresh()
+    assert.equal(f.last().conflict,false)
+    assert.equal(f.options.value.text,'16')
+    await f.link.refresh()
+    assert.deepEqual(f.sent,state==='queued'?[value('16')]:[])
+  })
+}

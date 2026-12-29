@@ -569,9 +569,9 @@ function TracingBeamGradient({ gradId }: { gradId: string }) {
 		<svg className="h-full w-full" preserveAspectRatio="none" viewBox="0 0 2 100">
 			<defs>
 				<linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-					<stop offset="0%" stopColor="var(--lh-accent)" stopOpacity="0.45" />
-					<stop offset="55%" stopColor="var(--lh-success)" stopOpacity="0.95" />
-					<stop offset="100%" stopColor="var(--lh-warning)" stopOpacity="1" />
+					<stop offset="0%" stopColor="var(--lh-trace-start)" stopOpacity="0.72" />
+					<stop offset="50%" stopColor="var(--lh-trace-middle)" stopOpacity="0.78" />
+					<stop offset="100%" stopColor="var(--lh-trace-end)" stopOpacity="0.9" />
 				</linearGradient>
 			</defs>
 			<rect x="0" y="0" width="2" height="100" fill={`url(#${gradId})`} />
@@ -599,17 +599,15 @@ function TracingBeamCss({
 		>
 			<div
 				className="relative h-full w-[2px] rounded-full"
-				style={{ background: "color-mix(in oklab, var(--lh-accent) 18%, transparent)" }}
+				style={{ background: "color-mix(in oklab, var(--lh-trace-start) 16%, transparent)" }}
 			>
 				<div className="lh-fx-trace-fill-css absolute inset-0 origin-top overflow-hidden rounded-full">
 					<TracingBeamGradient gradId={gradId} />
 				</div>
 				<div className="lh-fx-trace-beacon-track pointer-events-none absolute inset-0 overflow-visible">
 					<span
-						className="absolute top-0 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-(--lh-accent) bg-card"
-						style={{
-							boxShadow: "0 0 10px color-mix(in oklab, var(--lh-accent) 80%, transparent)",
-						}}
+						className="absolute top-0 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-card"
+						style={{ borderColor: "var(--lh-trace-end)" }}
 					/>
 				</div>
 			</div>
@@ -655,17 +653,14 @@ function TracingBeamJs({
 			<div
 				ref={trackRef}
 				className="relative h-full w-[2px] rounded-full"
-				style={{ background: "color-mix(in oklab, var(--lh-accent) 18%, transparent)" }}
+				style={{ background: "color-mix(in oklab, var(--lh-trace-start) 16%, transparent)" }}
 			>
 				<motion.div className="absolute inset-0 origin-top overflow-hidden rounded-full" style={{ scaleY: progress }}>
 					<TracingBeamGradient gradId={gradId} />
 				</motion.div>
 				<motion.span
-					className="absolute top-0 left-1/2 size-2 -translate-x-1/2 rounded-full border-2 border-(--lh-accent) bg-card"
-					style={{
-						y: dotY,
-						boxShadow: "0 0 10px color-mix(in oklab, var(--lh-accent) 80%, transparent)",
-					}}
+					className="absolute top-0 left-1/2 size-2 -translate-x-1/2 rounded-full border-2 bg-card"
+					style={{ y: dotY, borderColor: "var(--lh-trace-end)" }}
 				/>
 			</div>
 		</div>

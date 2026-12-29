@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiText } from "./ui-language";
-import { useCallback, useEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
 import { Loader2Icon, MicIcon, XIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
@@ -76,12 +76,15 @@ export function rmsToMeter(rms: number): number {
 export type DraftAppender<Result = void> = (text: string, separator?: DictationControls["separator"]) => Result;
 let questionTarget: DraftAppender<void | Promise<void>> | null = null;
 let composerTarget: DraftAppender | null = null;
+// A reserved answer still owns the mic. Releasing the claim would redirect
+// file drops and shortcuts to the hidden chat, and cancel a recording in flight.
+const readOnlyTargets = new WeakSet<DraftAppender>();
 
 /** File drops share the default destination with speech. Keep the leading
  *  space that separates a quoted path, even when dictation joins words. */
 export function appendToPrimaryInput(text: string): boolean {
 	const target = questionTarget ?? composerTarget;
-	if (!target) return false;
+	if (!target || readOnlyTargets.has(target)) return false;
 	target(text, "space");
 	return true;
 }
@@ -104,7 +107,12 @@ export function usePluginQuestionDictationTarget(append: DraftAppender<void | Pr
 		};
 	}, [append, claimed]);
 }
-export function useDictationTarget(append: DraftAppender, claimed: boolean) {
+export function useDictationTarget(append: DraftAppender, claimed: boolean, readOnly = false) {
+	useLayoutEffect(() => {
+		if (!readOnly) return;
+		readOnlyTargets.add(append);
+		return () => { readOnlyTargets.delete(append); };
+	}, [append, readOnly]);
 	useEffect(() => {
 		if (claimed) questionTarget = append;
 		return () => {
@@ -277,6 +285,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		if (disabledRef.current || phaseRef.current !== "idle") return;
 		if (recordingOwner !== null && recordingOwner !== owner) { setError(DICTATION_ACTIVE_ELSEWHERE); return; }
 		const target = destination ?? { id: "main", append: primary ? questionTarget ?? appendRef.current : (text: string) => appendRef.current(text) };
+		if (readOnlyTargets.has(target.append)) return;
 		destinationRef.current = target; setDestinationId(target.id);
 		recordingOwner = owner; recordingTarget = target.append;
 		setError(null); setSetupRow(null); appendFailureRef.current = null;

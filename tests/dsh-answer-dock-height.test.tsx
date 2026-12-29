@@ -1,8 +1,10 @@
-import React from "react";
+import React, { act } from "react";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { StickToBottom } from "use-stick-to-bottom";
 import { DockOverlay } from "../components/chat.tsx";
+import { answerForm } from "../components/dsh/answer-fields.ts";
+import type { DraftCommand, DraftRow } from "../dsh-plugin/sync/answer-drafts.mjs";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
 import { DEFAULT_THEME, type PendingQuestion } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
@@ -19,7 +21,8 @@ const peer = {
 	card: { stem: "2 + 3?", options: [], multi: false, canSkip: true, confidence: true },
 };
 
-for (const local of [true, false]) test(`DSH shared draft and Main ${local ? "question" : "composer"} fit the same short viewport`, async t => {
+async function mountDock(t: TestContext, local: boolean, props: Partial<React.ComponentProps<typeof DockOverlay>> = {},
+	request: (command: DraftCommand) => unknown = () => ({ items: [peer] })) {
 	const saved = Object.getOwnPropertyDescriptors(globalThis);
 	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} disconnect() {} } });
 	t.after(() => {
@@ -37,12 +40,13 @@ for (const local of [true, false]) test(`DSH shared draft and Main ${local ? "qu
 		pendingThinkingInput={false} preparing={false} preparationStatus={null} onSaveQuestionDraft={noop} compactionRunning={false}
 		onSubmitThinking={noop} requiresReveal={false} readingThinking="" readingThinkingRevision={0} onReadingThinking={noop}
 		phase="probe" turns={[]} contextTokens={null} cliContextWindow={null} composer={<form><textarea /><button type="submit" /></form>}
-		onSubmitAnswer={noop} onModelChange={noop} onReserve={noop} onOpenPlan={noop} queuedSteers={[]} />;
+		onSubmitAnswer={noop} onModelChange={noop} onReserve={noop} onOpenPlan={noop} queuedSteers={[]} {...props} />;
 	const app = await mountPluginChrome({ activate: noop },
 		<AppearanceProvider initialTheme={DEFAULT_THEME} initialAppearance={{ adaptiveQuestions: false }}>
 			<StickToBottom initial={false}><StickToBottom.Content>{null}</StickToBottom.Content>{dock}</StickToBottom>
 		</AppearanceProvider>, {
-			fetch: async url => Response.json(String(url) === "/api/dsh-workspace" ? { items: [peer] } : { providers: [], models: [], slots: {} }),
+			fetch: async (url, init) => Response.json(String(url) === "/api/dsh-workspace"
+				? request(JSON.parse(String(init?.body)).command) : { providers: [], models: [], slots: {} }),
 			prepareDom({ window, document }) {
 				// LinkeDOM has no layout. A 435px column leaves 353px after the
 				// toolbar and breathing space; the fixed local controls take 200.
@@ -65,6 +69,11 @@ for (const local of [true, false]) test(`DSH shared draft and Main ${local ? "qu
 			},
 		});
 	t.after(() => app.close());
+	return app;
+}
+
+for (const local of [true, false]) test(`DSH shared draft and Main ${local ? "question" : "composer"} fit the same short viewport`, async t => {
+	const app = await mountDock(t, local);
 	const viewport = app.document.querySelector<HTMLElement>("[data-dock-viewport]")!;
 	const shell = viewport.querySelector<HTMLElement>("[data-attachment-composer]")!;
 	const submit = shell.querySelector("button[type=submit]");
@@ -79,4 +88,48 @@ for (const local of [true, false]) test(`DSH shared draft and Main ${local ? "qu
 	await app.click(summary);
 	assert.equal(viewport.style.overflowY, "visible");
 	assert.equal(shell.querySelector("button[type=submit]"), submit);
+});
+
+for (const conflict of [false, true]) test(`a live Main recording with the reading mic hidden protects the shared queue (conflict ${conflict})`, async t => {
+	const answer = { text: "", thinking: "shared", picks: [1], confidence: 70, followup: "", dontKnow: false };
+	let row: DraftRow = { id: "main", rev: "v1", channel: "desktop", state: "queued", value: answer,
+		card: { stem: "4 + 2?", options: ["five", "six"], multi: false, canSkip: true, confidence: true } };
+	let form = answerForm({ ...answer, thinking: conflict ? "private" : "shared" }, pending, 2, false);
+	const writes: string[] = [];
+	const app = await mountDock(t, true, {
+		dictationActive: true,
+		renderDictationSlot: frozen => ({ controls: <button data-mic="" disabled={frozen} />, notice: null }),
+		answerHandoff: { space: "class", owner: true, read: () => ({ form }), clear: noop, prepare: refuse },
+		onSaveQuestionDraft: next => { form = next; },
+	}, command => {
+		if (command.op === "list") return { items: [], own: row };
+		writes.push(command.op);
+		if (command.base !== row.rev) return { ok: false, row };
+		row = { ...row, state: "editing", rev: "v" + (writes.length + 1), value: command.value ?? row.value };
+		return { ok: true, row };
+	});
+	const button = (name: string) => [...app.document.querySelectorAll("button")].find(el => el.textContent === name);
+	const field = () => app.document.querySelector('[data-testid="thinking-field"] [role="textbox"]')!;
+	const until = async (ready: () => boolean) => {
+		const deadline = Date.now() + 3000;
+		while (!ready() && Date.now() < deadline) await act(async () => { await new Promise<void>(r => setImmediate(r)); });
+		assert.ok(ready());
+	};
+	await until(() => !!button("撤回交卷"));
+	const editor = field();
+	assert.equal(editor.getAttribute("aria-readonly"), "true");
+	assert.ok(app.document.querySelector("[data-mic]")?.hasAttribute("disabled"));
+	assert.deepEqual(writes, []);
+	await app.click(button("撤回交卷")!);
+	if (conflict) {
+		await until(() => !!button("用本端覆盖共享版本"));
+		assert.equal(editor.getAttribute("aria-readonly"), "true");
+		assert.equal(form?.thinking, "private");
+		await app.click(button("用本端覆盖共享版本")!);
+	}
+	await until(() => field().getAttribute("aria-readonly") !== "true");
+	assert.equal(field(), editor);
+	assert.equal(app.document.querySelector("[data-mic]")?.hasAttribute("disabled"), false);
+	assert.deepEqual(writes, conflict ? ["cancel", "save"] : ["cancel"]);
+	assert.equal(row.value?.thinking, conflict ? "private" : "shared");
 });

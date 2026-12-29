@@ -67,6 +67,32 @@ test('v1 books keep their public versions, teacher context and transcript when a
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
 })
 
+test('without Main, a plugin can keep a Main answer but cannot grade the original or release an uncertain delivery',t=>{
+  const {book,db,course,call,native,desktop}=fixture(t)
+  const main={channel:'desktop',source:desktop.source,occurrence:'main:1',
+    card:{...card,stem:'8+8 等于多少？',options:[]}}
+  const v={...blank,text:'16',confidence:70}
+  const before=book(b=>b.view(course))
+  const first=call(command('save',call(list,main).own,v),main).row
+  const queue=call(command('queue',first)).row
+  const peer=call(list).items[0]
+  assert.deepEqual(peer,queue)
+  const matching={...native,card:main.card,occurrence:main.occurrence}
+  assert.throws(()=>call(command('claim',peer,v),matching))
+  const back=call(command('cancel',peer),matching).row
+  assert.equal(back.state,'editing')
+  assert.deepEqual(back.value,v)
+  assert.equal(call(command('claim',queue,v),main).ok,false)
+  assert.deepEqual(call(list,main).own,back)
+  const queuedAgain=call(command('queue',back),matching).row
+  const sending=call(command('claim',queuedAgain,v),main).row
+  assert.equal(call(command('cancel',sending),matching).ok,false)
+  assert.throws(()=>call(command('release',sending),matching))
+  assert.equal(call(list).items[0].state,'sending')
+  assert.deepEqual(book(b=>b.view(course)),before)
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok')
+})
+
 test('edit CAS detects collisions across connections, including explicit overwrite races and A–B–A',t=>{
   const {book,call,course,own,native}=fixture(t)
   const empty=own()

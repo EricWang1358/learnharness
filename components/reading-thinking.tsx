@@ -49,6 +49,7 @@ export function ReadingThinkingField({
 	onEscape,
 	onOpen,
 	claim,
+	readOnly = false,
 	inputRef,
 	dictation,
 }: {
@@ -64,6 +65,7 @@ export function ReadingThinkingField({
 	onOpen?: () => void;
 	/** Primary dictation claim — true while the check is behind its reveal. */
 	claim: boolean;
+	readOnly?: boolean;
 	inputRef?: RefObject<HTMLDivElement | null>;
 	dictation?: Dictation;
 }) {
@@ -85,7 +87,7 @@ export function ReadingThinkingField({
 		changeRef.current(next);
 	}, []);
 	const append = useCallback<DraftAppender>((text, separator) => applyDraft(joinDictation(draftRef.current, text, separator, inputRef?.current)), [applyDraft, inputRef]);
-	useDictationTarget(append, claim);
+	useDictationTarget(append, claim, readOnly);
 	const owns = dictation?.destinationId === "reading";
 	const active = owns && dictation.active;
 	const recording = active && dictation.phase === "recording";
@@ -105,6 +107,7 @@ export function ReadingThinkingField({
 			</div>
 			<PathInput
 				ref={inputRef}
+				readOnly={readOnly}
 				aria-label={fieldLabel}
 				value={draft}
 				onValueChange={applyDraft}
@@ -154,7 +157,7 @@ export function ReadingThinkingField({
 			{dictation && <Hint label={label} side="top">
 				<button type="button" data-testid="reading-dictation-toggle"
 					aria-label={label} aria-pressed={active}
-					disabled={stopping || (dictation.active && !owns)}
+					disabled={stopping || (dictation.active && !owns) || (readOnly && !active)}
 					onClick={() => dictation.toggleFor({ id: "reading", append })}
 					className={`absolute right-2 bottom-1.5 inline-flex h-7 items-center justify-center rounded-md transition-colors disabled:opacity-50 ${recording ? "w-14 cursor-pointer active:bg-destructive/30" : "w-7"} ${active
 						? "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:bg-destructive/20"

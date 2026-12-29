@@ -24,6 +24,7 @@ import {useAnswerExchange} from './answer-exchange.jsx'
 import {installAnswer,markSynced,matchesAnswer,reconcileSynced,sharedAnswer} from './plugin-answer-drafts.js'
 import sheet from './studio.css'
 import exchangeSheet from './answer-dock.css'
+import statusSheet from './answer-status.css'
 import {Grid2X2} from 'lucide-react'
 import {HeatmapDialog} from './heatmap-dialog.jsx'
 
@@ -69,7 +70,7 @@ export function createStudio(ctx, require, Library) {
       ;(dialog || doc.body).append(host)
       const shadow=host.attachShadow({mode:'open'})
       const style=doc.createElement('style')
-      style.textContent=[sheet,exchangeSheet,questionSheet,retestSheet].join('\n')
+      style.textContent=[sheet,exchangeSheet,questionSheet,retestSheet,statusSheet].join('\n')
       const rootElement=doc.createElement('div')
       rootElement.className='lh-root'
       shadow.append(style,rootElement)

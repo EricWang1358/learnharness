@@ -1,0 +1,102 @@
+/* Also loaded inside the DSH shadow root. The card uses the reading surface
+   of its host, independently of the selected workspace or syntax theme. */
+.answer-exchange{
+  --handoff-rule:var(--line,var(--border));
+  --handoff-ink:color-mix(in srgb,var(--foreground) 74%,var(--card));
+  --handoff-blue:light-dark(#1961a1,#94c9ff);
+  --handoff-pad:16px;
+  container:handoff / inline-size;
+  min-width:0;
+}
+.answer-exchange[data-surface=main]{
+  max-height:40dvh;overflow:auto;flex:0 0 auto;overscroll-behavior:contain;
+  font-size:13px;line-height:1.55;padding:6px 14px;overflow-wrap:anywhere
+}
+.answer-exchange[data-surface=main]:has(.peer-card[data-handoff]){
+  padding:0;border:1px solid var(--handoff-rule);border-radius:inherit
+}
+.answer-exchange[data-surface=main]:has(.peer-card[data-handoff])>:not(.peer-card){display:block;padding:8px var(--handoff-pad)}
+.answer-exchange[data-surface=main] .peer-card+.peer-card{border-top:1px solid var(--handoff-rule)}
+/* The outer viewport is the only scrollable area of a submitted card.
+   Sticky positioning remains bounded by its own details in a multi-card list. */
+.dock .answer-exchange:has(~.quiz):has(.peer-card[data-handoff][open]){--peer-height:32dvh}
+.dock .answer-exchange:has(.peer-card[data-handoff]){margin-bottom:6px}
+/* In landscape the normal DSH dock grows with its content. Reserve space
+   for the local question and its actions when two cards share this dock. */
+@media(max-height:450px){
+  .desk:has(.answer-exchange .peer-card[data-handoff][open]) .journal{flex:1 0 36px}
+  .desk .dock:has(.peer-card[data-handoff][open]){max-height:calc(100dvh - 84px)}
+  .dock .answer-exchange:has(~.quiz):has(.peer-card[data-handoff][open]){--peer-height:28dvh}
+}
+.answer-exchange .peer-card[data-handoff]{font:14px/1.5 var(--reading,var(--font-sans,system-ui)),sans-serif;color:var(--foreground)}
+.answer-exchange .peer-card[data-handoff] summary{
+  display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;
+  padding:12px var(--handoff-pad);font-size:13px;line-height:20px;
+  color:var(--handoff-ink);white-space:nowrap
+}
+.answer-exchange .peer-card[data-handoff] summary::-webkit-details-marker{display:none}
+.answer-exchange .peer-card[data-handoff][open] summary{padding-bottom:4px}
+.answer-exchange .peer-card[data-handoff] summary svg{margin-left:auto;flex:none}
+.answer-exchange .peer-card[data-handoff][open] summary svg{transform:rotate(180deg)}
+.answer-exchange .peer-card[data-handoff] .handoff-title{flex:1;overflow:hidden;text-overflow:ellipsis}
+.answer-exchange .peer-card[data-handoff] .handoff-type{
+  padding-right:10px;border-right:1px solid var(--handoff-rule);line-height:14px
+}
+.answer-exchange .peer-card[data-handoff] .peer-surface{max-height:none;display:block}
+.answer-exchange .peer-card[data-handoff] .question-body{
+  padding:0 var(--handoff-pad) 14px;max-height:none;min-height:0;overflow:visible;
+  overflow-wrap:anywhere;font-size:15px;line-height:1.55
+}
+.answer-exchange .peer-card[data-handoff] .question-body>p{margin:4px 0 8px;white-space:pre-wrap}
+.answer-exchange .peer-card[data-handoff] .peer-stem{
+  margin:0 0 12px;font-weight:600;font-size:17px;line-height:1.5;white-space:pre-wrap
+}
+.answer-exchange .handoff-receipt{display:grid;gap:8px;font-variant-numeric:tabular-nums}
+.answer-exchange .handoff-receipt>div{display:flex;align-items:baseline;gap:12px;white-space:pre-wrap}
+.answer-exchange .handoff-receipt>div>span{flex:none;color:var(--handoff-ink);font-size:13px}
+.answer-exchange .handoff-response strong{font-size:16px;font-weight:500;min-width:0}
+.answer-exchange .handoff-confidence{margin-left:auto}
+.answer-exchange .handoff-confidence b{font-weight:500;color:var(--foreground)}
+.answer-exchange .handoff-receipt ol{display:grid;gap:4px;list-style:none;margin:0;padding:0}
+.answer-exchange .handoff-receipt li{
+  display:grid;grid-template-columns:26px minmax(0,1fr);align-items:first baseline;
+  padding:4px 10px;border-radius:7px;color:var(--handoff-ink);white-space:pre-wrap;font-size:14px
+}
+.answer-exchange .handoff-receipt li[data-selected=true]{
+  color:var(--foreground);background:color-mix(in srgb,var(--handoff-blue) 10%,transparent)
+}
+.answer-exchange .handoff-receipt li[data-selected=true]>span:first-child{color:var(--handoff-blue);font-weight:600}
+.answer-exchange .handoff-wait,.answer-exchange .handoff-sending{
+  display:flex;align-items:center;gap:8px;padding:8px var(--handoff-pad);
+  color:var(--handoff-ink);background:var(--card);border-top:1px solid var(--handoff-rule);
+  font-size:13px;line-height:20px
+}
+.answer-exchange .handoff-sending{flex-wrap:wrap}
+.answer-exchange .peer-card[data-handoff] .handoff-wait,
+.answer-exchange .peer-card[data-handoff] .handoff-sending{position:sticky;bottom:0;z-index:1}
+.answer-exchange .handoff-wait .handoff-reason{
+  display:flex;align-items:center;gap:7px;font-size:13px;padding:0
+}
+.answer-exchange .handoff-reason svg{color:var(--handoff-blue);flex:none}
+.answer-exchange .handoff-wait button{
+  margin-left:auto;flex:none;white-space:nowrap;cursor:pointer;line-height:20px;font-size:13px;
+  padding:5px 12px;min-height:32px;border-radius:8px;border:1px solid var(--handoff-rule);
+  color:var(--foreground);background:color-mix(in srgb,var(--foreground) 4%,var(--card))
+}
+.answer-exchange .handoff-wait button:enabled:hover{background:var(--accent)}
+.answer-exchange .handoff-wait button:disabled{cursor:progress}
+.answer-exchange .handoff-wait button:focus-visible,.answer-exchange .peer-card summary:focus-visible{
+  outline:0;box-shadow:inset 0 0 0 2px var(--handoff-blue)
+}
+@container handoff (max-width:360px){
+  .answer-exchange .peer-card[data-handoff],.answer-exchange>.handoff-wait{--handoff-pad:12px}
+  .answer-exchange .handoff-receipt>div{gap:6px 10px;flex-wrap:wrap}
+  .answer-exchange .handoff-wait .handoff-source{display:none}
+  .answer-exchange .handoff-wait button{padding-inline:9px}
+  .answer-exchange .peer-card[data-handoff]:not([open]) .handoff-type{display:none}
+}
+@container handoff (max-width:264px){
+  .answer-exchange .handoff-reason svg{display:none}
+  .answer-exchange .handoff-wait{gap:4px;padding-inline:8px}
+  .answer-exchange .handoff-wait button{padding-inline:6px}
+}

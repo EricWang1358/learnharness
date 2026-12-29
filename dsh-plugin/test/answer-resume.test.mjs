@@ -61,6 +61,30 @@ async function lesson(t,{peer=false,question=multi,value=answer,queued=false,leg
   return {...app,poll,save,read,writes,commands,current:()=>row}
 }
 
+for(const text of ['16','a'.repeat(draftTextLimit)]){
+  test('one complete short-answer receipt and an independent withdrawal button, length '+text.length,async t=>{
+    const value={...answer,text,picks:[],thinking:'',confidence:70}
+    const h=await lesson(t,{queued:true,peer:true,value,question:short})
+    const panel=h.shadow.querySelector('[data-testid="shared-answer"]')
+    assert.ok(panel.hasAttribute('open'))
+    assert.doesNotMatch(panel.querySelector('summary').textContent,/排队|等待|接着答/u)
+    assert.match(panel.querySelector('.peer-stem').textContent,/请写出每一步/u)
+    assert.equal(panel.querySelector('.handoff-response strong').textContent,text)
+    assert.equal(panel.querySelector('.handoff-confidence b').textContent,'70%')
+    assert.equal(panel.querySelectorAll('[role=status]').length,1)
+    assert.match(panel.querySelector('[role=status]').textContent,/打开原题后自动交卷/u)
+    assert.ok(!panel.querySelector('.question-body').contains(button(panel,'撤回交卷')))
+    await click(panel.querySelector('summary'))
+    assert.match(panel.querySelector('summary').textContent,/等待交卷/u)
+    await click(panel.querySelector('summary'))
+    await click(button(panel,'撤回交卷'))
+    assert.equal(panel.querySelector('textarea').defaultValue,text)
+    assert.deepEqual(h.current().value,value)
+    assert.deepEqual(h.writes().map(c=>c.op),['cancel'])
+    assert.equal(h.prompts.length,0)
+  })
+}
+
 for(const legacy of [{question:'未发送的追问',confidence:90},{thought:'独立的旧思路',confidence:30}]){
   test('an unbound v1 '+Object.keys(legacy)[0]+' cannot skip over a queued selection',async t=>{
     const value={...answer,picks:[2,0]}

@@ -79,6 +79,10 @@
 	/* The theme accent (rings, toggles, the selected theme card). The
 	   shadcn --accent above is the HOVER surface, not this. */
 	--lh-accent: #8d8d8d;
+	/* A decorative reading position, independent of grading and code colors. */
+	--lh-trace-start: light-dark(#8055bf, #b597f2);
+	--lh-trace-middle: light-dark(#f7f5ff, #faf9ff);
+	--lh-trace-end: light-dark(#b28236, #e2bd7c);
 	/* The strong line ink: plan-map outlines, callout borders, the LH mark. */
 	--lh-line-strong: #e6e6e6;
 	/* Emphasis inks default to the REGULAR TEXT COLOR (owner ruling,
