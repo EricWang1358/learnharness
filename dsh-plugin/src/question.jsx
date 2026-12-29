@@ -7,8 +7,17 @@ import {Prose} from './prose.jsx'
 import {answerSelection} from './answer-selection.js'
 import {useQuestionColumns, useQuestionHistory} from './question-view.js'
 
+// Both the document listener and React controls receive these shortcuts.
+function claimedKey(e) {
+  return e.defaultPrevented || e.altKey || (e.nativeEvent??e).isComposing || e.keyCode===229
+}
+
+function plainKey(e) {
+  return !claimedKey(e) && !e.metaKey && !e.ctrlKey && !e.shiftKey
+}
+
 export function submitKey(e, submit) {
-  if (e.key==='Enter' && (!e.shiftKey || e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && e.keyCode!==229) {
+  if (e.key==='Enter' && (!e.shiftKey || e.ctrlKey || e.metaKey) && !claimedKey(e)) {
     e.preventDefault()
     if (!e.repeat) submit(e)
   }
@@ -52,7 +61,7 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
   }
   // Mirror the desktop question dock's shortcuts in this shadow tree only.
   function moveConfidence(e) {
-    if(frozen||dontKnow||repair||collapsed) return
+    if(frozen||dontKnow||repair||collapsed||!plainKey(e)) return
     const next=confidenceForKey(confidence,e.key)
     if(next===undefined)return
     e.preventDefault()
@@ -62,8 +71,7 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
   useEffect(()=>{
     const doc=dock.current.ownerDocument
     function key(e) {
-      if(frozen || collapsed || asking || skip || conflictPending || e.defaultPrevented || e.isComposing || e.keyCode===229 ||
-        e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+      if(frozen || collapsed || asking || skip || conflictPending || !plainKey(e)) return
       const el=e.composedPath()[0],row=el.closest?.('[data-kbdrow]')
       // Course pickers, the model selector, another engine's answer dock
       // and overlays all share this shadow tree. They own their own keys.
@@ -72,9 +80,13 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
       const rows=[...dock.current.querySelectorAll('[data-kbdrow]')]
       const idx=rows.indexOf(row)
       if (/^[1-9]$/.test(e.key)) {
+        // A text answer has no numbered rows. During draft review a digit
+        // may pick a real option, never acknowledge via "I don't know".
+        if (!q.choices.length || (conflict && Number(e.key)>q.choices.length)) return
         const target=rows[Number(e.key)-1]
         if(target&&!e.repeat) { e.preventDefault();target.focus();target.click() }
       } else if(e.key==='ArrowDown'||e.key==='ArrowUp') {
+        if (!q.choices.length) return
         e.preventDefault()
         const i=e.key==='ArrowDown'?Math.min(idx+1,rows.length-1):idx<0?rows.length-1:Math.max(idx-1,0)
         rows[i]?.focus()

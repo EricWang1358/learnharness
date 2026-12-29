@@ -8,14 +8,14 @@ import {openingRequest} from './lesson-flow.js'
 import {CourseKinds} from './course-kinds.jsx'
 import {courseMatches,withCourseTitles} from './course-picker.js'
 import {PracticeLedger} from './retest.jsx'
-import {pendingReviewCount} from './retest.js'
+import {pendingReviewCount,reviewTarget} from './retest.js'
 import questionSheet from './question-dock.css'
 import retestSheet from './retest.css'
 import {actionText, classroomStatus, learnerText, isSlash, messages, notebook} from './lesson.js'
 import {classroomProjection,withSharedPasses} from './classroom-projection.js'
 import {sameRows} from './message-rows.js'
 import {createReceipts,draftCard,draftRepair,draftVersions,lessonDraftKey,openDraft,withSubmissionDeadline} from './draft.js'
-import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, renameLesson, originalLesson, desktopSurface, markUnverified} from './session.js'
+import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, renameLesson, originalLesson, desktopSurface, markUnverified, directoryConflict} from './session.js'
 import {Prose} from './prose.jsx'
 import {SharedLesson, ReviewCorrections, useSharedLesson} from './synced.jsx'
 import {hasSync,localCourses} from './sync.js'
@@ -146,7 +146,7 @@ export function createStudio(ctx, require, Library) {
           const next=intent.candidate=ctx.sessions.retain(id,{source:'learnharness'})
           const binding=await next.ready
           if(!current())return
-          if(target){
+          if(target || info.recovered){
             if(!stillOwned(ctx,info.workspace,id))throw Error('课程已移出当前工作区。')
             const confirmed=await originalLesson(binding,signal)
             if(!current())return
@@ -168,13 +168,13 @@ export function createStudio(ctx, require, Library) {
           docTitle(info.meta.course)
           const switchTo=row=>generation===stamp && show(info,row)
           root.render(<Boundary key={id+stamp} go={back} close={view.discard}>
-            <Study {...info} binding={binding} Library={Library} view={view} receipts={receipts} unsavedDrafts={unsavedDrafts}
+            <VerifiedStudy {...info} binding={binding} Library={Library} view={view} receipts={receipts} unsavedDrafts={unsavedDrafts}
               close={view.discard} go={back} switchTo={switchTo} embedded={!!dialog}/>
           </Boundary>)
           view.focus()
         } catch(error) {
           if(!current())return
-          if(target)throw error
+          if(target || info.recovered)throw error
           hold?.release()
           hold=activeId=null
           root.render(<Wait error go={back} close={view.discard}/>)
@@ -196,9 +196,9 @@ export function createStudio(ctx, require, Library) {
   }
 }
 
-function Wait({error,close,go}) {
+function Wait({error,close,go,conflict}) {
   return <div className="waiting" data-tone={defaultTheme()}>{error?<CircleHelp/>:<LoaderCircle className="spin"/>}
-    <p>{error?'课堂暂时无法显示，原对话已保留。':'正在连接 DSH 课堂…'}</p>
+    <p role={conflict?'alert':undefined}>{conflict?'课程目录已变更，草稿已保留。请核对原会话并重新进入。':error?'课堂暂时无法显示，原对话已保留。':'正在连接 DSH 课堂…'}</p>
     {go && <button onClick={go}>查看原会话</button>}<button onClick={close}>关闭</button>
   </div>
 }
@@ -292,7 +292,7 @@ function Supplement({q,blocked,send}){
     onClick={()=>void send(actionText('补充批改',q))}><ClipboardCheck/>{waiting?'等待补批':'补充批改'}</button>
 }
 
-function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,shared,attempts,verified,practiceDrafts,retry,canRetry}) {
+function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,shared,attempts,verified,practiceDrafts,retry,canRetry,reviewKey}) {
   const reviews=tab==='review'
   return <main className="journal ledger"><div className="paper">
     <div className="bar"><h2>{reviews?'错题复测':tab==='notes'?'课堂笔记':'学习记录'}</h2>
@@ -309,7 +309,7 @@ function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,sha
     </Documents>:<>
       {!reviews&&<SharedLesson value={shared?.value}/>}
       <ReviewCorrections shared={shared} disabled={busy||!files.owned}/>
-      <PracticeLedger state={state} shared={shared} verified={verified} attempts={attempts}
+      <PracticeLedger state={state} shared={shared} verified={verified} attempts={attempts} reviewKey={reviewKey}
         course={course} reviews={reviews} blocked={blocked} canRetry={canRetry} retry={retry}
         send={send} setTab={setTab} drafts={practiceDrafts} Supplement={Supplement}/>
     </>}
@@ -348,11 +348,20 @@ function DraftConflict({ticket,disabled,resolve}) {
   </div>
 }
 
-function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded,catalogHints}) {
-  const {session,eventSource}=binding
-  const native=useStore(session)
+// Keep verification above all course-scoped effects. A journal rewrite
+// must not render another course with this lesson's drafts or sync hooks.
+function VerifiedStudy(props) {
+  const {eventSource}=props.binding
   const journal=useMemo(()=>classroomProjection(eventSource),[eventSource])
   const snapshot=useSyncExternalStore(journal.subscribe,journal.getSnapshot)
+  if(directoryConflict(snapshot.history,props.meta))return <Wait error conflict go={props.go} close={props.close}/>
+  return <Study {...props} snapshot={snapshot}/>
+}
+
+function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded,catalogHints,snapshot}) {
+  const {session,eventSource}=binding
+  const native=useStore(session)
+  const ownsLesson=()=>stillOwned(ctx,workspace,sessionId) && !directoryConflict(eventSource.getSnapshot(),meta)
   const {history,local,streaming}=snapshot
   const {rows,revision}=local
   const model=useStore(models.store)
@@ -375,6 +384,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const [theme,setTheme]=useState(defaultTheme)
   const [chart,setChart]=useState(false)
   const [tab,setTab]=useState(action==='错题复测'?'review':action==='整理课堂笔记'?'notes':'class')
+  const [reviewKey,setReviewKey]=useState(null)
   const [sidebar,setSidebar]=useState(false)
   const [error,setError]=useState('')
   const [sending,setSending]=useState(null)
@@ -475,15 +485,18 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     docked:true,preferPeer:!pending&&!busy&&!draft.thought&&!draft.format&&!writingChat&&!ticket.other&&!approval,
     scope:JSON.stringify([lessonKey,meta.directory]),enabled:exchangeable,native:card,value,
     paused:localBlocked||asking||!!approval,
-    rpc:command=>localCourses(ctx,workspace,{action:'answer-drafts',directory:meta.directory,
-      sessionId:rows.length?sessionId:undefined,native:card,command},new AbortController().signal),
+    rpc:async command=>{
+      if(!ownsLesson())throw Error('课程目录已变更，请核对后再进入。')
+      return localCourses(ctx,workspace,{action:'answer-drafts',directory:meta.directory,
+        sessionId:rows.length?sessionId:undefined,native:card,command},new AbortController().signal)
+    },
     replace:remote=>{
-      if(!pending || repair || localFrozen || lock.current || !stillOwned(ctx,workspace,sessionId))return false
+      if(!pending || repair || localFrozen || lock.current || !ownsLesson())return false
       const installed=installAnswer(pending,slot,ticket,remote)
       if(installed && remote)markSynced(lessonKey,pending,slot,remote)
       return installed
     },
-    onSynced:remote=>{if(pending)markSynced(lessonKey,pending,slot,remote)},
+    onSynced:remote=>{if(pending && ownsLesson())markSynced(lessonKey,pending,slot,remote)},
     submit:remote=>{
       if(!pending || !matchesAnswer(pending,ticket,remote) || localBlocked || asking || approval)return false
       const text=actionText(remote.dontKnow?'我还不会':'作答',pending,ticket.value)
@@ -525,6 +538,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   },[sessionId,meta,room,catalog,owned,shared?.value])
   const pendingList=display.filter(r=>courseMatches(r,filter,kind,workspace.path))
   const due=useMemo(()=>pendingReviewCount(state,attempts,verified),[state,attempts,verified])
+  const latestReview=useMemo(()=>reviewTarget(state,attempts,verified),[state,attempts,verified])
   function retry(text) {
     if(!setup)return send(text)
     return send(openingRequest(setup,text),undefined,{opening:true})
@@ -545,7 +559,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     const before=eventSource.getSnapshot().entries.at(-1)?.event?.seq
     let claimed=false,dispatched=false
     const verify=()=>{
-      if (!stillOwned(ctx,workspace,sessionId)) throw Error('工作区已变更，请从原工作区重新进入。')
+      if (!ownsLesson()) throw Error('工作区或课程目录已变更，请从原工作区重新进入。')
       const live=session.getSnapshot()
       const latest=eventSource.getSnapshot()
       // A same-ID replacement during preflight invalidates the displayed
@@ -594,7 +608,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
           if(!held)throw Error('另一窗口正在提交本课，请稍候。')
           return deliver()
         }):await deliver()
-      if(!confirmed || !current() || !stillOwned(ctx,workspace,sessionId))return dispatched
+      if(!confirmed || !current() || !ownsLesson())return dispatched
       if(advance)setAdvanced(rows.at(-1)?.id)
       if(supplement)setSupplementReceipt({after:tail.id,id:Number(supplement[1])})
       if(setup && (text===setup || opening)) {
@@ -630,7 +644,13 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     a.click()
     setTimeout(()=>URL.revokeObjectURL(url),15000)
   }
-  function navigate(next){if(view.id===sessionId)view.cancelSwitch();setTab(next);setSidebar(false);setAsking(false)}
+  function navigate(next,key=null){
+    if(view.id===sessionId)view.cancelSwitch()
+    setReviewKey(next==='review'&&typeof key==='string'?key:null)
+    setTab(next)
+    setSidebar(false)
+    setAsking(false)
+  }
   const changes=async row=>{
     navigate('class')
     try { await switchTo(row) } catch(e){setError(e.message)}
@@ -724,7 +744,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
           {pending?<Question journal={journalRef} key={card} q={pending} draft={draft} update={update} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
               repair={repair} conflictPending={!!ticket.other||exchangeBlocked}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
-            !exchange.answering&&<LessonComposer state={state} setup={setup} meta={meta}
+            !exchange.answering&&<LessonComposer state={state} setup={setup} meta={meta} reviewKey={latestReview}
               pauseAdvance={!!alert||advanced===rows.at(-1)?.id}
               kind={shared?.value?.kind||display.find(r=>r.sessionId===sessionId)?.kind}
               draft={draft} update={update} blocked={blocked} busy={busy} conflict={!!ticket.other||sending?.openingKey===draftKey} send={send}
@@ -736,7 +756,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
         </div>
       </>:tab==='library'||tab==='new'?
         <Library key={tab} meta={meta} switchTo={switchTo} view={view} spaces={spaces} workspace={workspace} firstMode={tab==='new'?'new':'courses'} navigate={navigate}/>:
-        <Ledger files={{ctx,workspace,sessionId,meta,owned}} tab={tab} setTab={navigate} state={state} course={meta.course} send={send} blocked={blocked||!!setup}
+        <Ledger files={{ctx,workspace,sessionId,meta,owned}} tab={tab} setTab={navigate} state={state} course={meta.course} send={send} blocked={blocked||!!setup} reviewKey={reviewKey}
           shared={shared} attempts={attempts} verified={verified} practiceDrafts={practiceDrafts} retry={retry} canRetry={!blocked&&!pending&&!state.awaiting&&!state.parked}
           download={download} busy={busy&&!approval} go={go}/>}
       </WaitingGrade.Provider>

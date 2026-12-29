@@ -16,11 +16,30 @@ function localGrade(q){
 // grades still belong in history. If an old host cannot supply the shared
 // original, preserve its local retry path instead of hiding the mistake.
 function localReview(q,shared,others){
-  if(q.parent!=null || (q.sharedRetry && others.has(q.sharedRetry)))return {}
+  if(q.parent!=null || (q.sharedRetry && others?.has(q.sharedRetry)))return {}
   const id=shared?.originals?.[q.id]
   const review=id && shared.reviews?.[id]
   const status=q.passed?'passed':reviewStatus({grade:localGrade(q),review})
   return {id,status,review}
+}
+
+const localKey=q=>'local/'+q.id
+const syncedKey=q=>'synced/'+q.id
+
+// The in-class action belongs to the latest miss, not the first item of
+// the time-sorted ledger. Variations lead back to their original exercise.
+export function reviewTarget(state,attempts,shared){
+  const last=state.questions.at(-1)
+  if(last?.status!=='待复测'||last.passed)return null
+  const root=last.parent==null?last:state.questions.find(q=>q.id===last.parent)
+  if(!root)return null
+  if(root.sharedRetry){
+    const matches=attempts.filter(q=>q.id===root.sharedRetry)
+    if(matches.length)return shared&&matches.length===1&&needsReview(matches[0])?syncedKey(matches[0]):null
+  }
+  const {id,status}=localReview(root,shared)
+  if(status!=='pending'||(id&&attempts.some(q=>q.id===id)))return null
+  return localKey(root)
 }
 
 // The sidebar refreshes even when the ledger is closed. Avoid formatting
@@ -40,13 +59,13 @@ export function pendingReviewCount(state,attempts,shared){
 
 export function ledgerRows(state,attempts,shared){
   const others=new Set(attempts.map(q=>q.id))
-  const rows=attempts.map(q=>({...q,key:'synced/'+q.id,source:source[q.channel]??'同步课堂',status:reviewStatus(q)}))
+  const rows=attempts.map(q=>({...q,key:syncedKey(q),source:source[q.channel]??'同步课堂',status:reviewStatus(q)}))
   for(const q of state.questions){
     const local=localReview(q,shared,others)
     const choices=q.choices?.length?{options:q.choices.map(c=>c.text),multiple:!!q.multiple}:{}
     rows.push({...local,...choices,question:q.stem,answer:q.answer && learnerText(q.answer),feedback:q.feedback,
       confidence:q.confidence,grade:localGrade(q),time:q.gradedAt??q.answeredAt??q.time,
-      key:'local/'+q.id,source:'DSH · 本次课堂',channel:'plugin',native:q})
+      key:localKey(q),source:'DSH · 本次课堂',channel:'plugin',native:q})
   }
   const seen=new Set(),ambiguous=new Set()
   for(const row of rows)if(row.id){

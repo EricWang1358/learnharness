@@ -10,7 +10,7 @@ import {digest,withBook,workspaceKey} from '../sync/store.mjs'
 import {draftCard} from '../src/draft.js'
 import {messages,project} from '../src/lesson.js'
 import {needsReview,reviewStatus} from '../src/sync.js'
-import {filterRows,ledgerRows,originalCard,pendingReviewCount,practiceKey,practiceOption} from '../src/retest.js'
+import {filterRows,ledgerRows,originalCard,pendingReviewCount,practiceKey,practiceOption,reviewTarget} from '../src/retest.js'
 import {fixture} from './studio-fixture.mjs'
 
 const directory='DSHLearn/甲'
@@ -73,6 +73,22 @@ test('the ledger classifies each root once, retains variations in history and se
   assert.notEqual(practiceKey(match[0]),practiceKey({...match[0],options:[...main.options].reverse()}))
   assert.equal(practiceOption('A、保留原序号',0),'A、保留原序号')
   assert.equal(practiceOption('未标号',1),'B. 未标号')
+})
+
+test('a failed variation targets its verified original and never a skipped, passed or ambiguous row',()=>{
+  const local=replay([...events(),learner(5,'【复测 #2】'),teacher(6,'### 复测题 · 简答\n3+4'),
+    learner(7,'【作答 #6】\n思路：8'),teacher(8,'### 批改 · 需复习')])
+  const id=digest('local/latest')
+  const shared={originals:{2:id},reviews:{}}
+  assert.equal(reviewTarget(local,[],shared),'local/2')
+  for(const outcome of ['independent','skipped']){
+    assert.equal(reviewTarget(local,[],{...shared,reviews:{[id]:{outcome,time:200}}}),null)
+  }
+  const foreign={questions:[{id:2,status:'待复测',sharedRetry:main.id},{id:6,parent:2,status:'待复测'}]}
+  assert.equal(reviewTarget(foreign,[main],shared),'synced/'+main.id)
+  assert.equal(reviewTarget(foreign,[main],undefined),null)
+  assert.equal(reviewTarget(foreign,[main,main],shared),null)
+  assert.equal(reviewTarget(foreign,[{...main,review:{outcome:'skipped'}}],shared),null)
 })
 
 test('legacy inline choices use the explicit title, missing mode stays unknown, and inconsistent sources remain read-only',async t=>{
@@ -173,7 +189,7 @@ test('a Main miss can be skipped and tried again, preserving Main context, and d
 
 async function studio(t,{text=quiz,desktop=false}={}){
   const env=library(t,events(text))
-  if(desktop)env.desktop()
+  if(desktop)env.desktop(Array.isArray(desktop)?desktop:undefined)
   const calls=[]
   let poll
   const timers={
@@ -206,6 +222,67 @@ async function studio(t,{text=quiz,desktop=false}={}){
   await click('button[aria-label="错题复测"]')
   return {...app,...env,find,click,press,pick,calls,refresh:()=>act(async()=>poll())}
 }
+
+test('skipping the last miss retires its classroom shortcut without hiding the skipped exercise',async t=>{
+  const {find,click,press,pick,call}=await studio(t)
+  await press('跳过本题')
+  assert.equal(find('[data-retest-status=pending]').textContent.trim(),'待复测 0')
+  assert.equal(find('[data-retest-status=skipped]').textContent.trim(),'已跳过 1')
+  await press('回到课堂')
+  assert.doesNotMatch(find('.shortcuts').textContent,/去复测/u)
+  await click('button[aria-label="错题复测"]')
+  await click('[data-retest-status=skipped]')
+  await pick(1)
+  await click('[data-testid=retest-check]')
+  await click('[data-testid=retest-assess-pass]')
+  assert.deepEqual((await call({})).passed,[2])
+  await press('回到课堂')
+  assert.doesNotMatch(find('.shortcuts').textContent,/去复测/u)
+  assert.match(find('.record').textContent,/复测通过/u)
+})
+
+test('the classroom shortcut lands on the latest local miss even past a page of newer Main misses',async t=>{
+  const desktop=Array.from({length:18},(_,i)=>({...main,id:digest('newer/'+i),time:main.time+i}))
+  const {find,press,click}=await studio(t,{desktop})
+  assert.match(find('.practice-card').textContent,/Main/u)
+  await press('回到课堂')
+  assert.match(find('.record').textContent,/下列哪个数是偶数/u)
+  await press('去复测')
+  assert.match(find('.practice-card').textContent,/下列哪个数是偶数/u)
+  assert.match(find('.practice-list [aria-pressed=true]').textContent,/下列哪个数是偶数/u)
+  assert.match(find('.practice').textContent,/2 \/ 2/u)
+  await press('回到课堂')
+  await click('button[aria-label="错题复测"]')
+  assert.match(find('.practice-card').textContent,/Main/u)
+})
+
+test('a remote correction before the first interaction never turns an independent answer into an assisted one',async t=>{
+  const {find,click,pick,call,book,refresh}=await studio(t)
+  const view=await call({}),id=view.originals[2]
+  const prior={time:500,outcome:'incorrect',answer:'另一端的作答'}
+  book(b=>b.review(view.id,id,prior,null))
+  await refresh()
+  assert.doesNotMatch(find('.practice-card').textContent,/另一端已更新|另一端的作答/u)
+  await pick(1)
+  await click('[data-testid=retest-check]')
+  assert.match(find('.practice-card').textContent,/另一端的作答/u)
+  await click('[data-testid=retest-assess-pass]')
+  const saved=(await call({})).reviews[id]
+  assert.equal(saved.outcome,'independent')
+  assert.equal(saved.answer,'B. 四')
+})
+
+test('seeing options alone pins the original review even before any answer is entered',async t=>{
+  const {find,click,press,call,book,refresh}=await studio(t,{text:'### 随堂题 · 单选\n2+2？\nA. 三\nB. 四'})
+  const view=await call({}),id=view.originals[2]
+  await click('[data-testid=retest-reveal]')
+  book(b=>b.review(view.id,id,{time:500,outcome:'incorrect',answer:'另一端的作答'},null))
+  await refresh()
+  assert.match(find('.practice-card').textContent,/另一端已更新/u)
+  assert.ok(find('[data-retest-option]').disabled)
+  await press('确认新记录，保留作答继续')
+  assert.ok(!find('[data-retest-option]').disabled)
+})
 
 for(const [field,patch,desktop] of [['answer',{answer:'另一端原位订正'},false],['outcome',{outcome:'assisted'},true]]){
   test('a legacy writer changing the '+field+' without advancing time locks an open assessment',async t=>{

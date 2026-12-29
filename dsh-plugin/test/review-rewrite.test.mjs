@@ -15,8 +15,10 @@ import {messages,project,resultLabel} from '../src/lesson.js'
 import {withSharedPasses,matchesGrades} from '../src/classroom-projection.js'
 import {sharedQuestion} from '../src/sync.js'
 
-const directory='DSHLearn/数学'
-const start='/learnharness 续学\n课程名："数学"\n课程目录："DSHLearn/数学"\n本次主题："运算"'
+// The studio fixture opens 甲. Rewriting its verdict must leave the
+// course identity unchanged. Changing the directory detaches the lesson.
+const directory='DSHLearn/甲'
+const start='/learnharness 续学\n课程名："甲"\n课程目录："DSHLearn/甲"\n本次主题："运算"'
 const user=(seq,content)=>({type:'user/message',seq,time:100+seq,data:{source:{kind:'user'},content}})
 const teacher=(seq,text)=>({type:'assistant/message',seq,time:100+seq,data:{message:{content:text}}})
 const grade=pass=>teacher(7,'### 批改 · '+(pass?'正确':'需复习'))

@@ -4,7 +4,7 @@ import {formats,messageFor,nextProblem} from './lesson-flow.js'
 import {submitKey} from './question.jsx'
 
 export function LessonComposer({state,setup,meta,kind,draft,update,blocked,busy,conflict,
-  send,navigate,running,stop,setWritingChat,report,Supplement,pauseAdvance}) {
+  send,navigate,running,stop,setWritingChat,report,Supplement,pauseAdvance,reviewKey}) {
   const input=useRef(null)
   const ready=!setup&&!pauseAdvance&&nextProblem(state)
   const thought=draft.thought.trim()
@@ -14,8 +14,6 @@ export function LessonComposer({state,setup,meta,kind,draft,update,blocked,busy,
   const turn=state.transcript.at(-1)?.id??-1
   const active=canRequest&&draft.formatFor===turn?draft.format:''
   const advance=ready&&kind==='practice'&&!active&&!thought
-  const review=state.questions.at(-1)
-  const missed=review?.status==='待复测'&&!review.passed
   const start=meta.intent==='续学'?'继续学习':meta.intent==='开课'?'开始上课':meta.intent
   const label=active?'出题':setup?start:advance?'下一题':'发送'
   const placeholder=active?'输入想练的内容，留空按当前进度出题…':
@@ -44,7 +42,7 @@ export function LessonComposer({state,setup,meta,kind,draft,update,blocked,busy,
         {formats.map(name=><button type="button" key={name} disabled={conflict}
           aria-pressed={active===name} onClick={()=>requestFormat(name)}>{name}</button>)}
       </div>}
-      {!setup&&missed&&<button type="button" onClick={()=>navigate('review')}>去复测</button>}
+      {!setup&&reviewKey&&<button type="button" onClick={()=>navigate('review',reviewKey)}>去复测</button>}
       {state.ungraded.length===1&&<Supplement q={state.grading} send={send} blocked={blocked}/>}
       {state.ungraded.length>1&&<button type="button" onClick={()=>navigate('history')}><ClipboardCheck/>选择补批题目（{state.ungraded.length}）</button>}
     </div>}

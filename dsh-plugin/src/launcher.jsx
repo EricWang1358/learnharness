@@ -372,7 +372,8 @@ export default function createClassroom(require) {
       const matches=item=>courseMatches(item,query,kind,workspace.path)
       const courses=scan.courses.filter(matches)
       const lessons=withCourseTitles(room,scan.courses).filter(matches)
-      const selectedItem = mode === 'courses' && courses.find(item=>(item.directory || item.course)===selectedCourse)
+      const selectionKey=item=>JSON.stringify([item.directory || item.course,item.id??null])
+      const selectedItem = mode === 'courses' && courses.find(item=>selectionKey(item)===selectedCourse)
       const activeCourse = mode === 'courses' ? selectedItem?.course || '' : name.trim()
       const activeIntent = mode === 'new' ? '开课' : intent
       const directory = selectedItem?.directory || `${activeRoot}/${activeCourse}`
@@ -381,7 +382,9 @@ export default function createClassroom(require) {
       const resumeTarget=selectedItem && activeIntent==='续学' && !topic.trim() &&
         activeLesson?.directory===directory && activeLesson.course===activeCourse ? activeLesson : undefined
       const canScan = !!(scanSessionId || syncCourses)
-      const lessonIds = JSON.stringify(previous.map(item=>item.sessionId))
+      // Catalog discovery depends on membership, not the order in which
+      // lessons were last used. A sibling lesson may finish while typing.
+      const lessonIds = JSON.stringify(previous.map(item=>item.sessionId).sort())
 
       useEffect(() => () => {
         pending.current?.abort()
@@ -399,10 +402,8 @@ export default function createClassroom(require) {
         if (lockedRef.current || pending.current) return
         const seq = ++scanSeq.current
         const controller = new AbortController()
-        setSelectedCourse('')
-        setIntent('续学')
-        setTopic('')
-        setTopicOpen(false)
+        // Explicit course, mode, root and workspace changes reset the form.
+        // A new scan can only restore the very same directory and course id.
         setProblem(null)
 
         if (!validRoot(activeRoot)) {
@@ -552,7 +553,7 @@ export default function createClassroom(require) {
           await startLesson(workspace, instruction, controller.signal, (nextSessionId,view) => {
             if(!inside) setSent(nextSessionId)
             if(open(nextSessionId) && !inside) view?.onClose?.(()=>setSent(null))
-          }, { sessionId: previous?.sessionId, inline, synced: !!selectedItem?.id, catalogHints: scan.courses })
+          }, { sessionId: previous?.sessionId, directoryKnown:!!previous?.directory, inline, synced: !!selectedItem?.id, catalogHints: scan.courses })
         } catch (error) {
           if (!controller.signal.aborted) {
             if (error instanceof LessonError && error.code === 'workspace-changed') {
@@ -773,7 +774,7 @@ export default function createClassroom(require) {
                       h('button', { type: 'button', className: 'lh-subtle-btn', disabled: busy, onClick: () => enterMode('manual') }, '手动填写')))
                   : h('ul', { className: 'lh-list lh-course-list', 'aria-label': '课程列表', onKeyDown: handleListArrowKey },
                     courses.map(item => {
-                      const key = item.directory || item.course
+                      const key = selectionKey(item)
                       const selected = selectedCourse === key
                       return h('li', { key },
                         h('button', {
@@ -851,7 +852,7 @@ export default function createClassroom(require) {
         setWorkspaceNotice(null)
         try {
           const text=lessonText('续学',item.course,item.directory || defaultRoot+'/'+item.course,'')
-          await startLesson(item.ws,text,controller.signal,openLesson,{sessionId:item.sessionId})
+          await startLesson(item.ws,text,controller.signal,openLesson,{sessionId:item.sessionId,directoryKnown:!!item.directory})
         } catch(error) {
           if(!controller.signal.aborted)setWorkspaceNotice(error.originalSessionId ?
             h(React.Fragment, null, error.message, h('button',{type:'button',className:'lh-link-btn',

@@ -9,7 +9,9 @@
 .dock .answer-exchange:has(~.quiz,~.chat):has(.peer-input){--peer-height:32dvh}
 .dock .answer-exchange:has(~.quiz,~.chat) .peer-card .question-body{min-height:44px}
 .dock .answer-exchange> :not(details){padding:7px 14px}
-.dock .answer-exchange:has(+.quiz)>[role=status]:only-child{color:var(--sub);font-size:13px}
+.dock .answer-exchange:has(+.quiz)>[role=status]:only-child{
+  display:block;padding-block:0;color:var(--sub);font-size:13px;line-height:21px
+}
 .dock .answer-exchange:not(:has(.peer-card)) {border-radius:12px;margin-bottom:5px}
 .peer-card+.peer-card{border-top:1px solid var(--line)}
 .peer-card summary{cursor:pointer;color:var(--sub);padding:10px 16px;font-size:13px}

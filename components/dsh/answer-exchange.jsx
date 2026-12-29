@@ -3,6 +3,7 @@ import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {QuestionOptionRow,QuestionOptionMark} from '../question-option-presentation'
 import {ConfidenceControl,confidenceForKey} from '../confidence-rail'
 import {answerLink,sameAnswer} from '../../dsh-plugin/src/answer-link.js'
+import {draftTextLimit} from '../../dsh-plugin/src/answer-limits.js'
 
 const box={maxHeight:'40dvh',overflow:'auto',flex:'0 0 auto',fontSize:13,lineHeight:1.55,padding:'6px 14px',borderBlock:'1px solid #8994a544',overflowWrap:'anywhere'}
 const action={padding:'4px 10px',border:'1px solid #8994a566',borderRadius:7,background:'transparent',color:'inherit',cursor:'pointer'}
@@ -70,20 +71,26 @@ function Peer({row,link,edit,setEdit,open,toggle}){
   function request(){
     if(!busy&&answerable&&row.state==='editing'&&!conflict)setConfirm(row.rev)
   }
+  function plainKey(e){
+    return !e.defaultPrevented&&!e.nativeEvent.isComposing&&e.keyCode!==229&&!e.altKey&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey
+  }
   function key(e){
-    if(e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey)return
+    if(!plainKey(e))return
     if(e.target.tagName==='TEXTAREA'){
       if(e.key==='Enter'){e.preventDefault();if(!e.repeat)request()}
       return
     }
-    if(e.target.tagName==='INPUT'||e.target.tagName==='SUMMARY')return
+    // A text response can offer an explicit "I don't know" button without
+    // having a first choice. Never bind that action to the digit 1.
+    if(!card.options.length)return
     const rows=[...e.currentTarget.querySelectorAll('[data-peer-choice]')]
     const i=rows.indexOf(e.target)
+    if(i===-1)return
     if(/^[1-9]$/.test(e.key)&&rows[Number(e.key)-1]){
       const next=rows[Number(e.key)-1]
       e.preventDefault()
       if(!e.repeat){next.focus();next.click()}
-    }else if(i!==-1&&['ArrowUp','ArrowDown'].includes(e.key)){
+    }else if(['ArrowUp','ArrowDown'].includes(e.key)){
       e.preventDefault()
       rows[i+(e.key==='ArrowUp'?-1:1)]?.focus()
     }
@@ -126,6 +133,7 @@ function Peer({row,link,edit,setEdit,open,toggle}){
           {card.confidence&&<div className="rail py-2">
             <ConfidenceControl label="把握度" ariaLabel="跨端把握度" value={value.confidence} disabled={value.dontKnow}
               onChange={confidence=>update({confidence})} onKeyDown={e=>{
+                if(!plainKey(e))return
                 const confidence=confidenceForKey(value.confidence,e.key)
                 if(confidence!==undefined){e.preventDefault();update({confidence})}
               }}/>
@@ -137,7 +145,7 @@ function Peer({row,link,edit,setEdit,open,toggle}){
       <div className="answer-box rounded-xl border">
         <label className="block px-3 pt-2 text-xs" htmlFor={'peer-'+row.id}>{card.options.length?'你的思路':'你的回答'}</label>
         <textarea id={'peer-'+row.id} className="block max-h-36 w-full resize-y bg-transparent px-3 py-2 text-base" aria-label="跨端作答"
-          rows={2} maxLength={65536} placeholder={card.options.length?'你是怎么想的？':'写下你的回答…'}
+          rows={2} maxLength={draftTextLimit} placeholder={card.options.length?'你是怎么想的？':'写下你的回答…'}
           value={card.options.length?value.thinking:value.text}
           onChange={e=>update({[card.options.length?'thinking':'text']:e.target.value})}/>
         {review&&<p ref={prompt} tabIndex={-1} className="peer-confirm px-3 text-sm" role="status">{origin(row)}打开后会按此版本交卷。领卷前可撤回。</p>}
