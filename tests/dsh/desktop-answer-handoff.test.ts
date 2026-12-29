@@ -6,6 +6,7 @@ import { parseHTML } from "linkedom";
 import { SessionModel } from "../../components/session-core.ts";
 import { answerForm, nativeAnswerKey, queuedAnswer, shareAnswer } from "../../components/dsh/answer-fields.ts";
 import { type AnswerHandoff, useAnswerHandoff } from "../../components/dsh/answer-handoff.ts";
+import { useAnswerText } from "../../components/dsh/answer-text.ts";
 import { DepartingAnswers } from "../../components/dsh/departing-answers";
 import { type ClassroomDraft, draftCard } from "../../components/dsh/drafts.ts";
 import type { DraftCommand, DraftMutation, DraftRow, DraftValue } from "../../dsh-plugin/sync/answer-drafts.mjs";
@@ -74,6 +75,37 @@ function setup(t: TestContext, onPrepareClose?: (check: CloseCheck, revocable?: 
 	});
 	return { data, root, element };
 }
+
+for (const end of ["commit", "cancel", "unmount"]) test("answer and follow-up fields keep IME candidates local: " + end, async t => {
+	const { root } = setup(t);
+	const changes: string[] = [];
+	let paused = 0, input!: ReturnType<typeof useAnswerText>;
+	const hold = () => { paused++; return () => { paused--; }; };
+	let binding = hold;
+	function Field() {
+		input = useAnswerText("原文", text => changes.push(text), binding);
+		return null;
+	}
+	const target = (value: string) => ({ currentTarget: { value } } as React.CompositionEvent<HTMLTextAreaElement>);
+	await act(async () => root.render(createElement(Field)));
+	await act(async () => input.onCompositionStart(target("原文")));
+	for (const syllable of ["z", "zhong", "zhongwen"]) {
+		await act(async () => input.onChange({
+			currentTarget: { value: "原文" + syllable }, nativeEvent: { isComposing: true },
+		} as unknown as React.ChangeEvent<HTMLTextAreaElement>));
+		assert.equal(input.value, "原文" + syllable);
+		assert.equal(paused, 1);
+		assert.deepEqual(changes, []);
+	}
+	binding = () => hold();
+	await act(async () => root.render(createElement(Field)));
+	assert.equal(input.value, "原文zhongwen");
+	assert.equal(paused, 1);
+	if (end === "unmount") await act(async () => root.render(null));
+	else await act(async () => input.onCompositionEnd(target(end === "commit" ? "原文中文" : "原文")));
+	assert.equal(paused, 0);
+	assert.deepEqual(changes, end === "commit" ? ["原文中文"] : []);
+});
 
 for (const outcome of ["saved", "offline", "conflict", "changed"] as const) {
 	test("Main closes only after its current native answer is acknowledged: " + outcome, async t => {

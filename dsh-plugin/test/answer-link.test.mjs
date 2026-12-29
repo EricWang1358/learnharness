@@ -65,6 +65,34 @@ function holdSave(f){
   return {started:started.promise,finish:resume.resolve}
 }
 
+test('an immediate native edit bypasses a slow poll but still compares the last confirmed revision',async()=>{
+  const f=fixture(row('A','v1'),value('A'))
+  assert.equal(f.link.saveLatest(),false) // no verified base yet
+  await f.link.refresh()
+  const rpc=f.options.rpc,read=Promise.withResolvers(),gate=Promise.withResolvers()
+  f.options.rpc=async cmd=>{
+    if(cmd.op==='list'){
+      const stale=await rpc(cmd)
+      read.resolve()
+      await gate.promise
+      return stale
+    }
+    assert.equal(cmd.base,'v1')
+    return rpc(cmd)
+  }
+  const poll=f.link.refresh()
+  await read.promise
+  f.options.value=value('B')
+  try{
+    assert.equal(f.link.saveLatest(),true)
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.deepEqual(f.get().value,value('B'))
+  }finally{gate.resolve();await poll}
+  await f.link.flush()
+  assert.deepEqual(f.ops,['list','list','save'])
+  assert.deepEqual(f.sent,[])
+})
+
 test('a parked original has no UI or hand-in path, even if a matching queue appears on its first read',async()=>{
   const f=fixture(row('16','q1','queued'),value('16'))
   assert.equal(f.link.park(value('16'),f.options.rpc,r=>r.id===empty.id),true)
@@ -192,6 +220,32 @@ test('a queued answer discovered by a pending poll cannot trigger a hand-in whil
   assert.deepEqual(f.ops.filter(op=>op!=='list'),[])
   assert.deepEqual(f.get(),row('16','q1','queued'))
   assert.deepEqual(f.sent,[])
+})
+
+test('a pending poll or a new poll cannot replace the field or take a queued answer during IME composition',async()=>{
+  const f=fixture(row('草稿','q1','queued'),value('草稿'))
+  const rpc=f.options.rpc,started=Promise.withResolvers(),gate=Promise.withResolvers()
+  f.options.rpc=async cmd=>{
+    const response=await rpc(cmd)
+    if(cmd.op==='list'){started.resolve();await gate.promise}
+    return response
+  }
+  const initial=f.link.refresh()
+  await started.promise
+  const previous=f.link.holdInput(),finish=f.link.holdInput()
+  previous()
+  gate.resolve()
+  await initial
+  await f.link.refresh()
+  assert.deepEqual(f.ops,['list'])
+  assert.deepEqual(f.sent,[])
+  finish()
+  f.options.value=value('草稿中文')
+  await f.link.refresh()
+  assert.deepEqual(f.ops,['list','list'])
+  assert.deepEqual(f.sent,[])
+  assert.equal(f.last().conflict,true)
+  assert.equal(f.options.value.text,'草稿中文')
 })
 
 test('closing during an automatic claim returns the unsubmitted answer to its original queue',async()=>{

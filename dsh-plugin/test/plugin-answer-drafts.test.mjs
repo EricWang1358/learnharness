@@ -113,6 +113,94 @@ for(const mode of ['first edit','changed options','workspace removed','external 
   })
 }
 
+function interrupted(t){
+  const {data,slot}=profile(t)
+  const card=draftCard(quiz),writers=new Map()
+  const base={id:'c'.repeat(64),rev:'shared-1'}
+  const row={...base,channel:'plugin',state:'editing',value:answer}
+  const open=()=>{
+    const draft=slot()
+    const life=pluginAnswerLifetime(writers,{},scope,'DSHLearn/甲',card,draft,()=>false)
+    const read=()=>sharedAnswer(quiz,draft.getSnapshot())
+    const edit=thought=>{
+      draft.edit({thought},card)
+      life.edited(base)
+    }
+    return {draft,life,read,edit}
+  }
+  const first=open()
+  first.draft.edit(local,card)
+  markSynced(scope,quiz,first.draft,answer)
+  first.edit('末尾修改')
+  return {open,data,row,first}
+}
+
+for(const state of ['unchanged','another revision','different id','queued','sending','closed','newer local','unknown v1']){
+  test('only the exact interrupted v1 edit can catch up after a cold start: '+state,async t=>{
+    const {open,data,row}=interrupted(t)
+    if(state==='another revision')row.rev='shared-2'
+    if(state==='different id')row.id='d'.repeat(64)
+    if(['queued','sending','closed'].includes(state))row.state=state
+    if(state==='closed')delete row.value
+    if(state==='newer local')open().draft.edit({thought:'另一窗口'})
+    if(state==='unknown v1')data.delete('lh.answer.synced.'+scope)
+    const {draft,life,read}=open()
+    const saved=draft.getSnapshot().raw,requested=[]
+    let last
+    const link=answerLink(s=>{last=s})
+    link.start({lifetime:life,scope,value:read(),onSynced:v=>markSynced(scope,quiz,draft,v),
+      replace:()=>assert.fail('no silent adoption'),submit:()=>assert.fail('no hand-in'),
+      rpc:async cmd=>{
+        if(cmd.op==='list')return {own:row,items:[]}
+        requested.push(cmd)
+        assert.equal(cmd.op,'save')
+        assert.equal(cmd.base,'shared-1')
+        Object.assign(row,{value:cmd.value,rev:'saved'})
+        return {ok:true,row}
+      }})
+    await link.refresh()
+    await link.refresh()
+    assert.equal(requested.length,state==='unchanged'?1:0)
+    assert.equal(last.conflict,state!=='unchanged')
+    assert.equal(row.value?.thinking,state==='unchanged'?'末尾修改':state==='closed'?undefined:answer.thinking)
+    assert.equal(draft.getSnapshot().raw,saved)
+    assert.equal(data.get(key),saved)
+    assert.equal([...data].some(([k,v])=>k!==key&&v.includes('末尾修改')),false)
+    if(state==='unchanged')assert.equal(life.pendingBase(read()),undefined)
+  })
+}
+
+for(const returned of ['same','reopened','left twice'])test('a late save advances only the base of the next edit: '+returned,async t=>{
+  const {open,first,row}=interrupted(t)
+  const start=Promise.withResolvers(),release=Promise.withResolvers()
+  const link=answerLink(()=>{})
+  const config={lifetime:first.life,value:first.read(),scope,replace:()=>assert.fail(),
+    rpc:async cmd=>{
+      if(cmd.op==='list')return {own:row,items:[]}
+      start.resolve()
+      await release.promise
+      return {ok:true,row:{...row,value:cmd.value,rev:'shared-2'}}
+    }}
+  link.start(config)
+  const pending=link.refresh()
+  await start.promise
+  if(returned!=='same')link.park(first.read(),config.rpc,()=>true)
+  const current=returned!=='same'?open():first
+  current.edit('继续输入')
+  const latest=current.draft.getSnapshot()
+  link.start({...config,lifetime:current.life,value:current.read()})
+  if(returned==='left twice')link.park(current.read(),config.rpc,()=>true)
+  release.resolve()
+  await pending
+  assert(current.draft.unchanged(latest))
+  assert.equal(current.draft.getSnapshot(),latest)
+  const next=open()
+  assert.equal(next.life.pendingBase(next.read()).rev,'shared-2')
+  assert.equal(next.read().thinking,'继续输入')
+  reconcileSynced(scope,[{...quiz,answer:actionText('作答',quiz,local)}],new Map())
+  assert.equal(open().read().thinking,'继续输入')
+})
+
 test('a remote free response survives reopening and never overwrites an interleaving local edit',t=>{
   const {read,slot}=profile(t)
   const card={...quiz,stem:'写出计算方法',multiple:false,choices:[]}

@@ -81,8 +81,32 @@ function parkAnswer(writers,key,link,ctx,lesson,directory,card,slot,ticket){
 
 export function pluginAnswerLifetime(writers,ctx,lesson,directory,card,slot,leaving){
   const key=JSON.stringify([lesson,directory,card])
+  const q=JSON.parse(card)
   let synced=slot.getSnapshot()
+  // The existing per-lesson receipt index normally maps question → local
+  // revision. Until a user edit is acknowledged, record its CAS base instead.
+  // Old clients compare against a string, so cannot retire a pending edit.
+  // Neither the answer nor a new copy of the card goes in this index.
+  function proof(base,previous){
+    try{
+      const ticket=slot.getSnapshot()
+      if(ticket.card!==card||ticket.other||ticket.warning||ticket.dirty||!slot.unchanged(ticket))return
+      const local=localRevision(ticket)
+      if(!local)return
+      const name=markerKey(lesson),marks=readMarks(name),prior=marks.get(q.id)
+      const current=prior?.local===local&&typeof prior.id==='string'&&
+        (prior.rev===null||typeof prior.rev==='string'&&prior.rev.length>0)?prior:undefined
+      if(!base)return current
+      if(previous&&(current?.id!==previous.id||current.rev!==previous.rev))return
+      marks.set(q.id,{local,id:base.id,rev:base.rev})
+      window.localStorage.setItem(name,JSON.stringify([...marks]))
+    }catch{ /* Without an exact local receipt, reopen with normal conflict review. */ }
+  }
   return {
+    get dirty(){return slot.getSnapshot()!==synced},
+    pendingBase:value=>matchesAnswer(q,slot.getSnapshot(),value)?proof():undefined,
+    edited:base=>proof(base),
+    advance:(before,after)=>proof(after,before),
     get resume(){
       const old=writers.get(key)
       if(!old)return

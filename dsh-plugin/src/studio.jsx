@@ -453,8 +453,10 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
   const repair=useMemo(()=>draftRepair(ticket,pending,card),[ticket,pending,card])
   const localFrozen=accepted || sending?.answerKey===draftKey || !!ticket.other
   function update(change) {
-    if(!frozen && lock.current?.answerKey!==draftKey && lock.current?.openingKey!==draftKey &&
-      (!repair || 'picks' in change))slot.edit(change,card)
+    if(frozen||lock.current?.answerKey===draftKey||lock.current?.openingKey===draftKey||(repair&&!('picks' in change)))return
+    const base=exchangeable&&card&&!reviewLocal&&slot.unchanged(ticket)&&exchange.editBase()
+    slot.edit(change,card)
+    if(base)answerLifetime.edited(base)
   }
   // Queue acknowledgement and journal delivery can arrive in either order.
   // Only retire the original answer once both agree, even across a card change.
@@ -530,7 +532,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
     receipts.sending(draftKey)?.card!==card&&receipts.get(lessonKey)?.card!==card):undefined,
     [departingAnswers,ctx,lessonKey,meta.directory,card,slot,view,sessionId,draftKey,receipts])
   const exchange=useAnswerExchange({
-    lifetime:answerLifetime,
+    lifetime:answerLifetime,liveSave:desktopSurface(),
     docked:true,preferPeer:!pending&&!busy&&!draft.thought&&!draft.format&&!writingChat&&!ticket.other&&!approval,
     // DSH can allocate a different blank local session after a restart.
     // The foreign row already binds its original classroom and occurrence.
@@ -843,7 +845,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
           {shared?.value?.corrections?.some(r=>r.action==='pending')&&
             <div className="waiting-note" role="status">有历史复测需要核对。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
           {pending?exchange.receipt?(native.running?<button type="button" className="stop" onClick={stop}>停止</button>:null):
-            <Question journal={journalRef} key={card} q={pending} draft={draft} update={update} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
+            <Question journal={journalRef} key={card} q={pending} draft={draft} update={update} holdInput={exchange.holdInput} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
               repair={repair} conflictPending={!!ticket.other||exchangeBlocked}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
             !exchange.answering&&<LessonComposer state={state} setup={setup} meta={meta} reviewKey={latestReview}
@@ -863,7 +865,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
           download={download} busy={busy&&!approval} go={go}/>}
       </WaitingGrade.Provider>
     </div>
-    {discussing&&<Discussion modal={modal} warning={modal&&alert} approval={approval} q={pending} draft={draft} update={update} send={send} blocked={blocked}
+    {discussing&&<Discussion key={card} modal={modal} warning={modal&&alert} approval={approval} q={pending} draft={draft} update={update} holdInput={exchange.holdInput} send={send} blocked={blocked}
       close={()=>setAsking(false)} state={state} streaming={streaming} busy={responding} running={native.running} stop={stop} go={go}/>}
   </div>
 }
