@@ -10,7 +10,6 @@ import { useInteractionLayers } from "@/components/interaction-layers";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 import { Hint } from "@/components/ui/hint";
 import { LearningHeatmap } from "../../dsh-plugin/src/learning-heatmap.jsx";
-import "../../dsh-plugin/src/learning-heatmap.css";
 
 export function WorkspaceNav() {
 	const uiText = useUiText();

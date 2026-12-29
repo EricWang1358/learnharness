@@ -6,6 +6,7 @@ import "./globals.css";
 import "./ui-effects.css";
 import "./dsh-settings.css";
 import "./dsh-workspace.css";
+import "../dsh-plugin/src/learning-heatmap.css";
 import "./dsh-retest.css";
 import { LanguageProvider } from "@/components/ui-language";
 import { AppShell, SidebarProvider } from "@/components/sidebar";
