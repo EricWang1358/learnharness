@@ -334,6 +334,7 @@ export default function createClassroom(require) {
       const [sent, setSent] = useState(null)
       const pending = useRef(null)
       const scanSeq = useRef(0)
+      const deferredScan = useRef(false)
       const scanCoursesRef = useRef(scanCourses)
       scanCoursesRef.current = scanCourses
       const topicFocusRef = useRef(false)
@@ -402,12 +403,16 @@ export default function createClassroom(require) {
 
       useEffect(() => {
         if (mode !== 'courses') return
-        if (lockedRef.current || pending.current) return
+        if (lockedRef.current || pending.current) {
+          deferredScan.current = true
+          return
+        }
         const seq = ++scanSeq.current
         const controller = new AbortController()
         // Explicit course, mode, root and workspace changes reset the form.
         // A new scan can only restore the very same directory and course id.
-        setProblem(null)
+        if (!deferredScan.current) setProblem(null)
+        deferredScan.current = false
 
         if (!validRoot(activeRoot)) {
           setScan({
@@ -471,6 +476,12 @@ export default function createClassroom(require) {
           controller.abort()
         }
       }, [mode, workspace.workspaceId, workspace.path, scanSessionId, activeRoot, refreshTick, page, catalog, syncCourses, syncCourses && lessonIds])
+
+      // A membership change tears down the old poller even while a lesson
+      // is opening. Resume once after unlock, preserving any launch error.
+      useEffect(() => {
+        if (!busy && !sent && deferredScan.current) setRefreshTick(tick => tick + 1)
+      }, [busy, sent])
 
       function resetCourseSelection() {
         setSelectedCourse('')
@@ -714,7 +725,6 @@ export default function createClassroom(require) {
                   onClick: () => {
                     if (busy || sent || loading || !canScan) return
                     onWorkspaceNotice?.(null)
-                    resetCourseSelection()
                     setRefreshTick(tick => tick + 1)
                   },
                 }, h(RefreshIcon), h('span', null, '刷新')),

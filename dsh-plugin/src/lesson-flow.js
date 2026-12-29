@@ -31,10 +31,20 @@ export function messageFor({setup,thought,format,next}) {
   return topic||'请接着上一段讲解继续，给我一道随堂题，先不显示答案。'
 }
 
+// A parked exercise can finish after a newer retest. The same confirmed
+// outcome drives both classroom shortcuts. Only legacy projections omit
+// the ID. An explicit null means there is no completed question to use.
+export function latestOutcome({questions,lastOutcomeId}){
+  if(lastOutcomeId===null)return
+  const tail=questions.at(-1)
+  return lastOutcomeId===undefined||tail?.id===lastOutcomeId?tail:
+    questions.find(q=>q.id===lastOutcomeId)
+}
+
 // Advance only from a completed exercise. In particular never let a bare
 // Enter skip an ungraded or suspended exercise or extend a retest.
 export function nextProblem(state) {
-  const last=state.questions.at(-1)
+  const last=latestOutcome(state)
   const turn=state.transcript.at(-1)
   return turn?.who==='teacher' && !turn.interrupted && !turn.continues &&
     !!last && !state.pending && !state.awaiting && !state.parked &&

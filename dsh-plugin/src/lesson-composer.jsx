@@ -46,7 +46,7 @@ export function LessonComposer({state,setup,meta,kind,draft,update,blocked,busy,
       </div>}
       {!setup&&reviewKey&&<button type="button" onClick={()=>navigate('review',reviewKey)}>去复测</button>}
       {state.ungraded.length===1&&<Supplement q={state.grading} send={send} blocked={blocked}/>}
-      {state.ungraded.length>1&&<button type="button" onClick={()=>navigate('history')}><ClipboardCheck/>选择补批题目（{state.ungraded.length}）</button>}
+      {state.ungraded.length>1&&<button type="button" onClick={()=>navigate('history','ungraded')}><ClipboardCheck/>选择补批题目（{state.ungraded.length}）</button>}
     </div>}
     <form className="chat" onSubmit={submit}>
       {setup&&meta.topic&&<p className="lesson-topic">本次主题 · {meta.topic}</p>}
