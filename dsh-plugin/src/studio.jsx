@@ -4,7 +4,8 @@ import {ChevronDown, ChevronLeft, CircleHelp, ClipboardCheck, Download, External
 import {LhMark} from '../../components/lh-mark.tsx'
 import {Question, Discussion, Record} from './question.jsx'
 import {LessonComposer} from './lesson-composer.jsx'
-import {openingRequest} from './lesson-flow.js'
+import {messageFor,openingRequest} from './lesson-flow.js'
+import {carryOpening,confirmOpening,openingReceipt,previousOpeningKey,retryOnly,withOpeningLock} from './opening-receipt.js'
 import {CourseKinds} from './course-kinds.jsx'
 import {courseMatches,withCourseTitles} from './course-picker.js'
 import {PracticeLedger} from './retest.jsx'
@@ -73,6 +74,9 @@ export function createStudio(ctx, require, Library) {
       rootElement.className='lh-root'
       shadow.append(style,rootElement)
       const root=createRoot(rootElement)
+      // Original retries belong to the classroom window. The rendered
+      // lesson is replaced on every switch, including a trip back to it.
+      const practiceByLesson=new Map()
       let disposed=false, hold=null, activeId=null, generation=0, dismiss, pending
       function cancelSwitch(){
         const old=pending
@@ -82,6 +86,7 @@ export function createStudio(ctx, require, Library) {
       }
       const view={
         get id(){return disposed?undefined:activeId??pending?.id},
+        hasUnsavedOpening:(workspace,id,meta)=>unsavedDrafts.has(lessonDraftKey(workspace,id,null,true,meta,unsavedDrafts)),
         cancelSwitch,
         show:info=>show(info),
         onClose(callback){if(disposed) callback();else dismiss=callback},
@@ -97,6 +102,7 @@ export function createStudio(ctx, require, Library) {
           dialog?.removeEventListener('cancel',view.discard)
           dialog?.removeEventListener('close',view.discard)
           root.unmount()
+          practiceByLesson.clear()
           hold?.release()
           dialog?.close()
           dialog?.remove()
@@ -167,8 +173,11 @@ export function createStudio(ctx, require, Library) {
           previous?.release()
           docTitle(info.meta.course)
           const switchTo=row=>generation===stamp && show(info,row)
+          const practiceScope=JSON.stringify([info.workspace.workspaceId,info.workspace.path,id,info.meta.directory])
+          if(!practiceByLesson.has(practiceScope))practiceByLesson.set(practiceScope,new Map())
           root.render(<Boundary key={id+stamp} go={back} close={view.discard}>
             <VerifiedStudy {...info} binding={binding} Library={Library} view={view} receipts={receipts} unsavedDrafts={unsavedDrafts}
+              practiceDrafts={practiceByLesson.get(practiceScope)}
               close={view.discard} go={back} switchTo={switchTo} embedded={!!dialog}/>
           </Boundary>)
           view.focus()
@@ -358,7 +367,7 @@ function VerifiedStudy(props) {
   return <Study {...props} snapshot={snapshot}/>
 }
 
-function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded,catalogHints,snapshot}) {
+function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded,catalogHints,snapshot}) {
   const {session,eventSource}=binding
   const native=useStore(session)
   const ownsLesson=()=>stillOwned(ctx,workspace,sessionId) && !directoryConflict(eventSource.getSnapshot(),meta)
@@ -388,32 +397,39 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const [sidebar,setSidebar]=useState(false)
   const [error,setError]=useState('')
   const [sending,setSending]=useState(null)
-  const [advanced,setAdvanced]=useState(null)
-  const [supplementReceipt,setSupplementReceipt]=useState(null)
+  const lessonKey=JSON.stringify([workspace.workspaceId,workspace.path,sessionId])
+  const actionKey=JSON.stringify(['action',lessonKey,meta.directory])
+  const actionReceipt=useSyncExternalStore(receipts.subscribe,()=>receipts.get(actionKey))
   const tail=rows.at(-1)
-  const waitingGrade=useMemo(()=>{
+  // Shortcut receipts belong to the lesson, not the mounted component.
+  // Once the host publishes the user row, the journal takes over, even
+  // after switching away, reopening, or receiving a delayed running flag.
+  useEffect(()=>{
+    if(actionReceipt&&!history.hasMore&&(failure||tail?.id!==actionReceipt.after))
+      receipts.release(actionKey,actionReceipt)
+  },[actionKey,actionReceipt,tail?.id,failure,history.hasMore,receipts])
+  const awaitingAction=useMemo(()=>{
     if(!tail||failure)return null
-    // An ACK can precede both the user row and the running flag. A
-    // terminal event after that row permits an explicit retry.
-    if(supplementReceipt?.after===tail.id)return supplementReceipt.id
+    if(actionReceipt?.after===tail.id)return actionReceipt
     if(tail.who!=='user')return null
     const tag=/^【补充批改 #(\d+)】/u.exec(tail.text)
-    if(!tag)return null
+    if(!tag && tail.text!==messageFor({thought:'',next:true}))return null
     for(let i=history.entries.length-1;i>=0;i--){
       const event=history.entries[i].event
       if(event?.seq===tail.id)break
       if(event?.type==='turn/end')return null
     }
-    return Number(tag[1])
-  },[tail,history,failure,supplementReceipt])
-  const lessonKey=JSON.stringify([workspace.workspaceId,workspace.path,sessionId])
+    return tag?{id:Number(tag[1])}:{advance:true}
+  },[tail,history,failure,actionReceipt])
+  const waitingGrade=awaitingAction?.id
   const journalRef=useRef(null)
-  const practiceDrafts=useMemo(()=>new Map(),[lessonKey])
   const receipt=useSyncExternalStore(receipts.subscribe,()=>receipts.get(lessonKey))
   const [asking,setAsking]=useState(false)
   const [writingChat,setWritingChat]=useState(false)
   const [unstarted,setSetup]=useState(initial)
   const setup=rows.length?'':unstarted
+  const continuation=useMemo(()=>setup?openingReceipt(workspace,meta):null,
+    [setup,workspace.workspaceId,workspace.path,meta.directory,meta.intent,meta.topic])
   const [folded,setFolded]=useState(false)
   const [filter,setFilter]=useState('')
   const [kind,setKind]=useState('all')
@@ -423,9 +439,14 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const [waiting,setWaiting]=useState(false)
   const lock=useRef(null)
   const lifetime=useRef(null)
-  const draftKey=useMemo(()=>lessonDraftKey(workspace,sessionId,pending?.id,!!setup,meta,unsavedDrafts),
-    [workspace,sessionId,pending?.id,setup,meta,unsavedDrafts])
-  const slot=useMemo(()=>openDraft(draftKey,unsavedDrafts),[draftKey,unsavedDrafts])
+  const [restoredChat,setRestoredChat]=useState(false)
+  const olderRetry=useMemo(()=>!initial&&!pending&&!history.hasMore&&retryOnly(state.transcript,meta),
+    [initial,pending,history.hasMore,state.transcript,meta])
+  const draftKey=useMemo(()=>olderRetry?previousOpeningKey(workspace,sessionId,meta,unsavedDrafts):
+    lessonDraftKey(workspace,sessionId,pending?.id,!!setup,meta,unsavedDrafts),
+    [workspace,sessionId,pending?.id,setup,meta,unsavedDrafts,olderRetry])
+  const reloadChat=restoredChat&&!pending&&!setup
+  const slot=useMemo(()=>openDraft(draftKey,unsavedDrafts),[draftKey,unsavedDrafts,reloadChat])
   const ticket=useSyncExternalStore(slot.subscribe,slot.getSnapshot)
   const card=useMemo(()=>draftCard(pending),[pending])
   const accepted=receipt?.key===draftKey && receipt.card===card
@@ -541,12 +562,13 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const latestReview=useMemo(()=>reviewTarget(state,attempts,verified),[state,attempts,verified])
   function retry(text) {
     if(!setup)return send(text)
-    return send(openingRequest(setup,text),undefined,{opening:true})
+    return send(openingRequest(setup,text),undefined,{opening:true,variant:true})
   }
-  async function send(text,question,{opening=false,chat=false,queued=false,advance=false}={}) {
+  async function send(text,question,{opening=false,chat=false,queued=false,advance=false,variant=false}={}) {
     if(lock.current || (queued?localBlocked:blocked) || !text.trim() || slot.getSnapshot()!==ticket || receipts.get(lessonKey)?.key===draftKey)return false
     const supplement=/^【补充批改 #(\d+)】/u.exec(text)
     if(supplement&&Number(supplement[1])===waitingGrade)return false
+    if(advance&&awaitingAction?.advance)return false
     const asked=question && text.startsWith('【先问老师 #')
     const answer=question && !asked
     if(text!==setup && !opening && isSlash(text)) {setError('课堂内容含有独立的斜杠指令，请删去该指令或在 DSH 会话中直接使用。');return false}
@@ -569,19 +591,28 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       const latestQuestion=currentState.pending
       if(supplement && !currentState.ungraded.some(q=>q.id===Number(supplement[1])))
         throw Error('这道题已不在待批改列表，请核对最新学习记录。')
+      if((advance||supplement) && receipts.get(actionKey)?.after===tail?.id)
+        throw Error('已发给老师，请等待课堂更新。')
       if(live.openState!=='open'||live.running||live.removed||live.pendingSubmissions.length||
         latestQuestion?.id!==pending?.id||latest.entries.at(-1)?.event?.seq!==before||
         (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
       checkModel(models.store.getSnapshot(),model.current)
-      if((question || chat || opening || advance) && (repair || !slot.ready(ticket)))throw Error('草稿已有变化，请核对后再提交。')
+      if((question || chat || opening || advance) && (repair || !slot.ready(ticket,card)))throw Error('草稿已有变化，请核对后再提交。')
+      if(olderRetry && (chat || advance)){
+        const direct=lessonDraftKey(workspace,sessionId,null,false)
+        if(draftKey!==direct && lessonDraftKey(workspace,sessionId,null,true,meta,unsavedDrafts)===direct)
+          throw Error('另一窗口已更新课堂消息，请重新打开并核对草稿。')
+      }
     }
     const commit=async signal=>{
       if(!current())return
       await checkSkill(ctx,sessionId,signal,description)
       signal.throwIfAborted()
       await waitForModel(models,signal)
+      const marker=opening&&!chat?await continuation?.(text):undefined
       signal.throwIfAborted()
       if(!current())return
+      marker?.verify()
       verify()
       if(answer && exchangeable && !queued){
         claimed=await exchange.claim(value)
@@ -593,6 +624,21 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       }
       dispatched=true
       const response=await session.prompt([{type:'text',text}], 'queue',signal)
+      if((advance||supplement) && response?.ok && response.value?.accepted===true && ownsLesson() &&
+        messages(eventSource.getSnapshot().entries).rows.at(-1)?.id===tail?.id)
+        receipts.accept(actionKey,{after:tail.id,...(advance?{advance:true}:{id:Number(supplement[1])})})
+      // Finish inside the opening lock and before the cancellation check.
+      // A receipt only retires the exact revision that was sent. A request
+      // for a different exercise never consumes the editor's message.
+      if(opening && response?.ok && response.value?.accepted===true)
+        confirmOpening(eventSource,text,current()&&!signal.aborted,ownsLesson,()=>{
+          marker?.accept()
+          if(chat)slot.finish(ticket,'chat')
+          // The journal can already have mounted the formerly empty chat
+          // editor before the ACK arrives. Read the transferred value there.
+          if(variant && carryOpening(workspace,sessionId,unsavedDrafts,draftKey,ticket) && current())
+            setRestoredChat(true)
+        })
       signal.throwIfAborted()
       if(response?.ok && response.value?.accepted===false)dispatched=false
       if(!response?.ok || response.value?.accepted!==true) throw Error('未能确认发送结果，请先查看 DSH 原会话，避免重复提交。')
@@ -602,22 +648,19 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     try {
       // A first turn can share one draft across two different blank
       // sessions. Serialize it by workspace and directory, not by host ID.
-      const lane=opening?'lh-open:'+JSON.stringify([workspace.workspaceId,workspace.path,meta.directory]):'lh-send:'+sessionId
-      const confirmed=window.navigator?.locks?.request?
-        await window.navigator.locks.request(lane,{ifAvailable:true},held=>{
+      const confirmed=opening?await withOpeningLock(workspace,meta,deliver):window.navigator?.locks?.request?
+        await window.navigator.locks.request('lh-send:'+sessionId,{ifAvailable:true},held=>{
           if(!held)throw Error('另一窗口正在提交本课，请稍候。')
           return deliver()
         }):await deliver()
       if(!confirmed || !current() || !ownsLesson())return dispatched
-      if(advance)setAdvanced(rows.at(-1)?.id)
-      if(supplement)setSupplementReceipt({after:tail.id,id:Number(supplement[1])})
       if(setup && (text===setup || opening)) {
         remember(workspace,meta,sessionId)
         setSetup('')
         void renameLesson(session,meta.course)
       }
       if(answer)receipts.accept(lessonKey,{key:draftKey,id:question.id,text,card,slot,ticket})
-      else if(asked||chat)slot.finish(ticket,asked?'question':'chat')
+      else if(asked||chat&&!opening)slot.finish(ticket,asked?'question':'chat')
       if(!asked)setAsking(false)
       setFollowing(true)
       if(!text.startsWith('【整理课堂笔记】'))setTab('class')
@@ -745,7 +788,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
               repair={repair} conflictPending={!!ticket.other||exchangeBlocked}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
             !exchange.answering&&<LessonComposer state={state} setup={setup} meta={meta} reviewKey={latestReview}
-              pauseAdvance={!!alert||advanced===rows.at(-1)?.id}
+              pauseAdvance={!!alert||!!awaitingAction?.advance}
               kind={shared?.value?.kind||display.find(r=>r.sessionId===sessionId)?.kind}
               draft={draft} update={update} blocked={blocked} busy={busy} conflict={!!ticket.other||sending?.openingKey===draftKey} send={send}
               navigate={navigate} running={native.running} stop={stop} setWritingChat={setWritingChat}

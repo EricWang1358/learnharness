@@ -114,7 +114,14 @@ export function openDraft(key,unsavedDrafts) {
   // listeners, normal drafts or references to the native session.
   let current=unsavedDrafts?.get(key)??decode(read(key))
   const listeners=new Set()
-  function publish(next){
+  // Changing an answer while a hint is in flight must not restore the
+  // already-sent question. Track only uninterrupted, successful local
+  // edits of other fields. Re-typing the same question starts a new one.
+  let sameQuestion,preflightCard
+  function publish(next,carryQuestion=false){
+    preflightCard=undefined
+    if(carryQuestion)(sameQuestion??=new WeakSet()).add(current)
+    else sameQuestion=undefined
     const pending=unsavedDrafts?.get(key)
     // A late receipt from an unmounted card cannot release a newer edit.
     if(unsavedDrafts && (!pending || pending===current)){
@@ -129,7 +136,7 @@ export function openDraft(key,unsavedDrafts) {
   function unsaved(value,card){
     publish({...current,value,card,dirty:true,warning:storageWarning})
   }
-  function save(value,card){
+  function save(value,card,carryQuestion=false){
     try {
       if(!value){
         window.localStorage.removeItem(key)
@@ -139,7 +146,7 @@ export function openDraft(key,unsavedDrafts) {
       const revision=globalThis.crypto?.randomUUID?.()??Date.now()+'-'+Math.random()
       const raw=JSON.stringify({...value,card,revision})
       window.localStorage.setItem(key,raw)
-      publish({value,raw,card,warning:''})
+      publish({value,raw,card,warning:''},carryQuestion)
     } catch {
       unsaved(value??current.value,card??current.card)
     }
@@ -169,11 +176,21 @@ export function openDraft(key,unsavedDrafts) {
           return
         }
       }
-      save({...(other?.value??current.value),...change},card)
+      const carryQuestion=!other && !current.dirty && !current.warning && !!current.value.question &&
+        !('question' in change) && !!card && (current.card??preflightCard)===card
+      save({...(other?.value??current.value),...change},card,carryQuestion)
     },
-    ready(ticket){
+    ready(ticket,card){
       if(current!==ticket || ticket.other)return false
       const other=changed(ticket)
+      // A v1 follow-up can be sent before the first edit binds a card.
+      // Remember only the exact exercise checked for this revision. A
+      // draft that needs review cannot inherit a binding from its next edit.
+      preflightCard=undefined
+      if(!other && ticket.card===undefined && card && ticket.value.question){
+        const q=readCard(card)
+        if(Number.isSafeInteger(q?.id) && !draftRepair(ticket,q,card))preflightCard=card
+      }
       if(!other || other.raw===undefined)return true
       publish({...ticket,other})
       return false
@@ -187,11 +204,16 @@ export function openDraft(key,unsavedDrafts) {
       else publish(ticket.other)
     },
     finish(ticket,field){
+      const carried=field==='question'&&sameQuestion?.has(ticket)
+      if(field==='question'&&ticket.warning)return
+      if(carried)ticket=current
       if(current!==ticket || ticket.other || ticket.dirty)return
       const raw=read(key)
       if(raw===undefined||ticket.raw===undefined)return
       if(raw!==ticket.raw){
-        publish(decode(raw))
+        // A hint receipt cannot replace a later local edit with a different
+        // window's version. Keep both for the regular revision check.
+        if(!carried)publish(decode(raw))
         return
       }
       if(field==='question')save({...ticket.value,question:''},ticket.card)
@@ -213,6 +235,11 @@ export function createReceipts(){
     get:lesson=>pending.get(lesson),
     accept(lesson,receipt){
       pending.set(lesson,receipt)
+      notify()
+    },
+    release(lesson,receipt){
+      if(!receipt||pending.get(lesson)!==receipt)return
+      pending.delete(lesson)
       notify()
     },
     reconcile(lesson,receipt,questions){

@@ -11,7 +11,7 @@ const entry=(seq,content=intro,kind='user')=>({event:{seq,type:'user/message',da
 const store=value=>({getSnapshot:()=>value})
 const signal=()=>new AbortController().signal
 
-function fixture({existing=true, route=true, journal=[entry(5)]}={}) {
+function fixture({existing=true, route=true, journal=existing?[entry(5)]:[]}={}) {
   const calls=[]
   const ws={workspaceId:'ws',path:'D:/Study',sessionIds:existing?['old']:[]}
   const spaces={items:[ws],phase:'ready',state:'idle',archivedSessionIds:[]}
@@ -175,6 +175,35 @@ test('a new course uses one standard native DSH session with no private provider
   assert.deepEqual(app.calls.filter(c=>c[0]==='prompt'),[['prompt',intro,'queue']])
   assert.deepEqual(app.calls.find(c=>c[0]==='rename'),['rename',lessonTitle('微积分')])
   assert.deepEqual(app.calls.at(-1),['accepted','new'])
+})
+
+test('an occupied native session never receives a second automatic opening',async()=>{
+  for(const content of [intro,'原生会话内容',[{type:'image'}]]){
+    const app=fixture({existing:false,journal:[entry(5,content)]})
+    await assert.rejects(app.start('开课'),/会话已有变化/)
+    assert.equal(app.calls.some(c=>c[0]==='prompt'||c[0]==='rename'),false)
+  }
+})
+
+test('automatic openings share one lane across simultaneous native launchers',async()=>{
+  const first=fixture({existing:false}),second=fixture({existing:false})
+  const started=Promise.withResolvers(),confirmation=Promise.withResolvers()
+  const prompt=first.binding.session.prompt
+  first.binding.session.prompt=async(...args)=>{
+    started.resolve()
+    await confirmation.promise
+    return prompt(...args)
+  }
+  const opening=first.start('开课')
+  await started.promise
+  try{
+    await assert.rejects(second.start('开课'),/正在提交本课/)
+    assert.equal(second.calls.some(c=>c[0]==='prompt'),false)
+  }finally{
+    confirmation.resolve()
+    await opening
+  }
+  assert.deepEqual(first.calls.filter(c=>c[0]==='prompt'),[['prompt',intro,'queue']])
 })
 
 test('closing while the first prompt awaits confirmation keeps the accepted session without navigating back to it',async()=>{

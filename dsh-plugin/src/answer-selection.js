@@ -1,3 +1,5 @@
+import {quoteQuestionText} from './lesson.js'
+
 // Raw journals include the action header; learner-facing copies omit it.
 // Only the first field can be a choice. All lines after 思路 belong to the
 // learner, even when they quote another complete selection or action.
@@ -17,7 +19,11 @@ export function answerSelection({id,choices,multiple,answer}) {
   const selected=new Set()
   let rest=line[2].trimEnd()
   for(const {letter,text} of choices){
-    const token=letter+'. '+text
+    const prefix=letter+'. '
+    if(!rest.startsWith(prefix))continue
+    // Historical journals used the unquoted label. Neither spelling may
+    // match an option with a different letter or changed wording.
+    const token=rest.startsWith(prefix+text)?prefix+text:prefix+quoteQuestionText(text)
     if(!rest.startsWith(token))continue
     selected.add(letter)
     rest=rest.slice(token.length)

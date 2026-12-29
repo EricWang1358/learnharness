@@ -32,6 +32,16 @@ async function question(t,content,legacy=false) {
   return {...app,find,click,press}
 }
 
+test('choosing a directory allows submission without promoting the option to a host command',async t=>{
+  const {find,click,prompts,pause}=await question(t,'### 随堂题 · 单选\n哪个是系统日志通常所在的顶级目录？\nA. /var\nB. /opt')
+  await click('.quiz [data-kbdrow="0"]')
+  const gate=pause('甲','prompt')
+  await act(async()=>find('.quiz form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true})))
+  assert.equal(prompts.length,1)
+  assert.match(prompts[0].content[0].text,/选择：A\. `\/var`/u)
+  await act(async()=>gate.resolve({ok:true,value:{accepted:true}}))
+})
+
 test('a short answer cannot turn into a request to mark it unknown via a stray digit',async t=>{
   const {find,click,press,prompts,pause}=await question(t,text,true)
   await click('.draft-review button:last-of-type')

@@ -10,9 +10,11 @@ export function LessonComposer({state,setup,meta,kind,draft,update,blocked,busy,
   const thought=draft.thought.trim()
   const canRequest=!state.awaiting&&!state.parked&&!state.ungraded.length
   // Picking a format is part of the message draft, never a persistent
-  // preference for future turns. A new journal row ends that intent.
+  // preference for future turns. A new journal row ends that intent,
+  // except when a shared retry was sent in place of an unsent opener.
   const turn=state.transcript.at(-1)?.id??-1
-  const active=canRequest&&draft.formatFor===turn?draft.format:''
+  const carried=draft.formatFor===-1&&/^【跨端复测 #[a-f0-9]{64}】/u.test(state.transcript[0]?.start?.topic)
+  const active=canRequest&&(draft.formatFor===turn||carried)?draft.format:''
   const advance=ready&&kind==='practice'&&!active&&!thought
   const start=meta.intent==='续学'?'继续学习':meta.intent==='开课'?'开始上课':meta.intent
   const label=active?'出题':setup?start:advance?'下一题':'发送'

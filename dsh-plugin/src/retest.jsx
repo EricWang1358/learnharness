@@ -184,17 +184,25 @@ export function PracticeLedger({reviews,...props}){
 function LedgerBody({state,shared,verified,attempts,course,reviews,reviewKey,drafts,setTab,...actions}){
   const [filter,change]=useState(initial)
   const [tab,select]=useState(reviews?'pending':'all')
-  const [active,choose]=useState(reviews?reviewKey:null)
+  const [chosen,choose]=useState()
   const rows=useMemo(()=>ledgerRows(state,attempts,verified),[state,attempts,verified])
   const matches=useMemo(()=>filterRows(rows,{...filter,course}),[rows,filter,course])
   const entries=reviews?tabs:historyTabs
   const groups=Object.fromEntries(Object.keys(entries).map(k=>[k,k==='all'?matches:matches.filter(q=>k==='ungraded'?q.grade===k:q.status===k)]))
   const selected=groups[tab]
-  const [page,move]=useState(()=>active?Math.floor(Math.max(0,selected.findIndex(q=>q.key===active))/pageSize):0)
+  // A cold shortcut can open a local variation before its shared original
+  // arrives. Follow only that exact, verified link. A selection, filter or
+  // page change (including an explicit null) retires the shortcut.
+  const active=reviews && chosen===undefined?reviewKey:chosen
+  const requested=active && rows.find(q=>q.key===active)
+  const retry=verified && chosen===undefined && requested?.native?.sharedRetry
+  const target=(retry && selected.find(q=>!q.native && !q.ambiguous && q.id===retry)) || requested
+  const [page,move]=useState(0)
+  const targetIndex=target?selected.indexOf(target):-1
   const last=Math.max(0,Math.ceil(selected.length/pageSize)-1)
-  const offset=Math.min(page,last)*pageSize
+  const offset=(targetIndex>=0?Math.floor(targetIndex/pageSize):Math.min(page,last))*pageSize
   const shown=selected.slice(offset,offset+pageSize)
-  const current=rows.find(q=>q.key===active)??(reviews?shown[0]:null)
+  const current=target??(reviews?shown[0]:null)
   const busy=shared?.saving
   const refresh=(patch={})=>{change({...filter,...patch});choose(null);move(0)}
   const edit=row=>!!row?.id && !!row.status && !row.ambiguous && !row.problemError && !!verified?.originals
@@ -240,7 +248,7 @@ function LedgerBody({state,shared,verified,attempts,course,reviews,reviewKey,dra
       <div className="practice-detail">
         {current&&edit(current)&&(!current.native?.reopened||active===current.key)&&
           (!shared.offline||drafts.has(practiceKey(current)))?<React.Fragment key={practiceKey(current)}>
-          <Original row={current} drafts={drafts} shared={shared} pin={()=>choose(current.key)} close={reviews?null:()=>choose(null)}
+          <Original row={current} drafts={drafts} shared={shared} pin={()=>inspect(current)} close={reviews?null:()=>choose(null)}
             next={next?()=>inspect(next):null}/>
           <Variant row={current} state={state} {...actions}/>
         </React.Fragment>:current?history(current):!reviews&&shown.map(history)}
