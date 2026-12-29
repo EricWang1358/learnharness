@@ -1,4 +1,5 @@
 import type { Attempt, History, Review, Submission, Summary } from "./schema.mjs";
+import type { DraftCommand, DraftList, DraftMutation, DraftNative, DraftResult } from "./answer-drafts.mjs";
 
 export const reviewBatchSize: number;
 export function validReview(value: unknown): value is Review;
@@ -6,6 +7,10 @@ export function validReview(value: unknown): value is Review;
 export interface Book {
   byPath(directory: string): string | undefined;
   bySource(source: string): string | undefined;
+  drafts(id: string, command: { op: "list" }, native?: DraftNative): DraftList;
+  drafts(id: string, command: DraftMutation, native?: DraftNative): DraftResult;
+  drafts(id: string, command: DraftCommand, native?: DraftNative): DraftList | DraftResult;
+  finishDraft(id: string, source: string, occurrence: string): number;
   list(): Summary[];
   scanNotes(output?: string, onFailure?: () => void): Submission[];
   noteIndex(output: string): Map<string, string>;

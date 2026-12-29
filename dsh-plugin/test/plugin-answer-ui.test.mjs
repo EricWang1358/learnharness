@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {act} from 'react'
+import {fixture} from './studio-fixture.mjs'
+
+const key=JSON.stringify(['lh-draft-v1','ws','C:/Synthetic','甲',2])
+const quiz='### 随堂题 · 单选\n2+3？\nA. 5\nB. 4'
+const card={stem:'2+3？',options:['5','4'],multi:false,confidence:true,canSkip:true}
+const answer={text:'',thinking:'两组相加',picks:[0],dontKnow:false,confidence:70,followup:''}
+const expected='【作答 #2】\n选择：A. 5\n把握度：70%\n思路：两组相加'
+const sent={ok:true,value:{accepted:true}}
+const id='a'.repeat(64)
+const teacher=(seq,content)=>({event:{seq,type:'assistant/message',data:{message:{content}}}})
+const learner=(seq,content)=>({event:{seq,type:'user/message',data:{source:{kind:'user'},content}}})
+const submit=shadow=>shadow.querySelector('.quiz form').dispatchEvent(
+  new window.Event('submit',{bubbles:true,cancelable:true}))
+
+// Exercise the generated classroom in its actual shadow DOM. Only the native
+// DSH services are fakes. The gate separates acquiring a shared claim from
+// queuing the native prompt so races are deterministic.
+async function harness(t,state='editing'){
+  const foreign=state==='foreign'
+  let row={id,rev:state==='empty'?null:'r1',state:foreign?'editing':state,
+    card,channel:foreign?'desktop':'plugin',value:state==='empty'?undefined:answer}
+  const writes=[],claims=[],polls=new Set()
+  let gate
+  const connection={isLoopback:true,rpc:{async call(api,name,payload){
+    const reply=value=>({ok:true,value})
+    if(payload.action==='view')return reply({answerDrafts:true,rows:[],mastery:[],passed:[]})
+    assert.equal(payload.action,'answer-drafts')
+    const {command,native}=payload
+    if(command.op==='list')return reply({items:foreign?[row]:[],own:native?row:undefined})
+    assert.equal(payload.workspaceId,'ws')
+    assert.equal(payload.sessionId,'甲')
+    assert.equal(payload.directory,'DSHLearn/甲')
+    if(!foreign)assert.equal(JSON.parse(native).stem,card.stem)
+    assert.equal(command.id,id)
+    assert.equal(command.base,row.rev)
+    writes.push(command.op)
+    if(command.op==='claim'){
+      claims.push(command)
+      if(gate)await gate.promise
+    }
+    row={...row,rev:'r'+(writes.length+1),state:command.op==='claim'?'sending':command.op==='queue'?'queued':'editing',value:command.value??row.value}
+    return reply({ok:true,row})
+  }}}
+  const app=await fixture(t,{connection,timers:{
+    setInterval(fn){polls.add(fn);return fn},
+    clearInterval(fn){polls.delete(fn)},
+  }})
+  const journal=app.bindings.get('甲').eventSource
+  const first=journal.getSnapshot().entries[0]
+  const show=(text,...tail)=>act(async()=>journal.publish({entries:[first,teacher(2,text),...tail]}))
+  const read=()=>JSON.parse(app.localStorage.getItem(key))
+  const open=()=>show(quiz)
+  const poll=()=>act(async()=>{for(const fn of [...polls])fn()})
+  return {...app,openCard:open,show,writes,claims,read,poll,hold:()=>gate=Promise.withResolvers()}
+}
+
+test('a remote draft restores into native controls and is only claimed when the learner submits',async t=>{
+  const h=await harness(t)
+  await h.openCard()
+  assert.deepEqual(h.read().picks,['A'])
+  assert.equal(h.read().confidence,70)
+  assert.equal(h.shadow.querySelector('#lh-answer').defaultValue,answer.thinking)
+  assert.deepEqual(h.writes,[])
+  assert.equal(h.prompts.length,0)
+  const prompt=h.pause('甲','prompt')
+  await act(async()=>{submit(h.shadow);submit(h.shadow)})
+  assert.deepEqual(h.writes,['claim'])
+  assert.equal(h.prompts.length,1)
+  assert.equal(h.prompts[0].content[0].text,expected)
+  await act(async()=>prompt.resolve(sent))
+  assert.ok(h.read())
+  await h.show(quiz,learner(3,expected))
+  assert.equal(h.read(),null)
+})
+
+test('a shared queue handoff claims once, submits exactly the synced revision and waits for the journal',async t=>{
+  const h=await harness(t,'queued')
+  const prompt=h.pause('甲','prompt')
+  await h.openCard()
+  await h.poll()
+  assert.deepEqual(h.writes,['claim'])
+  assert.equal(h.prompts.length,1)
+  assert.equal(h.prompts[0].content[0].text,expected)
+  await act(async()=>prompt.resolve(sent))
+  assert.ok(h.read())
+  await h.show(quiz,learner(3,expected),teacher(4,'### 批改 · 正确'))
+  assert.equal(h.read(),null)
+  assert.equal(h.prompts.length,1)
+})
+
+test('a local answer changed during the shared claim cannot submit the first revision',async t=>{
+  const h=await harness(t)
+  await h.openCard()
+  const before=h.read()
+  const gate=h.hold()
+  await act(async()=>{submit(h.shadow)})
+  assert.equal(h.claims.length,1)
+  const later={...before,revision:'other-window',picks:['B']}
+  h.localStorage.setItem(key,JSON.stringify(later))
+  await act(async()=>gate.resolve())
+  assert.deepEqual(h.writes,['claim','release'])
+  assert.equal(h.prompts.length,0)
+  assert.deepEqual(h.read(),later)
+})
+
+test('a peer submission removes the clean local copy without a second model call',async t=>{
+  const h=await harness(t)
+  await h.openCard()
+  assert.ok(h.read())
+  await h.show(quiz,learner(3,expected.replace('A. 5','B. 4')))
+  assert.equal(h.read(),null)
+  assert.equal(h.prompts.length,0)
+})
+
+for(const refused of [true,false]){
+  test('a '+(refused?'definitive refusal releases':'lost acknowledgement retains')+' the shared submission claim',async t=>{
+    const h=await harness(t)
+    await h.openCard()
+    const prompt=h.pause('甲','prompt')
+    await act(async()=>{submit(h.shadow)})
+    await act(async()=>{
+      if(refused)prompt.resolve({ok:true,value:{accepted:false}})
+      else prompt.reject(Error('connection lost'))
+    })
+    assert.deepEqual(h.writes,refused?['claim','release']:['claim'])
+    assert.deepEqual(h.read().picks,['A'])
+    assert.equal(h.shadow.querySelector('.quiz button[type=submit]').disabled,!refused)
+  })
+}
+
+test('skipping an unanswered native question uses the same exclusive claim',async t=>{
+  const h=await harness(t,'empty')
+  await h.openCard()
+  const prompt=h.pause('甲','prompt')
+  const click=name=>act(async()=>[...h.shadow.querySelectorAll('.quiz button')].find(b=>b.textContent===name).click())
+  await click('跳过本题')
+  await click('确认跳过')
+  assert.deepEqual(h.writes,['claim'])
+  assert.equal(h.claims[0].base,null)
+  assert.equal(h.claims[0].value.text,'')
+  assert.equal(h.prompts.length,1)
+  assert.match(h.prompts[0].content[0].text,/^【跳过 #2】/u)
+  await act(async()=>prompt.resolve(sent))
+})
+
+test('a Main draft can be opened, queued and recalled without creating an unrelated plugin question',async t=>{
+  const h=await harness(t,'foreign')
+  const panel=h.shadow.querySelector('[data-testid="shared-answer"]')
+  assert.ok(panel)
+  panel.setAttribute('open','')
+  assert.match(panel.querySelector('summary').textContent,/Main/u)
+  const click=name=>act(async()=>[...panel.querySelectorAll('button')].find(b=>b.textContent===name).click())
+  await click('交卷到原课堂')
+  assert.deepEqual(h.writes,[])
+  await click('确认交卷')
+  assert.deepEqual(h.writes,['queue'])
+  await click('撤回交卷')
+  assert.deepEqual(h.writes,['queue','cancel'])
+  assert.equal(h.prompts.length,0)
+  assert.equal(h.read(),null)
+})

@@ -11,6 +11,7 @@ import {evidenceTimes,mergeEvidence,noteVersion} from './evidence.mjs'
 import {currentReviews, decideRepair, detectRepairs, ignoreOldVerdicts, recordProof, reconcileProofs, repairIndex, repairVersions,
   reviewChanges, reviewRule, sameJournal, withdrawn, validReview, storedReview} from './review-repair.mjs'
 import {indexReviewWrites,reviewVersions} from './review-versions.mjs'
+import {editDraft,finishDraft,finishPublishedDrafts,listDrafts} from './answer-drafts.mjs'
 export {validReview}
 
 // Sources, row IDs and question IDs are already whole strings or bytes.
@@ -266,12 +267,14 @@ function publish(db, snap, target, root, receipt) {
       const confirmed=confirmOffset(db,cached,snap)
       if(receipt)receipt.hash=confirmed
     }else if(receipt)receipt.hash=cached.hash
+    finishPublishedDrafts(db,cached.course,submission,cached.hash)
     return cached.course
   }
   return change(db,()=>{
     const current=compare && lookup()
     const {payload,hash}=compare && current?.hash!==cached?.hash ? serialize(submission,current) : serialized
     const course=put(db,submission,payload,hash,target,receipt?.replacedHash)
+    finishPublishedDrafts(db,course,submission,hash)
     // A stale writer may have been rejected. Only attest this exact input,
     // inside the transaction, never a later publication from another host.
     if(receipt){
@@ -595,7 +598,11 @@ export function withBook(root,callback,base=privateDirectory()){
   function publishPlugin(snap,previousHash,replacedHash,batch=false){
     check(snap.channel==='plugin' && validId(snap.source))
     const match=previousHash && pluginMatch(snap.source,previousHash)
-    if(match && !needsReviewLinks(db,match,snap))return {course:match.course,hash:confirmOffset(db,match,snap)}
+    if(match && !needsReviewLinks(db,match,snap)){
+      const hash=confirmOffset(db,match,snap)
+      finishPublishedDrafts(db,match.course,snap,hash)
+      return {course:match.course,hash}
+    }
     const receipt={replacedHash,batch}
     const course=publish(db,snap,undefined,root,receipt)
     return {course,hash:receipt.hash}
@@ -603,6 +610,13 @@ export function withBook(root,callback,base=privateDirectory()){
   try {
     return callback({
       byPath,bySource,
+      drafts:(id,command,native)=>{
+        check(validId(id))
+        if(command?.op!=='list')return change(db,()=>editDraft(db,id,command,native))
+        db.exec('BEGIN')
+        try{return listDrafts(db,id,native)}finally{db.exec('COMMIT')}
+      },
+      finishDraft:(id,source,occurrence)=>finishDraft(db,id,source,occurrence),
       noteIndex:output=>{
         check(validRoot(output))
         const index=new Map()

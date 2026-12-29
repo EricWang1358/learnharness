@@ -10,7 +10,9 @@ import {createReceipts,draftCard,draftRepair,draftVersions,openDraft,withSubmiss
 import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, originalLesson, desktopSurface, markUnverified} from './session.js'
 import {Prose} from './prose.jsx'
 import {SharedLesson, SharedAttempts, ReviewCorrections, useSharedLesson} from './synced.jsx'
-import {needsReview,sharedQuestion} from './sync.js'
+import {hasSync,localCourses,needsReview,sharedQuestion} from './sync.js'
+import {useAnswerExchange} from './answer-exchange.jsx'
+import {installAnswer,markSynced,matchesAnswer,reconcileSynced,sharedAnswer} from './plugin-answer-drafts.js'
 import sheet from './studio.css'
 
 function useStore(store) {
@@ -399,7 +401,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const accepted=receipt?.key===draftKey && receipt.card===card
   const draft=accepted?receipt.ticket.value:ticket.value
   const repair=useMemo(()=>draftRepair(ticket,pending,card),[ticket,pending,card])
-  const frozen=accepted || sending?.answerKey===draftKey || !!ticket.other
+  const localFrozen=accepted || sending?.answerKey===draftKey || !!ticket.other
   function update(change) {
     if(!frozen && lock.current?.answerKey!==draftKey && (!repair || 'picks' in change))slot.edit(change,card)
   }
@@ -436,8 +438,45 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   },[native.loadingOlder,history.hasMore,history.entries[0]?.event?.seq,native.historyLoadStatus])
 
   const busy=!!sending||following||native.running||!!native.pendingSubmissions.length||native.awaitingFirstTurn
-  const blocked=!!(busy || accepted || ticket.other || !owned || native.openState!=='open'||native.removed||history.hasMore||
+  const localBlocked=!!(busy || accepted || ticket.other || !owned || native.openState!=='open'||native.removed||history.hasMore||
     model.routable!==true||model.status==='selecting'||model.pending)
+  // Older hosts do not advertise the exchange. Never upload a v1 draft
+  // until the learner has resolved its existing local review or conflict.
+  const supportsDrafts=hasSync(ctx) && owned && !history.hasMore && native.historyLoadStatus!=='error' &&
+    !native.removed && native.openState==='open' && shared?.value?.answerDrafts===true
+  const value=useMemo(()=>sharedAnswer(pending,ticket),[pending,ticket])
+  const exchangeable=supportsDrafts && !shared?.value?.sourceUnconfirmed &&
+    (!pending || (!repair && !ticket.other && (!ticket.raw&&!ticket.warning || !!value)))
+  const exchange=useAnswerExchange({
+    scope:JSON.stringify([lessonKey,meta.directory]),enabled:exchangeable,native:card,value,
+    paused:localBlocked||asking||!!approval,
+    rpc:command=>localCourses(ctx,workspace,{action:'answer-drafts',directory:meta.directory,
+      sessionId:rows.length?sessionId:undefined,native:card,command},new AbortController().signal),
+    replace:remote=>{
+      if(!pending || repair || localFrozen || lock.current || !stillOwned(ctx,workspace,sessionId))return false
+      const installed=installAnswer(pending,slot,ticket,remote)
+      if(installed && remote)markSynced(lessonKey,pending,slot,remote)
+      return installed
+    },
+    onSynced:remote=>{if(pending)markSynced(lessonKey,pending,slot,remote)},
+    submit:remote=>{
+      if(!pending || !matchesAnswer(pending,ticket,remote) || localBlocked || asking || approval)return false
+      const text=actionText(remote.dontKnow?'我还不会':'作答',pending,ticket.value)
+      return send(text,pending,{queued:true})
+    },
+  })
+  const exchangeBlocked=!!pending && exchangeable && exchange.blocked
+  const frozen=localFrozen || exchangeBlocked
+  // No uncoordinated dispatch during host negotiation or while the shared
+  // source is ambiguous. Legacy hosts that return a normal history without
+  // the capability continue to use the original local ticket path.
+  const checking=!!pending && hasSync(ctx) && (!shared || shared.offline&&!shared.value ||
+    shared.value?.sourceUnconfirmed || native.historyLoadStatus==='error')
+  const blocked=localBlocked || exchangeBlocked || checking
+  useEffect(()=>{
+    if(supportsDrafts&&!shared.value.sourceUnconfirmed && !sending)
+      reconcileSynced(lessonKey,state.questions,unsavedDrafts,receipt?.id)
+  },[supportsDrafts,shared?.value?.sourceUnconfirmed,lessonKey,state.questions,unsavedDrafts,receipt,sending])
   const room=useMemo(()=>ws&&owned?recent(ctx,ws,spaces.archivedSessionIds):[],[ws,owned,spaces.archivedSessionIds,sessionList])
   const spaceTitle=workspace.title==='default-workspace'?'默认工作区':workspace.title||workspace.path
   const pendingList=room.filter(r=>r.course.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
@@ -446,12 +485,12 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     const next=setup.replace(/^本次主题：.*$/mu,'本次主题：'+JSON.stringify(text))
     return send(next,undefined,{firstRetry:true})
   }
-  async function send(text,question,{firstRetry=false,chat=false}={}) {
-    if(lock.current || blocked || !text.trim() || slot.getSnapshot()!==ticket || receipts.get(lessonKey)?.key===draftKey)return
+  async function send(text,question,{firstRetry=false,chat=false,queued=false}={}) {
+    if(lock.current || (queued?localBlocked:blocked) || !text.trim() || slot.getSnapshot()!==ticket || receipts.get(lessonKey)?.key===draftKey)return false
     const supplement=/^【补充批改 #(\d+)】/u.exec(text)
     const asked=question && text.startsWith('【先问老师 #')
     const answer=question && !asked
-    if(text!==setup && !firstRetry && isSlash(text)) {setError('课堂内容含有独立的斜杠指令，请删去该指令或在 DSH 会话中直接使用。');return}
+    if(text!==setup && !firstRetry && isSlash(text)) {setError('课堂内容含有独立的斜杠指令，请删去该指令或在 DSH 会话中直接使用。');return false}
     const flight={answerKey:answer?draftKey:null}
     lock.current=flight
     setSending(flight)
@@ -459,13 +498,8 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     const parent=lifetime.current.signal
     const current=()=>!parent.aborted && !view.closed() && view.id===sessionId
     const before=eventSource.getSnapshot().entries.at(-1)?.event?.seq
-    const commit=async signal=>{
-      if(!current())return
-      await checkSkill(ctx,sessionId,signal,description)
-      signal.throwIfAborted()
-      await waitForModel(models,signal)
-      signal.throwIfAborted()
-      if(!current())return
+    let claimed=false,dispatched=false
+    const verify=()=>{
       if (!stillOwned(ctx,workspace,sessionId)) throw Error('工作区已变更，请从原工作区重新进入。')
       const live=session.getSnapshot()
       const latest=eventSource.getSnapshot()
@@ -481,8 +515,27 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
         (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
       checkModel(models.store.getSnapshot(),model.current)
       if((question || chat) && (repair || !slot.ready(ticket)))throw Error('草稿已有变化，请核对后再提交。')
+    }
+    const commit=async signal=>{
+      if(!current())return
+      await checkSkill(ctx,sessionId,signal,description)
+      signal.throwIfAborted()
+      await waitForModel(models,signal)
+      signal.throwIfAborted()
+      if(!current())return
+      verify()
+      if(answer && exchangeable && !queued){
+        claimed=await exchange.claim(value)
+        if(!claimed)return
+        if(signal.aborted || !current()){exchange.release();claimed=false;return}
+        // The shared write is asynchronous. Check the native journal,
+        // scope and exact local ticket again before dispatch.
+        verify()
+      }
+      dispatched=true
       const response=await session.prompt([{type:'text',text}], 'queue',signal)
       signal.throwIfAborted()
+      if(response?.ok && response.value?.accepted===false)dispatched=false
       if(!response?.ok || response.value?.accepted!==true) throw Error('未能确认发送结果，请先查看 DSH 原会话，避免重复提交。')
       return true
     }
@@ -493,7 +546,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
           if(!held)throw Error('另一窗口正在提交本课，请稍候。')
           return deliver()
         }):await deliver()
-      if(!confirmed || !current() || !stillOwned(ctx,workspace,sessionId))return
+      if(!confirmed || !current() || !stillOwned(ctx,workspace,sessionId))return dispatched
       if(setup && (text===setup || firstRetry)) {
         remember(workspace,meta,sessionId)
         void session.rename(lessonTitle(meta.course)).catch(()=>{})
@@ -504,8 +557,17 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       if(!asked)setAsking(false)
       setFollowing(true)
       if(!text.startsWith('【整理课堂笔记】'))setTab('class')
-    } catch(e) {if(current())setError(e?.message||'发送失败，请检查 DSH 连接。')}
-    finally {lock.current=null;if(current())setSending(null)}
+      return true
+    } catch(e) {
+      if(current())setError(e?.message||'发送失败，请检查 DSH 连接。')
+      return dispatched
+    } finally {
+      // A timeout after dispatch is ambiguous: keep the claim until a
+      // verified native receipt arrives. Never automatically resubmit.
+      if(claimed&&!dispatched)exchange.release()
+      lock.current=null
+      if(current())setSending(null)
+    }
   }
   function submit(e) {
     e.preventDefault()
@@ -534,7 +596,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     native.historyLoadStatus==='error'||unavailable?'较早的记录未读全，请从原会话重开课堂。':
     history.hasMore?'正在恢复课堂记录…':
     approval?'DSH 正在等待你确认操作。请先查看命令和目标目录，再决定是否允许。':
-    failure||ticket.warning)
+    failure||ticket.warning||(checking?'正在核对共享课堂，草稿会保留在此窗口。':''))
   const navigation=[
     ['library',LibraryBig,'全局课程'],['review',ListChecks,'错题复测',state.missed.length+misses.length],
     ['new',Plus,'新建课程'],['notes',NotebookPen,'课堂笔记'],['history',History,'学习记录',state.questions.length+attempts.length],
@@ -599,6 +661,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       {ticket.other&&<DraftConflict ticket={ticket} disabled={busy||accepted}
         resolve={keep=>{slot.resolve(ticket,keep);setError('')}}/>}
       {tab==='class'?<>
+        {exchange.panel}
         <Journal asking={asking} state={state} running={busy&&!asking&&!approval} streaming={asking?'':streaming} course={meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
         <div className="dock">
           {waiting&&!approval&&<div className="waiting-note">可在原会话查看处理进度。<button onClick={go}>查看 DSH</button></div>}
@@ -607,7 +670,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
           {shared?.value?.corrections?.some(r=>r.action==='pending')&&
             <div className="waiting-note" role="status">有历史复测需要核对。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
           {pending?<Question key={card} q={pending} draft={draft} update={update} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
-              repair={repair} conflictPending={!!ticket.other}
+              repair={repair} conflictPending={!!ticket.other||exchangeBlocked}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
             <>
             {!busy&&!setup&&rows.length>0&&<div className="shortcuts">

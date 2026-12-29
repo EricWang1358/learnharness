@@ -9,7 +9,9 @@ import { browseWorkspace, workspaceFile, workspaceFolder, workspacePreview, writ
 import { activity, changed } from "./dsh-activity.ts";
 import { mastery } from "./dsh-evidence.ts";
 import { classroomSync } from "./dsh-classroom-sync.ts";
-import { sharedHistory } from "./dsh-sync-book.ts";
+import { sharedHistory, useCourseBook } from "./dsh-sync-book.ts";
+import { desktopPending } from "./dsh-answer-drafts.ts";
+import type { DraftCommand } from "../../dsh-plugin/sync/answer-drafts.mjs";
 import { coursePhoneRequest, exportRetestQuestions, retestCandidates, retestRequest } from "./dsh-retest.ts";
 import { suggestRetest } from "./dsh-retest-order.ts";
 import { creatorHistory, creatorRevisions, interludesRunning } from "./dsh-interlude.ts";
@@ -52,7 +54,7 @@ export async function dshWorkspaceGet(req: Request) {
 			approvals: Array.from(activity.approvals.values(), a => ({ ...a, task: queue.taskForSession(a.sessionId) })),
 			traces: Object.fromEntries([...activity.traces].filter(([id]) => prefs[id])),
 		};
-		return respond({ ...state, classroomSync: true });
+		return respond({ ...state, classroomSync: true, answerDrafts: true });
 	} catch (e) { return failure(e); }
 }
 
@@ -88,6 +90,19 @@ async function handle(req: Request, b: Record<string, unknown>) {
 	if (action === "sync-courses") {
 		const result = await classroomSync().refresh(false, b.verifyFiles === true);
 		if (result.added) changed();
+		return respond(result);
+	}
+	if (action === "answer-drafts") {
+		const id = courseId(course);
+		const index = courses.read();
+		requireCourse(spaceForCourse(index, id).id === b.space, "工作区已更改，请刷新。", 409);
+		const record = stores.chatStore.getChat(id);
+		requireCourse(record && record.id === id, "没有找到这节课。", 404);
+		const native = b.native === undefined ? undefined : desktopPending(record, b.native);
+		requireCourse(b.native === undefined || native, "原题已变更，请重新进入课堂。", 409);
+		const result = useCourseBook(courses, id, (book, key) =>
+			book.drafts(key, b.command as DraftCommand, native), index);
+		requireCourse(result, "课程正在同步，请稍后重试。", 409);
 		return respond(result);
 	}
 	if (action === "sync-history") {
