@@ -103,81 +103,86 @@ function database(root, base, readOnly=false) {
 // answer is recorded once, by the classroom that eventually processed it.
 const localDay=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
 
-function readHours(root,base,now,otherAttempts){
+function readAttempts(root,base,now){
   const db=database(root,base,true)
   try {
-    const hours=new Map(), seen=new Set()
+    const records=new Map()
     let ignored=0
-    const results=db?.prepare(`SELECT channel,
+    const results=db?.prepare(`SELECT id,channel,revision,updated,
       CASE WHEN json_valid(body) THEN
         CASE WHEN json_type(body,'$.attempts')='array' THEN json_extract(body,'$.attempts') END
       END AS attempts
       FROM source WHERE channel IN ('desktop','plugin') ORDER BY rowid DESC`).iterate()
-    for(const {channel,attempts} of results??[]){
+    for(const {attempts,...source} of results??[]){
       // A single unreadable legacy projection must not hide other courses.
       if(typeof attempts!=='string' || !attempts.startsWith('[')){ignored++;continue}
       const rows=JSON.parse(attempts)
       for(const row of rows){
         if(row?.grade==='skipped')continue
-        if(!validId(row?.id) || !asTime(row.time) || row.time<946684800000 || row.time>now.getTime() || seen.has(row.id) || otherAttempts?.has(row.id)){
+        if(!validId(row?.id) || !asTime(row.time) || row.time<946684800000 || row.time>now.getTime() || records.has(row.id)){
           ignored++
           continue
         }
-        seen.add(row.id)
-        const date=new Date(row.time), stamp=localDay(date), hour=date.getHours()
-        const key=stamp+'/'+hour+'/'+channel
-        const bucket=hours.get(key)??{day:stamp,hour,channel,total:0,correct:0,ungraded:0}
-        bucket.total++
-        if(row.grade==='correct')bucket.correct++
-        else if(!['incorrect','unknown','assisted','weak'].includes(row.grade))bucket.ungraded++
-        hours.set(key,bucket)
+        records.set(row.id,{source,time:row.time,grade:row.grade})
       }
     }
-    return {ignored,hours,seen}
+    return {ignored,records}
   } finally { db?.close() }
 }
 
-function heatmapReport({ignored,hours},now){
+function heatmapReport({ignored,records},now){
+  const hours=new Map()
+  for(const {time,grade,source:{channel}} of records.values()){
+    const date=new Date(time),stamp=localDay(date),hour=date.getHours()
+    const key=stamp+'/'+hour+'/'+channel
+    const bucket=hours.get(key)??{day:stamp,hour,channel,total:0,correct:0,ungraded:0}
+    bucket.total++
+    if(grade==='correct')bucket.correct++
+    else if(!['incorrect','unknown','assisted','weak'].includes(grade))bucket.ungraded++
+    hours.set(key,bucket)
+  }
   return {today:localDay(now),zone:Intl.DateTimeFormat().resolvedOptions().timeZone,ignored,hours:[...hours.values()]}
 }
 
 export function learningHeatmap(root,base=privateDirectory()){
   const now=new Date()
-  return heatmapReport(readHours(root,base,now),now)
+  return heatmapReport(readAttempts(root,base,now),now)
+}
+
+// Compare revisions only within the same source. A newer copy can add a
+// verdict to an attempt while an older copy still holds unique attempts.
+function newerSource(a,b){
+  return a.id===b.id&&a.channel===b.channel&&
+    (a.revision>b.revision||a.revision===b.revision&&a.updated>b.updated)
 }
 
 // Resolve roots from the host registry only. Merge a book after its read
 // completes so an unavailable workspace never contributes a partial count.
 // The UI receives the same hourly bins as a single book, never attempt IDs.
 export async function allLearningHeatmap(roots,base=privateDirectory(),signal){
-  const now=new Date(),books=new Set(),attempts=new Set(),hours=new Map()
+  const now=new Date(),books=new Set(),records=new Map()
   let ignored=0,unavailable=0,loaded=0
-  for(const root of [...new Set(roots)].sort()){
+  for(const root of [...roots].sort()){
     if(loaded||unavailable)await new Promise(resolve=>setImmediate(resolve))
     signal?.throwIfAborted()
-    let rows
+    let book
     try{
       const key=workspaceKey(root)
       if(books.has(key))continue
       books.add(key)
-      rows=readHours(root,base,now,attempts)
+      book=readAttempts(root,base,now)
     }catch{unavailable++;continue}
     loaded++
-    ignored+=rows.ignored
-    for(const id of rows.seen)attempts.add(id)
-    for(const [key,row] of rows.hours){
-      const prior=hours.get(key)
-      if(!prior)hours.set(key,row)
-      else{
-        prior.total+=row.total
-        prior.correct+=row.correct
-        prior.ungraded+=row.ungraded
-      }
+    ignored+=book.ignored
+    for(const [id,row] of book.records){
+      const prior=records.get(id)
+      if(prior)ignored++
+      if(!prior||newerSource(row.source,prior.source))records.set(id,row)
     }
   }
   signal?.throwIfAborted()
   check(loaded)
-  return {...heatmapReport({ignored,hours},now),unavailable}
+  return {...heatmapReport({ignored,records},now),unavailable}
 }
 
 function change(db,fn,withinBatch=false){

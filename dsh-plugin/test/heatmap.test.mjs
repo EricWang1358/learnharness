@@ -36,6 +36,33 @@ test('an empty space stays empty, even its database and private directory are no
   assert.deepEqual((await call()).hours,[])
   assert.equal(fs.existsSync(base),false)
 })
+test('a copied course counts a later grade once, independent of folder name or registration order',async t=>{
+  const {base,root,publish}=fixture(t)
+  const earlier=new Date(2024,1,29,23,59).getTime()
+  const later=new Date(2024,2,1,0,1).getTime()
+  publish('plugin',[attempt('same','ungraded',earlier),attempt('only-in-old')],1)
+  const registry={list:()=>[
+    {id:'offline-1',defaultEnvironmentId:'one'},{id:'offline-2',defaultEnvironmentId:'two'},
+    {id:'latest',path:path.join(root,'Z')},{id:'old',path:root},
+  ],environments:{mainDirectory(){throw Error('offline')}}}
+  fs.mkdirSync(path.join(root,'Z'))
+  withBook(path.join(root,'Z'),book=>book.publish({
+    source:digest('plugin'),channel:'plugin',rows:[],attempts:[attempt('same','correct',later)],
+    mastery:[],updated:later,revision:2,title:'private title',directory:'DSHLearn/test',
+  }),base)
+  const api=createSync({workspaceRegistry:registry},base)
+  const read=signal=>api.request({action:'learning-heatmap-all'},signal)
+  const result=await read()
+  assert.equal(result.ignored,1)
+  const days=byDay(result.hours,'all')
+  assert.equal(days.get('2024-02-29').total,1)
+  assert.equal(days.get('2024-03-01').correct,1)
+  assert.equal(result.unavailable,2)
+  const controller=new AbortController()
+  const pending=read(controller.signal)
+  controller.abort()
+  await assert.rejects(pending,{name:'AbortError'})
+})
 test('both transports use the same private hourly totals without returning lesson content',async t=>{
   const {base,root,file,publish,call}=fixture(t)
   publish('desktop',[attempt('a'),attempt('b','assisted'),attempt('c','ungraded'),attempt('d','skipped')])

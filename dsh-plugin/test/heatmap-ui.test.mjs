@@ -96,12 +96,13 @@ test('the in-lesson workspace picker keeps the chart, view, source and pinned da
     return {ok:true,value:data}
   }}}})
   app.spaces.items.push({workspaceId:'other',title:'另一门课',path:'C:/Other',sessionIds:[]})
+  app.spaces.items.push({workspaceId:'named-all',title:'全部工作区',path:'C:/Study/全部工作区',sessionIds:[]})
   const find=selector=>app.shadow.querySelector(selector)
   const click=selector=>act(async()=>find(selector).click())
   await click('[data-testid=dsh-heatmap]')
   const select=find('.hm-space select')
   assert.ok(select)
-  assert.deepEqual([...select.options].map(o=>o.textContent),['全部工作区','C:/Synthetic','另一门课'])
+  assert.deepEqual([...select.options].map(o=>o.textContent),['全部工作区','C:/Synthetic','另一门课','C:/Study/全部工作区'])
   const choose=value=>act(async()=>{
     const option=[...select.options].find(o=>o.value===value)
     assert.ok(option)
@@ -121,8 +122,11 @@ test('the in-lesson workspace picker keeps the chart, view, source and pinned da
   assert.equal(find('.hm-hours button[aria-pressed=true]').dataset.count,'8')
   assert.match(find('.hm-notice').textContent,/1 个工作区/u)
   assert.equal(find('.hm-choose'),null)
+  Object.defineProperty(find('.hm-book'),'offsetHeight',{value:612})
   await choose('other')
   assert.equal(calls.at(-1).workspacePath,'C:/Other')
+  assert.equal(find('.hm-book').style.minHeight,'612px')
+  assert.ok(!find('[data-testid=heatmap-total]'),'must not display previous totals while switching')
   await choose('ws')
   assert.equal(calls.at(-1).workspaceId,'ws')
   assert.equal(stale.aborted,true)
@@ -132,6 +136,30 @@ test('the in-lesson workspace picker keeps the chart, view, source and pinned da
   await click('[aria-label="关闭学习热力图"]')
   assert.equal(app.title(),'甲')
   assert.deepEqual(app.prompts,[])
+})
+
+test('a stalled transport cannot disable retry or overwrite a later heatmap',async t=>{
+  const pending=Promise.withResolvers()
+  let first,deadline
+  const {find,click,total,button}=await setup(t,signal=>{
+    if(first)return data
+    first=signal
+    return pending.promise
+  })
+  const schedule=window.setTimeout
+  t.mock.method(window,'setTimeout',(fn,ms,...args)=>{
+    if(ms===15000){deadline=fn;return}
+    return schedule(fn,ms,...args)
+  })
+  await click('[data-testid=dsh-heatmap]')
+  assert.ok(find('.hm-refresh').disabled)
+  await act(async()=>deadline())
+  assert.ok(first.aborted)
+  assert.ok(!find('.hm-refresh').disabled)
+  await button('重试')
+  assert.equal(total(),'5')
+  await act(async()=>pending.resolve({...data,hours:[]}))
+  assert.equal(total(),'5')
 })
 
 test('a closed heatmap aborts a slow read, a retry recovers and an obsolete reply cannot win',async t=>{

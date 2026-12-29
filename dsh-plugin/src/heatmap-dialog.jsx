@@ -8,8 +8,9 @@ export function HeatmapDialog({workspaces,current,call,close,theme}){
   const suffixes=distinguishingPathSuffixes(workspaces)
   const spaces=workspaces.map(ws=>{
     const suffix=suffixes.get(ws.workspaceId)
+    const name=workspaceTitle(ws)
     return {id:ws.workspaceId,key:ws.workspaceId+'\0'+ws.path,ws,
-      name:workspaceTitle(ws)+(suffix?' · '+suffix:'')}
+      name:name==='全部工作区'?ws.path:name+(suffix?' · '+suffix:'')}
   })
   useLayoutEffect(()=>{
     const node=dialog.current

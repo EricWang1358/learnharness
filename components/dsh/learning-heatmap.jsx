@@ -85,15 +85,14 @@ function Activity({data,view,setView}){
 
 // One request per visible instance. Close, a workspace change or a manual
 // retry cancels the old read. A late reply can never replace a newer result.
-function Book({load,view,setView}){
-  const ref=useRef(null)
+function Book({load,view,setView,bookRef,height}){
   const reader=useRef(load)
   useLayoutEffect(()=>{reader.current=load},[load])
   const [status,setStatus]=useState('loading')
   const [data,setData]=useState(null)
   const refresh=useRef(null)
   useEffect(()=>{
-    const doc=ref.current.ownerDocument, win=doc.defaultView
+    const doc=bookRef.current.ownerDocument, win=doc.defaultView
     let active
     async function read(force=false){
       if(active && !force)return
@@ -101,7 +100,15 @@ function Book({load,view,setView}){
       const controller=new AbortController()
       active=controller
       setStatus('loading')
-      const deadline=win.setTimeout(()=>controller.abort(),15000)
+      // Some hosts do not settle an aborted RPC. Release the refresh
+      // control at the deadline even if the transport never replies.
+      const deadline=win.setTimeout(()=>{
+        if(active!==controller)return
+        active=null
+        controller.abort()
+        setStatus('error')
+      },15000)
+      controller.signal.addEventListener('abort',()=>win.clearTimeout(deadline),{once:true})
       try{
         const result=await reader.current(controller.signal)
         controller.signal.throwIfAborted()
@@ -131,8 +138,8 @@ function Book({load,view,setView}){
       win.removeEventListener('focus',onFocus)
       doc.removeEventListener('visibilitychange',onFocus)
     }
-  },[])
-  return <div ref={ref} className="hm-book">
+  },[bookRef])
+  return <div ref={bookRef} className="hm-book" style={!data&&height?{minHeight:height}:undefined}>
     <button type="button" className="hm-refresh" title="刷新作答记录" aria-label="刷新作答记录"
       disabled={status==='loading'} onClick={()=>refresh.current()}>
       {status==='loading'?<LoaderCircle size={16} className="hm-spin"/>:<RefreshCw size={16}/>}
@@ -146,7 +153,8 @@ function Book({load,view,setView}){
 }
 
 export function LearningHeatmap({spaces,current,read,close,theme}){
-  const [id,setId]=useState(current??'')
+  const bookRef=useRef(null)
+  const [{id,height},choose]=useState({id:current??''})
   // A workspace filter belongs to this chart, never to the lesson. Keep
   // explicitly selected dates, hours and filters across read boundaries.
   const [view,setView]=useState({mode:'month',source:'all',hour:null})
@@ -163,7 +171,8 @@ export function LearningHeatmap({spaces,current,read,close,theme}){
         {!!spaces.length&&<span aria-hidden={spaces.length>1}>{label}</span>}
         {spaces.length>1&&<>
           <ChevronDown size={14} aria-hidden="true"/>
-          <select aria-label="查看工作区" value={space?.id??''} onChange={e=>setId(e.currentTarget.value)}>
+          <select aria-label="查看工作区" value={space?.id??''}
+            onChange={e=>choose({id:e.currentTarget.value,height:bookRef.current?.offsetHeight})}>
             <option value="">全部工作区</option>
             {spaces.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
@@ -174,7 +183,7 @@ export function LearningHeatmap({spaces,current,read,close,theme}){
       </button>
       <button type="button" aria-label="关闭学习热力图" title="关闭学习热力图" onClick={close}><X size={19}/></button>
     </div>
-    {spaces.length?<Book key={key} load={signal=>read(space,signal)} view={view} setView={setView}/>:
+    {spaces.length?<Book key={key} bookRef={bookRef} height={height} load={signal=>read(space,signal)} view={view} setView={setView}/>:
       <div className="hm-wait" role="status">请先在课堂中添加工作区</div>}
   </div>
 }

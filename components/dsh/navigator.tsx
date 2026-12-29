@@ -60,7 +60,7 @@ export function WorkspaceNav() {
 				fields[(next + fields.length) % fields.length]?.focus();
 			}} />}>
 			<LearningHeatmap spaces={w.state.spaces.map((s, _, list) => ({ id: s.id, key: s.id + "\0" + s.root,
-				name: list.some(other => other.id !== s.id && other.name === s.name) ? s.root : s.name }))}
+				name: s.name === "全部工作区" || list.some(other => other.id !== s.id && other.name === s.name) ? s.root : s.name }))}
 				current={w.space?.id} theme={document.documentElement.classList.contains("light") ? "light" : "dark"}
 				close={() => setChart(false)} read={(s: { id: string } | null, signal: AbortSignal) =>
 					workspaceRequest(s ? { action: "learning-heatmap", space: s.id } : { action: "learning-heatmap-all" }, signal)} />
