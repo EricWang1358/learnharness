@@ -1,25 +1,25 @@
 'use client'
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {Box,CalendarDays,CalendarRange,ChevronDown,ChevronLeft,ChevronRight,FolderOpen,Grid2X2,LoaderCircle,Moon,RefreshCw,Sun,X} from 'lucide-react'
+import {ChevronDown,ChevronLeft,ChevronRight,FolderOpen,LoaderCircle,Moon,RefreshCw,Sun,X} from 'lucide-react'
 import {byDay,daysOf,initialDay,offsetMonth,parts,summarize} from '../../dsh-plugin/src/heatmap.js'
 import {Calendar,Details,moveDate} from './heatmap-calendar.jsx'
 import {Terrain} from './heatmap-terrain.jsx'
 
-const modes=[['terrain','立体',Box],['month','月历',CalendarDays],['year','年览',CalendarRange]]
+const modes=[['month','月历'],['terrain','立体'],['year','年览']]
 const sources=[['all','全部'],['desktop','Main'],['plugin','DSH']]
 const format=n=>n.toLocaleString('zh-CN')
 const first='2000-01-01'
 function Tabs({options,value,change,label}){
   return <div className="hm-tabs" role="group" aria-label={label}>
-    {options.map(([id,name,Icon])=><button key={id} type="button" aria-pressed={value===id} onClick={()=>change(id)}>
-      {Icon&&<Icon size={15}/>}{name}
+    {options.map(([id,name])=><button key={id} type="button" aria-pressed={value===id} onClick={()=>change(id)}>
+      {name}
     </button>)}
   </div>
 }
 
 function Activity({data}){
   const {today,zone,ignored,hours}=data
-  const [mode,setMode]=useState('terrain')
+  const [mode,setMode]=useState('month')
   const [source,setSource]=useState('all')
   const days=useMemo(()=>byDay(hours,source),[hours,source])
   const [cursor,setCursor]=useState(()=>initialDay(days,today))
@@ -57,21 +57,21 @@ function Activity({data}){
     <div className="hm-layout">
       <div className="hm-stage">
         <div className="hm-summary">
-          <span><b data-testid="heatmap-total">{format(stats.total)}</b> 次作答</span>
-          <span><b>{stats.active}</b> 个学习日</span>
-          {stats.active>0&&<span title="按有作答的天数计算">日均 <b>{format(Math.round(stats.total/stats.active*10)/10)}</b> 次</span>}
+          <div><span>作答总数</span><b data-testid="heatmap-total">{format(stats.total)}</b> 次</div>
+          <div><span>学习天数</span><b>{format(stats.active)}</b> 天</div>
+          <div title="按有作答的天数计算"><span>学习日均</span><b>{stats.active?format(Math.round(stats.total/stats.active*10)/10):'—'}</b> 次</div>
         </div>
         {mode==='terrain'?<Terrain key={prefix} {...controls}/>:<Calendar year={year} {...controls}/>}
         <div className="hm-legend">
           <span>{!stats.total?(hours.length?'所选范围内暂无作答':'交卷并同步后，这里会显示作答记录'):
-            mode==='terrain'?'柱高表示当日作答次数':year?'每行一个月，按日期查看':'选择日期查看时段分布'}</span>
+            mode==='terrain'?'拖动旋转 · 选择日期查看时段':year?'每行一个月，按日期查看':'选择日期查看时段分布'}</span>
           <div>少{[0,1,2,3,4,5].map(i=><i key={i} className={'hm-q'+i}/>)}多</div>
         </div>
       </div>
       <Details {...controls} hour={hour} setHour={setHour} peak={stats.peak}/>
     </div>
     <div className="hm-foot">
-      <span>按原课堂记录时间统计，含未判分，不含跳过和草稿。DSH 包含 Web 和桌面插件。</span>
+      <span>按原课堂时间统计，含未判分，排除跳过和草稿。DSH 含 Web 与桌面插件。</span>
       <span>{zone}</span>
     </div>
     {ignored>0&&<div role="status" className="hm-notice">已略过 {ignored} 条重复、时间异常或无法读取的记录，原数据保留。</div>}
@@ -149,7 +149,7 @@ export function LearningHeatmap({spaces,current,read,close,theme}){
   const switchLabel=dark?'切换浅色':'切换深色'
   return <div className="lhm" data-testid="learning-heatmap" data-mode={tone} lang="zh-CN">
     <div className="hm-head">
-      <Grid2X2 size={19}/><h2>学习热力图</h2>
+      <h2>学习热力图</h2>
       <button className="hm-space" type="button" title={space?.name} aria-expanded={choosing||!space}
         disabled={!space||spaces.length<=1} onClick={()=>setChoosing(!choosing)}>
         <span>{space?.name||'选择工作区'}</span>{spaces.length>1&&<ChevronDown size={14}/>}
