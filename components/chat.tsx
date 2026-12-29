@@ -4292,11 +4292,16 @@ export function DockOverlay({
 					<div ref={shellRef} data-attachment-composer="" data-working={(mode === "chat" && composerWorking) || undefined}
 						className={cn("pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg", glassEnabled && "lh-fx-glass")}>
 						{preparationStatus}
+						{handoff.receipt && classroomActions?.paused && (
+							<Button type="button" variant="ghost" className="h-9 px-3 text-sm text-primary"
+								disabled={preparing || compactionRunning} onClick={classroomActions.ask}>{uiText("继续答题")}</Button>
+						)}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
 						<div
 							ref={contentRef}
 							key={mode}
+							hidden={handoff.receipt}
 							className={pending || mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
 							{pluginQuestion && pluginDraft ? (

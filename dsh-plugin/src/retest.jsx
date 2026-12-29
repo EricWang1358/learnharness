@@ -141,13 +141,13 @@ function Original({row,shared,drafts,next,close,pin}){
   </article>
 }
 
-function Variant({row,state,send,blocked,retry,canRetry,primary}){
+function Variant({row,state,send,blocked,retry,canRetry,retrying,primary}){
   if(row.status!=='pending'||row.ambiguous||row.problemError)return null
   const q=row.native
   const local=q&&!q.reopened
   if(local&&q.status!=='待复测')return null
-  const reviewing=!!(state.parked||state.pending?.parent||state.pending?.sharedRetry)
-  const disabled=local?blocked||reviewing||!!state.awaiting:!canRetry
+  const reviewing=!!(retrying||state.parked||state.pending?.parent||state.pending?.sharedRetry)
+  const disabled=reviewing||(local?blocked||!!state.awaiting:!canRetry)
   const label=reviewing?'复测中':!state.pending?'换题复测':local?'暂存当前题，先复测':'答完当前题后复测'
   return <button className={primary?'primary':undefined} disabled={disabled}
     onClick={()=>void (local?send(actionText('复测',q,{pendingId:state.pending?.id})):retry(sharedQuestion(q?.reopened??row.id)))}>

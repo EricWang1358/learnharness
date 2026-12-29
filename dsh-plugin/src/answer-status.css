@@ -57,6 +57,9 @@
 .answer-exchange .handoff-response strong{font-size:16px;font-weight:500;min-width:0}
 .answer-exchange .handoff-confidence{margin-left:auto}
 .answer-exchange .handoff-confidence b{font-weight:500;color:var(--foreground)}
+.answer-exchange .handoff-deferred{color:var(--foreground);font-size:14px;line-height:1.55}
+.answer-exchange .handoff-deferred summary{cursor:pointer;color:var(--handoff-ink)}
+.dock .answer-exchange .handoff-deferred{padding:8px var(--handoff-pad)}
 .answer-exchange .handoff-receipt ol{display:grid;gap:4px;list-style:none;margin:0;padding:0}
 .answer-exchange .handoff-receipt li{
   display:grid;grid-template-columns:26px minmax(0,1fr);align-items:first baseline;

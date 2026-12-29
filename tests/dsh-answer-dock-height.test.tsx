@@ -90,6 +90,40 @@ for (const local of [true, false]) test(`DSH shared draft and Main ${local ? "qu
 	assert.equal(shell.querySelector("button[type=submit]"), submit);
 });
 
+test("a paused Main discussion shows the stored hand-in and preserves the dormant editor", async t => {
+	const value = { text: "", thinking: "six is even", picks: [1], confidence: 0, followup: "", dontKnow: false };
+	let own: DraftRow = { id: "main", rev: "v1", channel: "desktop", state: "queued", value,
+		card: { stem: "4 + 2?", options: ["five", "six"], multi: false, canSkip: true, confidence: true } };
+	let resumed = 0;
+	const writes: string[] = [];
+	const app = await mountDock(t, true, {
+		classroomActions: { busy: false, paused: true, ask: () => { resumed++; }, skip: noop },
+	}, command => {
+		if (command.op === "list") return { items: [], own };
+		writes.push(command.op);
+		assert.equal(command.base, "v1");
+		own = { ...own, state: "editing", rev: "v2" };
+		return { ok: true, row: own };
+	});
+	const shell = app.document.querySelector("[data-attachment-composer]")!;
+	const editor = shell.querySelector('[data-testid="question-dock"]');
+	assert.ok(editor && editor.closest("[hidden]"));
+	const panel = app.document.querySelector(".answer-exchange")!;
+	assert.equal(panel.querySelector(".handoff-receipt strong")?.textContent, "B");
+	assert.equal(panel.querySelector(".handoff-confidence b")?.textContent, "0%");
+	assert.ok(panel.textContent?.includes(value.thinking));
+	const resume = [...shell.querySelectorAll("button")].find(el => el.textContent === "继续答题" && !el.closest("[hidden]"));
+	assert.ok(resume);
+	await app.click(resume);
+	assert.equal(resumed, 1);
+	await app.click(panel.querySelector<HTMLButtonElement>(".handoff-wait button")!);
+	assert.deepEqual(writes, ["cancel"]);
+	assert.equal(shell.querySelector('[data-testid="question-dock"]'), editor);
+	assert.equal(editor.closest("[hidden]"), null);
+	assert.ok(panel.querySelector(".handoff-deferred")?.textContent?.includes(value.thinking));
+	assert.ok(!panel.textContent?.includes("已同步"));
+});
+
 for (const conflict of [false, true]) test(`a live Main recording with the reading mic hidden protects the shared queue (conflict ${conflict})`, async t => {
 	const answer = { text: "", thinking: "shared", picks: [1], confidence: 70, followup: "", dontKnow: false };
 	let row: DraftRow = { id: "main", rev: "v1", channel: "desktop", state: "queued", value: answer,

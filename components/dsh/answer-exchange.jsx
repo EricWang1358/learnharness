@@ -55,9 +55,9 @@ function Waiting({row,link,reason}){
     <button type="button" disabled={busy} onClick={cancel}>撤回交卷</button>
   </div>
 }
-function Progress({row,link,own=false,reason}){
+function Progress({row,link,own=false,reason,withdrawFailed}){
   const [check,setCheck]=useState()
-  if(row.state==='queued')return <Waiting row={row} link={link} reason={reason}/>
+  if(row.state==='queued')return <Waiting row={row} link={link} reason={withdrawFailed?'撤回未确认，仍可能交卷':reason}/>
   if(row.state==='sending')return <div className="handoff-sending" role="status">
     原课堂正在确认交卷，请勿重复提交。
     {own&&(check===row.rev?<><span>仅在检查原会话、确认没有提交也没有正在处理的请求后恢复。</span>
@@ -90,7 +90,7 @@ function Receipt({card,value}){
 
 // A foreign answer is edited against the revision the learner actually saw.
 // A new poll never resets the controlled text or the caret while typing.
-function Peer({row,link,edit,buffer,open,toggle}){
+function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed}){
   const [busy,setBusy]=useState(false)
   const [submitting,setSubmitting]=useState(false)
   const queued=useRef(false)
@@ -150,7 +150,7 @@ function Peer({row,link,edit,buffer,open,toggle}){
       rows[i+(e.key==='ArrowUp'?-1:1)]?.focus()
     }
   }
-  const state=conflict?'需要核对':row.state==='queued'?'等待交卷':row.state==='sending'?'交卷中':edit?'待保存':'已同步'
+  const state=withdrawFailed?'撤回未确认':conflict?'需要核对':row.state==='queued'?'等待交卷':row.state==='sending'?'交卷中':edit?'待保存':'已同步'
   const type=card.options.length?(card.multi?'多选':'单选'):'简答'
   const review=open&&confirm===row.rev
   const prompt=useRef(null)
@@ -202,7 +202,7 @@ function Peer({row,link,edit,buffer,open,toggle}){
           </div>}
         </>:<Receipt card={card} value={row.value}/>}
     </div>
-    <Progress row={row} link={link}/>
+    <Progress row={row} link={link} reason={reason} withdrawFailed={withdrawFailed}/>
     {!conflict&&row.state==='editing'&&<div className="peer-input border-t p-1.5">
       <div className="answer-box rounded-xl border">
         <label className="block px-3 pt-2 text-xs" htmlFor={'peer-'+row.id}>{card.options.length?'你的思路':'你的回答'}</label>
@@ -260,7 +260,14 @@ export function useAnswerExchange(config){
     return ()=>clearTimeout(timer)
   },[link,enabled,native,local])
   const active=enabled&&state?.link===link?state:undefined
-  const {items=[],own,failed,conflict}=active??{}
+  const {items=[],pending,failed,conflict,withdrawFailedIds=[]}=active??{}
+  // A paused classroom has seen the revision but has not installed it.
+  // Show its stored values without assigning them to the local editor,
+  // advancing its acknowledgement, or hiding a draft that needs review.
+  const own=active?.own
+  const deferred=!!pending&&!config.reviewLocal&&!conflict
+  const receipt=deferred&&(own.state==='queued'||own.state==='sending')
+  const [folded,fold]=useState()
   // An accepted native submission removes the row from the next listing.
   // Keep the learner's unacknowledged text outside the polled component so
   // it can still be copied, without restoring or writing a retired card.
@@ -278,18 +285,25 @@ export function useAnswerExchange(config){
   const panel=!active||(!peers.length&&!detached.length&&!blocked&&!failed&&own?.state!=='editing')?null:
     <section aria-label="跨端草稿" className="answer-exchange" data-surface={config.docked?'plugin':'main'} onKeyDown={event=>event.stopPropagation()} onKeyUp={event=>event.stopPropagation()}>
       {failed&&<div role="alert">暂时无法同步，未确认的修改请保留在此窗口。<button type="button" style={action} onClick={()=>void link.refresh()}>重试同步</button></div>}
-      {own?.state==='closed'?<span role="status">原课堂已交卷，请刷新记录。{conflict?'本地另有未同步的修改，请先复制保留。':''}</span>:
+      {receipt?<Peer key={own.id} row={own} link={link} open={folded!==own.rev} withdrawFailed={withdrawFailedIds.includes(own.id)}
+        toggle={()=>fold(folded===own.rev?undefined:own.rev)}
+        reason={config.privateInput?'等待核对附件或笔记':'课堂就绪后交卷'}/>:
+        own?.state==='closed'?<span role="status">原课堂已交卷，请刷新记录。{conflict?'本地另有未同步的修改，请先复制保留。':''}</span>:
         own&&<>
           {config.reviewLocal&&own.value?<div role="alert">
             本端旧稿尚未核对，已暂停交卷。{reviewing?'请先核对或编辑本题草稿。':''}
             <div style={{whiteSpace:'pre-wrap'}}>共享版本　{format(own.value,own.card)}</div>
           </div>:conflict&&<Conflict row={own} value={value} onChoice={mine=>void link.resolve(own,mine)}/>}
-          {own.state==='editing'&&!reviewing&&!conflict&&!failed&&<span role="status">{sameAnswer(value,own.value)?'草稿已同步，可在其他课堂接着答':'正在同步草稿…'}</span>}
-          <Progress row={own} link={link} own={!config.paused}
+          {own.state==='editing'&&!reviewing&&!conflict&&!failed&&(deferred?
+            <details className="handoff-deferred"><summary>共享草稿待载入，查看内容</summary>
+              <div style={{whiteSpace:'pre-wrap'}}>{format(own.value,own.card)}</div>
+            </details>:
+            <span role="status">{sameAnswer(value,own.value)?'草稿已同步，可在其他课堂接着答':'正在同步草稿…'}</span>)}
+          <Progress row={own} link={link} own={!config.paused} withdrawFailed={withdrawFailedIds.includes(own.id)}
             reason={reviewing||conflict||config.reviewLocal?'等待核对草稿':config.privateInput?'等待核对附件或笔记':config.paused?'课堂就绪后交卷':'等待课堂接收'}/>
           {own.state==='queued'&&config.privateInput&&<span role="status">本端还有阅读笔记或附件，已暂停自动交卷。请先撤回交卷并核对。</span>}
         </>}
-      {peers.map(row=><Peer key={row.id} row={row} link={link} open={expanded===row}
+      {peers.map(row=><Peer key={row.id} row={row} link={link} open={expanded===row} withdrawFailed={withdrawFailedIds.includes(row.id)}
         toggle={()=>select({scope,id:row.id,open:expanded!==row})} edit={edits.get(row.id)} buffer={buffer}/>)}
       {detached.map(([id,edit])=><div key={id} role="alert">
         原题已交卷或不再可用，以下本地修改未同步，请先复制保留。
@@ -297,5 +311,5 @@ export function useAnswerExchange(config){
         <button type="button" style={action} onClick={()=>buffer.set(id)}>确认丢弃本地修改</button>
       </div>)}
     </section>
-  return {panel,answering,blocked,reviewing,claim:enabled?link.claim:async()=>true,release:link.release}
+  return {panel,answering,blocked,reviewing,receipt,claim:enabled?link.claim:async()=>true,release:link.release}
 }

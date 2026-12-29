@@ -16,4 +16,4 @@ export function useAnswerExchange(options: {
   reviewLocal?: boolean;
   privateInput?: boolean;
   onSynced?: (value: SharedValue, rev: string) => void;
-}): { panel: ReactNode; answering: boolean; blocked: boolean; reviewing: boolean; claim(value?: SharedValue): Promise<boolean>; release(): void };
+}): { panel: ReactNode; answering: boolean; blocked: boolean; reviewing: boolean; receipt: boolean; claim(value?: SharedValue): Promise<boolean>; release(): void };
