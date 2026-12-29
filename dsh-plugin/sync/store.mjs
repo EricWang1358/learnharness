@@ -101,11 +101,11 @@ function database(root, base, readOnly=false) {
 // Analytics never bootstraps, republishes, reconciles or migrates a book.
 // Only the two authoritative projections contain real attempts. A transferred
 // answer is recorded once, by the classroom that eventually processed it.
-export function learningHeatmap(root,base=privateDirectory()){
+const localDay=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+
+function readHours(root,base,now,otherAttempts){
   const db=database(root,base,true)
   try {
-    const now=new Date()
-    const day=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
     const hours=new Map(), seen=new Set()
     let ignored=0
     const results=db?.prepare(`SELECT channel,
@@ -119,12 +119,12 @@ export function learningHeatmap(root,base=privateDirectory()){
       const rows=JSON.parse(attempts)
       for(const row of rows){
         if(row?.grade==='skipped')continue
-        if(!validId(row?.id) || !asTime(row.time) || row.time<946684800000 || row.time>now.getTime() || seen.has(row.id)){
+        if(!validId(row?.id) || !asTime(row.time) || row.time<946684800000 || row.time>now.getTime() || seen.has(row.id) || otherAttempts?.has(row.id)){
           ignored++
           continue
         }
         seen.add(row.id)
-        const date=new Date(row.time), stamp=day(date), hour=date.getHours()
+        const date=new Date(row.time), stamp=localDay(date), hour=date.getHours()
         const key=stamp+'/'+hour+'/'+channel
         const bucket=hours.get(key)??{day:stamp,hour,channel,total:0,correct:0,ungraded:0}
         bucket.total++
@@ -133,8 +133,51 @@ export function learningHeatmap(root,base=privateDirectory()){
         hours.set(key,bucket)
       }
     }
-    return {today:day(now),zone:Intl.DateTimeFormat().resolvedOptions().timeZone,ignored,hours:[...hours.values()]}
+    return {ignored,hours,seen}
   } finally { db?.close() }
+}
+
+function heatmapReport({ignored,hours},now){
+  return {today:localDay(now),zone:Intl.DateTimeFormat().resolvedOptions().timeZone,ignored,hours:[...hours.values()]}
+}
+
+export function learningHeatmap(root,base=privateDirectory()){
+  const now=new Date()
+  return heatmapReport(readHours(root,base,now),now)
+}
+
+// Resolve roots from the host registry only. Merge a book after its read
+// completes so an unavailable workspace never contributes a partial count.
+// The UI receives the same hourly bins as a single book, never attempt IDs.
+export async function allLearningHeatmap(roots,base=privateDirectory(),signal){
+  const now=new Date(),books=new Set(),attempts=new Set(),hours=new Map()
+  let ignored=0,unavailable=0,loaded=0
+  for(const root of [...new Set(roots)].sort()){
+    if(loaded||unavailable)await new Promise(resolve=>setImmediate(resolve))
+    signal?.throwIfAborted()
+    let rows
+    try{
+      const key=workspaceKey(root)
+      if(books.has(key))continue
+      books.add(key)
+      rows=readHours(root,base,now,attempts)
+    }catch{unavailable++;continue}
+    loaded++
+    ignored+=rows.ignored
+    for(const id of rows.seen)attempts.add(id)
+    for(const [key,row] of rows.hours){
+      const prior=hours.get(key)
+      if(!prior)hours.set(key,row)
+      else{
+        prior.total+=row.total
+        prior.correct+=row.correct
+        prior.ungraded+=row.ungraded
+      }
+    }
+  }
+  signal?.throwIfAborted()
+  check(loaded)
+  return {...heatmapReport({ignored,hours},now),unavailable}
 }
 
 function change(db,fn,withinBatch=false){

@@ -1,6 +1,6 @@
 'use client'
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {ChevronDown,ChevronLeft,ChevronRight,FolderOpen,LoaderCircle,Moon,RefreshCw,Sun,X} from 'lucide-react'
+import {ChevronDown,ChevronLeft,ChevronRight,LoaderCircle,Moon,RefreshCw,Sun,X} from 'lucide-react'
 import {byDay,daysOf,initialDay,offsetMonth,parts,summarize} from '../../dsh-plugin/src/heatmap.js'
 import {Calendar,Details,moveDate} from './heatmap-calendar.jsx'
 import {Terrain} from './heatmap-terrain.jsx'
@@ -17,13 +17,12 @@ function Tabs({options,value,change,label}){
   </div>
 }
 
-function Activity({data}){
+function Activity({data,view,setView}){
   const {today,zone,ignored,hours}=data
-  const [mode,setMode]=useState('month')
-  const [source,setSource]=useState('all')
+  const {mode,source,hour}=view
   const days=useMemo(()=>byDay(hours,source),[hours,source])
-  const [cursor,setCursor]=useState(()=>initialDay(days,today))
-  const [hour,setHour]=useState(null)
+  const [initial]=useState(()=>initialDay(days,today))
+  const cursor=view.date??initial
   // A preview never commits the selection or discards the pinned hour.
   const [preview,inspect]=useState(null)
   const shown=preview??cursor
@@ -32,22 +31,23 @@ function Activity({data}){
   const prefix=cursor.slice(0,year?4:7)
   const dates=useMemo(()=>daysOf(y,m),[y,m])
   const stats=useMemo(()=>summarize(days,prefix),[days,prefix])
-  function pick(day){
+  function pick(day,nextSource=source){
     inspect(null)
-    setCursor(day>today?today:day<first?first:day)
-    setHour(null)
+    setView({...view,date:day>today?today:day<first?first:day,source:nextSource,hour:null})
   }
   function turn(n){
     const target=offsetMonth(cursor,n*size)
     pick(summarize(days,target.slice(0,prefix.length)).peak||target)
   }
   function filter(id){
-    setSource(id)
     const filtered=byDay(hours,id)
-    pick(filtered.has(cursor)?cursor:summarize(filtered,prefix).peak||cursor)
+    pick(filtered.has(cursor)?cursor:summarize(filtered,prefix).peak||cursor,id)
   }
   const controls={days,dates,cursor,today,high:stats.high,pick,move:e=>moveDate(e,cursor,year,pick)}
   return <>
+    {data.unavailable>0&&<div className="hm-notice" role="status">
+      {data.unavailable} 个工作区暂时无法读取，合计仅含其余工作区。
+    </div>}
     <div className="hm-tools">
       <div className="hm-period">
         <button type="button" aria-label={year?'上一年':'上个月'} disabled={first.startsWith(prefix)} onClick={()=>turn(-1)}><ChevronLeft size={18}/></button>
@@ -55,7 +55,7 @@ function Activity({data}){
         <button type="button" aria-label={year?'下一年':'下个月'} disabled={today.startsWith(prefix)} onClick={()=>turn(1)}><ChevronRight size={18}/></button>
         <button type="button" className="hm-today" onClick={()=>pick(today)}>今天</button>
       </div>
-      <Tabs label="视图" options={modes} value={mode} change={next=>{inspect(null);setMode(next)}}/>
+      <Tabs label="视图" options={modes} value={mode} change={next=>{inspect(null);setView({...view,mode:next})}}/>
       <Tabs label="原课堂" options={sources} value={source} change={filter}/>
     </div>
     <div className="hm-layout">
@@ -72,7 +72,8 @@ function Activity({data}){
           <div>少{[0,1,2,3,4,5].map(i=><i key={i} className={'hm-q'+i}/>)}多</div>
         </div>
       </div>
-      <Details {...controls} terrain={mode==='terrain'} cursor={shown} preview={!!preview} hour={preview?null:hour} setHour={setHour} peak={stats.peak}/>
+      <Details {...controls} terrain={mode==='terrain'} cursor={shown} preview={!!preview} hour={preview?null:hour}
+        setHour={hour=>setView({...view,date:cursor,hour})} peak={stats.peak}/>
     </div>
     <div className="hm-foot">
       <span>按原课堂时间统计，含未判分，排除跳过和草稿。DSH 含 Web 与桌面插件。</span>
@@ -84,7 +85,7 @@ function Activity({data}){
 
 // One request per visible instance. Close, a workspace change or a manual
 // retry cancels the old read. A late reply can never replace a newer result.
-function Book({load}){
+function Book({load,view,setView}){
   const ref=useRef(null)
   const reader=useRef(load)
   useLayoutEffect(()=>{reader.current=load},[load])
@@ -140,34 +141,40 @@ function Book({load}){
       {data?'刷新失败，显示上次读取的记录。':'暂时无法读取本机作答记录，请检查工作区或课堂连接。'}
       <button type="button" onClick={()=>refresh.current()}>重试</button>
     </div>}
-    {data?<Activity data={data}/>:status==='loading'&&<div className="hm-wait" role="status">正在读取作答记录…</div>}
+    {data?<Activity data={data} view={view} setView={setView}/>:status==='loading'&&<div className="hm-wait" role="status">正在读取作答记录…</div>}
   </div>
 }
 
 export function LearningHeatmap({spaces,current,read,close,theme}){
-  const [id,setId]=useState(current)
-  const [choosing,setChoosing]=useState(false)
+  const [id,setId]=useState(current??'')
+  // A workspace filter belongs to this chart, never to the lesson. Keep
+  // explicitly selected dates, hours and filters across read boundaries.
+  const [view,setView]=useState({mode:'month',source:'all',hour:null})
   const [tone,setTone]=useState(theme)
-  const space=spaces.find(s=>s.id===id)
+  const space=spaces.length===1?spaces[0]:spaces.find(s=>s.id===id)??null
+  const label=space?.name??'全部工作区'
+  const key=space?(space.key??space.id):JSON.stringify(spaces.map(s=>s.key??s.id).sort())
   const dark=tone==='dark'
   const switchLabel=dark?'切换浅色':'切换深色'
   return <div className="lhm" data-testid="learning-heatmap" data-mode={tone} lang="zh-CN">
     <div className="hm-head">
       <h2>学习热力图</h2>
-      <button className="hm-space" type="button" title={space?.name} aria-expanded={choosing||!space}
-        disabled={!space||spaces.length<=1} onClick={()=>setChoosing(!choosing)}>
-        <span>{space?.name||'选择工作区'}</span>{spaces.length>1&&<ChevronDown size={14}/>}
-      </button>
+      <div className="hm-space" title={spaces.length?label:undefined}>
+        {!!spaces.length&&<span aria-hidden={spaces.length>1}>{label}</span>}
+        {spaces.length>1&&<>
+          <ChevronDown size={14} aria-hidden="true"/>
+          <select aria-label="查看工作区" value={space?.id??''} onChange={e=>setId(e.currentTarget.value)}>
+            <option value="">全部工作区</option>
+            {spaces.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </>}
+      </div>
       <button type="button" aria-label={switchLabel} title={switchLabel} onClick={()=>setTone(dark?'light':'dark')}>
         {dark?<Sun size={18}/>:<Moon size={18}/>}
       </button>
       <button type="button" aria-label="关闭学习热力图" title="关闭学习热力图" onClick={close}><X size={19}/></button>
     </div>
-    {choosing||!space?<div className="hm-choose">
-      <strong>{spaces.length?'选择要查看的工作区':'请先在课堂中添加工作区'}</strong>
-      {spaces.map(s=><button type="button" key={s.id} onClick={()=>{setId(s.id);setChoosing(false)}}>
-        <FolderOpen size={16}/>{s.name}
-      </button>)}
-    </div>:<Book key={space.key??id} load={signal=>read(space,signal)}/>}
+    {spaces.length?<Book key={key} load={signal=>read(space,signal)} view={view} setView={setView}/>:
+      <div className="hm-wait" role="status">请先在课堂中添加工作区</div>}
   </div>
 }

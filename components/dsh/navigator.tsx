@@ -50,7 +50,7 @@ export function WorkspaceNav() {
 				if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
 				const frame = event.currentTarget;
 				if (!layers.getTopLayer()?.rootRef.current?.contains(frame)) return;
-				const fields = Array.from(frame.querySelectorAll<HTMLElement | SVGSVGElement>("button:enabled, [tabindex]"))
+				const fields = Array.from(frame.querySelectorAll<HTMLElement | SVGSVGElement>("button:enabled, select:enabled, [tabindex]"))
 					.filter(el => el.tabIndex >= 0 && el.getClientRects().length);
 				if (!fields.length) return;
 				event.preventDefault();
@@ -62,8 +62,8 @@ export function WorkspaceNav() {
 			<LearningHeatmap spaces={w.state.spaces.map((s, _, list) => ({ id: s.id, key: s.id + "\0" + s.root,
 				name: list.some(other => other.id !== s.id && other.name === s.name) ? s.root : s.name }))}
 				current={w.space?.id} theme={document.documentElement.classList.contains("light") ? "light" : "dark"}
-				close={() => setChart(false)} read={(s: { id: string }, signal: AbortSignal) =>
-					workspaceRequest({ action: "learning-heatmap", space: s.id }, signal)} />
+				close={() => setChart(false)} read={(s: { id: string } | null, signal: AbortSignal) =>
+					workspaceRequest(s ? { action: "learning-heatmap", space: s.id } : { action: "learning-heatmap-all" }, signal)} />
 		</HostDialog>}
 		<button className="ds-navitem" data-testid="dsh-retest" disabled={!w.state} onClick={() => w.openRetest(w.state?.active ?? "")}><ListChecks size={16} /><span className="truncate">{uiText("错题复测")}</span></button>
 	</div>;

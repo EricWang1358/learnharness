@@ -6,7 +6,7 @@ import {HeatmapDialog} from './heatmap-dialog.jsx'
 import {hasSync, localCourses} from './sync.js'
 import {courseCatalog} from './catalog.js'
 import {serializeTopic} from './lesson-flow.js'
-import {courseMatches, withCourseTitles} from './course-picker.js'
+import {courseMatches, distinguishingPathSuffixes, withCourseTitles, workspaceTitle} from './course-picker.js'
 import {CourseKinds} from './course-kinds.jsx'
 import {recent, startClass, identifyActiveLesson, refreshLessonTitles, desktopSurface, stillOwned} from './session.js'
 
@@ -39,33 +39,6 @@ export default function createClassroom(require) {
         super(message)
         this.code = code
       }
-    }
-
-    function workspaceTitle(row) {
-      if (row.title === 'default-workspace') return '默认工作区'
-      return row.title || row.path
-    }
-
-    // Same disambiguation rule as DSH WorkspacePicker path-suffix.ts.
-    function distinguishingPathSuffixes(rows) {
-      const parsed = rows.map(row => ({
-        id: row.workspaceId,
-        title: workspaceTitle(row),
-        parts: row.path.split(/([\\/])/u),
-      }))
-      const suffix = (parts, count) => parts.slice(-(2 * count - 1)).join('')
-      const suffixes = new Map()
-      for (const row of parsed) {
-        const peers = parsed.filter(other => other !== row && other.title === row.title)
-        if (!peers.length) continue
-        let count = 1
-        while (2 * count - 1 < row.parts.length &&
-          (suffix(row.parts, count) === '' || peers.some(peer => suffix(peer.parts, count) === suffix(row.parts, count)))) {
-          count += 1
-        }
-        suffixes.set(row.id, suffix(row.parts, count))
-      }
-      return suffixes
     }
 
     function pickScanSession(workspace, currentSessionId, archivedSessionIds) {
@@ -893,10 +866,7 @@ export default function createClassroom(require) {
 
       return h('section', { className: 'lh-classroom', lang: 'zh-CN' },
         h('style', null, styles),
-        chart && syncCourses && <HeatmapDialog workspaces={snapshot.items.map(row=>{
-          const suffix=suffixes.get(row.workspaceId)
-          return suffix?{...row,title:workspaceTitle(row)+' · '+suffix}:row
-        })} current={workspace?.workspaceId}
+        chart && syncCourses && <HeatmapDialog workspaces={snapshot.items} current={workspace?.workspaceId}
           call={syncCourses} close={()=>setChart(false)}
           theme={document.documentElement.classList.contains('dark')||window.matchMedia?.('(prefers-color-scheme: dark)').matches?'dark':'light'}/>,
         h('div', { className: 'lh-body' },

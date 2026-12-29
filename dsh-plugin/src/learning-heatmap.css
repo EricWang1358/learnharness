@@ -52,12 +52,20 @@
 .lhm .hm-head h2{line-height:1.35;font-size:18px;font-weight:600;letter-spacing:.02em;
   margin:0 12px 0 0;white-space:nowrap;flex:none;color:var(--ink)}
 .lhm .hm-head .hm-space{font-size:14px;color:var(--ink);margin-right:auto;max-width:48%;opacity:1;background:var(--wash);min-height:36px;padding:0 13px;border-radius:11px;box-shadow:inset 0 0 0 1px var(--line)}
-.lhm .hm-space span{overflow:hidden;text-overflow:ellipsis}
+.lhm .hm-space{position:relative;display:inline-flex;align-items:center;gap:6px;min-width:0}
+.lhm .hm-space:empty{visibility:hidden}
+.lhm .hm-space span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lhm .hm-space svg{flex:none}
+.lhm .hm-space select{
+  position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;
+  font-family:inherit;font-size:inherit;font-weight:inherit;color:var(--ink);background:var(--wash)
+}
+.lhm .hm-space:has(select:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
+.lhm .hm-space:has(select):hover{box-shadow:inset 0 0 0 1px var(--sub)}
 .lhm .hm-head .hm-space+button{margin-left:38px;flex:none}
 .lhm .hm-head button:last-child{flex:none}
 .lhm .hm-refresh{position:absolute;top:16px;right:calc(var(--gutter) + 82px)}
-.lhm .hm-choose,.lhm .hm-wait{display:flex;flex-direction:column;gap:8px;padding:40px var(--gutter);min-height:320px}
-.lhm .hm-choose button{justify-content:flex-start;white-space:normal;overflow-wrap:anywhere}
+.lhm .hm-wait{padding:40px var(--gutter);min-height:320px}
 .lhm .hm-tools{gap:12px;flex-wrap:wrap;justify-content:space-between;padding:20px var(--gutter) 22px}
 .lhm .hm-period{gap:4px;margin-left:-8px}
 .lhm .hm-period b{font-size:19px;min-width:120px;text-align:center;font-weight:600}

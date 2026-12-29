@@ -82,6 +82,47 @@ test('source replacement and invalid legacy entries never inflate totals or rewr
   assert.equal(day.correct,1)
   assert.deepEqual(fs.readFileSync(file),before)
 })
+test('all workspaces use registered books only, deduplicate attempts, and never initialize an empty book',async t=>{
+  const {base,root,file,publish}=fixture(t)
+  const other=path.join(root,'extra'),empty=path.join(root,'empty'),hidden=path.join(root,'hidden')
+  for(const dir of [other,empty,hidden])fs.mkdirSync(dir)
+  publish('desktop',[attempt('first'),attempt('in-both'),attempt('skipped','skipped')])
+  for(const dir of [other,hidden])withBook(dir,book=>book.publish({
+    source:digest(dir),channel:'plugin',rows:[],mastery:[],updated:stamp+1,revision:1,
+    title:'private',directory:'DSHLearn/other',attempts:dir===hidden?[attempt('secret')]:
+      [attempt('in-both'),attempt('second','incorrect'),attempt('third','ungraded',stamp+86400000)],
+  }),base)
+  const registered=[{id:'first',path:root},{id:'alias',path:root},
+    {id:'other',defaultEnvironmentId:'local',path:hidden},{id:'empty',path:empty}]
+  const files=[file,path.join(base,workspaceKey(other)+'.sqlite')]
+  const before=files.map(f=>fs.readFileSync(f))
+  const api=createSync({workspaceRegistry:{
+    list:()=>registered,get:id=>registered.find(row=>row.id===id),
+    environments:{mainDirectory:id=>id==='local'?other:null},
+  }},base)
+  const read=signal=>api.request({action:'learning-heatmap-all',workspacePath:hidden},signal)
+  const report=await read()
+  const days=byDay(report.hours,'all')
+  assert.deepEqual(summarize(days,'2024'),{total:4,active:2,high:3,peak:'2024-02-29'})
+  assert.equal(report.ignored,1)
+  assert.equal(report.unavailable,0)
+  assert.equal(days.get('2024-02-29').hours[15].correct,2)
+  assert.equal(days.get('2024-03-01').ungraded,1)
+  assert.equal(summarize(byDay(report.hours,'desktop'),'2024').total,2)
+  assert.equal(summarize(byDay(report.hours,'plugin'),'2024').total,2)
+  assert.equal(new Set(report.hours.map(r=>[r.day,r.hour,r.channel].join())).size,report.hours.length)
+  for(const marker of ['private',root,workspaceKey(root),digest('first')])assert.ok(!JSON.stringify(report).includes(marker))
+  registered.unshift({id:'moved',path:path.join(root,'gone')})
+  const partial=await read()
+  assert.deepEqual(partial.hours,report.hours)
+  assert.equal(partial.unavailable,1)
+  await assert.rejects(read(AbortSignal.abort()),{name:'AbortError'})
+  registered.length=1
+  await assert.rejects(read())
+  assert.deepEqual(files.map(f=>fs.readFileSync(f)),before)
+  assert.equal(fs.existsSync(path.join(base,workspaceKey(empty)+'.sqlite')),false)
+})
+
 test('civil date arithmetic preserves leap days, Monday-first offsets, month ends and year boundaries',()=>{
   assert.equal(weekday('2024-01-01'),0)
   assert.equal(weekday('2024-01-07'),6)

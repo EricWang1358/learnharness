@@ -1,9 +1,16 @@
 import React,{useLayoutEffect,useRef} from 'react'
 import {LearningHeatmap} from '../../components/dsh/learning-heatmap.jsx'
+import {distinguishingPathSuffixes,workspaceTitle} from './course-picker.js'
 import chartStyles from './learning-heatmap.css'
 
 export function HeatmapDialog({workspaces,current,call,close,theme}){
   const dialog=useRef(null)
+  const suffixes=distinguishingPathSuffixes(workspaces)
+  const spaces=workspaces.map(ws=>{
+    const suffix=suffixes.get(ws.workspaceId)
+    return {id:ws.workspaceId,key:ws.workspaceId+'\0'+ws.path,ws,
+      name:workspaceTitle(ws)+(suffix?' · '+suffix:'')}
+  })
   useLayoutEffect(()=>{
     const node=dialog.current
     node.showModal()
@@ -13,9 +20,8 @@ export function HeatmapDialog({workspaces,current,call,close,theme}){
     onCancel={e=>{e.preventDefault();e.stopPropagation();close()}}
     onKeyDown={e=>e.stopPropagation()}>
     <style>{chartStyles}</style>
-    <LearningHeatmap spaces={workspaces.map(ws=>({id:ws.workspaceId,key:ws.workspaceId+'\0'+ws.path,
-      name:ws.title==='default-workspace'?'默认工作区':ws.title||ws.path,ws}))}
-      current={current} read={(space,signal)=>call(space.ws,{action:'learning-heatmap'},signal)}
+    <LearningHeatmap spaces={spaces} current={current} read={(space,signal)=>space?
+      call(space.ws,{action:'learning-heatmap'},signal):call(null,{action:'learning-heatmap-all'},signal)}
       theme={theme} close={close}/>
   </dialog>
 }

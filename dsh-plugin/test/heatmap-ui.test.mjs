@@ -80,6 +80,60 @@ test('the shipped classroom keeps the same session and date through sources, hou
   assert.deepEqual(app.prompts,[])
 })
 
+test('the in-lesson workspace picker keeps the chart, view, source and pinned day without switching lessons',async t=>{
+  const calls=[]
+  const pending=Promise.withResolvers()
+  let stale
+  const app=await fixture(t,{connection:{isLoopback:true,rpc:{async call(api,name,payload,signal){
+    if(payload.action==='view')return {ok:true,value:{rows:[],mastery:[],passed:[]}}
+    calls.push(payload)
+    if(payload.action==='learning-heatmap-all')
+      return {ok:true,value:{...data,unavailable:1,hours:[...data.hours,{...data.hours[2],total:6}]}}
+    if(payload.workspaceId==='other'){
+      stale=signal
+      return pending.promise
+    }
+    return {ok:true,value:data}
+  }}}})
+  app.spaces.items.push({workspaceId:'other',title:'另一门课',path:'C:/Other',sessionIds:[]})
+  const find=selector=>app.shadow.querySelector(selector)
+  const click=selector=>act(async()=>find(selector).click())
+  await click('[data-testid=dsh-heatmap]')
+  const select=find('.hm-space select')
+  assert.ok(select)
+  assert.deepEqual([...select.options].map(o=>o.textContent),['全部工作区','C:/Synthetic','另一门课'])
+  const choose=value=>act(async()=>{
+    const option=[...select.options].find(o=>o.value===value)
+    assert.ok(option)
+    option.selected=true
+    assert.equal(select.value,value)
+    select.dispatchEvent(new window.Event('change',{bubbles:true}))
+  })
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].workspaceId,'ws')
+  await click('.hm-tabs[aria-label="视图"] button:nth-child(2)')
+  await click('.hm-tabs[aria-label="原课堂"] button:nth-child(2)')
+  await click('.hm-hours button:nth-child(12)')
+  await choose('')
+  assert.deepEqual({...calls[1]},{action:'learning-heatmap-all'})
+  assert.equal(find('[data-testid=heatmap-total]').textContent,'8')
+  assert.equal(find('.hm-picked').dataset.day,'2024-03-02')
+  assert.equal(find('.hm-hours button[aria-pressed=true]').dataset.count,'8')
+  assert.match(find('.hm-notice').textContent,/1 个工作区/u)
+  assert.equal(find('.hm-choose'),null)
+  await choose('other')
+  assert.equal(calls.at(-1).workspacePath,'C:/Other')
+  await choose('ws')
+  assert.equal(calls.at(-1).workspaceId,'ws')
+  assert.equal(stale.aborted,true)
+  await act(async()=>pending.resolve({ok:true,value:{...data,hours:[]}}))
+  assert.equal(find('[data-testid=heatmap-total]').textContent,'2')
+  assert.equal(find('.hm-notice'),null)
+  await click('[aria-label="关闭学习热力图"]')
+  assert.equal(app.title(),'甲')
+  assert.deepEqual(app.prompts,[])
+})
+
 test('a closed heatmap aborts a slow read, a retry recovers and an obsolete reply cannot win',async t=>{
   const pending=Promise.withResolvers()
   let first,reads=0
