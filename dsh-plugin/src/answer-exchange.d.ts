@@ -10,5 +10,6 @@ export function useAnswerExchange(options: {
   replace: (value: SharedValue | undefined) => void;
   submit: (value: SharedValue) => Promise<boolean | void> | boolean | void;
   paused?: boolean;
+  privateInput?: boolean;
   onSynced?: (value: SharedValue, rev: string) => void;
 }): { panel: ReactNode; blocked: boolean; claim(value?: SharedValue): Promise<boolean>; release(): void };

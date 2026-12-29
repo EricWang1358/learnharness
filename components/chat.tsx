@@ -6,7 +6,7 @@ import { CourseToolbar, CourseActions } from "./dsh/course-controls";
 import { LegacyCourseArchive } from "./dsh/legacy-course-archive";
 import { useWorkspace } from "./dsh/workspace";
 import { SyncedHistory } from "./dsh/synced-history";
-import { useAnswerHandoff, type AnswerGate, type AnswerHandoff } from "./dsh/answer-handoff";
+import { useAnswerHandoff, type AnswerGate, type AnswerHandoff, type SkipGate } from "./dsh/answer-handoff";
 import type { CourseFiles } from "./md-file-links";
 import { composerText, parkComposer } from "./dsh/drafts";
 
@@ -1419,6 +1419,7 @@ export function Chat({
 	const discussion = workspace?.panel?.tab === "question" && workspace.panel.course === chatId ? workspace.panel.question : undefined;
 	const interludeRunning = !!workspace?.state?.interludeRunning?.includes(chatId);
 	const skipTarget = useRef<string | null>(null);
+	const skipGate = useRef<SkipGate | null>(null);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
@@ -1487,14 +1488,15 @@ export function Chat({
 				// confirms it has moved on. Outside DSH the ref is not autosaved.
 				saveQuestionDraft(p.key, { readingThinking: rawReading });
 				const reading = rawReading.trim() || undefined;
-				void closeSideThreadRef.current(); // its note lands after the skip
-				const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
-				void dismissQuestion(
-					p.toolCallId,
-					reading ? { ...answer, readingThinking: reading } : answer,
-					p.key,
-				);
-				if (busyRef.current) abortInFlightTurn();
+				const skip = (refused?: () => void) => {
+					if (pendingRef.current?.key !== p.key || readingThinkingRef.current !== rawReading) return refused?.();
+					void closeSideThreadRef.current(); // its note lands after the skip
+					const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
+					void dismissQuestion(p.toolCallId, reading ? { ...answer, readingThinking: reading } : answer, p.key, refused);
+					if (busyRef.current) abortInFlightTurn();
+				};
+				if (skipGate.current) void skipGate.current(skip);
+				else skip();
 				return;
 			}
 			// The practice discard (owner, 2026-10-04): ask-style — the
@@ -3156,7 +3158,9 @@ export function Chat({
 					answerHandoff={process.env.LH_RELEASE_PREFIX === "dsh-" && !managedDshBeta &&
 						spaceId && workspace?.state?.answerDrafts && kind !== "practice" ? {
 							space: spaceId, owner: classroomQuestion,
+							skip: skipGate,
 							read: () => pending ? questionDraft(pending.key) : undefined,
+							hasPrivateInput: () => !!readingThinkingRef.current || !!(pending && questionImageDraft(pending.key).images.length),
 							clear: receipt => { if (pending) saveQuestionDraft(pending.key, { receipt }); },
 							prepare: prepareBuiltin,
 						} : undefined}
@@ -3765,7 +3769,7 @@ export function DockOverlay({
 	const [nativeViewReader] = useState<ViewReaderRef<NativeQuestionViewState>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
 	const handoff = useAnswerHandoff(chatId, answerHandoff, pending, !!draftReview,
 		preparing || compactionRunning || !!classroomActions?.busy || !!classroomActions?.paused ||
-			!!answerImageDraft?.images.length || !!readingThinking || !!readingDictation?.active,
+			!!readingDictation?.active,
 		classroomActions?.defaultConfidence, nativeViewReader, onSaveQuestionDraft, onPrepareBuiltin);
 	const [practiceViewReader] = useState<ViewReaderRef<string>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
 	const [customViewReader] = useState<ViewReaderRef<{ available: boolean }>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));

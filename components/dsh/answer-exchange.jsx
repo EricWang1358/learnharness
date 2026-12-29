@@ -43,8 +43,7 @@ function Progress({row,link,own=false}){
 
 // A foreign answer is edited against the revision the learner actually saw.
 // A new poll never resets the controlled text or the caret while typing.
-function Peer({row,link}){
-  const [edit,setEdit]=useState()
+function Peer({row,link,edit,setEdit}){
   const [busy,setBusy]=useState(false)
   const [confirm,setConfirm]=useState()
   const conflict=!!edit&&edit.base!==row.rev&&!sameAnswer(edit.value,row.value)
@@ -52,7 +51,7 @@ function Peer({row,link}){
   const card=row.card
   const update=patch=>{
     setConfirm(undefined)
-    setEdit({base:row.rev,value:{...value,...patch}})
+    setEdit({base:row.rev,card:row.card,value:{...value,...patch}})
   }
   async function commit(op,reviewed=edit){
     setBusy(true)
@@ -66,7 +65,6 @@ function Peer({row,link}){
     const timer=setTimeout(()=>void commit('save'),320)
     return ()=>clearTimeout(timer)
   },[edit,busy,conflict,row.rev,confirm])
-  if(row.state==='closed')return null
   const answerable=value.dontKnow||(card.options.length?value.picks.length>0:!!value.text.trim())
   return <details data-testid="shared-answer" style={{paddingBlock:3}}>
     <summary style={{cursor:'pointer'}}>接着答 · {origin(row)} · {card.stem.slice(0,62)} · {conflict?'需要核对':row.state==='queued'?'等待交卷':row.state==='sending'?'交卷中':edit?'待保存':'已同步'}</summary>
@@ -125,17 +123,37 @@ export function useAnswerExchange(config){
   },[link,enabled,native,local])
   const active=enabled&&state?.link===link?state:undefined
   const {items=[],own,failed,conflict}=active??{}
+  // An accepted native submission removes the row from the next listing.
+  // Keep the learner's unacknowledged text outside the polled component so
+  // it can still be copied, without restoring or writing a retired card.
+  const [buffer,setBuffer]=useState()
+  const edits=buffer?.scope===scope?buffer.edits:new Map()
+  const setEdit=id=>next=>setBuffer(previous=>{
+    const edits=new Map(previous?.scope===scope?previous.edits:[])
+    const change=typeof next==='function'?next(edits.get(id)):next
+    if(change)edits.set(id,change)
+    else edits.delete(id)
+    return {scope,edits}
+  })
+  const peers=items.filter(row=>row.state!=='closed')
+  const detached=[...edits].filter(([id])=>!peers.some(row=>row.id===id))
   const blocked=!!(own&&(conflict||!['editing','empty'].includes(own.state)))
-  const panel=!active||(!items.length&&!blocked&&!failed&&own?.state!=='editing')?null:
-    <section aria-label="跨端草稿" style={box}>
+  const panel=!active||(!peers.length&&!detached.length&&!blocked&&!failed&&own?.state!=='editing')?null:
+    <section aria-label="跨端草稿" style={box} onKeyDown={event=>event.stopPropagation()} onKeyUp={event=>event.stopPropagation()}>
       {failed&&<div role="alert">暂时无法同步，未确认的修改请保留在此窗口。<button type="button" style={action} onClick={()=>void link.refresh()}>重试同步</button></div>}
       {own?.state==='closed'?<span role="status">原课堂已交卷，请刷新记录。{conflict?'本地另有未同步的修改，请先复制保留。':''}</span>:
         own&&<>
           {conflict&&<Conflict row={own} value={value} onChoice={mine=>void link.resolve(own,mine)}/>}
           {own.state==='editing'&&!conflict&&!failed&&<span role="status">{sameAnswer(value,own.value)?'草稿已同步，可在其他课堂接着答':'正在同步草稿…'}</span>}
           <Progress row={own} link={link} own={!config.paused}/>
+          {own.state==='queued'&&config.privateInput&&<span role="status">本端还有阅读笔记或附件，已暂停自动交卷。请先撤回交卷并核对。</span>}
         </>}
-      {items.map(row=><Peer key={row.id} row={row} link={link}/>)}
+      {peers.map(row=><Peer key={row.id} row={row} link={link} edit={edits.get(row.id)} setEdit={setEdit(row.id)}/>)}
+      {detached.map(([id,edit])=><div key={id} role="alert">
+        原题已交卷或不再可用，以下本地修改未同步，请先复制保留。
+        <div style={{whiteSpace:'pre-wrap'}}>{edit.card.stem}{'\n'}{format(edit.value,edit.card)}</div>
+        <button type="button" style={action} onClick={()=>setEdit(id)(undefined)}>确认丢弃本地修改</button>
+      </div>)}
     </section>
   return {panel,blocked,claim:enabled?link.claim:async()=>true,release:link.release}
 }

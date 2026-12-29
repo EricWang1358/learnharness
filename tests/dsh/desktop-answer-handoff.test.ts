@@ -119,13 +119,17 @@ test("local Main submit takes one lease for the latest value and releases it if 
 	let api!: ReturnType<typeof useAnswerHandoff>;
 	const commands: DraftCommand[] = [];
 	let delivered = 0;
+	let finish!: () => void;
+	const prepared = new Promise<void>(resolve => { finish = resolve; });
 	const host: AnswerHandoff = {
 		space: "space", owner: true, read: () => draft, clear: () => assert.fail(),
 		async prepare(input, gate) {
-			input.capture();
-			if (!await gate.claim?.()) return false;
-			delivered++;
-			return true;
+			try {
+				input.capture();
+				if (!await gate.claim?.()) return false;
+				delivered++;
+				return true;
+			} finally { finish(); }
 		},
 	};
 	globalThis.fetch = async (_, init) => {
@@ -146,7 +150,10 @@ test("local Main submit takes one lease for the latest value and releases it if 
 		return null;
 	}
 	await act(async () => root.render(createElement(TestDock)));
-	await act(async () => { api.submit({ question, isCurrent: () => true, capture: () => queuedAnswer(question, value)! }); });
+	await act(async () => {
+		api.submit({ question, isCurrent: () => true, capture: () => queuedAnswer(question, value)! });
+		await prepared;
+	});
 	assert.deepEqual(commands.map(c => c.op), ["list", "claim", "release"]);
 	assert.equal(delivered, 0);
 	assert.equal(draft.form?.thinking, "new");
@@ -159,7 +166,10 @@ test("Main imports a plugin-only draft, switches to a settled question and consu
 	let row = ask;
 	const requests: DraftCommand[] = [];
 	const answers: AnswerRequest[] = [];
+	let privateInput = false;
+	const skip: NonNullable<AnswerHandoff["skip"]> = { current: null };
 	const host: AnswerHandoff = {
+		skip, hasPrivateInput: () => privateInput,
 		space: "space", owner: true, read: () => draft, clear: () => { draft = undefined; },
 		async prepare(input) {
 			assert.ok(input.isCurrent());
@@ -190,7 +200,19 @@ test("Main imports a plugin-only draft, switches to a settled question and consu
 		return createElement("div", null, handoff.panel);
 	}
 	const show = () => act(async () => root.render(createElement(TestDock)));
-	const focus = () => act(async () => { window.dispatchEvent(new window.Event("focus")); });
+	// The controller coalesces focus events while a prior list/ack digest
+	// is pending. Wait for each observed transition, including WebCrypto.
+	const focus = async (settled: () => boolean) => {
+		const deadline = Date.now() + 5000;
+		do {
+			await act(async () => {
+				window.dispatchEvent(new window.Event("focus"));
+				await new Promise<void>(resolve => setImmediate(resolve));
+			});
+			if (settled()) return;
+		} while (Date.now() < deadline);
+		assert.fail("answer handoff failed to settle");
+	};
 	await show();
 	assert.match(element.textContent!, /接着答/);
 	pending = { ...quiz, messageId: "c_live" };
@@ -201,13 +223,19 @@ test("Main imports a plugin-only draft, switches to a settled question and consu
 	assert.deepEqual(shareAnswer(quiz, draft), value);
 	assert.equal(answers.length, 0);
 	row = { ...row, state: "queued", rev: "v2" };
-	await focus();
-	await focus();
+	privateInput = true;
+	await focus(() => element.textContent!.includes("暂停自动交卷"));
+	await skip.current!(function unexpectedSkip() { assert.fail("skip overtook the queued answer"); });
+	assert.equal(requests.filter(cmd => cmd.op === "claim").length, 0);
+	privateInput = false;
+	await focus(() => answers.length > 0);
+	const before = requests.length;
+	await focus(() => requests.length > before);
 	assert.equal(answers.length, 1);
 	assert.deepEqual(answers[0]!.values, [question.options[1]!.value]);
 	assert.equal(answers[0]!.confidence, 70);
 	assert.equal(requests.filter(cmd => cmd.op === "claim").length, 1);
 	row = { ...row, value: undefined, state: "closed", rev: "v4" };
-	await focus();
+	await focus(() => !draft);
 	assert.equal(draft, undefined);
 });

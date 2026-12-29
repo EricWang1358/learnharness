@@ -1,6 +1,6 @@
 "use client";
 
-import { useReducer, useRef } from "react";
+import { useLayoutEffect, useReducer, useRef } from "react";
 import { useAnswerExchange, type SharedValue } from "@/dsh-plugin/src/answer-exchange.jsx";
 import type { PendingQuestion, QuestionFormDraft } from "@/src/core";
 import type { BuiltinSubmissionCapture, PrepareBuiltinSubmission } from "../plugin-submission-adapters";
@@ -13,11 +13,14 @@ export interface AnswerGate {
 	claim?(): Promise<boolean>;
 	release(): void;
 }
+export type SkipGate = (send: (refused: () => void) => void) => Promise<void>;
 
 export interface AnswerHandoff {
 	space: string;
 	owner: boolean;
 	read(): ClassroomDraft | undefined;
+	hasPrivateInput?(): boolean;
+	skip?: { current: SkipGate | null };
 	clear(previous: ClassroomDraft): void;
 	prepare(input: BuiltinSubmissionCapture, gate: AnswerGate): Promise<boolean>;
 }
@@ -42,8 +45,10 @@ export function useAnswerHandoff(course: string, host: AnswerHandoff | undefined
 	const value = raw && (raw.text || raw.thinking || raw.picks.length || raw.dontKnow ||
 		touched.current === native || (pending && (pending.tool === "probe" || pending.tool === "quiz") &&
 			raw.confidence !== (preference ?? 50))) ? raw : undefined;
+	const privateInput = () => !!host?.hasPrivateInput?.() || !!host?.read()?.readingThinking;
 	const exchange: ReturnType<typeof useAnswerExchange> = useAnswerExchange({
 		scope, enabled: !!host, native, value, paused,
+		get privateInput() { return !!native && privateInput(); },
 		rpc: command => workspaceRequest({ action: "answer-drafts", course, space: host?.space, native, command }),
 		replace(incoming) {
 			if (!host || !native || !pending || !sameAnswer(current(), raw)) return false;
@@ -60,7 +65,7 @@ export function useAnswerHandoff(course: string, host: AnswerHandoff | undefined
 			replaceForm();
 		},
 		submit(queued) {
-			if (!host || !native || !pending || paused || !sameAnswer(current(), queued)) return false;
+			if (!host || !native || !pending || paused || privateInput() || !sameAnswer(current(), queued)) return false;
 			const read = reader.current;
 			const question = read?.().question;
 			if (!question || question.id !== pending.toolCallId ||
@@ -69,9 +74,21 @@ export function useAnswerHandoff(course: string, host: AnswerHandoff | undefined
 			if (!request) return false;
 			return host.prepare({
 				question, capture: () => request,
-				isCurrent: () => reader.current === read && sameAnswer(current(), queued),
+				isCurrent: () => reader.current === read && !privateInput() && sameAnswer(current(), queued),
 			}, { release: exchange.release });
 		},
+	});
+	// A skip confirmation may have been opened before a peer queued an
+	// answer. Compete for the same revision as a local or remote submit.
+	const skip = host?.skip;
+	useLayoutEffect(() => {
+		if (!native || !skip) return;
+		skip.current = async send => {
+			if (exchange.blocked || !sameAnswer(raw, current()) || !await exchange.claim(value)) return;
+			if (!skip.current || !sameAnswer(raw, current())) { exchange.release(); return; }
+			send(exchange.release);
+		};
+		return () => { skip.current = null; };
 	});
 	function changed(form: QuestionFormDraft | undefined) {
 		const before = current();

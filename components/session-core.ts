@@ -1672,10 +1672,10 @@ export class SessionModel {
 	 * user's choice; the next plain send is the wake. On failure, read the
 	 * saved record once before enabling another action: a response might
 	 * have been lost after the dismissal was persisted. */
-	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string): Promise<void> {
-		if (!this.readyRef || pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) return;
+	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string, refused?: () => void): Promise<void> {
+		if (!this.readyRef || pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) return refused?.();
 		const subject = pendingQuestionOf(this.nativeHistory());
-		if (!subject || this.questionDrafts.get(subject.key)?.review || subject.toolCallId !== toolCallId || (questionKey !== undefined && subject.key !== questionKey)) return;
+		if (!subject || this.questionDrafts.get(subject.key)?.review || subject.toolCallId !== toolCallId || (questionKey !== undefined && subject.key !== questionKey)) return refused?.();
 		const owner = this.consumeAbort;
 		const connection = this.connectionGeneration;
 		const key = JSON.stringify([subject.messageId, subject.contentIndex, toolCallId]);
@@ -1719,7 +1719,10 @@ export class SessionModel {
 				// Retry syncing already gates new actions until truth is known.
 				this.mutate(() => { this.tail = this.tail.filter(message => message.id !== optimistic.id); });
 			}
-			if (sameQuestion(pendingQuestionOf(this.nativeHistory()))) this.setError((err as Error).message);
+			if (sameQuestion(pendingQuestionOf(this.nativeHistory()))) {
+				if (synced) refused?.();
+				this.setError((err as Error).message);
+			}
 			else if (synced && previousError && this.errorValue === previousError) this.setError(null);
 		} finally {
 			if (this.questionDismissal === attempt) this.questionDismissal = undefined;

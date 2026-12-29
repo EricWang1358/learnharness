@@ -118,10 +118,10 @@ export function answerLink(notify){
     await reconcile(result.own)
     update()
     if(!active||!own||conflict||installing)return
-    if(own.state==='queued' && allowQueue && !config.paused && sameAnswer(config.value,own.value)){
+    if(own.state==='queued' && allowQueue && !config.paused && !config.privateInput && sameAnswer(config.value,own.value)){
       const value=own.value
       if(!await write('claim',own,value))return
-      if(!active||config.paused||!sameAnswer(config.value,value)){
+      if(!active||config.paused||config.privateInput||!sameAnswer(config.value,value)){
         await release()
         return
       }

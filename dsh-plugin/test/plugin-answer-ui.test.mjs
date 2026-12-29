@@ -23,13 +23,14 @@ async function harness(t,state='editing'){
   let row={id,rev:state==='empty'?null:'r1',state:foreign?'editing':state,
     card,channel:foreign?'desktop':'plugin',value:state==='empty'?undefined:answer}
   const writes=[],claims=[],polls=new Set()
-  let gate
+  let gate,closed
   const connection={isLoopback:true,rpc:{async call(api,name,payload){
     const reply=value=>({ok:true,value})
     if(payload.action==='view')return reply({answerDrafts:true,rows:[],mastery:[],passed:[]})
     assert.equal(payload.action,'answer-drafts')
     const {command,native}=payload
-    if(command.op==='list')return reply({items:foreign?[row]:[],own:native?row:undefined})
+    if(command.op==='list')return reply({items:foreign&&!closed?[row]:[],own:native?row:undefined})
+    if(closed)return reply({ok:false,row:{id,rev:'done',state:'closed'}})
     assert.equal(payload.workspaceId,'ws')
     assert.equal(payload.sessionId,'甲')
     assert.equal(payload.directory,'DSHLearn/甲')
@@ -54,7 +55,32 @@ async function harness(t,state='editing'){
   const read=()=>JSON.parse(app.localStorage.getItem(key))
   const open=()=>show(quiz)
   const poll=()=>act(async()=>{for(const fn of [...polls])fn()})
-  return {...app,openCard:open,show,writes,claims,read,poll,hold:()=>gate=Promise.withResolvers()}
+  return {...app,openCard:open,show,writes,claims,read,poll,closeRow:()=>{closed=true},hold:()=>gate=Promise.withResolvers()}
+}
+
+for(const cas of [true,false]){
+  test('a peer retains unsaved edits for copying after '+(cas?'a closed write':'a missing row'),async t=>{
+    const h=await harness(t,'foreign')
+    const panel=h.shadow.querySelector('[data-testid="shared-answer"]')
+    const select=panel.querySelector('select')
+    let bubbled=false
+    h.shadow.addEventListener('keydown',()=>{bubbled=true})
+    select.dispatchEvent(new window.Event('keydown',{bubbles:true}))
+    assert.equal(bubbled,false)
+    await act(async()=>{
+      select.querySelector('option[value="90"]').selected=true
+      select.dispatchEvent(new window.Event('change',{bubbles:true}))
+    })
+    h.closeRow()
+    if(cas)await act(async()=>[...panel.querySelectorAll('button')].find(b=>b.textContent==='保存草稿').click())
+    await h.poll()
+    assert.equal(h.shadow.querySelector('[data-testid="shared-answer"]'),null)
+    const alert=h.shadow.querySelector('section[aria-label="跨端草稿"] [role="alert"]')
+    assert.match(alert.textContent,/90%/u)
+    await act(async()=>alert.querySelector('button').click())
+    assert.equal(h.shadow.querySelector('section[aria-label="跨端草稿"]'),null)
+    assert.deepEqual(h.writes,[])
+  })
 }
 
 test('a remote draft restores into native controls and is only claimed when the learner submits',async t=>{
