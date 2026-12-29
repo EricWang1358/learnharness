@@ -96,7 +96,11 @@ test('peer confidence and choice shortcuts respect modifiers and unfinished IME 
   assert.equal(first.getAttribute('aria-checked'),'true','submission controls do not own choice shortcuts')
   await focusField(slider)
   for(const mod of [{altKey:true},{shiftKey:true},{ctrlKey:true},{metaKey:true},{isComposing:true},{keyCode:229}]){
-    await peerKey(slider,'ArrowLeft',mod)
+    for(const key of ['ArrowLeft','Home','End','PageUp','PageDown']){
+      const event=await peerKey(slider,key,mod)
+      assert.equal(event.defaultPrevented,true,'the native range still moves on '+key)
+    }
+    assert.equal((await peerKey(slider,'Tab',mod)).defaultPrevented,false)
     assert.equal(slider.value,'70',JSON.stringify(mod))
     await peerKey(first,'2',mod)
     assert.equal(first.getAttribute('aria-checked'),'true',JSON.stringify(mod))

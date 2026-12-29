@@ -80,6 +80,8 @@ export function confidenceForKey(value: number, key: string) {
 	}
 }
 
+const rangeKeys = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+
 /** The live rail. The native dock keeps its document keyboard machine; a
  * standalone caller may supply a focused-range keyboard handler instead. */
 export function ConfidenceControl({ label, ariaLabel, title, value, disabled, onChange, onKeyDown }: {
@@ -88,7 +90,17 @@ export function ConfidenceControl({ label, ariaLabel, title, value, disabled, on
 }) {
 	const slider = <input type="range" min={0} max={100} step={1} value={value} disabled={disabled}
 		aria-label={ariaLabel ?? label} aria-valuetext={`${value} percent`} data-testid="confidence-slider"
-		onChange={event => onChange(nearestConfidenceStop(Number(event.target.value)))} onKeyDown={onKeyDown}
+		onChange={event => onChange(nearestConfidenceStop(Number(event.target.value)))}
+		onKeyDown={event => {
+			// Chromium moves a focused range on Shift+Home even when the
+			// classroom shortcut handler ignores it. Stop the native edit too.
+			if (rangeKeys.has(event.key) && (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+				event.nativeEvent.isComposing || event.keyCode === 229)) {
+				event.preventDefault();
+				return;
+			}
+			onKeyDown?.(event);
+		}}
 		style={{ color: CONFIDENCE_COLORS[CONFIDENCE_STOPS.indexOf(value)] }}
 		className={cn(
 			"absolute inset-0 h-4 w-full cursor-pointer appearance-none bg-transparent outline-none",
