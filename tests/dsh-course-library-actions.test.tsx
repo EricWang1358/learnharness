@@ -122,7 +122,25 @@ test("Main opens the registered workspace heatmap and returns to the lesson with
 	await act(async () => terrain.click());
 	assert.equal(get(".hm-map")?.getAttribute("data-elevation"), "70");
 	assert.ok(get('.hm-picked[data-day="2024-02-29"]'));
+	assert.ok(get(".hm-picked .hm-glass-side"));
+	assert.ok(get(".hm-picked .hm-glass-top"));
 	assert.equal(count(".hm-rail"), 0);
+	const empty = get('.hm-block[data-day="2024-02-06"]');
+	assert.ok(empty);
+	const point = (type: string) => act(async () => {
+		empty.dispatchEvent(Object.assign(new window.Event(type, { bubbles: true }), {
+			pointerType: "mouse", pointerId: 1, isPrimary: true, clientX: 50, clientY: 30,
+		}));
+	});
+	await point("pointerover");
+	await point("pointermove");
+	assert.ok(get('.hm-details[data-preview="true"][data-date="2024-02-06"]'));
+	assert.equal(get('[data-testid="heatmap-day-total"]')?.textContent, "0");
+	assert.equal(count(".hm-grade .hm-bar i"), 0);
+	await point("pointerout");
+	assert.equal(get(".hm-details")?.dataset.date, "2024-02-29");
+	assert.equal(get('[data-testid="heatmap-day-total"]')?.textContent, "4");
+	assert.equal(get(".hm-hour-title span")?.textContent, "峰值 18:00 · 4 次");
 	assert.equal(calls.length, 1);
 	await act(async () => get('[aria-label="关闭学习热力图"]')!.click());
 	assert.equal(get('[data-testid="learning-heatmap"]'), null);

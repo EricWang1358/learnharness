@@ -25,6 +25,20 @@ async function setup(t,load){
   return {app,find,click,button,total,selected}
 }
 
+function pointer(target,type,options={}){
+  return act(async()=>{
+    target.dispatchEvent(Object.assign(new window.Event(type,{bubbles:true}),{
+      pointerId:1,pointerType:'mouse',isPrimary:true,button:0,clientX:160,clientY:130,...options,
+    }))
+  })
+}
+
+function prepareMap(map){
+  // LinkeDOM has no layout or pointer capture. Send captured events to the SVG.
+  map.setPointerCapture=()=>{}
+  map.getBoundingClientRect=()=>({width:650,height:420,left:0,top:0})
+}
+
 test('the shipped classroom keeps the same session and date through sources, hours and all three views',async t=>{
   const {app,find,click,button,total,selected}=await setup(t,()=>data)
   await click('[data-testid="dsh-heatmap"]')
@@ -86,6 +100,92 @@ test('a closed heatmap aborts a slow read, a retry recovers and an obsolete repl
   assert.equal(total(),'5')
 })
 
+test('glass tiles have distinct heights and preview a day without replacing the pinned hour',async t=>{
+  const {find,click,button,total,selected}=await setup(t,()=>({...data,hours:[
+    ...data.hours,{day:'2024-03-04',hour:14,channel:'desktop',total:1,correct:1,ungraded:0},
+  ]}))
+  await click('[data-testid="dsh-heatmap"]')
+  await button('立体')
+  const map=find('.hm-map')
+  prepareMap(map)
+  const tile=d=>find('.hm-block[data-day="2024-03-'+d+'"]')
+  const details=()=>find('.hm-details').dataset
+  const height=d=>Number(tile(d).dataset.height)
+  assert.ok(height('02')>height('04')&&height('04')>0)
+  assert.equal(height('01'),0)
+  assert.equal(tile('01').querySelector('.hm-glass-side'),null)
+  for(const d of ['02','04']){
+    assert.ok(tile(d).querySelector('.hm-glass-top'))
+    assert.ok(tile(d).querySelector('.hm-glass-side'))
+    assert.ok(tile(d).querySelector('.hm-volume'))
+  }
+  await click('.hm-hours button:nth-child(11)')
+  const hour=()=>find('.hm-hours button[aria-pressed=true]')
+  assert.equal(hour().dataset.count,'3')
+  await pointer(tile('04'),'pointerover')
+  await pointer(tile('04'),'pointermove')
+  assert.equal(details().preview,'true')
+  assert.equal(details().date,'2024-03-04')
+  assert.equal(selected(),'1')
+  assert.equal(hour(),null)
+  assert.equal(find('.hm-hour-title span').textContent,'峰值 14:00 · 1 次')
+  assert.equal(find('.hm-source b').textContent,'1')
+  assert.equal(total(),'6')
+  await pointer(tile('04'),'pointerout',{relatedTarget:map})
+  assert.notEqual(details().preview,'true')
+  assert.equal(details().date,'2024-03-02')
+  assert.equal(selected(),'5')
+  assert.equal(hour().dataset.count,'3')
+  assert.equal(find('.hm-source b').textContent,'0')
+
+  await pointer(tile('13'),'pointerover')
+  await pointer(tile('13'),'pointermove')
+  assert.notEqual(details().preview,'true')
+  assert.equal(details().date,'2024-03-02')
+  await pointer(tile('13'),'pointerout',{relatedTarget:map})
+  await pointer(tile('04'),'pointerover')
+  await pointer(tile('04'),'pointerdown')
+  await pointer(map,'pointerup')
+  await pointer(tile('04'),'pointerout',{relatedTarget:map})
+  assert.equal(find('.hm-picked').dataset.day,'2024-03-04')
+  assert.equal(details().date,'2024-03-04')
+  assert.notEqual(details().preview,'true')
+  assert.equal(hour(),null)
+  await button('月历')
+  assert.equal(find('.hm-month button[aria-pressed=true]').dataset.date,'2024-03-04')
+})
+
+test('changing elevation or cancelling a drag never pins the day under the pointer',async t=>{
+  const {find,click,button,selected}=await setup(t,()=>data)
+  await click('[data-testid="dsh-heatmap"]')
+  await button('立体')
+  const map=find('.hm-map')
+  prepareMap(map)
+  const empty=()=>find('.hm-block[data-day="2024-03-06"]')
+  const elevation=()=>Number(map.dataset.elevation)
+  assert.equal(elevation(),70)
+  await pointer(empty(),'pointerover')
+  await pointer(empty(),'pointermove')
+  assert.equal(selected(),'0')
+  await pointer(empty(),'pointerdown')
+  await pointer(map,'pointercancel')
+  await pointer(map,'pointerup')
+  assert.equal(find('.hm-details').dataset.date,'2024-03-02')
+  assert.equal(selected(),'5')
+  const limits=[]
+  for(const clientY of [-800,1000]){
+    await pointer(empty(),'pointerdown')
+    await pointer(map,'pointermove',{clientY})
+    await pointer(map,'pointerup',{clientY})
+    limits.push(elevation())
+    assert.equal(find('.hm-picked').dataset.day,'2024-03-02')
+    assert.equal(selected(),'5')
+    await click('[aria-label="复位视角"]')
+    assert.equal(elevation(),70)
+  }
+  assert.deepEqual(limits.sort((a,b)=>a-b),[65,78])
+})
+
 test('the overhead calendar follows a drag or keyboard rotation without selecting or duplicating dates',async t=>{
   const {find,click,button,selected}=await setup(t,()=>data)
   await click('[data-testid="dsh-heatmap"]')
@@ -95,22 +195,19 @@ test('the overhead calendar follows a drag or keyboard rotation without selectin
   assert.ok(Number(map.dataset.elevation)>=65)
   assert.equal(find('.hm-rail'),null)
   assert.equal(map.querySelectorAll('.hm-block').length,31)
-  map.setPointerCapture=()=>{}
-  map.getBoundingClientRect=()=>({width:650})
+  prepareMap(map)
   const position=node=>node.getAttribute('transform').slice(10,-1).split(' ').map(Number)
   function front(){
     return [...map.querySelectorAll('.hm-block')].sort((a,b)=>position(b)[1]-position(a)[1])[0]
   }
-  const pointer=(name,x,id=1)=>act(async()=>map.dispatchEvent(Object.assign(
-    new window.Event(name,{bubbles:true}),{pointerId:id,isPrimary:true,button:0,clientX:x})))
   const key=key=>act(async()=>map.dispatchEvent(Object.assign(
     new window.Event('keydown',{bubbles:true}),{key,shiftKey:true})))
   for(const sign of [1,-1]){
     const node=front(), [start]=position(node)
-    await pointer('pointerdown',160)
-    await pointer('pointermove',160+sign*32)
+    await pointer(map,'pointerdown')
+    await pointer(map,'pointermove',{clientX:160+sign*32})
     assert.ok((position(node)[0]-start)*sign>0,'front tile moves with the pointer')
-    await pointer('pointerup',160+sign*32)
+    await pointer(map,'pointerup',{clientX:160+sign*32})
     assert.equal(selected(),'5')
     await click('[aria-label="复位视角"]')
     assert.equal(position(node)[0],start)
@@ -119,9 +216,9 @@ test('the overhead calendar follows a drag or keyboard rotation without selectin
     await click('[aria-label="复位视角"]')
   }
   const node=front(),[start]=position(node)
-  await pointer('pointerdown',150)
-  await pointer('pointercancel',150)
-  await pointer('pointermove',200)
+  await pointer(map,'pointerdown')
+  await pointer(map,'pointercancel')
+  await pointer(map,'pointermove',{clientX:200})
   assert.equal(position(node)[0],start)
   await button('月历')
   await click('[data-date="2024-03-01"]')
