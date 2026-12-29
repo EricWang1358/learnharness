@@ -112,6 +112,21 @@ for (const state of ["editing", "queued", "sending"] as const) test(`Main render
 	assert.equal(row.card.stem, stem);
 });
 
+for (const canSkip of [false, true]) test(`a shared short answer uses its visible label and only groups real choices (canSkip=${canSkip})`, async t => {
+	const row = { ...peer, card: { ...peer.card, canSkip } };
+	const app = await mountDock(t, false, {}, () => ({ items: [row] }));
+	const card = app.document.querySelector<HTMLElement>("[data-testid=shared-answer]")!;
+	await app.click(card.querySelector("summary")!);
+	const field = card.querySelector("textarea")!;
+	assert.equal(card.querySelector(`label[for="${field.id}"]`)?.textContent, "你的回答");
+	assert.equal(field.hasAttribute("aria-label"), false);
+	assert.equal(field.hasAttribute("aria-labelledby"), false);
+	assert.equal(field.value, row.value.text);
+	const choices = card.querySelector('[role=group][aria-label="选项"]');
+	if (canSkip) assert.equal(choices?.querySelector("button")?.textContent?.trim(), "我还不会");
+	else assert.equal(choices, null);
+});
+
 test("a paused Main discussion shows the stored hand-in and preserves the dormant editor", async t => {
 	const value = { text: "", thinking: "six is even", picks: [1], confidence: 0, followup: "", dontKnow: false };
 	let own: DraftRow = { id: "main", rev: "v1", channel: "desktop", state: "queued", value,

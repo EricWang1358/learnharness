@@ -188,7 +188,7 @@ function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed,failed}){
       {edit&&!edit.stored&&<p role="alert">本机暂存不可用，等草稿同步后再离开。</p>}
       {conflict?<Conflict row={row} value={value} onChoice={mine=>row.state==='editing'?void commit('save',!mine):buffer.set(row.id)}/>:
         row.state==='editing'?<>
-          <div className="choices flex flex-col gap-2 pb-2" role={card.multi||!card.options.length?'group':'radiogroup'} aria-label="选项">
+          {(card.options.length>0||card.canSkip)&&<div className="choices flex flex-col gap-2 pb-2" role={card.multi||!card.options.length?'group':'radiogroup'} aria-label="选项">
             {card.options.map((label,i)=><QuestionOptionRow key={i} multiple={card.multi} selected={value.picks.includes(i)}
               data-peer-choice={i} letter={letter(i)} aria-label={label} disabled={submitting}
               onClick={()=>update({dontKnow:false,picks:card.multi?value.picks.includes(i)?value.picks.filter(n=>n!==i):[...value.picks,i]:[i]})}>
@@ -199,7 +199,7 @@ function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed,failed}){
               onClick={()=>update({dontKnow:!value.dontKnow,picks:[]})}>
               <QuestionOptionMark multiple={false} selected={value.dontKnow}/>我还不会
             </button>}
-          </div>
+          </div>}
           {card.confidence&&<div className="rail py-2">
             <ConfidenceControl label="把握度" ariaLabel="跨端把握度" value={value.confidence} disabled={value.dontKnow||submitting}
               onChange={confidence=>update({confidence})} onKeyDown={e=>{
@@ -214,7 +214,7 @@ function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed,failed}){
     {!conflict&&row.state==='editing'&&<div className="peer-input border-t p-1.5">
       <div className="answer-box rounded-xl border">
         <label className="block px-3 pt-2 text-xs" htmlFor={'peer-'+row.id}>{card.options.length?'你的思路':'你的回答'}</label>
-        <textarea id={'peer-'+row.id} className="block max-h-36 w-full resize-y bg-transparent px-3 py-2 text-base" aria-label="跨端作答"
+        <textarea id={'peer-'+row.id} className="block max-h-36 w-full resize-y bg-transparent px-3 py-2 text-base"
           rows={2} readOnly={submitting} maxLength={draftTextLimit} placeholder={card.options.length?'你是怎么想的？':'写下你的回答…'}
           value={card.options.length?value.thinking:value.text}
           onChange={e=>update({[card.options.length?'thinking':'text']:e.target.value})}/>
