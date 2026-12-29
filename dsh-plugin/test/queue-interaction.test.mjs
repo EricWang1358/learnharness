@@ -70,6 +70,20 @@ async function room(t,state='editing',paused=false,first=card){
     use:name=>click(button(app.shadow,name))}
 }
 
+test('a shared choice uses its visible reasoning label and preserves its choices when reopened',async t=>{
+  const h=await room(t)
+  const peer=h.peer(),summary=peer.querySelector('summary')
+  await click(summary)
+  await click(summary)
+  const field=peer.querySelector('textarea')
+  assert.equal(peer.querySelector(`label[for="${field.id}"]`).textContent,'你的思路')
+  assert.equal(field.hasAttribute('aria-label'),false)
+  assert.equal(field.hasAttribute('aria-labelledby'),false)
+  assert.equal(field.value,answer.thinking)
+  assert.equal(peer.querySelectorAll('[role=group][aria-label="选项"] [data-peer-choice]').length,4)
+  assert.deepEqual(h.writes,[])
+})
+
 test('cached question stops claiming sync until the same revision is confirmed',async t=>{
   const h=await room(t)
   const summary=h.peer().querySelector('summary')
