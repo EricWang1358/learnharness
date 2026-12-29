@@ -1,10 +1,13 @@
 "use client";
 import { useUiText } from "../ui-language";
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { HostDialog, playExitGhost } from "@/components/host-dialog";
 import { moveDrafts } from "./file-drafts";
+import { DepartingAnswers } from "./departing-answers";
+import { CopyTextButton } from "./diagnostic-copy";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { ACCESS_NAMES, isAccess, movedPath, type AccessLevel, type DshMode, type LearningSpace, type WorkspaceView } from "@/src/core";
@@ -48,6 +51,7 @@ function reconcileRetests(old: RetestSync, result: RetestReceipt, saved: Readonl
 	return JSON.stringify(next) === JSON.stringify(old) ? old : next;
 }
 type Workspace = {
+	departures: DepartingAnswers;
 	state?: WorkspaceView & { answerDrafts?: boolean }; space?: LearningSpace; current?: string;
 	sharedVersions?: Record<string, string>;
 	verifyFiles?: () => Promise<CheckResult>;
@@ -128,6 +132,8 @@ function Desktop({ children }: { children: ReactNode }) {
 		return () => playExitGhost(node, "ds-feedback-exit", 130);
 	}, []);
 	const [feedback, setFeedback] = useState<Feedback>();
+	const [departures] = useState(() => new DepartingAnswers());
+	const unsaved = useSyncExternalStore(departures.subscribe, departures.read, departures.read);
 	const [loadError, setLoadError] = useState("");
 	const version = useRef(0);
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -330,14 +336,14 @@ function Desktop({ children }: { children: ReactNode }) {
 		[native, closeNative, nativeFailed],
 	);
 	const contextValue = useMemo<Workspace>(() => ({
-		state, space: activeSpace, current, sharedVersions, retestSync, reportRetestSync,
+		state, space: activeSpace, current, sharedVersions, retestSync, reportRetestSync, departures,
 		verifyFiles: roots ? verifyFiles : undefined, fileCheck,
 		reload, act, notice, pick, openFolder, openNative, show, closePanelIfCurrent, library, manage, draft, setDraft, graphSpace, setGraphSpace,
 		panel: visiblePanel,
 		permissionCommand, attachReference, reference, openRetest,
 		native: nativeHandle,
 	}), [
-		state, activeSpace, current, sharedVersions, retestSync, reportRetestSync, roots, verifyFiles, fileCheck,
+		state, activeSpace, current, sharedVersions, retestSync, reportRetestSync, roots, verifyFiles, fileCheck, departures,
 		reload, act, notice, pick, openFolder, openNative, closePanelIfCurrent, library, draft, graphSpace,
 		visiblePanel, permissionCommand, attachReference, reference, openRetest, nativeHandle,
 	]);
@@ -347,7 +353,8 @@ function Desktop({ children }: { children: ReactNode }) {
 			<RetestDialog initialSpace={retest.space} initialGoal={retest.goal} close={() => setRetest(undefined)} />
 		</Suspense>}
 		{access && state && <Permissions {...access} state={state} close={() => setAccess(undefined)} />}
-		{(feedback || loadError || showEntryRecovery) && <div ref={captureFeedback} className="ds ds-feedback" data-warning={!!(feedback?.error || loadError || showEntryRecovery)} role={feedback?.error || loadError || showEntryRecovery ? "alert" : "status"}>
+		{unsaved ? <AnswerRecovery save={unsaved} departures={departures} />
+			: (feedback || loadError || showEntryRecovery) && <div ref={captureFeedback} className="ds ds-feedback" data-warning={!!(feedback?.error || loadError || showEntryRecovery)} role={feedback?.error || loadError || showEntryRecovery ? "alert" : "status"}>
 			{showEntryRecovery ? <>
 				<span>{uiText("未能确认切换到本课工作区。侧栏还没有显示本课的工作区。可在全局课程里重新打开本课。")} {showEntryRecovery.text}</span>
 				<button type="button" className="ds-button shrink-0 self-start" data-testid="dsh-entry-recovery" onClick={() => manage("*")}>{uiText("打开全局课程")}</button>
@@ -358,6 +365,41 @@ function Desktop({ children }: { children: ReactNode }) {
 			</Hint>}
 		</div>}
 	</Context.Provider>;
+}
+type FailedSave = NonNullable<ReturnType<DepartingAnswers["read"]>>;
+function AnswerRecovery({ save, departures }: { save: FailedSave; departures: DepartingAnswers }) {
+	const t = useUiText();
+	const [expanded, expand] = useState<FailedSave>();
+	const [retrying, retry] = useState<FailedSave>();
+	const open = expanded === save;
+	const { card, value } = save;
+	const selection = value.picks.map(i => (i < 26 ? String.fromCharCode(65 + i) : i + 1) + ". " + card.options[i]).join("\n");
+	const answer = [card.context, card.stem,
+		value.dontKnow ? t("我还不会") : selection || value.text || t("未作答"),
+		value.thinking, card.confidence && t("把握度") + " " + value.confidence + "%",
+	].filter(Boolean).join("\n");
+	return <div className="ds ds-feedback w-max max-h-[65dvh] flex-col overflow-auto" data-warning="true">
+		<div className="flex flex-wrap items-center gap-2">
+			<span role="alert">{t("上一课的回答还没保存。退出前请重试或回到原题核对。")}</span>
+			<button type="button" className="ds-button" disabled={retrying === save} onClick={async () => {
+				retry(save);
+				try { await departures.retry(); } finally { retry(undefined); }
+			}}>{t("重试同步")}</button>
+			<Link className="ds-button" prefetch={false} href={`/chat/${save.course}`}>{t("回到原题")}</Link>
+			<button type="button" className="ds-button" aria-expanded={open} onClick={() => expand(open ? undefined : save)}>
+				{open ? t("收起") : t("查看草稿")}
+			</button>
+		</div>
+		{open && <div className="space-y-2 text-[var(--ds-ink)]">
+			<p className="max-h-[26dvh] max-w-prose select-text overflow-auto whitespace-pre-wrap wrap-anywhere">{answer}</p>
+			<p>{t("原题无法打开时，请先将草稿另存到安全位置。确认后将停止重试。")}</p>
+			<div className="flex flex-wrap gap-2">
+				<CopyTextButton text={answer} label={t("复制草稿")} />
+				<button type="button" className="ds-button" disabled={retrying === save}
+					onClick={() => departures.savedElsewhere(save)}>{t("我已另行保存")}</button>
+			</div>
+		</div>}
+	</div>;
 }
 function Permissions({ course, requested, state, close }: {
 	course?: string; requested?: AccessLevel; state: WorkspaceView; close: () => void;

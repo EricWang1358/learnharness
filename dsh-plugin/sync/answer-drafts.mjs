@@ -84,12 +84,14 @@ export function listDrafts(db,course,native){
 // Caller holds BEGIN IMMEDIATE through the read, comparison and write.
 // All paths including an explicit overwrite compare the reviewed revision.
 // No clock or automatic expiry may release a possibly accepted hand-in.
-export function editDraft(db,course,{op,id:key,base,value,edited,requeue},native){
+export function editDraft(db,course,{op,id:key,base,value,edited,requeue,original},native){
   assert(db.isTransaction && id(key) && (base===null || (text(base)&&base)) &&
     ['save','claim','queue','cancel','release'].includes(op))
   const own=owner(db,course,native)
   const local=own?.id===key
-  if(op==='claim'||op==='release')assert(local)
+  // A departing native editor is never a peer of its own rewritten card.
+  // Check inside this transaction, even if the last list saw the old card.
+  if(op==='claim'||op==='release'||op==='save'&&original===true)assert(local)
   const exists=available(db)
   const row=exists && db.prepare('SELECT d.*'+scope+' AND d.id=?').get(course,key)
   assert(row || local)

@@ -233,20 +233,20 @@ function Peer({row,link,edit,buffer,open,toggle,reason,withdrawFailed,failed}){
 }
 
 export function useAnswerExchange(config){
-  const {enabled,scope,peerScope=scope,native,value}=config
+  const {enabled,scope,peerScope=scope,native,value,lifetime}=config
   const [state,setState]=useState()
   const buffer=useMemo(()=>peerEdits(peerScope,format),[peerScope])
   const edits=useSyncExternalStore(buffer.subscribe,buffer.read,buffer.read)
-  const link=useMemo(()=>{
-    const next=answerLink(result=>{
+  const link=useMemo(()=>lifetime?.resume??answerLink(),[enabled,scope,buffer,native,lifetime])
+  useLayoutEffect(()=>{
+    if(enabled)link.start(config,result=>{
       if(!result.failed)buffer.observe(result.items)
-      setState({...result,link:next})
+      setState({...result,link})
     })
-    return next
-  },[enabled,scope,buffer,native])
-  useLayoutEffect(()=>{if(enabled)link.start(config)})
+  })
   useLayoutEffect(()=>{
     if(!enabled)return
+    lifetime?.enter(link)
     const poll=()=>void link.refresh()
     const flush=()=>buffer.drain(link.saveOnLeave)
     poll()
@@ -255,12 +255,12 @@ export function useAnswerExchange(config){
     window.addEventListener('pagehide',flush)
     return ()=>{
       flush()
-      link.stop()
+      if(!lifetime?.leave(link))link.stop()
       clearInterval(timer)
       window.removeEventListener('focus',poll)
       window.removeEventListener('pagehide',flush)
     }
-  },[link,enabled,buffer])
+  },[link,enabled,buffer,lifetime])
   const local=JSON.stringify(value)
   useEffect(()=>{
     if(!enabled||!native||!local)return

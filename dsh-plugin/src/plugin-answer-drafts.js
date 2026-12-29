@@ -1,5 +1,7 @@
 import {actionText,confidenceStops} from './lesson.js'
 import {draftCard,openDraft} from './draft.js'
+import {changedDirectory,stillOwned} from './session.js'
+import {localCourses} from './sync.js'
 
 // Only displayed positions cross the bridge. A letter (or the same native
 // sequence number) is not sufficient evidence after a rewritten lesson.
@@ -40,6 +42,69 @@ export function installAnswer(q,slot,ticket,value){
   if(!next)return false
   if(!matchesAnswer(q,ticket,value))slot.edit(next,draftCard(q))
   return matchesAnswer(q,slot.getSnapshot(),value)
+}
+
+// A switch releases the old session before React unmounts its dock. Only
+// the original workspace binding and the v1 ticket can outlive that view.
+// The host verifies the exact native card against its own journal again.
+function parkAnswer(writers,key,link,ctx,lesson,directory,card,slot,ticket){
+  const q=JSON.parse(card),value=sharedAnswer(q,ticket)
+  if(!value||!slot.unchanged(ticket))return false
+  const [workspaceId,path,sessionId]=JSON.parse(lesson)
+  const workspace={workspaceId,path}
+  const controller=new AbortController()
+  const rpc=async command=>{
+    if((command.op!=='list'&&command.op!=='save')||!slot.unchanged(ticket)||
+      !stillOwned(ctx,workspace,sessionId)||changedDirectory(workspace,sessionId,{directory}))
+      throw Error('课程或草稿已变更，请核对后再试。')
+    return localCourses(ctx,workspace,{action:'answer-drafts',directory,sessionId,native:card,command},controller.signal)
+  }
+  const accepts=row=>row.channel==='plugin'&&row.card.stem===q.stem&&row.card.multi===!!q.multiple&&
+    row.card.confidence&&row.card.canSkip&&row.card.options.length===q.choices.length&&
+    q.choices.every((choice,i)=>choice.text===row.card.options[i])
+  if(!link.park(value,rpc,accepts,remote=>markSynced(lesson,q,slot,remote)))return false
+  const task={link,ticket}
+  writers.set(key,task)
+  function finish(){
+    clearTimeout(timer)
+    // A quick return may already have reclaimed this writer, or even left
+    // again. A late receipt must not stop either newer owner.
+    if(writers.get(key)!==task)return
+    writers.delete(key)
+    link.stop()
+  }
+  const timer=setTimeout(()=>{controller.abort();finish()},30000)
+  timer?.unref?.()
+  void link.prepareClose().then(finish,finish)
+  return true
+}
+
+export function pluginAnswerLifetime(writers,ctx,lesson,directory,card,slot,leaving){
+  const key=JSON.stringify([lesson,directory,card])
+  let synced=slot.getSnapshot()
+  return {
+    get resume(){
+      const old=writers.get(key)
+      if(!old)return
+      const ticket=slot.getSnapshot()
+      if(slot.unchanged(ticket)&&(ticket===old.ticket||
+        !ticket.dirty&&!old.ticket.dirty&&ticket.raw===old.ticket.raw))return old.link
+    },
+    enter(link){
+      const old=writers.get(key)
+      if(!old)return
+      writers.delete(key)
+      if(old.link===link)synced=undefined
+      else old.link.stop()
+    },
+    synced(){synced=slot.getSnapshot()},
+    leave(link){
+      // Read the committed slot here, including an edit made during the
+      // next course's load or a deliberate return to an empty selection.
+      const ticket=slot.getSnapshot()
+      return ticket!==synced&&leaving()&&parkAnswer(writers,key,link,ctx,lesson,directory,card,slot,ticket)
+    },
+  }
 }
 
 // Record no copy of the answer, just the local revision acknowledged by the

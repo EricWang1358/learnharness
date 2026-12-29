@@ -22,7 +22,7 @@ import {Prose} from './prose.jsx'
 import {SharedLesson, ReviewCorrections, useSharedLesson} from './synced.jsx'
 import {hasSync,localCourses} from './sync.js'
 import {useAnswerExchange} from './answer-exchange.jsx'
-import {installAnswer,markSynced,matchesAnswer,reconcileSynced,sharedAnswer} from './plugin-answer-drafts.js'
+import {installAnswer,markSynced,matchesAnswer,pluginAnswerLifetime,reconcileSynced,sharedAnswer} from './plugin-answer-drafts.js'
 import sheet from './studio.css'
 import exchangeSheet from './answer-dock.css'
 import statusSheet from './answer-status.css'
@@ -40,6 +40,7 @@ export function createStudio(ctx, require, Library) {
   const views = new Set()
   const receipts=createReceipts()
   const unsavedDrafts=new Map()
+  const departingAnswers=new Map()
   function dispose() {for (const view of [...views]) view.discard()}
   window.addEventListener?.('pagehide',dispose)
   return {
@@ -181,6 +182,7 @@ export function createStudio(ctx, require, Library) {
           if(!practiceByLesson.has(practiceScope))practiceByLesson.set(practiceScope,new Map())
           root.render(<Boundary key={id+stamp} go={back} close={view.discard}>
             <VerifiedStudy {...info} binding={binding} Library={Library} view={view} receipts={receipts} unsavedDrafts={unsavedDrafts}
+              departingAnswers={departingAnswers}
               practiceDrafts={practiceByLesson.get(practiceScope)}
               close={view.discard} go={back} switchTo={switchTo} embedded={!!dialog}/>
           </Boundary>)
@@ -371,7 +373,7 @@ function VerifiedStudy(props) {
   return <Study {...props} snapshot={snapshot}/>
 }
 
-function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded,catalogHints,snapshot}) {
+function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers,practiceDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded,catalogHints,snapshot}) {
   const {session,eventSource}=binding
   const native=useStore(session)
   const ownsLesson=()=>stillOwned(ctx,workspace,sessionId) && !changedDirectory(workspace,sessionId,meta) &&
@@ -521,7 +523,14 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
   // A protected local draft still needs a read and a conditional claim.
   // In particular, skipping must never bypass an unseen queued answer.
   const reviewLocal=!!pending && !!(repair || ticket.other || !value && (ticket.raw || ticket.warning))
+  // A switch during preflight must still save the edit. Once dispatched,
+  // only the native submission receipt may settle the original answer.
+  const answerLifetime=useMemo(()=>card?pluginAnswerLifetime(departingAnswers,ctx,lessonKey,meta.directory,card,slot,()=>
+    (view.closed()||view.id!==sessionId)&&
+    receipts.sending(draftKey)?.card!==card&&receipts.get(lessonKey)?.card!==card):undefined,
+    [departingAnswers,ctx,lessonKey,meta.directory,card,slot,view,sessionId,draftKey,receipts])
   const exchange=useAnswerExchange({
+    lifetime:answerLifetime,
     docked:true,preferPeer:!pending&&!busy&&!draft.thought&&!draft.format&&!writingChat&&!ticket.other&&!approval,
     // DSH can allocate a different blank local session after a restart.
     // The foreign row already binds its original classroom and occurrence.
@@ -536,10 +545,17 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
     replace:remote=>{
       if(!pending || repair || localFrozen || lock.current || !ownsLesson())return false
       const installed=installAnswer(pending,slot,ticket,remote)
-      if(installed && remote)markSynced(lessonKey,pending,slot,remote)
+      if(installed && remote){
+        answerLifetime.synced()
+        markSynced(lessonKey,pending,slot,remote)
+      }
       return installed
     },
-    onSynced:remote=>{if(pending && ownsLesson())markSynced(lessonKey,pending,slot,remote)},
+    onSynced:remote=>{
+      if(!pending||!ownsLesson())return
+      if(ticket===slot.getSnapshot())answerLifetime.synced()
+      markSynced(lessonKey,pending,slot,remote)
+    },
     submit:remote=>{
       if(!pending || !matchesAnswer(pending,ticket,remote) || localBlocked || asking || approval)return false
       const text=actionText(remote.dontKnow?'我还不会':'作答',pending,ticket.value)

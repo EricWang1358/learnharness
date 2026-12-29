@@ -65,6 +65,100 @@ function holdSave(f){
   return {started:started.promise,finish:resume.resolve}
 }
 
+test('a parked original has no UI or hand-in path, even if a matching queue appears on its first read',async()=>{
+  const f=fixture(row('16','q1','queued'),value('16'))
+  assert.equal(f.link.park(value('16'),f.options.rpc,r=>r.id===empty.id),true)
+  assert.equal(await f.link.claim(),false)
+  assert.equal(await f.link.prepareClose(),true)
+  assert.deepEqual(f.ops,['list'])
+  assert.deepEqual(f.sent,[])
+  assert.equal(f.last(),undefined)
+  assert.equal(f.get().state,'queued')
+})
+
+test('a local v1 repair or a rewritten question cannot publish an unreviewed departing edit',async()=>{
+  const f=fixture(empty,value('17'))
+  f.options.reviewLocal=true
+  assert.equal(f.link.park(value('17'),f.options.rpc,()=>true),false)
+  assert.deepEqual(f.ops,[])
+  f.options.reviewLocal=false
+  assert.equal(f.link.park(value('17'),f.options.rpc,r=>r.card.stem==='8+9'),true)
+  assert.equal(await f.link.prepareClose(),false)
+  assert.deepEqual(f.ops,['list'])
+  assert.equal(f.get(),empty)
+})
+
+test('a reopened original rejects a rewritten empty card returned by its pending departure read',async()=>{
+  const other={...empty,id:'new',card:{...empty.card,stem:'2+2'}}
+  const f=fixture(other,value('16'))
+  const started=Promise.withResolvers(),gate=Promise.withResolvers()
+  const rpc=async cmd=>{
+    started.resolve()
+    await gate.promise
+    return f.options.rpc(cmd)
+  }
+  f.link.park(value('16'),rpc,r=>r.card.stem===empty.card.stem)
+  const saving=f.link.prepareClose()
+  await started.promise
+  const seen=[]
+  f.link.start(f.options,r=>seen.push(r))
+  gate.resolve()
+  assert.equal(await saving,false)
+  assert.ok(seen.at(-1).failed)
+  assert.equal(await f.link.prepareClose(),false)
+  assert.deepEqual(f.ops,['list','list'])
+  assert.equal(f.get(),other)
+})
+
+test('leaving and immediately returning cannot send an old queued claim or reuse its approval',async()=>{
+  const f=fixture(row('16','q1','queued'),value('16'))
+  const rpc=f.options.rpc,started=Promise.withResolvers(),gate=Promise.withResolvers()
+  f.options.rpc=async cmd=>{
+    const result=await rpc(cmd)
+    if(cmd.op==='claim'){
+      started.resolve()
+      await gate.promise
+    }
+    if(cmd.op==='release'){
+      assert.equal(cmd.requeue,true)
+      f.peer(row('16','q2','queued'))
+      return {ok:true,row:f.get()}
+    }
+    return result
+  }
+  const before=f.link.refresh()
+  await started.promise
+  f.link.park(value('16'),rpc,()=>true)
+  f.link.start(f.options,()=>{})
+  gate.resolve()
+  await before
+  assert.deepEqual(f.ops,['list','claim','release'])
+  assert.equal(f.get().state,'queued')
+  assert.deepEqual(f.sent,[])
+})
+
+test('returning to a slow departure and undoing the edit uses the first receipt, without a stale overwrite',async()=>{
+  const f=fixture(row('A','v1'),value('A'))
+  await f.link.refresh()
+  const gate=holdSave(f)
+  const commands=[]
+  const rpc=cmd=>{commands.push(cmd);return f.options.rpc(cmd)}
+  f.link.park(value('B'),rpc,()=>true)
+  const first=f.link.prepareClose()
+  await gate.started
+  f.link.start(f.options,()=>{})
+  f.link.park(value('A'),rpc,()=>true)
+  const last=f.link.prepareClose()
+  gate.finish()
+  assert.equal(await first,false)
+  assert.equal(await last,true)
+  assert.deepEqual(commands.map(c=>[c.op,c.base,c.value.text,c.original]),[
+    ['save','v1','B',true],['save','r2','A',true]
+  ])
+  assert.deepEqual(f.get().value,value('A'))
+  assert.deepEqual(f.sent,[])
+})
+
 test('closing a blank or already synced native form creates no draft and never claims a queued answer',async()=>{
   for(const own of [empty,row('16','e1'),row('16','q1','queued'),row('16','s1','sending')]){
     const f=fixture(own,own.value)
