@@ -13,7 +13,7 @@ import {currentReviews, decideRepair, detectRepairs, ignoreOldVerdicts, recordPr
   reviewChanges, reviewRule, sameJournal, withdrawn, validReview, storedReview} from './review-repair.mjs'
 import {indexReviewWrites,reviewVersions} from './review-versions.mjs'
 import {editDraft,finishDraft,finishPublishedDrafts,listDrafts} from './answer-drafts.mjs'
-import {previousConfidenceProjection} from './confidence-replay.mjs'
+import {previousProjections} from './confidence-replay.mjs'
 import {retestAnswerLimit} from '../src/answer-limits.js'
 export {validReview}
 
@@ -448,10 +448,12 @@ function put(db, snap, payload, hash, target, replacedHash) {
           // byte-identical legacy publication, including its shared reviews
           // and course binding, using the host's own committed answer rows.
           if(snap.projection!==3 || previous.projection!==3 || needsPrevious(snap))return old.course
-          const legacy=previousConfidenceProjection(snap)
-          if(!legacy)return old.course
-          const expected=serialize(legacy)
-          if(expected.payload!==priorBody || expected.hash!==old.hash)return old.course
+          let verified=false
+          for(const legacy of previousProjections(snap)){
+            const expected=serialize(legacy)
+            if(expected.payload===priorBody && expected.hash===old.hash){verified=true;break}
+          }
+          if(!verified)return old.course
         }
       }
       // A sequence number is not proof that a rewritten card is the same

@@ -1,4 +1,4 @@
-import {gradeResponse,legacySupplement,noteRequest} from './grading.js'
+import {gradeFeedback,gradeResponse,legacySupplement,noteRequest} from './grading.js'
 import {extendsRows} from './message-rows.js'
 export {containsGrade} from './grading.js'
 
@@ -281,7 +281,7 @@ function resumeLesson(prior) {
 // Optional caller-owned checkpoint for one journal. Only a verified strict
 // append can resume. Audit callbacks then cover the suffix alone. Commit
 // the new checkpoint after replay succeeds, so errors leave the old one valid.
-export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
+export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint, onFeedback) {
   const prior=extendsRows(checkpoint?.current?.rows,rows)?checkpoint.current:undefined
   const offset=prior?.rows.length??0
   const added=checkpoint?rows.slice(offset).map(row=>({...row})):rows
@@ -417,7 +417,9 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint) {
       target.status = result.passed ? '正确' : '待复测'
       lastOutcomeId=target.id
       target.gradedAt = row.time
-      target.feedback = row.text.slice(result.index).split(/\n(?=#{1,6} )/u,1)[0].trim()
+      const raw=row.text.slice(result.index)
+      target.feedback = gradeFeedback(raw,masked.slice(result.index),quizHeader,option)
+      onFeedback?.(target,raw)
       if (!result.passed) rememberFailure(target)
       else if (target.parent) {
         for (const q of failures.get(target.parent) ?? []) q.passed = true
