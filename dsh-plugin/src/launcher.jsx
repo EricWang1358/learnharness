@@ -1,11 +1,14 @@
 import {notesFile,progressFile,validSegment,validRoot,validate,isExpectedAbsolutePath,hasCourseMarker,courseFiles} from './course-files.js'
 import React from 'react'
 import {createStudio} from './studio.jsx'
-import {Grid2X2} from 'lucide-react'
+import {Grid2X2, Search} from 'lucide-react'
 import {HeatmapDialog} from './heatmap-dialog.jsx'
 import {hasSync, localCourses} from './sync.js'
 import {courseCatalog} from './catalog.js'
-import {recent, startClass, identifyActiveLesson, refreshLessonTitles, desktopSurface} from './session.js'
+import {serializeTopic} from './lesson-flow.js'
+import {courseMatches, withCourseTitles} from './course-picker.js'
+import {CourseKinds} from './course-kinds.jsx'
+import {recent, startClass, identifyActiveLesson, refreshLessonTitles, desktopSurface, stillOwned} from './session.js'
 
 export default function createClassroom(require) {
     const { createElement: h, useEffect, useId, useMemo, useRef, useState } = require('react')
@@ -28,7 +31,7 @@ export default function createClassroom(require) {
     }
 
     function lessonText(intent, course, directory, topic) {
-      return `/learnharness ${intent}\n课程名：${JSON.stringify(course)}\n课程目录：${JSON.stringify(directory)}\n本次主题：${JSON.stringify(topic)}`
+      return `/learnharness ${intent}\n课程名：${serializeTopic(course)}\n课程目录：${serializeTopic(directory)}\n本次主题：${serializeTopic(topic)}`
     }
 
     class LessonError extends Error {
@@ -290,18 +293,34 @@ export default function createClassroom(require) {
     function handleListArrowKey(event) {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
       const buttons = [...event.currentTarget.querySelectorAll('button:not(:disabled)')]
-      const index = buttons.indexOf(event.currentTarget.ownerDocument.activeElement)
+      const index = buttons.indexOf(event.target)
       if (index === -1 || buttons.length < 2) return
       event.preventDefault()
       const next = (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
       buttons[next].focus()
     }
 
-    function Composer({ identifyActive, inside=false, firstMode='courses', workspace, archivedSessionIds, sessionId, useWorkspaceAccess, scanCourses, syncCourses, startLesson, recentLessons, openLesson, busy, setBusy, onWorkspaceNotice }) {
+    function CourseSearch({value, onChange, label, disabled}) {
+      return <label className="lh-course-search">
+        <Search size={15} aria-hidden="true"/>
+        <input type="search" value={value} placeholder={label} aria-label={label} disabled={disabled}
+          onInput={event=>onChange(event.currentTarget.value)}
+          onKeyDown={event=>{
+            if (event.key!=='Escape' || event.nativeEvent.isComposing || !value) return
+            event.preventDefault()
+            event.stopPropagation()
+            onChange('')
+          }}/>
+      </label>
+    }
+
+    function Composer({ identifyActive, inside=false, firstMode='courses', workspace, archivedSessionIds, sessionId, sessionList, currentMeta, resumeInPlace, useWorkspaceAccess, scanCourses, syncCourses, startLesson, recentLessons, openLesson, busy, setBusy, onWorkspaceNotice }) {
       const uid = useId()
       const [mode, setMode] = useState(firstMode)
       const [intent, setIntent] = useState('续学')
       const [selectedCourse, setSelectedCourse] = useState('')
+      const [query,setQuery] = useState('')
+      const [kind,setKind] = useState('all')
       const [name, setName] = useState('')
       const [topic, setTopic] = useState('')
       const [output, setOutput] = useState(defaultRoot)
@@ -318,13 +337,17 @@ export default function createClassroom(require) {
       const scanCoursesRef = useRef(scanCourses)
       scanCoursesRef.current = scanCourses
       const topicFocusRef = useRef(false)
+      const topicInput = useRef(null)
       const lockedRef = useRef(false)
       lockedRef.current = busy || !!sent
       const allowed = useWorkspaceAccess(workspace.workspaceId, 'session/create')
       const scanSessionId = pickScanSession(workspace, sessionId, archivedSessionIds)
       const [discovered,setDiscovered]=useState()
-      const known=recentLessons(workspace,archivedSessionIds)
-      const needsCheck=!!sessionId && workspace.sessionIds.includes(sessionId) &&
+      // recentLessons reads one local hint per native session. Typing a
+      // search term or a topic should never repeat those storage reads.
+      const known=useMemo(()=>recentLessons(workspace,archivedSessionIds),
+        [workspace,archivedSessionIds,sessionList,recentLessons,refreshTick,sent])
+      const needsCheck=!currentMeta && !!sessionId && workspace.sessionIds.includes(sessionId) &&
         !archivedSessionIds?.includes(sessionId) && !known.some(item=>item.sessionId===sessionId)
       useEffect(()=>{
         if(!needsCheck) return
@@ -342,10 +365,21 @@ export default function createClassroom(require) {
       const catalog=useMemo(()=>syncCourses && courseCatalog(syncCourses,
         {workspaceId:workspace.workspaceId,path:workspace.path},activeRoot),
         [syncCourses,workspace.workspaceId,workspace.path,activeRoot])
-      const selectedItem = mode === 'courses' && scan.courses.find(item=>(item.directory || item.course)===selectedCourse)
+      // Only filter the displayed rows. Catalog refresh and session recovery
+      // always use the entire set of known IDs, including hidden matches.
+      const activeLesson=currentMeta && {sessionId,course:currentMeta.course,directory:currentMeta.directory}
+      const room=activeLesson ? [activeLesson,...previous.filter(row=>row.sessionId!==sessionId)] : previous
+      const matches=item=>courseMatches(item,query,kind,workspace.path)
+      const courses=scan.courses.filter(matches)
+      const lessons=withCourseTitles(room,scan.courses).filter(matches)
+      const selectedItem = mode === 'courses' && courses.find(item=>(item.directory || item.course)===selectedCourse)
       const activeCourse = mode === 'courses' ? selectedItem?.course || '' : name.trim()
       const activeIntent = mode === 'new' ? '开课' : intent
       const directory = selectedItem?.directory || `${activeRoot}/${activeCourse}`
+      // A local hint must never override the catalog's directory. Only the
+      // already retained classroom has a verified live binding here.
+      const resumeTarget=selectedItem && activeIntent==='续学' && !topic.trim() &&
+        activeLesson?.directory===directory && activeLesson.course===activeCourse ? activeLesson : undefined
       const canScan = !!(scanSessionId || syncCourses)
       const lessonIds = JSON.stringify(previous.map(item=>item.sessionId))
 
@@ -357,8 +391,7 @@ export default function createClassroom(require) {
       useEffect(() => {
         if (!topicFocusRef.current || !topicOpen) return
         topicFocusRef.current = false
-        const target = document.getElementById(`${uid}-topic`)
-        if (target) target.focus()
+        topicInput.current?.focus()
       }, [topicOpen, uid])
 
       useEffect(() => {
@@ -480,12 +513,14 @@ export default function createClassroom(require) {
         onWorkspaceNotice?.(null)
         setRootIssue(null)
         setEditingRoot(false)
+        setQuery('')
+        setKind('all')
         resetCourseSelection()
         if (next === activeRoot) setRefreshTick(tick => tick + 1)
         else setOutput(next)
       }
 
-      async function submit(event, previous) {
+      async function submit(event, previous=resumeTarget) {
         event.preventDefault()
         if ((!allowed && !previous) || pending.current || sent) return
         if (!previous && mode === 'courses' && !activeCourse) {
@@ -508,12 +543,16 @@ export default function createClassroom(require) {
         pending.current = controller
         setBusy(true)
         try {
+          if (previous && resumeInPlace) {
+            await resumeInPlace(previous.sessionId)
+            return
+          }
           const instruction = previous ? lessonText('续学', previous.course, previous.directory || defaultRoot + '/' + previous.course, '') :
             lessonText(activeIntent, activeCourse, directory, topic.trim())
           await startLesson(workspace, instruction, controller.signal, (nextSessionId,view) => {
             if(!inside) setSent(nextSessionId)
             if(open(nextSessionId) && !inside) view?.onClose?.(()=>setSent(null))
-          }, { sessionId: previous?.sessionId, inline, synced: !!selectedItem?.id })
+          }, { sessionId: previous?.sessionId, inline, synced: !!selectedItem?.id, catalogHints: scan.courses })
         } catch (error) {
           if (!controller.signal.aborted) {
             if (error instanceof LessonError && error.code === 'workspace-changed') {
@@ -555,6 +594,7 @@ export default function createClassroom(require) {
       const hasInlineFallback = scan.status === 'no-session' || scan.status === 'error' || (scan.status === 'ready' && scan.courses.length === 0)
       const showTopic = topicOpen || topic.length > 0
       const hasTopic = topic.length > 0
+      const filtering = !!query.trim() || kind!=='all'
 
       function renderActionBar(intentList) {
         const disabled = busy || !!sent
@@ -598,6 +638,7 @@ export default function createClassroom(require) {
                 }, '清空并收起')),
               showTopic && h('div', { id: `${uid}-topic-panel`, className: 'lh-topic-panel' },
                 field('topic', '本次主题（选填）', topic, setTopic, {
+                  ref:topicInput,
                   placeholder: '例如：怎样理解矩阵乘法？', maxLength: 500, disabled,
                   'aria-label': '本次主题（选填）',
                 })))
@@ -616,11 +657,11 @@ export default function createClassroom(require) {
                 }),
                 h('p', { className: 'lh-files' }, h('code', null, `${activeRoot || '…'}/${activeCourse || '课程名'}/`), ` 下的 ${notesFile} 和 ${progressFile}`)),
             ],
-          !allowed && h('p', { role: 'alert', className: 'lh-error' }, '没有在此工作区新建会话的权限，请切换工作区。'),
+          !allowed && !resumeTarget && h('p', { role: 'alert', className: 'lh-error' }, '没有在此工作区新建会话的权限，请切换工作区。'),
           problem && h('p', { role: 'alert', id: `${uid}-error`, className: 'lh-error' }, problem[1], openFailed()),
           sent
             ? h('button', { type: 'button', className: 'lh-primary', onClick: () => open(sent) }, '打开已发送的会话')
-            : h('button', { type: 'submit', className: 'lh-primary', disabled: busy || !allowed },
+            : h('button', { type: 'submit', className: 'lh-primary', disabled: busy || (!allowed && !resumeTarget) },
               busy ? '正在打开课堂…' : activeIntent === '开课' ? '开始上课' : activeIntent === '续学' ? '进入课堂' : activeIntent))
       }
 
@@ -630,15 +671,29 @@ export default function createClassroom(require) {
         !inside && !desktop && h('label', {className:'lh-window-toggle'},
           h('input',{type:'checkbox', checked:!inline, disabled:busy, onChange:()=>setInline(v=>!v)}),
           '独立课堂窗口', h('span',null, '会话与模型和 DSH 同步')),
-        mode === 'courses' && previous.length > 0 && h('section',{className:'lh-section'},
+        mode === 'courses' && (room.length>0 || scan.courses.length>0 || filtering) &&
+          <div className="lh-course-filter">
+            <CourseSearch value={query} onChange={setQuery} label="搜索课名或路径" disabled={busy || !!sent}/>
+            <CourseKinds value={kind} onChange={setKind} disabled={busy || !!sent}/>
+          </div>,
+        mode === 'courses' && filtering && !loading &&
+          <p role="status" className="lh-hint">
+            {lessons.length || courses.length
+              ? `最近上课 ${lessons.length} · 已有课程 ${courses.length}`
+              : '没有匹配的课程'}
+            {' '}<button className="lh-link-btn" type="button" disabled={busy || !!sent}
+              onClick={()=>{setQuery('');setKind('all')}}>清除筛选</button>
+          </p>,
+        mode === 'courses' && lessons.length > 0 && h('section',{className:'lh-section'},
           h('div',{className:'lh-section-label'},'最近上课'),
-          h('ul',{className:'lh-list lh-course-list','aria-label':'最近上课'},previous.map(item =>
+          h('ul',{className:'lh-list lh-course-list','aria-label':'最近上课',onKeyDown:handleListArrowKey},lessons.map(item =>
             h('li',{key:item.sessionId}, h('button',{type:'button',className:'lh-row',disabled:busy||!!sent,
+              'aria-current':item.sessionId===sessionId?'true':undefined,
               title:item.directory || item.course,onClick:event=>submit(event,item)},
               h('span',{className:'lh-row-icon'},h(Book,{size:16})),
               h('span',{className:'lh-row-content'},
-                h('span',{className:'lh-row-label'},item.course),
-                item.detail && h('span',{className:'lh-path-suffix'},item.detail)),
+                h('span',{className:'lh-row-label'},item.title || item.course),
+                (item.detail || item.directory) && h('span',{className:'lh-path-suffix'},item.detail || item.directory)),
               h('span',{className:'lh-path-suffix'},item.sessionId===sessionId?'当前会话 · 回到课堂':'继续上课'))))),
           !activeCourse && problem && h('p',{role:'alert',className:'lh-error'},problem[1],openFailed()),
           !activeCourse && sent && h('button',{type:'button',className:'lh-primary',onClick:()=>open(sent)},'打开已发送的会话')),
@@ -646,7 +701,7 @@ export default function createClassroom(require) {
           ? h('section', { className: 'lh-section', 'aria-label': '已有课程' },
             h('div', { className: 'lh-section-head' },
               h('div', { className: 'lh-section-label' },
-                h('span', null, scan.status === 'ready' && scan.courses.length > 0 ? `已有课程（${scan.courses.length}）` : '已有课程'),
+                h('span', null, scan.status === 'ready' && scan.courses.length > 0 ? `已有课程（${courses.length}）` : '已有课程'),
                 activeRoot !== defaultRoot && h('code', { className: 'lh-dir-chip', title: `保存目录：${activeRoot}` }, activeRoot)),
               h('div', { className: 'lh-head-actions' },
                 h('button', {
@@ -717,7 +772,7 @@ export default function createClassroom(require) {
                       h('button', { type: 'button', className: 'lh-subtle-btn', disabled: busy, onClick: () => enterMode('new') }, '开新课'),
                       h('button', { type: 'button', className: 'lh-subtle-btn', disabled: busy, onClick: () => enterMode('manual') }, '手动填写')))
                   : h('ul', { className: 'lh-list lh-course-list', 'aria-label': '课程列表', onKeyDown: handleListArrowKey },
-                    scan.courses.map(item => {
+                    courses.map(item => {
                       const key = item.directory || item.course
                       const selected = selectedCourse === key
                       return h('li', { key },
@@ -733,7 +788,7 @@ export default function createClassroom(require) {
                           h('span',{className:'lh-row-label'},item.title || item.course),
                           item.id && h('span',{className:'lh-path-suffix'},item.directory)),
                         item.id && h('span',{className:'lh-path-suffix'},item.kind==='practice'?'练习课':
-                          item.channels.includes('desktop')?'桌面课堂':item.channels.includes('plugin')?'DSH 课堂':'课程笔记'),
+                          item.channels?.includes('desktop')?'桌面课堂':item.channels?.includes('plugin')?'DSH 课堂':'课程笔记'),
                         selected && h('span', { className: 'lh-row-check', 'aria-hidden': true }, h(CheckIcon))))
                     }))),
             scan.more && h('button',{type:'button',className:'lh-subtle-btn',disabled:busy,onClick:()=>setPage(p=>p+1)},'加载更多课程'),
@@ -762,6 +817,7 @@ export default function createClassroom(require) {
       const sessions = React.useSyncExternalStore(fn=>sessionDirectory?.subscribe(fn) || (()=>{}),()=>sessionDirectory?.getSnapshot())
       const [busy, setBusy] = useState(false)
       const [picked, setPicked] = useState()
+      const [query,setQuery]=useState('')
       const [chart,setChart]=useState(false)
       const [menu, showMenu] = useState(false)
       const [workspaceNotice, setWorkspaceNotice] = useState(null)
@@ -778,9 +834,13 @@ export default function createClassroom(require) {
         void refreshTitles(workspace ? [workspace] : snapshot.items, controller.signal).catch(()=>{})
         return ()=>controller.abort()
       },[ready,hasDirectory,workspace?.workspaceId,workspace?.path,refreshTitles])
-      const recentRows = useMemo(()=>!workspace && ready && sessions ? snapshot.items.flatMap(ws=>
+      const recentAll = useMemo(()=>!workspace && ready && sessions ? snapshot.items.flatMap(ws=>
         recentLessons(ws,snapshot.archivedSessionIds).map(row=>({...row,ws}))
-      ).sort((a,b)=>b.time-a.time).slice(0,5) : [],[workspace,ready,snapshot,sessions,recentLessons])
+      ).sort((a,b)=>b.time-a.time) : [],[workspace,ready,snapshot,sessions,recentLessons])
+      const recentRows = query.trim()
+        ? recentAll.filter(row=>courseMatches({...row,path:workspaceTitle(row.ws)+' '+row.ws.path},query,'all',row.ws.path))
+        : recentAll.slice(0,5)
+      const workspaces = query.trim() ? snapshot.items.filter(ws=>courseMatches({...ws,title:workspaceTitle(ws)},query)) : snapshot.items
       const continuing = useRef()
       useEffect(()=>()=>continuing.current?.abort(),[])
       async function resume(item) {
@@ -818,10 +878,15 @@ export default function createClassroom(require) {
               {syncCourses&&<button className="lh-link-btn" type="button" data-testid="dsh-heatmap"
                 onClick={()=>setChart(true)}><Grid2X2 size={15}/> 学习热力图</button>}
             </div>,
-            !workspace && ready && snapshot.items.length > 0 && h('p', { className: 'lh-subtitle' }, recentRows.length?'继续上课，或选择工作区新建课程。':'选择存放学习记录的工作区。')),
+            !workspace && ready && snapshot.items.length > 0 && h('p', { className: 'lh-subtitle' }, recentAll.length?'继续上课，或选择工作区查看全部课程。':'选择存放学习记录的工作区。')),
+          !workspace && ready && snapshot.items.length>0 &&
+            <CourseSearch value={query} onChange={setQuery} label="搜索最近上课或工作区" disabled={busy}/>,
+          !workspace && ready && query.trim() && !workspaces.length && !recentRows.length &&
+            <p role="status" className="lh-hint">没有匹配的课堂或工作区。 <button type="button"
+              className="lh-link-btn" disabled={busy} onClick={()=>setQuery('')}>清除搜索</button></p>,
           recentRows.length>0&&<section className="lh-section">
             <span className="lh-section-label">最近上课</span>
-            <ul className="lh-list" aria-label="最近上课" onKeyDown={handleListArrowKey}>
+            <ul className="lh-list lh-course-list" aria-label="最近上课" onKeyDown={handleListArrowKey}>
               {recentRows.map(item=><li key={item.sessionId}>
                 <button type="button" disabled={busy} className="lh-row" title={item.ws.path} onClick={()=>void resume(item)}>
                   <span className="lh-row-icon"><Book size={16}/></span>
@@ -829,7 +894,7 @@ export default function createClassroom(require) {
                     <span className="lh-row-label">{item.course}</span>
                     {item.detail && <span className="lh-path-suffix">{item.detail}</span>}
                   </span>
-                  <span className="lh-path-suffix">{workspaceTitle(item.ws)} · 继续上课</span>
+                  <span className="lh-path-suffix">{[workspaceTitle(item.ws),suffixes.get(item.ws.workspaceId),'继续上课'].filter(Boolean).join(' · ')}</span>
                 </button>
               </li>)}
             </ul>
@@ -865,14 +930,14 @@ export default function createClassroom(require) {
                       }, h('span', null, snapshot.items.length ? '管理或添加' : '添加工作区'), h(ChevronIcon))),
                     snapshot.items.length > 0
                       ? h('ul', { className: 'lh-list', 'aria-label': '工作区列表', onKeyDown: handleListArrowKey },
-                        snapshot.items.map(row => {
+                        workspaces.map(row => {
                           const suffix = suffixes.get(row.workspaceId)
                           return h('li', { key: row.workspaceId },
                             h('button', {
                               type: 'button', className: 'lh-row',
                               title: row.path,
                               disabled: busy,
-                              onClick: () => { setPicked(row.workspaceId); setWorkspaceNotice(null); showMenu(false) },
+                              onClick: () => { setPicked(row.workspaceId); setQuery(''); setWorkspaceNotice(null); showMenu(false) },
                             },
                             h('span', { className: 'lh-row-icon' }, h(FolderIcon)),
                             h('span', { className: 'lh-row-content' },
@@ -882,7 +947,7 @@ export default function createClassroom(require) {
                       : h('p', { role: 'status', className: 'lh-hint' }, picked ? '工作区已移除，请重新选择。' : '还没有工作区。请先在 DSH 添加学习目录。')),
                 renderFactorySlot('workspace.picker', {
                   open: menu, anchorRef, selectedId: workspace?.workspaceId,
-                  onPick: workspaceId => { setPicked(workspaceId); setWorkspaceNotice(null); showMenu(false) },
+                  onPick: workspaceId => { setPicked(workspaceId); setQuery(''); setWorkspaceNotice(null); showMenu(false) },
                   onClose: () => showMenu(false),
                 }),
                 !workspace && picked && snapshot.items.length > 0 && h('p', { role: 'status', className: 'lh-hint' }, '工作区已移除，请重新选择。')),
@@ -890,7 +955,7 @@ export default function createClassroom(require) {
           ready && workspace && h(Composer, {
             key: `${workspace.workspaceId}\0${workspace.path}`,
             workspace, archivedSessionIds: snapshot.archivedSessionIds,
-            sessionId, identifyActive, useWorkspaceAccess, scanCourses, syncCourses, startLesson, recentLessons, openLesson, busy, setBusy,
+            sessionId, sessionList:sessions, identifyActive, useWorkspaceAccess, scanCourses, syncCourses, startLesson, recentLessons, openLesson, busy, setBusy,
             onWorkspaceNotice: setWorkspaceNotice,
           }),
           h('details', { className: 'lh-desktop-help' },
@@ -930,6 +995,17 @@ export default function createClassroom(require) {
         background:var(--dsw-alias-bg-layer-1, ButtonFace); color:var(--dsw-alias-label-secondary, CanvasText);
         font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:180px }
       .lh-classroom .lh-head-actions { display:flex; align-items:center; gap:2px; flex:none }
+      .lh-classroom .lh-course-filter { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+      .lh-classroom .lh-course-filter .lh-course-search { flex:1 1 200px }
+      .lh-classroom .lh-course-filter .lh-course-kinds { flex:1 0 160px }
+      .lh-classroom .lh-course-search { display:flex; align-items:center; gap:7px; min-width:0; padding:0 10px;
+        color:var(--dsw-alias-label-secondary, CanvasText); background:var(--dsw-alias-bg-layer-1, Canvas);
+        border:1px solid var(--dsw-alias-border-l3, GrayText); border-radius:var(--dsw-radius-md, 8px) }
+      .lh-classroom .lh-course-search input[type=search] { box-sizing:border-box; width:100%; min-width:0; min-height:34px;
+        padding:4px 0; border:0; background:transparent; color:var(--dsw-alias-label-primary, CanvasText);
+        font:inherit; font-size:13px; outline:0 }
+      .lh-classroom .lh-course-search input::placeholder { color:var(--dsw-alias-label-secondary, CanvasText); opacity:1 }
+      .lh-classroom .lh-course-search:focus-within { outline:2px solid var(--dsw-focus-ring-color, Highlight); outline-offset:-2px }
       .lh-classroom .lh-list { display:flex; flex-direction:column; gap:2px }
       .lh-classroom .lh-course-list { max-height:224px; overflow-y:auto; overscroll-behavior:contain; padding:2px 0; scrollbar-gutter:stable }
       .lh-classroom .lh-row { display:flex; align-items:center; gap:8px; width:100%; min-width:0; min-height:36px;
@@ -944,6 +1020,7 @@ export default function createClassroom(require) {
       .lh-classroom .lh-row-check { flex:none; margin-left:auto; display:inline-flex; align-items:center;
         color:var(--dsw-alias-state-business-primary, Highlight) }
       .lh-classroom .lh-row.is-selected { background:var(--dsw-alias-interactive-bg-active, ButtonFace); font-weight:500 }
+      .lh-classroom .lh-row[aria-current=true] { background:var(--dsw-alias-interactive-bg-active, ButtonFace) }
       .lh-classroom .lh-row.is-selected .lh-row-icon { color:var(--dsw-alias-label-primary, CanvasText) }
       .lh-classroom .lh-picker-compact,
       .lh-classroom .lh-ghost-btn { display:inline-flex; align-items:center; gap:4px; min-height:28px; padding:2px 8px;
@@ -1029,7 +1106,7 @@ export default function createClassroom(require) {
       .lh-classroom :is(button,input[type=text],summary):focus-visible {
         outline:var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, Highlight));
         outline-offset:-2px }
-      .lh-classroom .lh-body :is(button,select,input[type=text]):disabled {
+      .lh-classroom .lh-body :is(button,select,input[type=text],input[type=search]):disabled {
         cursor:not-allowed; opacity:1; color:var(--dsw-alias-label-secondary, CanvasText);
         -webkit-text-fill-color:currentColor; transition:none }
       .lh-classroom button.lh-primary:disabled { background:var(--dsw-alias-interactive-bg-active, ButtonFace) }
@@ -1050,9 +1127,12 @@ export default function createClassroom(require) {
         .lh-classroom :is(h1,h2) { font-size:17px }
         .lh-classroom .lh-segments { display:grid; width:100%; grid-template-columns:repeat(auto-fit,minmax(min(84px,100%),1fr)) }
         .lh-classroom .lh-segment { justify-content:center; padding:4px 6px }
+        .lh-classroom .lh-course-filter .lh-course-kinds { flex-basis:100% }
+        .lh-classroom .lh-row>.lh-path-suffix { max-width:48%; white-space:normal; text-align:end }
       }
       @media (pointer:coarse) {
-        .lh-classroom :is(.lh-row,.lh-subtle-btn,.lh-primary,input[type=text]) { min-height:44px; font-size:16px }
+        .lh-classroom :is(.lh-row,.lh-subtle-btn,.lh-primary,input[type=text]),
+        .lh-classroom .lh-course-search input[type=search] { min-height:44px; font-size:16px }
         .lh-classroom .lh-course-list { max-height:260px }
         .lh-classroom :is(.lh-segment,.lh-picker-compact,.lh-ghost-btn,.lh-link-btn,.lh-disclosure,.lh-desktop-help summary) { min-height:40px }
       }
@@ -1072,11 +1152,26 @@ export default function createClassroom(require) {
         }),[workspaceId,action])
         return allowed
       }
-      function Library({spaces, workspace, firstMode, view, navigate}) {
+      function Library({spaces, workspace, firstMode, view, navigate, meta, switchTo}) {
         const [picked,pick]=useState(workspace.workspaceId)
         const [busy,setBusy]=useState(false)
         const [notice,setNotice]=useState('')
         const selection=spaces.items.find(ws=>ws.workspaceId===picked)
+        const here=selection?.workspaceId===workspace.workspaceId && selection.path===workspace.path
+        const active=here && stillOwned(ctx,workspace,view.id) ? view.id : undefined
+        useEffect(()=>{
+          if (!selection || firstMode!=='courses') return
+          const controller=new AbortController()
+          void refreshLessonTitles(ctx,[selection],controller.signal).catch(()=>{})
+          return ()=>controller.abort()
+        },[selection?.workspaceId,selection?.path,firstMode])
+        function resumeInPlace(id) {
+          if (!stillOwned(ctx,workspace,id)) throw Error('原课堂已归档或移动，请刷新。')
+          // A return to the visible session must not remount Study. Its
+          // pending question and the live draft ticket already belong to it.
+          if (id===view.id) return navigate('class')
+          return switchTo(id)
+        }
         const inlineStudio={reserve:()=>({closed:view.closed,show:view.show,discard(){}})}
         return <div className="lh-classroom library">
           <style>{styles}</style>
@@ -1092,7 +1187,9 @@ export default function createClassroom(require) {
               </select>
             </div>
             {notice&&<p role="alert">{notice}</p>}
-            {selection?<Composer key={selection.workspaceId+'-'+selection.path} inside firstMode={firstMode}
+            {selection?<Composer key={selection.workspaceId+'\0'+selection.path} inside firstMode={firstMode}
+              sessionId={active} sessionList={ctx.sessions.list?.getSnapshot()}
+              currentMeta={active && meta} resumeInPlace={here && switchTo ? resumeInPlace : undefined}
               {...shared} workspace={selection} archivedSessionIds={spaces.archivedSessionIds}
               useWorkspaceAccess={useAccess} busy={busy} setBusy={setBusy} onWorkspaceNotice={setNotice}
               startLesson={(ws,text,signal,onAccepted,options)=>startClass(ctx,inlineStudio,ws,text,signal,onAccepted,{...options,...guards})}

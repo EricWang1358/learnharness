@@ -8,6 +8,10 @@ import {bindDraftReceipts} from './answer-drafts.mjs'
 
 export const pluginSource=id=>digest('plugin/'+id)
 const clock=value=>Number.isSafeInteger(value)&&value>=0 ? value : 0
+// Keep the owner-only sequence out of the serialized attempt. The mapping
+// lives exactly as long as the view and avoids re-hashing every card on read.
+const originalSequences=new WeakMap()
+export const attemptSequence=attempt=>originalSequences.get(attempt)
 
 function originalRetry(state,q,byId){
   return q?.sharedRetry || (q?.parent && (byId ? byId.get(q.parent) : state.questions.find(r=>r.id===q.parent))?.sharedRetry)
@@ -267,7 +271,10 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
         grade==='skipped'?'skipped':helped?'assisted':'incorrect'}})
       if(ignored.size && !old)legacyReviews.push(snap.reviews.at(-1))
     }
-    if(!q.parent && !q.sharedRetry)snap.attempts.push(attempt)
+    if(!q.parent && !q.sharedRetry){
+      originalSequences.set(attempt,q.id)
+      snap.attempts.push(attempt)
+    }
   }
   // Only the host can associate a historical request with a visible new
   // attempt. This hint is never included in teacher context or public rows.

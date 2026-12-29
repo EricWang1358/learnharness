@@ -1,0 +1,60 @@
+/* The same quiet two-column reading surface as Main's retest picker.
+   Size it to the actual classroom, including the embedded desktop pane. */
+.ledger .paper:has(.practice[data-mode="review"]){max-width:1120px}
+.practice{container:practice / inline-size;display:flex;flex-direction:column;gap:16px;min-width:0}
+.practice-tools,.practice-tabs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.practice-tabs{padding:3px;gap:2px;border:1px solid var(--ds-line);border-radius:11px;background:var(--ds-side)}
+.practice-tabs button{flex:1 0 auto;padding:6px 9px;min-height:32px;font-size:13px;color:var(--ds-muted)}
+.practice-tabs button[aria-pressed=true]{background:var(--background);color:var(--foreground);font-weight:600}
+.practice-tabs span,.practice .tagline{font-variant-numeric:tabular-nums}
+.practice-tools input,.practice-tools select,.practice-card textarea{
+  color:var(--foreground);background:var(--card);border:1px solid var(--ds-line);border-radius:9px;
+  padding:7px 10px;max-width:100%;min-height:38px
+}
+.practice-tools input[type=search]{flex:1 1 190px;min-width:0}
+.practice-tools input::placeholder{color:var(--ds-muted);opacity:1}
+.practice-tools details label{display:inline-flex;align-items:center;gap:5px;margin:6px 8px 0 0}
+.practice-layout,.practice-detail,.practice-comparison,.practice-card,.practice-options{display:grid;min-width:0;gap:14px}
+.practice-layout,.practice-detail{align-items:start;grid-template-columns:minmax(0,1fr)}
+.practice-layout:has(.practice-list){grid-template-columns:clamp(265px,32%,330px) minmax(0,1fr);gap:24px}
+.practice-list{
+  width:100%;display:flex;flex-direction:column;gap:3px;max-height:65dvh;
+  min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  padding:6px;background:var(--ds-side);border:1px solid var(--ds-line);border-radius:13px
+}
+.practice-list button{display:grid;text-align:left;justify-content:stretch;padding:10px 12px;gap:4px;flex:none}
+.practice-list button[aria-pressed=true]{color:var(--ds-ink);background:var(--ds-chosen)}
+.practice-list button small,.practice-empty p{font-size:13px;color:var(--ds-muted)}
+.practice-list button span{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.practice-card,.practice-comparison{grid-template-columns:minmax(0,1fr);align-items:start}
+.practice-card>.prose,.practice-comparison>.prose{font:16px/1.65 var(--reading);color:var(--foreground)}
+.practice-card>.tagline strong{font-size:15px;color:var(--foreground)}
+.practice-card textarea{height:auto;resize:vertical;min-height:90px;max-height:36dvh;padding:12px}
+.practice-card textarea:focus{outline:2px solid var(--ds-muted);outline-offset:1px}
+.practice-options{gap:8px}
+.practice-options label{
+  display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;gap:10px;
+  padding:10px 13px;border:1px solid var(--line);border-radius:11px;cursor:pointer
+}
+.practice-options input{accent-color:var(--foreground);width:16px;height:16px;margin:0}
+.practice-options label:hover{background:var(--ds-hover)}
+.practice-options label[data-picked=true]{background:var(--accent);border-color:var(--foreground)}
+.practice-options label:has(:disabled){cursor:default}
+.practice-options .prose p{margin:0}
+.practice-comparison{gap:8px}
+.practice-comparison .quoted{margin:0 0 6px}
+.practice-comparison h4{font-size:14px}
+.practice [role=alert]{color:var(--warn)}
+.practice .practice-card button{margin-top:0}
+.practice-card h3{font-size:16px}
+.practice-detail>button{justify-self:start}
+.practice-record>.tagline{margin-bottom:8px}
+.practice-record details .practice-comparison{margin-top:9px}
+.practice-empty{padding:32px 8px;text-align:center}
+.practice-empty h3{font-size:17px;margin-bottom:6px}
+@container practice (max-width:730px){
+  .practice-layout:has(.practice-list){grid-template-columns:minmax(0,1fr);gap:16px}
+  .practice-list{max-height:25dvh}
+  .practice-tabs{width:100%}
+  .practice-tabs button{padding:5px}
+}

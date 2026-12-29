@@ -16,6 +16,13 @@ export function writeCache(storageKey, value) {
 export function remember(ws, course, sessionId) {
   writeCache(key(ws,sessionId),{course:course.course,directory:course.directory})
 }
+
+// Naming is optional on older hosts. An accepted opening remains accepted
+// even if the host throws immediately, rejects later or never replies.
+export async function renameLesson(session,course) {
+  try { await session.rename?.(lessonTitle(course)) } catch { /* The journal owns the binding. */ }
+}
+
 export function desktopSurface(host=globalThis.window) {
   // DSH Desktop denies window.open('about:blank'). Do not send a second
   // navigation to the OS or touch any of Desktop's privileged bridge methods.
@@ -237,12 +244,17 @@ export async function startClass(ctx, windowManager, workspace, text, signal, on
       // Opening an existing class is free. A specific activity is selected inside the class.
       const initial = old ? '' : text
       const pendingSetup = models.store.getSnapshot().routable !== true || !!options.synced
-      const info = {ctx, workspace, sessionId, meta, description, initial: pendingSetup ? initial : '',
+      // Forward only display fields from this launcher's workspace. A
+      // direct recent-session entry has no catalog, and needs no extra RPC.
+      const catalogHints = (options.catalogHints || []).map(({directory,title,course,kind})=>({
+        directory,title:title || course,kind,
+      }))
+      const info = {ctx, workspace, sessionId, meta, description, catalogHints, initial: pendingSetup ? initial : '',
         action: old || options.synced ? target.intent : null, topic:old ? target.topic : '', models}
       if (!old && !pendingSetup) {
         const sent = await session.prompt([{type:'text',text}], 'queue', signal)
         if (!sent.ok || sent.value?.accepted !== true) throw Error('未收到 DSH 的接收确认，请先查看新会话，避免重复发送。')
-        if (session.rename) void session.rename(lessonTitle(meta.course)).catch(()=>{})
+        void renameLesson(session,meta.course)
       }
       if(old || !pendingSetup) remember(workspace,meta,sessionId)
       // The host may acknowledge after the waiting window was dismissed.
