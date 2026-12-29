@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {validBinding, validRoot} from '../src/course-files.js'
+import {reviewExercise} from '../src/retest-source.js'
 import {noteSections} from './sections.mjs'
 import {checkPluginPage,linkReviews,needsReviewLinks,queuedReview,unresolvedJournal} from './review-links.mjs'
 import {evidenceTimes,mergeEvidence,noteVersion} from './evidence.mjs'
@@ -148,6 +149,35 @@ function change(db,fn,withinBatch=false){
 
 function validateReview(key,value) {
   check(validId(key) && validReview(value))
+}
+
+// An original-question retry changes only the shared review, never its
+// source, pending classroom ticket or teacher's verdict. Check the visible
+// winner and the exact exercise under the same writer lock as saveReview.
+function recordRetest(db,course,version,{id,card,expected,outcome,answer}) {
+  check(validId(id) && validId(version) && card && (expected===null || asTime(expected)))
+  check(answer===undefined || (typeof answer==='string' && answer.trim() && answer.length<=32000))
+  check(outcome==='incorrect' || (outcome==='skipped' ? answer===undefined :
+    (outcome==='independent' || outcome==='assisted') && answer!==undefined))
+  const matches=contents(db,course).attempts.filter(q=>q.id===id)
+  const q=matches[0]
+  check(matches.length===1 && ['incorrect','unknown','weak','assisted','skipped'].includes(q.grade))
+  // The original card never renders the lesson's topic. A pasted title
+  // can contain words such as 答案 without giving away the exercise.
+  // Teacher variations include that topic and still validate it separately.
+  check(!reviewExercise({...q,topic:undefined}).error && exerciseVersion(q)===exerciseVersion({...card,id}))
+  const prior=q.review
+  // A client may have missed the receipt. Repeat a confirmed result only
+  // for the identical exercise, with no new timestamp or second write.
+  if(prior?.outcome===outcome && prior.answer===answer)return prior
+  check(catalog(db,course)[0]?.version===version && (prior?.time??null)===expected &&
+    prior?.outcome!=='independent')
+  const time=Math.max(Date.now(),(expected??0)+1)
+  // The visible predecessor was already checked in this transaction. A
+  // legacy embedded result may have no separate review row to compare.
+  const saved=saveReview(db,course,id,{time,outcome,...(answer!==undefined && {answer})})
+  check(saved?.outcome===outcome && saved.answer===answer)
+  return saved
 }
 
 function saveReview(db, course, key, value, expected, replay=false, origin) {
@@ -760,6 +790,7 @@ export function withBook(root,callback,base=privateDirectory()){
         check(contents(db,id).attempts.some(q=>q.id===key))
         return saveReview(db,id,key,value,expected)
       }),
+      recordRetest:(id,version,payload)=>change(db,()=>recordRetest(db,id,version,payload)),
     })
   } finally {db.close()}
 }

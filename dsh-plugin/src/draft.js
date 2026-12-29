@@ -1,4 +1,5 @@
 import {confidenceStops} from './lesson.js'
+import {formats} from './lesson-flow.js'
 
 const fresh=()=>({picks:[],dontKnow:false,thought:'',confidence:50,question:''})
 const storageWarning='浏览器无法暂存草稿，请在关闭前保存。'
@@ -29,7 +30,7 @@ function selection(old,picks) {
 function previewFields({card,value}) {
   const old=readCard(card)
   const {picks,dontKnow,confidence,thought,question}=value
-  return {题目:old?.stem,选择:selection(old,picks),状态:dontKnow?'我还不会':'',
+  return {题目:old?.stem,题型:value.format,选择:selection(old,picks),状态:dontKnow?'我还不会':'',
     把握度:confidence+'%',思路:thought,追问:question}
 }
 
@@ -84,11 +85,25 @@ function decode(raw) {
     else repaired=true
   }
   const card=typeof saved.card==='string'?saved.card:undefined
+  if(!card && formats.includes(saved.format) && Number.isSafeInteger(saved.formatFor)){
+    value.format=saved.format
+    value.formatFor=saved.formatFor
+  }
   return {value,raw,card,warning:repaired?'旧草稿有字段格式异常，已保留可用内容，请核对后再提交。':''}
 }
 
 function read(key) {
   try {return window.localStorage.getItem(key)??null} catch {return undefined}
+}
+
+// DSH can discard an empty native session and allocate a different ID
+// on the next visit. Scope only unsent opening messages by course. Never
+// move an existing v1 chat draft, including a damaged or conflicted one.
+export function lessonDraftKey(workspace,sessionId,question,opening,meta,unsaved) {
+  const scope=[workspace.workspaceId,workspace.path]
+  const key=JSON.stringify(['lh-draft-v1',...scope,sessionId,question??'chat'])
+  if(!opening || question!=null || unsaved?.has(key) || read(key)!==null)return key
+  return JSON.stringify(['lh-opening-v1',...scope,meta.directory,meta.intent,meta.topic])
 }
 
 // The ticket is an immutable snapshot, not a reference to the current React
@@ -146,6 +161,8 @@ export function openDraft(key,unsavedDrafts) {
         // selection and its "don't know" flag are one logical field.
         const fields=Object.keys(change)
         if('picks' in change || 'dontKnow' in change)fields.push('picks','dontKnow')
+        if('format' in change || 'thought' in change && (current.value.format || other.value.format))
+          fields.push('format','formatFor','thought')
         if(current.dirty || !other.raw || other.warning || other.card!==card ||
           fields.some(k=>JSON.stringify(current.value[k])!==JSON.stringify(other.value[k]))){
           publish({...current,value:{...current.value,...change},card,other})

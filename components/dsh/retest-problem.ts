@@ -1,20 +1,6 @@
 import { messageAnchorId, optionBadgeLetter, optionLetterAt, parsePracticeOptions, type RetestDetail, type RetestQuestion } from "@/src/core";
-
-export type RetestProblem = {
-	prompt: string;
-	after?: string;
-	choices: string[];
-	multiple: boolean;
-	bank?: boolean;
-	thinkFirst: boolean;
-	key?: number[];
-};
-
-/** Only hide standalone choices. A word bank, a missing passage or references
- * to the choices make blind recall a different (sometimes impossible) task. */
-function dependsOnOptions(stem: string) {
-	return /下列|如下|以下|下[面述]|上[面述]|各项|选出|选项|(?:哪|何)(?:个|一|几|些|种|项|组|条|句|对|段|类|款|位)|[是为]哪|说法|[对错]误?的是|不?(?:正确|合理|恰当|符合|成立|合适)的(?:是|有)|多选|不定项|判断题|正误|是非题|\b(?:which|following|below|above|choices?|options?|select|choose|true or false)\b/i.test(stem);
-}
+import { makeRetestProblem, type RetestProblem } from "./retest-core";
+export { retestResponse, type RetestProblem } from "./retest-core";
 
 export function retestProblem(detail: RetestQuestion): RetestProblem {
 	const parsed = detail.kind === "practice" && !detail.options?.length ? parsePracticeOptions(detail.question) : null;
@@ -27,10 +13,8 @@ export function retestProblem(detail: RetestQuestion): RetestProblem {
 	const key = detail.correct;
 	const reliable = !!detail.options?.length && key?.length && (multiple || key.length === 1) &&
 		new Set(key).size === key.length && key.every(i => Number.isInteger(i) && i >= 0 && i < choices.length);
-	const thinkFirst = choices.length > 1 && !multiple && parsed?.kind !== "bank" && !!prompt.trim() &&
-		!dependsOnOptions([detail.context, prompt, parsed?.afterOptions].join("\n"));
-	return { prompt, after: parsed?.afterOptions, choices, multiple, thinkFirst, key: reliable ? key : undefined,
-		...(parsed?.kind === "bank" ? { bank: true } : {}) };
+	return makeRetestProblem({ prompt, after: parsed?.afterOptions, choices, multiple, key: reliable ? key : undefined,
+		...(parsed?.kind === "bank" ? { bank: true } : {}) }, detail.context);
 }
 
 /** An explicit selection has a known index. Free recall is never marked
@@ -48,10 +32,6 @@ export function checkRetest(problem: RetestProblem, picks: number[], text: strin
 		if (matches[key[0]!] && matches.filter(Boolean).length === 1) return "correct";
 	}
 	return "compare";
-}
-
-export function retestResponse(problem: RetestProblem, selected: number[], text: string) {
-	return [...problem.choices.filter((_, i) => selected.includes(i)), text.trim()].filter(Boolean).join("\n");
 }
 
 export function retestSource({ course, messageId }: Pick<RetestDetail, "course" | "messageId">) {

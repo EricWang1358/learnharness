@@ -73,6 +73,7 @@ test('Discussion wraps focus only over the classroom and returns it after each c
   }
   await act(async()=>trigger.click())
   assert.ok(find('.discussion[aria-modal=true][role=dialog][aria-label="先问老师"]'))
+  assert.equal(find('.discussion .question-context .prose').textContent,'2+3？')
   assert.ok(find('.desk[inert]')&&find('aside[inert]'))
   const field=find('.discussion textarea'),first=find('.discussion .bar button'),resume=find('.discussion .actions button')
   assert.ok(active===field)
@@ -93,11 +94,13 @@ test('Discussion wraps focus only over the classroom and returns it after each c
   assert.equal(await key(resume,'Escape',{isComposing:true}),false)
   await resize(false)
   assert.equal(find('[inert],.discussion[aria-modal]'),null)
+  assert.equal(find('.discussion .question-context'),null)
   assert.equal(await key(first,'Tab',{shiftKey:true}),false)
   trigger.focus()
   assert.ok(active===trigger)
   await resize(true)
   assert.ok(active===field)
+  assert.equal(field.defaultValue,'请解释一下')
   assert.equal(await key(first,'Escape'),true)
   for(const selector of ['.discussion .bar button','.discussion .actions button']){
     assert.ok(active===trigger)

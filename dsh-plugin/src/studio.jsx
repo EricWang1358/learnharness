@@ -1,16 +1,24 @@
 import {Documents} from './documents.jsx'
 import React, {useState, useEffect, useSyncExternalStore, useMemo, useRef, useLayoutEffect} from 'react'
-import {ArrowUp, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardCheck, Download, ExternalLink, FileText, Folder, FolderOpen, FolderPlus, History, LibraryBig, NotebookPen, PanelLeft, Plus, Search, Square, X, Moon, Sun, ListChecks, RotateCcw, LoaderCircle, GraduationCap} from 'lucide-react'
+import {ChevronDown, ChevronLeft, CircleHelp, ClipboardCheck, Download, ExternalLink, FileText, Folder, FolderOpen, FolderPlus, History, LibraryBig, NotebookPen, PanelLeft, Plus, Search, X, Moon, Sun, ListChecks, LoaderCircle, GraduationCap} from 'lucide-react'
 import {LhMark} from '../../components/lh-mark.tsx'
-import {Question, Discussion, Record, submitKey} from './question.jsx'
-import {actionText, classroomStatus, learnerText, isSlash, lessonTitle, messages, notebook} from './lesson.js'
+import {Question, Discussion, Record} from './question.jsx'
+import {LessonComposer} from './lesson-composer.jsx'
+import {openingRequest} from './lesson-flow.js'
+import {CourseKinds} from './course-kinds.jsx'
+import {courseMatches,withCourseTitles} from './course-picker.js'
+import {PracticeLedger} from './retest.jsx'
+import {pendingReviewCount} from './retest.js'
+import questionSheet from './question-dock.css'
+import retestSheet from './retest.css'
+import {actionText, classroomStatus, learnerText, isSlash, messages, notebook} from './lesson.js'
 import {classroomProjection,withSharedPasses} from './classroom-projection.js'
 import {sameRows} from './message-rows.js'
-import {createReceipts,draftCard,draftRepair,draftVersions,openDraft,withSubmissionDeadline} from './draft.js'
-import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, originalLesson, desktopSurface, markUnverified} from './session.js'
+import {createReceipts,draftCard,draftRepair,draftVersions,lessonDraftKey,openDraft,withSubmissionDeadline} from './draft.js'
+import {checkSkill, checkModel, waitForModel, readCache, recent, stillOwned, writeCache, remember, renameLesson, originalLesson, desktopSurface, markUnverified} from './session.js'
 import {Prose} from './prose.jsx'
-import {SharedLesson, SharedAttempts, ReviewCorrections, useSharedLesson} from './synced.jsx'
-import {hasSync,localCourses,needsReview,sharedQuestion} from './sync.js'
+import {SharedLesson, ReviewCorrections, useSharedLesson} from './synced.jsx'
+import {hasSync,localCourses} from './sync.js'
 import {useAnswerExchange} from './answer-exchange.jsx'
 import {installAnswer,markSynced,matchesAnswer,reconcileSynced,sharedAnswer} from './plugin-answer-drafts.js'
 import sheet from './studio.css'
@@ -60,7 +68,7 @@ export function createStudio(ctx, require, Library) {
       ;(dialog || doc.body).append(host)
       const shadow=host.attachShadow({mode:'open'})
       const style=doc.createElement('style')
-      style.textContent=sheet+'\n'+exchangeSheet
+      style.textContent=[sheet,exchangeSheet,questionSheet,retestSheet].join('\n')
       const rootElement=doc.createElement('div')
       rootElement.className='lh-root'
       shadow.append(style,rootElement)
@@ -100,7 +108,7 @@ export function createStudio(ctx, require, Library) {
         // A click takes precedence immediately, even when it just returns
         // to this lesson, focuses another window or ultimately fails.
         cancelSwitch()
-        const id=target??info.sessionId
+        const id=target?.sessionId??info.sessionId
         if(target && id===activeId)return
         const intent={id,controller:new AbortController()}
         pending=intent
@@ -129,6 +137,8 @@ export function createStudio(ctx, require, Library) {
             })
             if(!current())return
             if(!meta || !stillOwned(ctx,info.workspace,id))throw Error('无法确认原课，请从 DSH 核对。')
+            if(meta.course!==target.course || (target.directory && meta.directory!==target.directory))
+              throw Error('课程目录已变更。请刷新课程列表，核对后再进入。')
             info={...info,sessionId:id,meta,action:null,initial:'',topic:'',models:ctx.modelDirectories.directoryFor(id)}
           }
           // Keep the displayed binding until the actual retained session is
@@ -156,7 +166,7 @@ export function createStudio(ctx, require, Library) {
           activeId=id
           previous?.release()
           docTitle(info.meta.course)
-          const switchTo=nextId=>generation===stamp && show(info,nextId)
+          const switchTo=row=>generation===stamp && show(info,row)
           root.render(<Boundary key={id+stamp} go={back} close={view.discard}>
             <Study {...info} binding={binding} Library={Library} view={view} receipts={receipts} unsavedDrafts={unsavedDrafts}
               close={view.discard} go={back} switchTo={switchTo} embedded={!!dialog}/>
@@ -232,8 +242,7 @@ function Models({directory,state,disabled,report}) {
   </div>
 }
 
-function Journal({asking,state,streaming,running,blocked,send,course,initial,shared}) {
-  const scroll=useRef(null)
+function Journal({scroll,asking,state,streaming,running,blocked,send,course,initial,shared}) {
   const follow=useRef(true)
   useLayoutEffect(()=>{
     const box=scroll.current
@@ -250,7 +259,7 @@ function Journal({asking,state,streaming,running,blocked,send,course,initial,sha
   const last=state.transcript.at(-1)
   return <main aria-label="课堂对话" className="journal" ref={scroll} onScroll={e=>{
     const el=e.currentTarget
-    follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<110
+    follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<(state.pending?16:110)
   }}>
     <div className="paper">
       {shared?.offline&&<p className="hint" role="status">暂时无法更新本机同步记录，原会话仍可使用。</p>}
@@ -269,22 +278,22 @@ function Journal({asking,state,streaming,running,blocked,send,course,initial,sha
           {showManual&&<button className="light" disabled={blocked} onClick={()=>void send('【转为题卡 #'+row.id+'】将上一条讲解作为本题。请等待我提交，先不提示答案。')}><ListChecks/>把这条当作题目</button>}
         </section>
       })}
-      {!state.transcript.length&&!running&&!shared?.value&&<div className="empty"><GraduationCap/><h2>{course}</h2><p>{initial?'选好 DSH 模型，即可开始上课。':'课堂对话会保留在 DSH 的原会话中。'}</p></div>}
+      {!state.transcript.length&&!running&&!shared?.value?.rows?.length&&!shared?.value?.progress&&!shared?.value?.plan&&<div className="empty"><GraduationCap/><h2>{course}</h2><p>{initial?'今天想学什么？':'课堂对话会保留在 DSH 的原会话中。'}</p></div>}
       {streaming&&<div className="teacher prose">{streaming}</div>}
       {running&&!streaming&&<div className="progress" role="status"><LoaderCircle className="spin"/>老师正在准备…</div>}
     </div>
   </main>
 }
 
+const WaitingGrade=React.createContext(null)
 function Supplement({q,blocked,send}){
-  return <button disabled={blocked} title={'补充批改 · '+q.stem}
-    onClick={()=>void send(actionText('补充批改',q))}><ClipboardCheck/>补充批改</button>
+  const waiting=React.useContext(WaitingGrade)===q.id
+  return <button disabled={blocked||waiting} title={'补充批改 · '+q.stem}
+    onClick={()=>void send(actionText('补充批改',q))}><ClipboardCheck/>{waiting?'等待补批':'补充批改'}</button>
 }
 
-function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,shared,attempts,misses,retry,canRetry}) {
+function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,shared,attempts,verified,practiceDrafts,retry,canRetry}) {
   const reviews=tab==='review'
-  const items=reviews?state.missed:state.questions
-  const other=reviews?misses:attempts
   return <main className="journal ledger"><div className="paper">
     <div className="bar"><h2>{reviews?'错题复测':tab==='notes'?'课堂笔记':'学习记录'}</h2>
       <button onClick={()=>setTab('class')}><ChevronLeft/>回到课堂</button></div>
@@ -300,25 +309,9 @@ function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,sha
     </Documents>:<>
       {!reviews&&<SharedLesson value={shared?.value}/>}
       <ReviewCorrections shared={shared} disabled={busy||!files.owned}/>
-      <p className="hint">{reviews?'选一条错题，让老师换个情境再考一次。':course+' · 已作答 '+(items.filter(q=>q.answer&&q.status!=='已跳过').length+attempts.filter(q=>q.grade!=='skipped').length)+' 题 · 待复测 '+(state.missed.length+misses.length)+' 题'}</p>
-      {reviews&&!state.pending&&<div className="actions"><button disabled={blocked}
-        onClick={()=>void send('请按本课的学习进度记录查找待复测的知识点，排除本会话已经复测通过的内容。换一个情境出一道复测题，没有记录请告诉我。')}>
-        <RotateCcw/>从学习进度中复测
-      </button></div>}
-      {state.pending&&reviews&&items.length>0&&<p className="hint">{state.pending.parent||state.parked ?
-        '正在复测，回到课堂答完这道题即可。' : '现在复测会暂存当前题和草稿，批改后自动回到原题。'}</p>}
-      {!items.length&&!other.length&&<div className="empty"><ClipboardCheck/><h3>{reviews?'本次会话暂无待复测的题':'还没有答题记录'}</h3><p>{reviews?'答错或选择「我还不会」的题会出现在这里。':'从课堂的第一道题开始。'}</p></div>}
-      {other.length>0&&reviews&&state.pending&&<p className="hint">答完当前题后即可复测同步错题。</p>}
-      <SharedAttempts items={other} review={reviews} retry={retry} disabled={!canRetry}/>
-      {items.slice().reverse().map(q=><article key={q.id}>
-        <Record q={q}/>
-        {q.answer&&<details><summary>我的答案与讲解</summary><p className="quoted">{learnerText(q.answer)}</p><Prose text={q.feedback}/></details>}
-        {q.status==='待批改'&&<Supplement q={q} blocked={blocked} send={send}/>}
-        {q.reopened ? <button className="primary" disabled={!canRetry} onClick={()=>void retry(sharedQuestion(q.reopened))}>
-          <RotateCcw/>{state.pending?'答完当前题后复测':'换题复测'}</button> : q.status==='待复测'&&!q.passed&&<button className="primary" disabled={blocked||!!state.parked||!!state.pending?.parent||!!state.awaiting}
-          onClick={()=>void send(actionText('复测',q,{pendingId:state.pending?.id}))}><RotateCcw/>
-          {state.pending?.parent||state.parked?'复测中':state.pending?'暂存当前题，先复测':'换题复测'}</button>}
-      </article>)}
+      <PracticeLedger state={state} shared={shared} verified={verified} attempts={attempts}
+        course={course} reviews={reviews} blocked={blocked} canRetry={canRetry} retry={retry}
+        send={send} setTab={setTab} drafts={practiceDrafts} Supplement={Supplement}/>
     </>}
   </div></main>
 }
@@ -355,7 +348,7 @@ function DraftConflict({ticket,disabled,resolve}) {
   </div>
 }
 
-function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded}) {
+function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded,catalogHints}) {
   const {session,eventSource}=binding
   const native=useStore(session)
   const journal=useMemo(()=>classroomProjection(eventSource),[eventSource])
@@ -369,7 +362,6 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const owned=stillOwned(ctx,workspace,sessionId)
   const shared=useSharedLesson(ctx,workspace,owned&&!history.hasMore,meta,sessionId,!!rows.length,revision,local.state)
   const attempts=shared?.value?.attempts||[]
-  const misses=attempts.filter(needsReview)
   const verified=shared?.revision===revision && !shared.value?.sourceUnconfirmed ? shared.value : undefined
   const state=useMemo(()=>withSharedPasses(local.state,verified?.passed,verified?.gradeStamp?verified.reopened:undefined),
     [local,verified])
@@ -386,7 +378,27 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const [sidebar,setSidebar]=useState(false)
   const [error,setError]=useState('')
   const [sending,setSending]=useState(null)
+  const [advanced,setAdvanced]=useState(null)
+  const [supplementReceipt,setSupplementReceipt]=useState(null)
+  const tail=rows.at(-1)
+  const waitingGrade=useMemo(()=>{
+    if(!tail||failure)return null
+    // An ACK can precede both the user row and the running flag. A
+    // terminal event after that row permits an explicit retry.
+    if(supplementReceipt?.after===tail.id)return supplementReceipt.id
+    if(tail.who!=='user')return null
+    const tag=/^【补充批改 #(\d+)】/u.exec(tail.text)
+    if(!tag)return null
+    for(let i=history.entries.length-1;i>=0;i--){
+      const event=history.entries[i].event
+      if(event?.seq===tail.id)break
+      if(event?.type==='turn/end')return null
+    }
+    return Number(tag[1])
+  },[tail,history,failure,supplementReceipt])
   const lessonKey=JSON.stringify([workspace.workspaceId,workspace.path,sessionId])
+  const journalRef=useRef(null)
+  const practiceDrafts=useMemo(()=>new Map(),[lessonKey])
   const receipt=useSyncExternalStore(receipts.subscribe,()=>receipts.get(lessonKey))
   const [asking,setAsking]=useState(false)
   const [writingChat,setWritingChat]=useState(false)
@@ -394,12 +406,15 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const setup=rows.length?'':unstarted
   const [folded,setFolded]=useState(false)
   const [filter,setFilter]=useState('')
+  const [kind,setKind]=useState('all')
+  const [catalog,setCatalog]=useState(catalogHints?.length?catalogHints:null)
   const [following,setFollowing]=useState(false)
   const [unavailable,setUnavailable]=useState(false)
   const [waiting,setWaiting]=useState(false)
   const lock=useRef(null)
   const lifetime=useRef(null)
-  const draftKey=JSON.stringify(['lh-draft-v1',workspace.workspaceId,workspace.path,sessionId,pending?.id??'chat'])
+  const draftKey=useMemo(()=>lessonDraftKey(workspace,sessionId,pending?.id,!!setup,meta,unsavedDrafts),
+    [workspace,sessionId,pending?.id,setup,meta,unsavedDrafts])
   const slot=useMemo(()=>openDraft(draftKey,unsavedDrafts),[draftKey,unsavedDrafts])
   const ticket=useSyncExternalStore(slot.subscribe,slot.getSnapshot)
   const card=useMemo(()=>draftCard(pending),[pending])
@@ -408,7 +423,8 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const repair=useMemo(()=>draftRepair(ticket,pending,card),[ticket,pending,card])
   const localFrozen=accepted || sending?.answerKey===draftKey || !!ticket.other
   function update(change) {
-    if(!frozen && lock.current?.answerKey!==draftKey && (!repair || 'picks' in change))slot.edit(change,card)
+    if(!frozen && lock.current?.answerKey!==draftKey && lock.current?.openingKey!==draftKey &&
+      (!repair || 'picks' in change))slot.edit(change,card)
   }
   // Queue acknowledgement and journal delivery can arrive in either order.
   // Only retire the original answer once both agree, even across a card change.
@@ -423,7 +439,10 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   },[sessionId])
   useEffect(()=>{setAsking(false)},[card,ticket.other])
   useEffect(()=>{
-    if(topic && !pending && !initial && !draft.thought && rows.length) update({thought:topic})
+    // A failed legacy decode can look like an empty editor. Preserve
+    // even the undecodable bytes until the learner chooses to edit.
+    if(topic && !pending && !initial && !draft.thought && rows.length &&
+      ticket.raw===null && !ticket.warning && !ticket.other && !ticket.dirty)update({thought:topic})
   },[])
   useEffect(()=>{
     if(!native.running) {setWaiting(false);return}
@@ -453,7 +472,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const exchangeable=supportsDrafts && !shared?.value?.sourceUnconfirmed &&
     (!pending || (!repair && !ticket.other && (!ticket.raw&&!ticket.warning || !!value)))
   const exchange=useAnswerExchange({
-    docked:true,preferPeer:!pending&&!busy&&!draft.thought&&!writingChat&&!ticket.other&&!approval,
+    docked:true,preferPeer:!pending&&!busy&&!draft.thought&&!draft.format&&!writingChat&&!ticket.other&&!approval,
     scope:JSON.stringify([lessonKey,meta.directory]),enabled:exchangeable,native:card,value,
     paused:localBlocked||asking||!!approval,
     rpc:command=>localCourses(ctx,workspace,{action:'answer-drafts',directory:meta.directory,
@@ -485,19 +504,39 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   },[supportsDrafts,shared?.value?.sourceUnconfirmed,lessonKey,state.questions,unsavedDrafts,receipt,sending])
   const room=useMemo(()=>ws&&owned?recent(ctx,ws,spaces.archivedSessionIds):[],[ws,owned,spaces.archivedSessionIds,sessionList])
   const spaceTitle=workspace.title==='default-workspace'?'默认工作区':workspace.title||workspace.path
-  const pendingList=room.filter(r=>r.course.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
+  // Request only summaries, never another lesson's messages. Older
+  // hosts can still display the names from their recent session list.
+  const fetchCatalog=owned&&hasSync(ctx)&&!catalog&&(!!filter.trim()||kind!=='all')
+  useEffect(()=>{
+    if(!fetchCatalog)return
+    const controller=new AbortController()
+    const {signal}=controller
+    void localCourses(ctx,workspace,{action:'list',sessionIds:[]},signal).then(list=>{
+      if(!signal.aborted&&Array.isArray(list))setCatalog(list)
+    }).catch(()=>{})
+    return ()=>controller.abort()
+  },[ctx,workspace,fetchCatalog])
+  const display=useMemo(()=>{
+    const active={sessionId,course:meta.course,directory:meta.directory}
+    const current=room.find(r=>r.sessionId===sessionId)
+    const lessons=current?room.map(r=>r===current?{...r,...active}:r):[active,...room]
+    const items=owned&&catalog?catalog:[]
+    return withCourseTitles(lessons,shared?.value?.directory===meta.directory?[...items,shared.value]:items)
+  },[sessionId,meta,room,catalog,owned,shared?.value])
+  const pendingList=display.filter(r=>courseMatches(r,filter,kind,workspace.path))
+  const due=useMemo(()=>pendingReviewCount(state,attempts,verified),[state,attempts,verified])
   function retry(text) {
     if(!setup)return send(text)
-    const next=setup.replace(/^本次主题：.*$/mu,'本次主题：'+JSON.stringify(text))
-    return send(next,undefined,{firstRetry:true})
+    return send(openingRequest(setup,text),undefined,{opening:true})
   }
-  async function send(text,question,{firstRetry=false,chat=false,queued=false}={}) {
+  async function send(text,question,{opening=false,chat=false,queued=false,advance=false}={}) {
     if(lock.current || (queued?localBlocked:blocked) || !text.trim() || slot.getSnapshot()!==ticket || receipts.get(lessonKey)?.key===draftKey)return false
     const supplement=/^【补充批改 #(\d+)】/u.exec(text)
+    if(supplement&&Number(supplement[1])===waitingGrade)return false
     const asked=question && text.startsWith('【先问老师 #')
     const answer=question && !asked
-    if(text!==setup && !firstRetry && isSlash(text)) {setError('课堂内容含有独立的斜杠指令，请删去该指令或在 DSH 会话中直接使用。');return false}
-    const flight={answerKey:answer?draftKey:null}
+    if(text!==setup && !opening && isSlash(text)) {setError('课堂内容含有独立的斜杠指令，请删去该指令或在 DSH 会话中直接使用。');return false}
+    const flight={answerKey:answer?draftKey:null,openingKey:opening?draftKey:null}
     lock.current=flight
     setSending(flight)
     setError('')
@@ -520,7 +559,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
         latestQuestion?.id!==pending?.id||latest.entries.at(-1)?.event?.seq!==before||
         (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
       checkModel(models.store.getSnapshot(),model.current)
-      if((question || chat) && (repair || !slot.ready(ticket)))throw Error('草稿已有变化，请核对后再提交。')
+      if((question || chat || opening || advance) && (repair || !slot.ready(ticket)))throw Error('草稿已有变化，请核对后再提交。')
     }
     const commit=async signal=>{
       if(!current())return
@@ -547,16 +586,21 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     }
     const deliver=()=>withSubmissionDeadline(parent,commit)
     try {
+      // A first turn can share one draft across two different blank
+      // sessions. Serialize it by workspace and directory, not by host ID.
+      const lane=opening?'lh-open:'+JSON.stringify([workspace.workspaceId,workspace.path,meta.directory]):'lh-send:'+sessionId
       const confirmed=window.navigator?.locks?.request?
-        await window.navigator.locks.request('lh-send:'+sessionId,{ifAvailable:true},held=>{
+        await window.navigator.locks.request(lane,{ifAvailable:true},held=>{
           if(!held)throw Error('另一窗口正在提交本课，请稍候。')
           return deliver()
         }):await deliver()
       if(!confirmed || !current() || !stillOwned(ctx,workspace,sessionId))return dispatched
-      if(setup && (text===setup || firstRetry)) {
+      if(advance)setAdvanced(rows.at(-1)?.id)
+      if(supplement)setSupplementReceipt({after:tail.id,id:Number(supplement[1])})
+      if(setup && (text===setup || opening)) {
         remember(workspace,meta,sessionId)
-        void session.rename(lessonTitle(meta.course)).catch(()=>{})
         setSetup('')
+        void renameLesson(session,meta.course)
       }
       if(answer)receipts.accept(lessonKey,{key:draftKey,id:question.id,text,card,slot,ticket})
       else if(asked||chat)slot.finish(ticket,asked?'question':'chat')
@@ -575,10 +619,6 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       if(current())setSending(null)
     }
   }
-  function submit(e) {
-    e.preventDefault()
-    if(!blocked&&!pending)void send(setup||draft.thought.trim(),undefined,{chat:!setup})
-  }
   async function stop() {
     try{const r=await session.cancel();if(!r.ok) throw Error()}catch{setError('请在 DSH 原会话中检查停止状态。')}
   }
@@ -591,9 +631,9 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     setTimeout(()=>URL.revokeObjectURL(url),15000)
   }
   function navigate(next){if(view.id===sessionId)view.cancelSwitch();setTab(next);setSidebar(false);setAsking(false)}
-  const changes=async id=>{
+  const changes=async row=>{
     navigate('class')
-    try { await switchTo(id) } catch(e){setError(e.message)}
+    try { await switchTo(row) } catch(e){setError(e.message)}
   }
   const alert=error || (!owned?'暂时无法确认课程归属，请检查 DSH 连接和工作区。':
     native.openState!=='open'?'DSH 会话连接中断，请重新连接后再试。':
@@ -604,7 +644,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
     approval?'DSH 正在等待你确认操作。请先查看命令和目标目录，再决定是否允许。':
     failure||ticket.warning||(checking?'正在核对共享课堂，草稿会保留在此窗口。':''))
   const navigation=[
-    ['library',LibraryBig,'全局课程'],['review',ListChecks,'错题复测',state.missed.length+misses.length],
+    ['library',LibraryBig,'全局课程'],['review',ListChecks,'错题复测',due],
     ['new',Plus,'新建课程'],['notes',NotebookPen,'课堂笔记'],['history',History,'学习记录',state.questions.length+attempts.length],
   ]
   const tools=[['class',GraduationCap,'课堂'],['review',ListChecks,'错题复测'],['history',History,'学习记录']]
@@ -633,12 +673,13 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       <div className="search-row">
         <span>课程</span><label><Search/><input aria-label="搜索课程" type="search" placeholder="搜索课程…" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
       </div>
+      <CourseKinds value={kind} onChange={setKind}/>
       <div className="courses" aria-label="最近上课">
-        {pendingList.map(r=><button key={r.sessionId} aria-current={r.sessionId===sessionId?'true':undefined} onClick={()=>void changes(r.sessionId)}>
-          <strong>{r.course}</strong>
+        {pendingList.map(r=><button key={r.sessionId} aria-current={r.sessionId===sessionId?'true':undefined} onClick={()=>void changes(r)}>
+          <strong title={r.directory}>{r.title||r.course}</strong>
           <small>{r.sessionId===sessionId?(pending?'等待回答':busy?'上课中':'当前课堂'):(r.detail||r.directory||'继续上课')}</small>
         </button>)}
-        {!pendingList.length&&filter&&<p className="hint">没有找到匹配的课程</p>}
+        {!pendingList.length&&(filter||kind!=='all')&&<p className="hint">没有找到匹配的课程</p>}
       </div>
       <div className="bottom-nav">
         <button onClick={go}><ExternalLink/>DSH 工作区</button>
@@ -670,8 +711,9 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       </div>}
       {ticket.other&&<DraftConflict ticket={ticket} disabled={busy||accepted}
         resolve={keep=>{slot.resolve(ticket,keep);setError('')}}/>}
+      <WaitingGrade.Provider value={waitingGrade}>
       {tab==='class'?<>
-        <Journal asking={asking} state={state} running={busy&&!asking&&!approval} streaming={asking?'':streaming} course={meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
+        <Journal scroll={journalRef} asking={asking} state={state} running={busy&&!asking&&!approval} streaming={asking?'':streaming} course={shared?.value?.title||meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
         <div className="dock">
           {exchange.panel}
           {waiting&&!approval&&<div className="waiting-note">可在原会话查看处理进度。<button onClick={go}>查看 DSH</button></div>}
@@ -679,37 +721,25 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
           {pending&&state.ungraded.length>0&&<div className="waiting-note" role="status">有 {state.ungraded.length} 道题待批改。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
           {shared?.value?.corrections?.some(r=>r.action==='pending')&&
             <div className="waiting-note" role="status">有历史复测需要核对。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
-          {pending?<Question key={card} q={pending} draft={draft} update={update} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
+          {pending?<Question journal={journalRef} key={card} q={pending} draft={draft} update={update} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
               repair={repair} conflictPending={!!ticket.other||exchangeBlocked}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
-            exchange.answering?null:<>
-            {!busy&&!setup&&rows.length>0&&<div className="shortcuts">
-              <button disabled={blocked} onClick={()=>void send('请接着上一段讲解继续，给我一道随堂题，先不显示答案。')}><ChevronRight/>继续学习</button>
-              <button disabled={blocked} onClick={()=>void send('请把刚才的难点换个例子讲，先不要出新题。')}><CircleHelp/>换个例子</button>
-              {state.ungraded.length===1&&<Supplement q={state.grading} send={send} blocked={blocked}/>}
-              {state.ungraded.length>1&&<button onClick={()=>navigate('history')}><ClipboardCheck/>选择补批题目（{state.ungraded.length}）</button>}
-            </div>}
-            <form className="chat" onSubmit={submit}>
-              {!setup&&<textarea rows="2" aria-label="课堂消息" maxLength={8000} readOnly={!!ticket.other} placeholder="提问、补充学习目标，或让老师继续…"
-                onFocus={()=>setWritingChat(true)} onBlur={()=>setWritingChat(false)}
-                value={draft.thought} onChange={e=>update({thought:e.target.value})} onKeyDown={e=>submitKey(e,submit)}/>}
-              <div className="quiz-actions"><span>↵ 提交 · ⇧↵ 换行</span>
-                {native.running?<button type="button" className="stop" onClick={stop}><Square/>停止</button>:
-                  <button type="submit" className="primary" disabled={blocked||(!setup&&!draft.thought.trim())}>
-                    {setup?(shared?.value?meta.intent==='续学'?'继续学习':meta.intent:'开始上课'):'发送'}<ArrowUp/>
-                  </button>}
-              </div>
-            </form>
-            </>}
+            !exchange.answering&&<LessonComposer state={state} setup={setup} meta={meta}
+              pauseAdvance={!!alert||advanced===rows.at(-1)?.id}
+              kind={shared?.value?.kind||display.find(r=>r.sessionId===sessionId)?.kind}
+              draft={draft} update={update} blocked={blocked} busy={busy} conflict={!!ticket.other||sending?.openingKey===draftKey} send={send}
+              navigate={navigate} running={native.running} stop={stop} setWritingChat={setWritingChat}
+              report={setError} Supplement={Supplement}/>}
           <div className="footnote"><span>{model.status==='loading'?'正在同步 DSH 模型…':embedded?'当前窗口课堂':'请保持 DSH 原页面开启'}</span>
             <Models directory={models} state={model} report={setError} disabled={!!busy}/>
           </div>
         </div>
       </>:tab==='library'||tab==='new'?
-        <Library key={tab} view={view} spaces={spaces} workspace={workspace} firstMode={tab==='new'?'new':'courses'} navigate={navigate}/>:
+        <Library key={tab} meta={meta} switchTo={switchTo} view={view} spaces={spaces} workspace={workspace} firstMode={tab==='new'?'new':'courses'} navigate={navigate}/>:
         <Ledger files={{ctx,workspace,sessionId,meta,owned}} tab={tab} setTab={navigate} state={state} course={meta.course} send={send} blocked={blocked||!!setup}
-          shared={shared} attempts={attempts} misses={misses} retry={retry} canRetry={!blocked&&!pending&&!state.awaiting&&!state.parked}
+          shared={shared} attempts={attempts} verified={verified} practiceDrafts={practiceDrafts} retry={retry} canRetry={!blocked&&!pending&&!state.awaiting&&!state.parked}
           download={download} busy={busy&&!approval} go={go}/>}
+      </WaitingGrade.Provider>
     </div>
     {discussing&&<Discussion modal={modal} q={pending} draft={draft} update={update} send={send} blocked={blocked}
       close={()=>setAsking(false)} state={state} streaming={streaming} busy={busy} running={native.running} stop={stop} go={go}/>}

@@ -1,6 +1,5 @@
 import React, {useEffect,useState} from 'react'
-import {RotateCcw} from 'lucide-react'
-import {hasSync, localCourses, sharedQuestion} from './sync.js'
+import {hasSync, localCourses} from './sync.js'
 import {matchesGrades,needsGradeCards} from './classroom-projection.js'
 import {Prose} from './prose.jsx'
 import {noteRecoveryNotice} from '../sync/notice.mjs'
@@ -35,14 +34,17 @@ export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,rev
           // Pin the decision to exactly the course version the learner saw.
           const decide=(serial,choice)=>load({action:'review-decision',serial,decision:choice,
             version:value.version,courseId:value.id})
+          const record=value?.originals && !value.sourceUnconfirmed ? retest=>load({action:'retest-record',retest,
+            version:value.version,courseId:value.id}) : undefined
           // A same-ID journal rewrite may change which local card a pass
           // refers to. A response only vouches for the replay it refreshed.
-          setSaved({key,value,decide,revision})
+          setSaved({key,value,decide,record,revision})
+          return value
         }
       }catch{
         if(signal.aborted || stamp!==generation)return
-        setSaved(last=>({key,value:last?.key===key?last.value:null,revision:last?.key===key?last.revision:undefined,offline:true,
-          warning:decision?'未能确认订正结果，请等待同步刷新后重新核对。':''}))
+        setSaved(last=>({key,value:last?.key===key?last.value:null,revision:last?.key===key?last.revision:undefined,
+          offline:true,reload:()=>load(),warning:decision?.action==='review-decision'?'未能确认订正结果，请等待同步刷新后重新核对。':''}))
         version=undefined
       }finally{if(stamp===generation){running=false;busy=false}}
     }
@@ -58,7 +60,8 @@ export function useSharedLesson(ctx,workspace,owned,meta,sessionId,committed,rev
       document.removeEventListener('visibilitychange',poll)
     }
   },[ctx,key,owned,committed,revision,local])
-  return owned && saved?.key===key ? saved : null
+  if(!owned || saved?.key!==key)return null
+  return saved.revision===revision?saved:{...saved,record:undefined}
 }
 
 export function ReviewCorrections({shared,disabled}){
@@ -98,7 +101,6 @@ export function ReviewCorrections({shared,disabled}){
 }
 
 const states={visited:'已学',current:'当前',upcoming:'待学'}
-const grades={correct:'正确',incorrect:'待复测',assisted:'有提示',unknown:'我还不会',weak:'待巩固',skipped:'已跳过',ungraded:'待批改'}
 const source={desktop:'桌面课堂',plugin:'DSH 课堂',notes:'课程笔记'}
 
 export function SharedLesson({value,expanded=false}){
@@ -135,17 +137,4 @@ export function SharedLesson({value,expanded=false}){
       </section>)}
     </>}
   </details></>
-}
-
-export function SharedAttempts({items,review,disabled,retry}){
-  return items.slice().reverse().map(q=><article key={q.id}>
-    <small>{source[q.channel]} · {q.review?.outcome==='independent'?'复测通过':grades[q.grade]}
-      {q.confidence!=null?' · 把握度 '+q.confidence+'%':''}</small>
-    <Prose text={q.question} passive/>
-    {q.options?.map((o,i)=><div key={i}>{String.fromCharCode(65+i)}. {o}</div>)}
-    {(q.answer||q.feedback||q.review?.answer)&&<details><summary>我的答案与讲解</summary>
-      {q.answer&&<p className="quoted">{q.answer}</p>}{q.feedback&&<Prose text={q.feedback} passive/>}
-      {q.review?.answer&&<p className="quoted">复测 · {q.review.answer}</p>}</details>}
-    {review&&<button className="primary" disabled={disabled} onClick={()=>void retry(sharedQuestion(q.id))}><RotateCcw/>换题复测</button>}
-  </article>)
 }

@@ -20,7 +20,7 @@ function store(value){
 
 // The real shipped studio and its shadow DOM. The native host deliberately
 // completes reads and retained bindings after their caller has cancelled.
-export async function fixture(t,{timers={},connection,viaLauncher=false}={}){
+export async function fixture(t,{timers={},connection,viaLauncher=false,locks}={}){
   const {window,document}=parseHTML('<!doctype html><html><body></body></html>')
   Object.defineProperty(document,'compatMode',{value:'CSS1Compat'})
   const create=document.createElement.bind(document)
@@ -50,6 +50,7 @@ export async function fixture(t,{timers={},connection,viaLauncher=false}={}){
     removeItem:key=>storage.delete(key),
   }
   const host={document,localStorage,__ModuleLoader__:{load:p=>{plugin=p}},addEventListener(){},removeEventListener(){}}
+  if(locks)host.navigator={locks}
   runInNewContext(script,{window:host,document,console,AbortController,setTimeout,clearTimeout,setInterval,clearInterval,...timers})
   const client=plugin.factory(key=>({'react':React,'react/jsx-runtime':jsx,'react-dom/client':dom})[key])
   apply({skills:{registerProvider:make=>{provider=make()}}})

@@ -25,4 +25,11 @@ export async function discoverLocalCourses(call,ws,output,ids,signal) {
 export function sharedQuestion(id) {
   return '【跨端复测 #'+id+'】请只针对本轮摘录中的所选错题换一个情境，使用「### 复测题 · 简答」等题头。先不要透露答案。没有完整题目时请让我重新选择，不要猜题。'
 }
-export const needsReview=q=>['incorrect','unknown','weak','assisted'].includes(q.grade) && q.review?.outcome!=='independent'
+// Main's picker classifies the latest review before the original miss. A
+// skipped retry remains available under 已跳过 and can be attempted later.
+export function reviewStatus({grade,review}) {
+  if(!['incorrect','unknown','weak','assisted','skipped'].includes(grade))return
+  if(review?.outcome==='independent')return 'passed'
+  return (review?review.outcome==='skipped':grade==='skipped')?'skipped':'pending'
+}
+export const needsReview=q=>reviewStatus(q)==='pending'

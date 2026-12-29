@@ -4,7 +4,7 @@ import {courseFromText, initialRequest, messages} from '../src/lesson.js'
 import {validBinding,validRoot} from '../src/course-files.js'
 import {digest,exerciseVersion,learningHeatmap,withBook,workspaceKey} from './store.mjs'
 import {createCatalog} from './catalog.mjs'
-import {activeSharedReview,lessonProjection,pluginSource} from './plugin.mjs'
+import {activeSharedReview,attemptSequence,lessonProjection,pluginSource} from './plugin.mjs'
 import {createSessionProjections} from './session-projections.mjs'
 import {teacherContext} from './context.mjs'
 
@@ -99,7 +99,7 @@ export function createSync(ctx,base) {
       })
     }
     const drafts=action==='answer-drafts'
-    requireValue((action==='view'||action==='review-decision'||drafts) && typeof directory==='string' &&
+    requireValue((action==='view'||action==='review-decision'||action==='retest-record'||drafts) && typeof directory==='string' &&
       validBinding({course:directory.split('/').at(-1),topic:'',directory}))
     const snap=sessionId ? await fromSession(ws,root,sessionId) : undefined
     signal?.throwIfAborted()
@@ -108,6 +108,7 @@ export function createSync(ctx,base) {
     requireValue(current.root===root && (!sessionId || own(registry,current.ws,sessionId)))
     return read(root,book=>{
       const id=snap ? publishPlugin(book,snap) : book.byPath(directory)
+      if(action==='retest-record')requireValue(id)
       if(!id)return null
       const sourceUnconfirmed=!!snap && !confirmedHash(snap)
       if(drafts){
@@ -120,6 +121,9 @@ export function createSync(ctx,base) {
       if(action==='review-decision'){
         requireValue(snap && !sourceUnconfirmed && payload.courseId===id && isId(payload.version))
         book.decide(id,payload.version,payload.serial,payload.decision)
+      }else if(action==='retest-record'){
+        requireValue(!sourceUnconfirmed && payload.courseId===id && payload.retest)
+        book.recordRetest(id,payload.version,payload.retest)
       }else{
         try{book.refreshNotes(id,directory)}catch{notesUnavailable=true}
         if(!sourceUnconfirmed && !notesUnavailable && payload.version && book.version(id)===payload.version)return {unchanged:true}
@@ -132,12 +136,15 @@ export function createSync(ctx,base) {
       const {reopened:withdrawals,...visible}=history
       const revoked=new Set(withdrawals?.map(q=>q.id))
       const reopened=[],cards=[]
-      if(snap && !sourceUnconfirmed && (revoked.size || Object.keys(history.reviews).length)){
-        const active=new Map(snap.attempts.map(q=>[q.id,q]))
-        for(const seq of snap.sequence.values()){
-          const id=digest(snap.source+'/q/'+seq)
-          const q=active.get(id)
-          if(!q)continue
+      // The client already has this session's answers. Only map native
+      // sequence numbers for original retriable exercises, never a variation
+      // or ungraded card. An absent map also identifies older hosts.
+      const originals={}
+      if(snap && !sourceUnconfirmed){
+        for(const q of snap.attempts){
+          const seq=attemptSequence(q),id=q.id
+          if(!Number.isSafeInteger(seq))continue
+          if(q.grade!=='correct' && q.grade!=='ungraded')originals[seq]=id
           if(history.reviews[id]?.outcome==='independent')passed.push(seq)
           else if(revoked.has(id))reopened.push({seq,id})
           else continue
@@ -153,7 +160,8 @@ export function createSync(ctx,base) {
         if(payload.includeGradeCards===true)visible.gradeCards=cards
       }
       if(reopened.length)visible.reopened=reopened
-      return {...visible,passed,answerDrafts:true,...(notesUnavailable && {notesUnavailable}),...(sourceUnconfirmed && {sourceUnconfirmed}),
+      return {...visible,passed,answerDrafts:true,...(!sourceUnconfirmed && {originals}),
+        ...(notesUnavailable && {notesUnavailable}),...(sourceUnconfirmed && {sourceUnconfirmed}),
         ...(snap && !sourceUnconfirmed && {corrections:book.corrections(id)})}
     })
   }

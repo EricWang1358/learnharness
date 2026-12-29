@@ -167,6 +167,12 @@ textarea::placeholder,.search-row input::placeholder{color:var(--sub);opacity:1}
 .chat{padding:6px;overflow:auto}
 .shortcuts{flex-wrap:wrap;gap:2px;margin-bottom:4px}
 .shortcuts button{color:var(--ds-muted);font-size:13px;padding:7px 8px}
+.lesson-formats{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
+.lesson-formats button[aria-pressed=true]{background:var(--ds-chosen);color:var(--ds-ink);font-weight:600}
+.lesson-topic{font-size:13px;line-height:1.55;color:var(--ds-muted);padding:4px 10px;max-height:10vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat textarea::placeholder{color:var(--sub);opacity:1}
+.study .journal:not(.ledger) .paper{width:min(100%,900px);margin-inline:auto}
+.journal .teacher .record{max-width:100%}
 .footnote{padding:8px 12px 0;justify-content:space-between;flex:none;min-width:0}
 .models{gap:6px;min-width:0}
 .models select{appearance:auto;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--foreground);max-width:320px;height:30px;min-width:0;padding:2px 8px;font:12px/1.35 "Segoe UI","Microsoft YaHei UI",sans-serif;text-overflow:ellipsis}
