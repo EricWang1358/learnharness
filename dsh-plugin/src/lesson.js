@@ -153,9 +153,9 @@ export function classroomStatus(entries, native) {
   if (!error && !end) return {}
   const brief = String(error || '')
   if (/quota|insufficient[_ ](?:balance|credit)|额度不足|额度耗尽|余额不足/i.test(brief))
-    return {failure:'当前模型额度不足。请切换下方的模型，再到 DSH 原会话查看未完成的消息。'}
+    return {failure:'当前模型额度不足。请在 DSH 原会话核对未完成的消息。',offerModel:true}
   if (/rate[ _-]?limit|too many requests|限流|请求过于频繁/i.test(brief))
-    return {failure:'模型请求过于频繁，请稍后再试，或切换下方的模型。'}
+    return {failure:'模型请求过于频繁，请稍后再试。',offerModel:true}
   if (/timed?\s*out|timeout|超时/i.test(brief))
     return {failure:'模型回复超时。请先在 DSH 查看这条消息的状态，避免重复提交。'}
   return {failure:'这轮对话未完成。请在 DSH 查看报错和排队消息，避免重复提交。'}

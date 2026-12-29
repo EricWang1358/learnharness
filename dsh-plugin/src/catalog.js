@@ -32,13 +32,13 @@ function response(value) {
 }
 
 export function courseCatalog(call,workspace,output) {
-  let courses=[], waiting=new Map(), legacy=false
+  let courses=[], waiting=new Map(), legacy=false, cachedFiles
   return async function read(ids,signal,fallback) {
     const full=ids!==undefined
     const candidates=full?[...new Set(ids)]:retryPage(waiting)
     const pending=full?new Map(candidates.map(id=>[id,batch])):new Map(waiting)
     let unconfirmed=full?false:legacy
-    let visible=courses, failures=[], disconnected=false,verifyNotes=full
+    let visible=courses, filePage=full&&!fallback?undefined:cachedFiles, failures=[], disconnected=false,verifyNotes=full
     try {
       await discoverLocalCourses(async(ws,page,signal)=>{
         const requested=page.sessionIds
@@ -57,7 +57,8 @@ export function courseCatalog(call,workspace,output) {
         for(const id of requested)pending.delete(id)
         const retryIds=full && unconfirmed ? requested : result.retryIds
         for(const id of retryIds)if(!pending.has(id))pending.set(id,batch)
-        visible=failures.length || pending.size ? union(fresh,visible) : fresh
+        if(failures.length || pending.size)visible=union(fresh,visible)
+        else {visible=fresh;filePage=undefined}
       },workspace,output,candidates,signal)
     }catch{
       signal.throwIfAborted()
@@ -79,24 +80,26 @@ export function courseCatalog(call,workspace,output) {
     if(notes)reasons.push(notes+' 处课程文件未能读取')
     const skipped=failures.filter(f=>f.kind==='session'&&!f.retryable).length
     if(skipped)reasons.push(skipped+' 个会话无法导入')
-    // Preserve the pre-sync file browser on hosts without a working RPC.
-    // Do not report a successful file scan as a complete shared catalog.
-    let more
-    if(disconnected && !visible.length && fallback){
+    // Keep the verified file page separate from the shared catalog. Polls
+    // keep its pagination without rereading files. Explicit scans can grow it.
+    if(fallback && (filePage || disconnected && !visible.length)){
       try{
         const files=await fallback()
-        if(files.status==='ready'){
-          visible=files.courses
-          more=files.more
-          reasons.push(...files.reasons)
-        }else if(files.message)reasons.push(files.message)
+        if(files.status==='ready')filePage=files
+        // Lost access or a different directory invalidates the file page,
+        // including its actions. A foreground poll cannot verify it again.
+        else if(files.invalidated)filePage={courses:[],reasons:[files.message]}
+        else if(files.message)reasons.push(files.message)
       }catch{ /* A failed fallback cannot erase the queued session IDs. */ }
     }
     signal.throwIfAborted()
     courses=visible
+    cachedFiles=filePage
     waiting=pending
     legacy=unconfirmed
-    return {status:'ready',courses,reasons,incomplete:!!reasons.length,more,
+    if(filePage)reasons.push(...filePage.reasons)
+    return {status:'ready',courses:filePage?union(courses,filePage.courses):courses,
+      reasons,incomplete:!!reasons.length,more:filePage?.more,
       autoRetry:disconnected || pending.size>0 || failures.some(f=>f.retryable)}
   }
 }

@@ -103,6 +103,54 @@ test('an in-place journal rebind cannot expose, send or clear the previous chat 
   assert.equal(field().value||field().defaultValue,'代数草稿')
 })
 
+test('manual refresh retains the chosen activity and topic only for the same course',async t=>{
+  let items=courses
+  const app=await fixture(t,{connection:catalog(()=>items)})
+  await click(byName(app.shadow.querySelector('aside nav'),'全局课程'))
+  const root=app.shadow.querySelector('.library')
+  const refresh=()=>click(byName(root,'刷新'))
+  const field=()=>root.querySelector('[name=topic]')
+  await click(root.querySelector('[aria-label="课程列表"] button'))
+  const retest=root.querySelector('[value="错题复测"]')
+  await act(async()=>{retest.checked=true;retest.click()})
+  await click(root.querySelector('.lh-disclosure'))
+  await act(async()=>{field().value='第三题的配方法';field().dispatchEvent(event('input'))})
+  assert.equal(root.querySelector('.lh-primary').textContent,'错题复测')
+  items=[{...courses[0],title:'二次方程'}]
+  await refresh()
+  assert.equal(root.querySelector('.lh-selected-title')?.textContent,'二次方程')
+  assert.equal(field()?.value||field()?.defaultValue,'第三题的配方法')
+  assert.equal(root.querySelector('.lh-primary').textContent,'错题复测')
+  items=[{...courses[0],directory:'归档/乙'}]
+  await refresh()
+  assert.equal(root.querySelector('.lh-action-panel'),null)
+  await click(root.querySelector('[aria-label="课程列表"] button'))
+  assert.equal(field(),null)
+  assert.equal(app.prompts.length,0)
+})
+
+test('membership changes during a failed resume defer one scan and reattach the foreground listener',async t=>{
+  let reads=0
+  const app=await fixture(t,{connection:catalog(()=>{reads++;return courses})})
+  await click(byName(app.shadow.querySelector('aside nav'),'全局课程'))
+  const root=app.shadow.querySelector('.library')
+  const gate=app.pause('乙')
+  await click(root.querySelector('ul[aria-label="最近上课"] button[title="乙"]'))
+  assert.ok(gate.signal)
+  for(const sessionIds of [['甲','乙'],['甲','乙','丙']]){
+    app.spaces.items[0]={...app.spaces.items[0],sessionIds}
+    await act(async()=>app.bindings.get('甲').eventSource.publish({}))
+    assert.equal(reads,1)
+  }
+  await act(async()=>gate.reject(Error('临时断线')))
+  assert.equal(reads,2)
+  assert.match(root.querySelector('[role=alert]').textContent,/临时断线/)
+  await act(async()=>document.dispatchEvent(event('visibilitychange')))
+  assert.equal(reads,3)
+  assert.equal(app.view.id,'甲')
+  assert.equal(app.prompts.length,0)
+})
+
 test('recent list churn preserves the selected topic only for the same catalog identity',async t=>{
   let items=courses
   const app=await fixture(t,{connection:catalog(()=>items)})

@@ -1,4 +1,5 @@
 import {learnerText} from './lesson.js'
+import {latestOutcome} from './lesson-flow.js'
 import {needsReview,reviewStatus} from './sync.js'
 import {reviewExercise} from './retest-source.js'
 
@@ -29,12 +30,7 @@ const syncedKey=q=>'synced/'+q.id
 // The in-class action belongs to the latest miss, not the first item of
 // the time-sorted ledger. Variations lead back to their original exercise.
 export function reviewTarget(state,attempts,shared){
-  // A missing field is a legacy projection. An explicit null means that
-  // the latest exercise has no confirmed outcome to act on.
-  if(state.lastOutcomeId===null)return null
-  const tail=state.questions.at(-1)
-  const last=state.lastOutcomeId===undefined||tail?.id===state.lastOutcomeId?tail:
-    state.questions.find(q=>q.id===state.lastOutcomeId)
+  const last=latestOutcome(state)
   if(last?.status!=='待复测'||last.passed)return null
   const root=last.parent==null?last:state.questions.find(q=>q.id===last.parent)
   if(!root)return null

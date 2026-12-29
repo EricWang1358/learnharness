@@ -533,6 +533,77 @@ test('discovery limits read concurrency to 4 and candidate count to 40', async t
   assert.match(app.get('.lh-notice').textContent, /前 40 个候选目录/)
 })
 
+for (const version of ['0.4.0-rc.1', '0.4.0-alpha.1']) {
+  for (const loss of ['moved','denied','missing']) test(version + ' cannot reopen a cached file course after verification failed: '+loss, async t => {
+    let lost=false
+    const app=mount(t,{
+      version,tab:true,sync:async()=>{throw Error('offline')},
+      workspaceFiles:{
+        async search(){
+          if(lost&&loss==='missing')return {ok:false,error:{code:'workspace-file/not-found'}}
+          return defaultSearch('DSHLearn')
+        },
+        async read(_,location){
+          if(lost&&loss==='denied')return {ok:false,error:{code:'permission/denied'}}
+          const rel=location.path?location.path.slice(workspace.path.length+1):location
+          return defaultRead(lost?'E:/Other':workspace.path,rel)
+        },
+      },
+    })
+    await flush()
+    app.clickRow('微积分')
+    app.click('.lh-disclosure')
+    app.input('topic','保留在原课内')
+    lost=true
+    app.clickButton('刷新')
+    await flush()
+    for(const foreground of [false,true]){
+      if(foreground)await act(async()=>app.document.dispatchEvent(new app.window.Event('visibilitychange')))
+      assert.equal(app.all('ul[aria-label="课程列表"] button').length,0)
+      assert.ok(!app.get('.lh-primary')||app.get('.lh-primary').disabled)
+      assert.match(app.get('.lh-notice').textContent,/不一致|权限|目录不可用/u)
+    }
+    assert.deepEqual(app.calls,[])
+    lost=false
+    app.clickButton('刷新')
+    await flush()
+    assert.equal(app.all('ul[aria-label="课程列表"] button').length,2)
+    assert.deepEqual(app.calls,[])
+  })
+  test(version + ' file fallback keeps pagination on focus and rechecks files only on explicit requests', async t => {
+    const matches = Array.from({ length: 73 }, (_, i) => courseMatches('DSHLearn', '课程' + i)).flat()
+    let scans = 0
+    const app = mount(t, {
+      version, tab: true, sync: async () => { throw Error('offline') },
+      workspaceFiles: {
+        async search() { scans++; return { ok: true, value: { matches } } },
+        async read(_, location) {
+          const path = location.path ? location.path.slice(workspace.path.length + 1) : location
+          return defaultRead(workspace.path, path)
+        },
+      },
+    })
+    const count = () => app.all('ul[aria-label="课程列表"] button').length
+    const more = () => app.all('button').some(b => b.textContent === '加载更多课程')
+    await flush()
+    assert.equal(count(), 40)
+    assert.ok(more())
+    await act(async () => app.document.dispatchEvent(new app.window.Event('visibilitychange')))
+    assert.equal(scans, 1)
+    assert.ok(more())
+    assert.match(app.get('.lh-notice').textContent, /前 40 个候选目录/)
+    app.clickButton('刷新')
+    await flush()
+    assert.equal(scans, 2)
+    app.clickButton('加载更多课程')
+    await flush()
+    assert.equal(scans, 3)
+    assert.equal(count(), 73)
+    assert.ok(!more())
+    assert.deepEqual(app.calls, [])
+  })
+}
+
 test('unrelated re-renders do not trigger duplicate scans', async t => {
   const app = mount(t, { tab: true })
   await flush()

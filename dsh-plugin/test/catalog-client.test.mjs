@@ -60,6 +60,28 @@ test('File fallback cannot conceal a catalog outage. Recovery replaces fallback 
   assert.deepEqual(calls,[['a'],['a']])
 })
 
+test('file pagination survives a failed read until the shared catalog fully recovers',async()=>{
+  let stage=0
+  const read=courseCatalog(async()=>{
+    if(!stage)throw Error('offline')
+    return result([item('math')],stage===1?['a']:[])
+  },{},'DSHLearn')
+  const page={status:'ready',courses:[{directory:'DSHLearn/math'},{directory:'DSHLearn/art'}],
+    reasons:['仅检查了前 40 个候选目录'],more:true}
+  await read(['a'],signal,async()=>page)
+  const failed=await read(['a'],signal,async()=>({status:'error',message:'未完成读取'}))
+  assert.ok(failed.more)
+  assert.match(failed.reasons.join(' '),/未完成读取/)
+  stage=1
+  const partial=await read(undefined,signal)
+  assert.deepEqual(ids(partial),['math',undefined])
+  assert.ok(partial.more)
+  stage=2
+  const recovered=await read(undefined,signal)
+  assert.deepEqual(ids(recovered),['math'])
+  assert.ok(!recovered.more && !recovered.incomplete)
+})
+
 test('A cancelled response cannot replace a newer catalog, forward a failed ID or copy course contents into diagnostics',async()=>{
   const stale=new AbortController()
   let release

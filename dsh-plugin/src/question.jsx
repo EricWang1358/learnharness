@@ -18,6 +18,20 @@ function plainKey(e) {
   return !claimedKey(e) && !e.metaKey && !e.ctrlKey && !e.shiftKey
 }
 
+// A restored inline lesson starts on its dialog. Removing the last editor
+// (or the previous question) can instead leave the browser on document.body.
+// Only plain digits may start a selection from these two idle positions.
+function idleClassroomKey(dock,target,digit) {
+  const doc=dock.ownerDocument,root=dock.getRootNode()
+  if(doc.activeElement!==target||root.activeElement)return false
+  if(doc===window.document){
+    const dialog=root.host?.closest('dialog')
+    if(!digit||!dialog?.open||(target!==dialog&&target!==doc.body)||doc.querySelectorAll('dialog[open]').length!==1)return false
+  }else if(target!==doc.body||doc.querySelector('dialog[open]'))return false
+  return !root.querySelector('dialog[open],[role=dialog],[role=menu],[role=listbox]')&&
+    !root.querySelector('.scrim')?.getClientRects?.().length
+}
+
 export function submitKey(e, submit) {
   if (e.key==='Enter' && (!e.shiftKey || e.ctrlKey || e.metaKey) && !claimedKey(e)) {
     e.preventDefault()
@@ -77,11 +91,12 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
       const el=e.composedPath()[0],row=el.closest?.('[data-kbdrow]')
       // Course pickers, the model selector, another engine's answer dock
       // and overlays all share this shadow tree. They own their own keys.
-      if(!dock.current.contains(el)&&!journal?.current?.contains(el)&&(doc===window.document||el!==doc.body))return
+      const digit=/^[1-9]$/.test(e.key)
+      if(!dock.current.contains(el)&&!journal?.current?.contains(el)&&!idleClassroomKey(dock.current,el,digit))return
       if(!row&&el.closest?.('input,textarea,select,a,button,summary,[contenteditable],[role=dialog]'))return
       const rows=[...dock.current.querySelectorAll('[data-kbdrow]')]
       const idx=rows.indexOf(row)
-      if (/^[1-9]$/.test(e.key)) {
+      if (digit) {
         // A text answer has no numbered rows. During draft review a digit
         // may pick a real option, never acknowledge via "I don't know".
         if (!q.choices.length || (conflict && Number(e.key)>q.choices.length)) return
@@ -164,13 +179,12 @@ export function Question({q,draft,update,blocked,send,asking,setAsking,running,s
   </section>
 }
 
-export function Discussion({q,draft,update,send,blocked,close,state,streaming,busy,running,stop,go,modal,error}) {
+export function Discussion({q,draft,update,send,blocked,close,state,streaming,busy,running,stop,go,modal,warning,approval}) {
   const end=useRef(null)
   const panel=useRef(null)
   const field=useRef(null)
   const [reading,setReading]=useState(false)
   const canSend=!blocked&&!!draft.question.trim()
-  const warning=modal&&error
   const turns=state.transcript.filter(row=>row.hintFor===q.id)
   useLayoutEffect(()=>{
     if(!reading)end.current.scrollTop=end.current.scrollHeight
@@ -232,7 +246,7 @@ export function Discussion({q,draft,update,send,blocked,close,state,streaming,bu
         value={draft.question} onChange={e=>update({question:e.target.value})} onKeyDown={e=>submitKey(e,submit)}/>
       <div className="actions">
         <button type="button" onClick={close}>继续答题</button>
-        {(busy||warning)&&<button type="button" onClick={go}>查看 DSH</button>}
+        {(busy||warning)&&<button type="button" onClick={go}>{approval?'去 DSH 确认':'查看 DSH'}</button>}
         {running?<button key="stop" type="button" className="stop" onClick={stop}>停止</button>:
           <button key="send" type="submit" className="primary" disabled={!canSend}>发送追问</button>}
       </div>

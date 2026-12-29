@@ -177,13 +177,14 @@ function HistoryItem({row,open,Supplement,...actions}){
   </article>
 }
 
-export function PracticeLedger({reviews,...props}){
-  return <LedgerBody key={reviews?'review':'history'} reviews={reviews} {...props}/>
+export function PracticeLedger({reviews,ledgerTarget,...props}){
+  const initialTab=reviews?'pending':ledgerTarget==='ungraded'?'ungraded':'all'
+  return <LedgerBody key={initialTab} initialTab={initialTab} reviews={reviews} reviewKey={reviews?ledgerTarget:null} {...props}/>
 }
 
-function LedgerBody({state,shared,verified,attempts,course,reviews,reviewKey,drafts,setTab,...actions}){
+function LedgerBody({state,shared,verified,attempts,course,reviews,reviewKey,initialTab,drafts,setTab,...actions}){
   const [filter,change]=useState(initial)
-  const [tab,select]=useState(reviews?'pending':'all')
+  const [tab,select]=useState(initialTab)
   const [chosen,choose]=useState()
   const rows=useMemo(()=>ledgerRows(state,attempts,verified),[state,attempts,verified])
   const matches=useMemo(()=>filterRows(rows,{...filter,course}),[rows,filter,course])
@@ -198,7 +199,11 @@ function LedgerBody({state,shared,verified,attempts,course,reviews,reviewKey,dra
   const retry=verified && chosen===undefined && requested?.native?.sharedRetry
   const target=(retry && selected.find(q=>!q.native && !q.ambiguous && q.id===retry)) || requested
   const [page,move]=useState(0)
-  const targetIndex=target?selected.indexOf(target):-1
+  // Newer shared answers can fill the first page, but only this classroom
+  // can ask for a missing grade. Keep the ordering and follow its page
+  // until the learner filters, selects an exercise or turns the page.
+  const targetIndex=target?selected.indexOf(target):
+    initialTab==='ungraded'&&chosen===undefined?selected.findIndex(q=>q.native):-1
   const last=Math.max(0,Math.ceil(selected.length/pageSize)-1)
   const offset=(targetIndex>=0?Math.floor(targetIndex/pageSize):Math.min(page,last))*pageSize
   const shown=selected.slice(offset,offset+pageSize)

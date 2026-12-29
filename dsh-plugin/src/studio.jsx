@@ -305,7 +305,7 @@ function Supplement({q,blocked,send}){
     onClick={()=>void send(actionText('补充批改',q))}><ClipboardCheck/>{waiting?'等待补批':'补充批改'}</button>
 }
 
-function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,shared,attempts,verified,practiceDrafts,retry,canRetry,retrying,reviewKey}) {
+function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,shared,attempts,verified,practiceDrafts,retry,canRetry,retrying,ledgerTarget}) {
   const reviews=tab==='review'
   return <main className="journal ledger"><div className="paper">
     <div className="bar"><h2>{reviews?'错题复测':tab==='notes'?'课堂笔记':'学习记录'}</h2>
@@ -322,7 +322,7 @@ function Ledger({files,state,tab,setTab,course,send,blocked,download,busy,go,sha
     </Documents>:<>
       {!reviews&&<SharedLesson value={shared?.value}/>}
       <ReviewCorrections shared={shared} disabled={busy||!files.owned}/>
-      <PracticeLedger state={state} shared={shared} verified={verified} attempts={attempts} reviewKey={reviewKey}
+      <PracticeLedger state={state} shared={shared} verified={verified} attempts={attempts} ledgerTarget={ledgerTarget}
         course={course} reviews={reviews} blocked={blocked} canRetry={canRetry} retry={retry} retrying={retrying}
         send={send} setTab={setTab} drafts={practiceDrafts} Supplement={Supplement}/>
     </>}
@@ -388,7 +388,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
   const verified=shared?.revision===revision && !shared.value?.sourceUnconfirmed ? shared.value : undefined
   const state=useMemo(()=>withSharedPasses(local.state,verified?.passed,verified?.gradeStamp?verified.reopened:undefined),
     [local,verified])
-  const {approval, failure}=useMemo(()=>classroomStatus(snapshot.history.entries,native),[snapshot,native])
+  const {approval,failure,offerModel}=useMemo(()=>classroomStatus(snapshot.history.entries,native),[snapshot,native])
   useEffect(()=>{
     if(!owned || history.hasMore || native.historyLoadStatus==='error')return
     if(failure && !rows.length) markUnverified(ctx,workspace,sessionId)
@@ -398,7 +398,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
   const [theme,setTheme]=useState(defaultTheme)
   const [chart,setChart]=useState(false)
   const [tab,setTab]=useState(action==='错题复测'?'review':action==='整理课堂笔记'?'notes':'class')
-  const [reviewKey,setReviewKey]=useState(null)
+  const [ledgerTarget,setLedgerTarget]=useState(null)
   const [sidebar,setSidebar]=useState(false)
   const [error,setError]=useState('')
   const [sending,setSending]=useState(null)
@@ -507,6 +507,9 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
   },[native.loadingOlder,history.hasMore,history.entries[0]?.event?.seq,native.historyLoadStatus])
 
   const busy=!!sending||following||native.running||!!native.pendingSubmissions.length||native.awaitingFirstTurn
+  // A failed turn can arrive before the send receipt. Keep the submit
+  // guard until the receipt settles, but stop showing reply progress now.
+  const responding=busy&&!approval&&!failure&&owned&&native.openState==='open'
   const localBlocked=!!(busy || accepted || confirming || awaitingAction?.retest || ticket.other || !owned || native.openState!=='open'||native.removed||history.hasMore||
     model.routable!==true||model.status==='selecting'||model.pending)
   // Older hosts do not advertise the exchange. Never upload a v1 draft
@@ -720,7 +723,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
   }
   function navigate(next,key=null){
     if(view.id===sessionId)view.cancelSwitch()
-    setReviewKey(next==='review'&&typeof key==='string'?key:null)
+    setLedgerTarget((next==='review'||next==='history')&&typeof key==='string'?key:null)
     setTab(next)
     setSidebar(false)
     setAsking(false)
@@ -729,22 +732,23 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
     navigate('class')
     try { await switchTo(row) } catch(e){setError(e.message)}
   }
+  const study=useRef(null)
+  const discussing=!!pending&&asking&&!ticket.other&&tab==='class'
+  const modal=useDiscussionOverlay(study,discussing)
+  const modelHelp=modal?'点「继续答题」后，可在课堂底部切换模型。':'可在课堂底部切换模型。'
   const alert=error || (!owned?'暂时无法确认课程归属，请检查 DSH 连接和工作区。':
     native.openState!=='open'?'DSH 会话连接中断，请重新连接后再试。':
-    model.routable===false?'请在 DSH 设置中配置模型，或在下方选择可用模型。':
+    model.routable===false?'请在 DSH 设置中配置模型。'+modelHelp:
     model.status==='error'?'DSH 模型目录加载失败。':
     native.historyLoadStatus==='error'||unavailable?'较早的记录未读全，请从原会话重开课堂。':
     history.hasMore?'正在恢复课堂记录…':
     approval?'DSH 正在等待你确认操作。请先查看命令和目标目录，再决定是否允许。':
-    failure||ticket.warning||(checking?'正在核对共享课堂，草稿会保留在此窗口。':''))
+    failure?failure+(offerModel?modelHelp:''):ticket.warning||(checking?'正在核对共享课堂，草稿会保留在此窗口。':''))
   const navigation=[
     ['library',LibraryBig,'全局课程'],['review',ListChecks,'错题复测',due],
     ['new',Plus,'新建课程'],['notes',NotebookPen,'课堂笔记'],['history',History,'学习记录',state.questions.length+attempts.length],
   ]
   const tools=[['class',GraduationCap,'课堂'],['review',ListChecks,'错题复测'],['history',History,'学习记录']]
-  const study=useRef(null)
-  const discussing=!!pending&&asking&&!ticket.other&&tab==='class'
-  const modal=useDiscussionOverlay(study,discussing)
   return <div ref={study} className={['study',sidebar?'show-side':'',folded?'folded':'',asking?'asking':''].join(' ')} data-tone={theme}>
     {chart&&<HeatmapDialog key={workspace.workspaceId} workspaces={[workspace]} current={workspace.workspaceId}
       call={(ws,params,signal)=>localCourses(ctx,ws,params,signal)} theme={theme} close={()=>setChart(false)}/>}
@@ -798,7 +802,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
         <button title="查看 DSH 会话" onClick={go}><ExternalLink/><span>原会话</span></button>
         <button title="课堂笔记" onClick={()=>navigate(tab==='notes'?'class':'notes')}><FileText/>{tab==='notes'?'课堂':'笔记'}</button>
       </div>
-      {alert&&<div className="notice" role="alert"><span>{alert}</span>
+      {alert&&!modal&&<div className="notice" role="alert"><span>{alert}</span>
         <button onClick={go}>{approval?'去 DSH 确认':'打开 DSH'}</button>
         {(model.routable!==true||model.status==='error')&&<button onClick={()=>void models.load().catch(()=>{})}>刷新模型</button>}
         {error&&<button aria-label="关闭提示" onClick={()=>setError('')}><X/></button>}
@@ -807,7 +811,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
         resolve={keep=>{slot.resolve(ticket,keep);setError('')}}/>}
       <WaitingGrade.Provider value={waitingGrade}>
       {tab==='class'?<>
-        <Journal scroll={journalRef} asking={asking} state={state} running={busy&&!asking&&!approval} streaming={asking?'':streaming} course={shared?.value?.title||meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
+        <Journal scroll={journalRef} asking={asking} state={state} running={responding&&!asking} streaming={asking?'':streaming} course={shared?.value?.title||meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
         <div className="dock">
           {exchange.panel}
           {topicNotice&&(topicNotice.unsaved||topicNotice.card===card)&&<div className="waiting-note" role="status">
@@ -819,7 +823,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
           </div>}
           {waiting&&!approval&&<div className="waiting-note">可在原会话查看处理进度。<button onClick={go}>查看 DSH</button></div>}
           {state.parked&&<div className="waiting-note" role="status">原题和草稿已暂存，复测批改后自动恢复。</div>}
-          {pending&&state.ungraded.length>0&&<div className="waiting-note" role="status">有 {state.ungraded.length} 道题待批改。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
+          {pending&&state.ungraded.length>0&&<div className="waiting-note" role="status">有 {state.ungraded.length} 道题待批改。<button onClick={()=>navigate('history','ungraded')}>查看学习记录</button></div>}
           {shared?.value?.corrections?.some(r=>r.action==='pending')&&
             <div className="waiting-note" role="status">有历史复测需要核对。<button onClick={()=>navigate('history')}>查看学习记录</button></div>}
           {pending?exchange.receipt?(native.running?<button type="button" className="stop" onClick={stop}>停止</button>:null):
@@ -838,12 +842,12 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,practiceDrafts,w
         </div>
       </>:tab==='library'||tab==='new'?
         <Library key={tab} meta={meta} switchTo={switchTo} view={view} spaces={spaces} workspace={workspace} firstMode={tab==='new'?'new':'courses'} navigate={navigate}/>:
-        <Ledger files={{ctx,workspace,sessionId,meta,owned}} tab={tab} setTab={navigate} state={state} course={meta.course} send={send} blocked={blocked||!!setup} reviewKey={reviewKey}
+        <Ledger files={{ctx,workspace,sessionId,meta,owned}} tab={tab} setTab={navigate} state={state} course={meta.course} send={send} blocked={blocked||!!setup} ledgerTarget={ledgerTarget}
           shared={shared} attempts={attempts} verified={verified} practiceDrafts={practiceDrafts} retry={retry} retrying={awaitingAction?.retest} canRetry={!blocked&&!pending&&!state.awaiting&&!state.parked}
           download={download} busy={busy&&!approval} go={go}/>}
       </WaitingGrade.Provider>
     </div>
-    {discussing&&<Discussion modal={modal} error={error} q={pending} draft={draft} update={update} send={send} blocked={blocked}
-      close={()=>setAsking(false)} state={state} streaming={streaming} busy={busy} running={native.running} stop={stop} go={go}/>}
+    {discussing&&<Discussion modal={modal} warning={modal&&alert} approval={approval} q={pending} draft={draft} update={update} send={send} blocked={blocked}
+      close={()=>setAsking(false)} state={state} streaming={streaming} busy={responding} running={native.running} stop={stop} go={go}/>}
   </div>
 }

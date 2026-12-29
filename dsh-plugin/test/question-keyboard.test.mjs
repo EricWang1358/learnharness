@@ -32,6 +32,51 @@ async function question(t,content,legacy=false) {
   return {...app,find,click,press}
 }
 
+test('digits work before clicking a restored card and after the old editor leaves focus on body',async t=>{
+  const h=await question(t,choice)
+  const dialog=h.shadow.host.closest('dialog')
+  // LinkeDOM's showModal shim sets .open but does not reflect it or manage focus.
+  dialog.setAttribute('open','')
+  let active=dialog
+  Object.defineProperty(document,'activeElement',{configurable:true,get:()=>active})
+  const selected=()=>h.find('.quiz [aria-checked=true]')?.getAttribute('aria-label')
+  await h.press(dialog,'2')
+  assert.equal(selected(),'B 28')
+  active=document.body
+  await h.press(document.body,'1')
+  assert.equal(selected(),'A 11')
+  assert.equal(h.prompts.length,0)
+})
+
+test('idle classroom digits cannot escape from other controls, nested dialogs or another host layer',async t=>{
+  const h=await question(t,choice)
+  const dialog=h.shadow.host.closest('dialog')
+  dialog.setAttribute('open','')
+  let active=document.body
+  Object.defineProperty(document,'activeElement',{configurable:true,get:()=>active})
+  for(const mods of [{repeat:true},{isComposing:true},{keyCode:229},{altKey:true},{shiftKey:true},{metaKey:true},{ctrlKey:true}])
+    await h.press(document.body,'2',mods)
+  for(const el of [h.find('.courses button'),h.find('input[type=search]'),h.find('#lh-answer'),h.find('.quiz-actions button')]){
+    await h.press(el,'2')
+    active=el
+    await h.press(document.body,'2')
+    active=document.body
+  }
+  active=document.body
+  for(const mount of [document.body,h.shadow]){
+    const other=mount.appendChild(document.createElement('dialog'))
+    other.setAttribute('open','')
+    await h.press(document.body,'2')
+    other.remove()
+  }
+  const menu=h.shadow.appendChild(document.createElement('div'))
+  menu.setAttribute('role','menu')
+  await h.press(document.body,'2')
+  menu.remove()
+  assert.equal(h.localStorage.getItem(key),null)
+  assert.equal(h.prompts.length,0)
+})
+
 test('choosing a directory allows submission without promoting the option to a host command',async t=>{
   const {find,click,prompts,pause}=await question(t,'### 随堂题 · 单选\n哪个是系统日志通常所在的顶级目录？\nA. /var\nB. /opt')
   await click('.quiz [data-kbdrow="0"]')
