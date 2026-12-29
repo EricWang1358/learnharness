@@ -2,6 +2,10 @@ import type { Attempt, History, Review, Submission, Summary } from "./schema.mjs
 import type { DraftCommand, DraftList, DraftMutation, DraftNative, DraftResult } from "./answer-drafts.mjs";
 
 export const reviewBatchSize: number;
+export function learningHeatmap(root: string, base?: string): {
+  today: string; zone: string; ignored: number;
+  hours: { day: string; hour: number; channel: "desktop" | "plugin"; total: number; correct: number; ungraded: number }[];
+};
 export function validReview(value: unknown): value is Review;
 
 export interface Book {

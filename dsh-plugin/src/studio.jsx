@@ -14,6 +14,8 @@ import {hasSync,localCourses,needsReview,sharedQuestion} from './sync.js'
 import {useAnswerExchange} from './answer-exchange.jsx'
 import {installAnswer,markSynced,matchesAnswer,reconcileSynced,sharedAnswer} from './plugin-answer-drafts.js'
 import sheet from './studio.css'
+import {Grid2X2} from 'lucide-react'
+import {HeatmapDialog} from './heatmap-dialog.jsx'
 
 function useStore(store) {
   return useSyncExternalStore(fn=>store.subscribe(fn),()=>store.getSnapshot())
@@ -378,6 +380,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   },[owned,history.hasMore,native.historyLoadStatus,failure,rows.length===0,sessionId])
   const pending=state.pending
   const [theme,setTheme]=useState(defaultTheme)
+  const [chart,setChart]=useState(false)
   const [tab,setTab]=useState(action==='错题复测'?'review':action==='整理课堂笔记'?'notes':'class')
   const [sidebar,setSidebar]=useState(false)
   const [error,setError]=useState('')
@@ -606,6 +609,8 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
   const discussing=!!pending&&asking&&!ticket.other&&tab==='class'
   const modal=useDiscussionOverlay(study,discussing)
   return <div ref={study} className={['study',sidebar?'show-side':'',folded?'folded':'',asking?'asking':''].join(' ')} data-tone={theme}>
+    {chart&&<HeatmapDialog key={workspace.workspaceId} workspaces={[workspace]} current={workspace.workspaceId}
+      call={(ws,params,signal)=>localCourses(ctx,ws,params,signal)} theme={theme} close={()=>setChart(false)}/>}
     {sidebar&&<button inert={modal} className="scrim" onClick={()=>setSidebar(false)} aria-label="关闭课程菜单"/>}
     <aside inert={modal}>
       <div className="brand">
@@ -619,7 +624,9 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,workspace,sessio
       </div>
       <button className="path" title={meta.directory} onClick={()=>navigate('notes')}>{meta.directory}</button>
       <nav>{navigation.map(([id,Icon,name,n])=><button key={id} aria-current={tab===id?'page':undefined} onClick={()=>navigate(id)}>
-        <Icon/>{name}{n>0&&<span>{n}</span>}</button>)}</nav>
+        <Icon/>{name}{n>0&&<span>{n}</span>}</button>)}
+        {hasSync(ctx)&&<button type="button" data-testid="dsh-heatmap" onClick={()=>setChart(true)}><Grid2X2/>学习热力图</button>}
+      </nav>
       <div className="search-row">
         <span>课程</span><label><Search/><input aria-label="搜索课程" type="search" placeholder="搜索课程…" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
       </div>

@@ -3,17 +3,21 @@ import { DshPicker } from "./picker";
 import { useUiLanguage, useUiText } from "../ui-language";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Bot, CirclePlus, FolderOpen, FolderPlus, LibraryBig, ListChecks, Network, Search, PanelsTopLeft, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bot, CirclePlus, FolderOpen, FolderPlus, Grid2X2, LibraryBig, ListChecks, Network, Search, PanelsTopLeft, X } from "lucide-react";
 import type { ChatListItem, LegacyCourse } from "@/src/core";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 import { Hint } from "@/components/ui/hint";
+import { LearningHeatmap } from "../../dsh-plugin/src/learning-heatmap.jsx";
+import "../../dsh-plugin/src/learning-heatmap.css";
 
 export function WorkspaceNav() {
 	const uiText = useUiText();
 	const w = useWorkspace();
 	const router = useRouter();
+	const [chart, setChart] = useState(false);
+	const layers = useInteractionLayers();
 	if (!w) return null;
 	const newSpace = async (id?: string) => {
 		if (id === w.state?.active) return;
@@ -40,6 +44,28 @@ export function WorkspaceNav() {
 		</Hint>}
 		<button className="ds-navitem" data-testid="dsh-library" onClick={() => w.manage("*")}><LibraryBig size={16} /><span className="truncate">{uiText("全局课程")}</span></button>
 		<button className="ds-navitem" data-testid="dsh-graph" onClick={() => router.push("/")}><Network size={16} /><span className="truncate">{uiText("学习图谱")}</span></button>
+		<button className="ds-navitem" data-testid="dsh-heatmap" disabled={!w.state} onClick={() => setChart(true)}><Grid2X2 size={16} /><span className="truncate">{uiText("学习热力图")}</span></button>
+		{chart && w.state && <HostDialog open aria-label={uiText("学习热力图")} onClose={() => { setChart(false); return "closed"; }}
+			backdropProps={{ className: "ds-shade" }} frame={<div className="hm-window" onKeyDown={event => {
+				// Main reserves native Tab. Include the SVG date cursor as well as HTML controls.
+				if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
+				const frame = event.currentTarget;
+				if (!layers.getTopLayer()?.rootRef.current?.contains(frame)) return;
+				const fields = Array.from(frame.querySelectorAll<HTMLElement | SVGSVGElement>("button:enabled, [tabindex]"))
+					.filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+				if (!fields.length) return;
+				event.preventDefault();
+				event.stopPropagation();
+				const index = fields.findIndex(el => el === event.target);
+				const next = index < 0 ? (event.shiftKey ? -1 : 0) : index + (event.shiftKey ? -1 : 1);
+				fields[(next + fields.length) % fields.length]?.focus();
+			}} />}>
+			<LearningHeatmap spaces={w.state.spaces.map((s, _, list) => ({ id: s.id, key: s.id + "\0" + s.root,
+				name: list.some(other => other.id !== s.id && other.name === s.name) ? s.root : s.name }))}
+				current={w.space?.id} theme={document.documentElement.classList.contains("light") ? "light" : "dark"}
+				close={() => setChart(false)} read={(s: { id: string }, signal: AbortSignal) =>
+					workspaceRequest({ action: "learning-heatmap", space: s.id }, signal)} />
+		</HostDialog>}
 		<button className="ds-navitem" data-testid="dsh-retest" disabled={!w.state} onClick={() => w.openRetest(w.state?.active ?? "")}><ListChecks size={16} /><span className="truncate">{uiText("错题复测")}</span></button>
 	</div>;
 }
