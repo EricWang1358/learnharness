@@ -1,4 +1,16 @@
 {
+  "1.0.12": {
+    "zh": [
+      "在全局课程搜题目、回答和讲解，展开查看上下文",
+      "从搜索结果回到原课，接着上次的内容学习",
+      "粘贴长截图时可先预览分段，再按顺序一起发送"
+    ],
+    "en": [
+      "Search questions, answers and explanations across saved lessons.",
+      "Read the surrounding conversation and jump back to the original lesson.",
+      "Preview tall screenshots in sections and send them together in reading order."
+    ]
+  },
   "1.0.11": {
     "zh": [
       "在桌面、DSH Web 和桌面插件之间接着答题",

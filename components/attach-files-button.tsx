@@ -12,6 +12,7 @@ import { useLargePdfAdvice } from "./large-pdf-advice";
 import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers } from "./interaction-layers";
 import { INTERACTION_LAYER_Z_BASE } from "./host-dialog";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { useLearnerImagePicker, type AddImages } from "./learner-image-picker";
 
 /** Picked files → the rooted paths an editor chips (issue #285), via the
  *  desktop bridge. Same validity rule as drops: a file without a usable
@@ -88,14 +89,16 @@ function AttachmentPopup({ anchorRef, rootRef, open, close, children }: {
  * folder choice returns the directory itself, including an empty directory.
  * aria-disabled, not disabled, so the tooltip still shows.
  */
-export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HTMLDivElement | null> }) {
+export function AttachFilesButton({ editorRef, onImages }: { editorRef: React.RefObject<HTMLDivElement | null>; onImages?: AddImages }) {
 	const uiText = useUiText();
 	const advise = useLargePdfAdvice();
 	const controller = useOptionalInteractionLayers();
 	const pickerRef = useRef<HTMLInputElement>(null);
 	const desktop = useDesktopPaths();
 	const dsh = process.env.LH_RELEASE_PREFIX === "dsh-";
-	const hint = dsh ? uiText("添加文件或文件夹") : uiText("Attach files or a folder");
+	const imagePicker = useLearnerImagePicker(onImages);
+	const hint = onImages ? uiText(desktop ? "Add images, files or a folder" : "Add images")
+		: dsh ? uiText("添加文件或文件夹") : uiText("Attach files or a folder");
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const popupRef = useRef<HTMLDivElement>(null);
 	const choosingFolder = useRef(false);
@@ -182,6 +185,7 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 	return (
 		<div className="relative shrink-0"
 			onBlur={(event) => { if (isInteractionScopeEligible(popupRef.current ?? buttonRef.current, controller) && !event.currentTarget.contains(event.relatedTarget) && !popupRef.current?.contains(event.relatedTarget)) setOpen(false); }}>
+			{imagePicker.input}
 			<input
 				ref={pickerRef}
 				type="file"
@@ -199,16 +203,16 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 					e.currentTarget.value = ""; // allow re-picking the same file
 				}}
 			/>
-			<Hint label={desktop ? hint : uiText("Attach files")} description={desktop ? undefined : uiText(BROWSER_NOTICE)}>
+			<Hint label={desktop || onImages ? hint : uiText("Attach files")} description={desktop || onImages ? undefined : uiText(BROWSER_NOTICE)}>
 				<button
 					ref={buttonRef}
 					type="button"
-					aria-label={uiText("Attach files")}
-					aria-disabled={!desktop}
-					aria-haspopup="menu"
-					aria-expanded={open}
+					aria-label={onImages ? hint : uiText("Attach files")}
+					aria-disabled={!desktop && !onImages}
+					aria-haspopup={desktop ? "menu" : undefined}
+					aria-expanded={desktop ? open : undefined}
 					data-testid="attach-files"
-					onClick={() => { if (desktop) { setNotice(""); setOpen(!open); } }}
+					onClick={() => { if (desktop) { setNotice(""); setOpen(!open); } else if (onImages) imagePicker.open(); }}
 					className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
 				>
 					{dsh ? <PlusIcon className="size-5" /> : <PaperclipIcon className="size-4" />}
@@ -227,6 +231,8 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 					if (next >= 0) { event.preventDefault(); buttons[next]?.focus(); }
 				}}>
 				{open ? <>
+					{onImages && <button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
+						data-testid="attach-images" onClick={() => { setOpen(false); imagePicker.open(); }}>{uiText("Images")}</button>}
 					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
 						onClick={() => { setOpen(false); pickerRef.current?.click(); }}>{dsh ? uiText("文件") : uiText("Files")}</button>
 					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"

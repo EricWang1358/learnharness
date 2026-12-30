@@ -1,0 +1,100 @@
+"use client";
+import React, { useEffect, useRef, useState } from "react";
+
+// Keep matching literal (C++, a[0], etc.) and render all learner text as text.
+function Highlight({ text, query }) {
+	const words = query.normalize().split(/\s+/u).sort((a, b) => b.length - a.length);
+	const pattern = new RegExp("(" + words.map(w => w.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g, "\\$&")).join("|") + ")", "iu");
+	return text.split(pattern).map((s, i) => i % 2 ? <mark key={i}>{s}</mark> : s);
+}
+
+function Results({ query, kind, load, open, disabled, english, spaceName }) {
+	const [page, setPage] = useState(0);
+	const [focus, setFocus] = useState();
+	const [results, setResults] = useState();
+	const [expanded, setExpanded] = useState();
+	const [retry, setRetry] = useState(0);
+	const call = useRef(load);
+	useEffect(() => { call.current = load; }, [load]);
+	useEffect(() => {
+		const controller = new AbortController();
+		const { signal } = controller;
+		const timer = setTimeout(async () => {
+			try {
+				const data = await call.current({ action: "classroom-search", query, kind, page }, signal);
+				if (!signal.aborted) setResults(Array.isArray(data?.items) ? data : { failed: true });
+			} catch { if (!signal.aborted) setResults({ failed: true }); }
+		}, 240);
+		return () => { clearTimeout(timer); controller.abort(); };
+	}, [query, kind, page, retry]);
+	useEffect(() => {
+		if (!focus) return;
+		const controller = new AbortController();
+		const { signal } = controller;
+		(async () => {
+			try {
+				const data = await call.current({ action: "classroom-search", query, kind, focus }, signal);
+				if (!signal.aborted) setExpanded(data?.detail ?? { missing: true });
+			} catch { if (!signal.aborted) setExpanded({ failed: true }); }
+		})();
+		return () => controller.abort();
+	}, [query, kind, focus]);
+	const t = (zh, en) => english ? en : zh;
+	const label = row => ({ question: t("题目", "Question"), answer: t("回答", "Answer"), feedback: t("批改", "Feedback"),
+		side: t("追问", "Follow-up") })[row.tag] || (row.who === "user" ? t("我", "Me") : t("老师", "Teacher"));
+	function reset(n) {
+		setFocus(undefined);
+		setExpanded(undefined);
+		setResults(undefined);
+		setPage(n);
+	}
+	return <section className="lh-find" aria-label={t("课堂内容", "Lesson content")}>
+		<div className="lh-find-heading">
+			<strong>{t("课堂内容", "Lesson content")}</strong>
+			<span aria-live="polite">{!results ? t("正在查找…", "Searching…") : results.failed ? t("暂时无法读取课堂记录", "Lesson records unavailable")
+				: t("找到 " + results.total + " 条", results.total + " results")}</span>
+			{results?.failed && <button type="button" onClick={() => { reset(0); setRetry(n => n + 1); }}>{t("重试", "Retry")}</button>}
+			{(page > 0 || results?.more) && <div className="lh-find-pages">
+				<button type="button" disabled={!page || disabled} onClick={() => reset(page - 1)}>{t("上一页", "Previous")}</button>
+				<span>{page + 1}</span>
+				<button type="button" disabled={!results?.more || disabled} onClick={() => reset(page + 1)}>{t("下一页", "Next")}</button>
+			</div>}
+		</div>
+		{results?.unavailable > 0 && <div role="status">{t("部分工作区或记录暂不可用", "Some workspaces or records are unavailable")}</div>}
+		{results?.items?.map(item => {
+			const selected = item.key === focus;
+			const source = item.channel === "desktop" ? "Main" : "DSH";
+			const date = item.time && new Date(item.time);
+			const day = date && Number.isFinite(+date) ? date.toLocaleDateString(english ? "en" : "zh-CN") : "";
+			return <div className="lh-find-entry" key={item.key}>
+				<button type="button" className="lh-find-hit" aria-expanded={selected} disabled={disabled}
+					onClick={() => { setExpanded(undefined); setFocus(selected ? undefined : item.key); }}>
+					<span className="lh-find-meta"><b>{item.title}</b>
+						<span>{[spaceName?.(item.space), source, day, label(item)].filter(Boolean).join(" · ")}</span></span>
+					{!selected && <span className="lh-find-excerpt"><Highlight text={item.snippet} query={query} /></span>}
+				</button>
+				{selected && <div className="lh-find-detail">
+					{!expanded ? <span role="status">{t("正在读取上下文…", "Loading context…")}</span>
+						: expanded.failed || expanded.missing ? <span role="status">{t("记录暂不可用或已更新，请重新搜索。", "Record unavailable or changed. Search again.")}</span>
+						: <>
+							<div className="lh-find-context">{expanded.lines.map((line, index) =>
+								<div key={index} data-hit={line.selected || undefined}>
+									<b>{label(line)}</b><span><Highlight text={line.text} query={query} /></span>
+								</div>)}</div>
+							{expanded.target ? <button type="button" disabled={disabled} onClick={event => open(expanded.target, event)}>
+								{t("回到原课", "Open lesson")}</button>
+								: <span>{t("已保存的记录 · 原课请在 " + source + " 中查看", "Saved excerpt · Original lesson in " + source)}</span>}
+						</>}
+				</div>}
+			</div>;
+		})}
+	</section>;
+}
+
+export function ClassroomSearch({ scope, query, kind = "all", ...props }) {
+	const text = query.trim();
+	if (!text) return null;
+	if (text.length > 128) return <div role="status">{props.english ? "Use up to 128 characters for lesson content." : "搜索课堂内容请使用 128 个字符以内的关键词。"}</div>;
+	// Remount even before debounce so another workspace's results are never actionable.
+	return <Results key={JSON.stringify([scope, text, kind])} query={text} kind={kind} {...props} />;
+}

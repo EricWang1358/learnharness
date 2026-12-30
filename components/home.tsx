@@ -184,7 +184,7 @@ export function Home({
 	};
 	const begin = async () => {
 		const t = topicRef.current.trim();
-		const files = clipboard?.capture().files ?? [];
+		const files = clipboard?.images ?? [];
 		if ((!t && !files.length) || startingRef.current) return;
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
@@ -383,7 +383,7 @@ export function Home({
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>
-					{!busy && <AttachFilesButton editorRef={topicInputRef} />}
+					{!busy && <AttachFilesButton editorRef={topicInputRef} onImages={clipboard?.addFiles} />}
 					<Hint label={uiText("Start session")} binding="enter" side="top">
 						{liquidEnabled ? (
 							<LiquidButton

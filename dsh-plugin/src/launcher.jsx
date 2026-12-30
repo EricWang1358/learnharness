@@ -3,6 +3,8 @@ import React from 'react'
 import {createStudio} from './studio.jsx'
 import {Grid2X2, Search} from 'lucide-react'
 import {HeatmapDialog} from './heatmap-dialog.jsx'
+import {ClassroomSearch} from '../../components/dsh/classroom-search.jsx'
+import searchStyles from '../../components/dsh/classroom-search.css'
 import {hasSync, localCourses} from './sync.js'
 import {courseCatalog} from './catalog.js'
 import {serializeTopic} from './lesson-flow.js'
@@ -286,10 +288,10 @@ export default function createClassroom(require) {
       buttons[next].focus()
     }
 
-    function CourseSearch({value, onChange, label, disabled}) {
+    function CourseSearch({value, onChange, label, disabled, content}) {
       return <label className="lh-course-search">
         <Search size={15} aria-hidden="true"/>
-        <input type="search" value={value} placeholder={label} aria-label={label} disabled={disabled}
+        <input type="search" value={value} placeholder={content?'搜索课程、题目或回答':label} aria-label={label} disabled={disabled}
           onInput={event=>onChange(event.currentTarget.value)}
           onKeyDown={event=>{
             if (event.key!=='Escape' || event.nativeEvent.isComposing || !value) return
@@ -554,7 +556,7 @@ export default function createClassroom(require) {
           await startLesson(workspace, instruction, controller.signal, (nextSessionId,view) => {
             if(!inside) setSent(nextSessionId)
             if(open(nextSessionId) && !inside) view?.onClose?.(()=>setSent(null))
-          }, { sessionId: selectedSession?.sessionId, directoryKnown:!!selectedSession?.directory, inline, synced: !!selectedItem?.id, catalogHints: scan.courses })
+          }, { sessionId: selectedSession?.sessionId, searchAnchor:previous?.searchAnchor, directoryKnown:!!selectedSession?.directory, inline, synced: !!selectedItem?.id, catalogHints: scan.courses })
         } catch (error) {
           if (!controller.signal.aborted) {
             if (error instanceof LessonError && error.code === 'workspace-changed') {
@@ -675,14 +677,17 @@ export default function createClassroom(require) {
           '独立课堂窗口', h('span',null, '会话与模型和 DSH 同步')),
         mode === 'courses' && (room.length>0 || scan.courses.length>0 || filtering) &&
           <div className="lh-course-filter">
-            <CourseSearch value={query} onChange={setQuery} label="搜索课名或路径" disabled={busy || !!sent}/>
+            <CourseSearch value={query} onChange={setQuery} label="搜索课名或路径" content={!!syncCourses} disabled={busy || !!sent}/>
             <CourseKinds value={kind} onChange={setKind} disabled={busy || !!sent}/>
           </div>,
+        mode==='courses' && syncCourses && <ClassroomSearch query={query} kind={kind} scope={[workspace.workspaceId,workspace.path]}
+          disabled={busy||!!sent} load={(params,signal)=>syncCourses(workspace,params,signal)}
+          open={(target,event)=>submit(event,target)}/>,
         mode === 'courses' && filtering && !loading &&
           <p role="status" className="lh-hint">
             {lessons.length || courses.length
               ? `最近上课 ${lessons.length} · 已有课程 ${courses.length}`
-              : '没有匹配的课程'}
+              : syncCourses && query.trim() ? '没有匹配的课名或路径' : '没有匹配的课程'}
             {' '}<button className="lh-link-btn" type="button" disabled={busy || !!sent}
               onClick={()=>{setQuery('');setKind('all')}}>清除筛选</button>
           </p>,
@@ -852,7 +857,7 @@ export default function createClassroom(require) {
         setWorkspaceNotice(null)
         try {
           const text=lessonText('续学',item.course,item.directory || defaultRoot+'/'+item.course,'')
-          await startLesson(item.ws,text,controller.signal,openLesson,{sessionId:item.sessionId,directoryKnown:!!item.directory})
+          await startLesson(item.ws,text,controller.signal,openLesson,{sessionId:item.sessionId,searchAnchor:item.searchAnchor,directoryKnown:!!item.directory})
         } catch(error) {
           if(!controller.signal.aborted)setWorkspaceNotice(error.originalSessionId ?
             h(React.Fragment, null, error.message, h('button',{type:'button',className:'lh-link-btn',
@@ -865,7 +870,7 @@ export default function createClassroom(require) {
       }
 
       return h('section', { className: 'lh-classroom', lang: 'zh-CN' },
-        h('style', null, styles),
+        h('style', null, styles+searchStyles),
         chart && syncCourses && <HeatmapDialog workspaces={snapshot.items} current={workspace?.workspaceId}
           call={syncCourses} close={()=>setChart(false)}
           theme={document.documentElement.classList.contains('dark')||window.matchMedia?.('(prefers-color-scheme: dark)').matches?'dark':'light'}/>,
@@ -878,7 +883,12 @@ export default function createClassroom(require) {
             </div>,
             !workspace && ready && snapshot.items.length > 0 && h('p', { className: 'lh-subtitle' }, recentAll.length?'继续上课，或选择工作区查看全部课程。':'选择存放学习记录的工作区。')),
           !workspace && ready && snapshot.items.length>0 &&
-            <CourseSearch value={query} onChange={setQuery} label="搜索最近上课或工作区" disabled={busy}/>,
+            <CourseSearch value={query} onChange={setQuery} label="搜索最近上课或工作区" content={!!syncCourses} disabled={busy}/>,
+          !workspace && ready && syncCourses && <ClassroomSearch query={query} disabled={busy}
+            scope={snapshot.items.map(ws=>[ws.workspaceId,ws.path])}
+            load={(params,signal)=>syncCourses(null,params,signal)}
+            spaceName={id=>{const ws=snapshot.items.find(w=>w.workspaceId===id);return ws&&workspaceTitle(ws)}}
+            open={target=>{const ws=snapshot.items.find(w=>w.workspaceId===target.workspaceId);if(ws)void resume({...target,ws})}}/>,
           !workspace && ready && query.trim() && !workspaces.length && !recentRows.length &&
             <p role="status" className="lh-hint">没有匹配的课堂或工作区。 <button type="button"
               className="lh-link-btn" disabled={busy} onClick={()=>setQuery('')}>清除搜索</button></p>,
@@ -1168,7 +1178,7 @@ export default function createClassroom(require) {
           if (!stillOwned(ctx,workspace,id)) throw Error('原课堂已归档或移动，请刷新。')
           // A return to the visible session must not remount Study. Its
           // pending question and the live draft ticket already belong to it.
-          if (id===view.id) return navigate('class')
+          if (id===view.id) return navigate('class',target.searchAnchor)
           return switchTo(target)
         }
         const inlineStudio={reserve:()=>({
@@ -1176,7 +1186,7 @@ export default function createClassroom(require) {
           closed:view.closed,show:view.show,hasUnsavedOpening:view.hasUnsavedOpening,discard(){},
         })}
         return <div className="lh-classroom library">
-          <style>{styles}</style>
+          <style>{styles+searchStyles}</style>
           <div className="lh-body">
             <div className="bar">
               <h2>{firstMode==='new'?'新建课程':'全局课程'}</h2>

@@ -54,6 +54,7 @@ import {
 } from "@/src/core";
 import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
+import { LearnerImageButton } from "./learner-image-picker";
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { ConfidenceControl, QC_CONFIDENCE_ROW, QC_CONFIDENCE_LABEL, QC_CONFIDENCE_TRACK, QC_CONFIDENCE_VALUE } from "@/components/confidence-rail";
 import { QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LABEL, QC_OPTION_LETTER } from "@/components/question-option-presentation";
@@ -1250,6 +1251,7 @@ function QuestionDockForm({
 						/>
 					)}
 					<div className="flex flex-wrap items-center justify-between gap-1 p-1 @container">
+						<LearnerImageButton onImages={clipboard.addFiles} disabled={frozen} />
 						{classroomActions && <div className="flex min-w-0 flex-wrap items-center gap-0.5" onKeyDown={e => {
 							if (e.key === "Enter" || e.key === " ") e.stopPropagation();
 						}}>

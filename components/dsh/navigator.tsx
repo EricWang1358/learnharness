@@ -10,6 +10,8 @@ import { useInteractionLayers } from "@/components/interaction-layers";
 import { errorText, useWorkspace, workspaceRequest } from "./workspace";
 import { Hint } from "@/components/ui/hint";
 import { LearningHeatmap } from "./learning-heatmap.jsx";
+import { ClassroomSearch } from "./classroom-search.jsx";
+import { retestSource } from "./retest-problem";
 
 export function WorkspaceNav() {
 	const uiText = useUiText();
@@ -193,7 +195,7 @@ function Library({ selected }: { selected: string }) {
 	const filtered = rows.filter(r => (filter === "all" || (filter === "pending" ? !r.space : r.space === filter))
 		&& (!needle || courseSearchKey([r.title, r.path, r.origin?.source].join(" ")).includes(needle)));
 	const loadStatus = !filtered.length && loadState !== "error"
-		? loadState === "loading" ? uiText("正在读取课程…") : uiText("没有匹配的课程")
+		? loadState === "loading" ? uiText("正在读取课程…") : needle && filter !== "pending" ? "" : uiText("没有匹配的课程")
 		: "";
 	const close = () => {
 		if (busy) return;
@@ -204,7 +206,7 @@ function Library({ selected }: { selected: string }) {
 		replacePreviewIntent();
 		if (legacyView?.course) setLegacyView({ opener: legacyView.opener });
 	};
-	const open = async (row: Row, control: PreviewControl) => {
+	const open = async (row: Row, control: PreviewControl, messageId?: string) => {
 		// Assignment owns this view until its result; don't lose its status or navigate behind it.
 		if (assigning.current) return;
 		// Only a preview read may be superseded. A switch still owns its
@@ -224,7 +226,7 @@ function Library({ selected }: { selected: string }) {
 		}
 		if (row.space !== w.space?.id && !await w.act({ action: "switch", space: row.space ?? null })) return;
 		close();
-		router.push("/chat/" + row.id);
+		router.push(retestSource({ course: row.id, messageId: messageId ?? "" }));
 	};
 	// A refreshed archive can remove an already-imported row. The old
 	// selection keeps its kind and can never fall through to a bind.
@@ -295,7 +297,8 @@ function Library({ selected }: { selected: string }) {
 		</header>
 		{preview ? <div className="ds-scroll lh-panel-enter"><p>{preview.source} {uiText("· 只读预览")}</p><pre>{preview.excerpt || uiText("这节课没有可预览的对话文字。")}</pre></div> : <>
 			<div className="ds-row ds-pad">
-				<label className="ds-search"><Search size={16} /><input ref={searchRef} aria-label={uiText("搜索全部课程")} value={query} onChange={e => search(e.target.value)} placeholder={uiText("搜索课名或本地路径")} /></label>
+				<label className="ds-search"><Search size={16} /><input ref={searchRef} aria-label={uiText("搜索全部课程")} value={query} onChange={e => search(e.target.value)}
+					placeholder={filter === "pending" ? uiText("搜索课名或本地路径") : locale === "en" ? "Courses, paths, questions or answers" : "搜索课名、路径、题目或回答"} /></label>
 				<DshPicker value={filter} onChange={setFilter} label={uiText("筛选课程")} options={[
 					{ value: "all", label: uiText("全部课程") }, { value: "pending", label: uiText("待归入工作区") },
 					...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.name, hint: s.root })),
@@ -314,6 +317,16 @@ function Library({ selected }: { selected: string }) {
 					}}>{uiText("重试")}</button>
 				</div>}
 				<p role="status" className={loadStatus ? undefined : "sr-only"}>{loadStatus}</p>
+				{filter !== "pending" && <ClassroomSearch query={query} scope={[filter, spaces?.map(s => [s.id, s.root])]}
+					english={locale === "en"} disabled={busy}
+					spaceName={(id: string) => filter === "all" ? workspaceById.get(id)?.name : undefined}
+					load={(params: Record<string, unknown>, signal: AbortSignal) =>
+						workspaceRequest({ ...params, ...(filter === "all" ? {} : { space: filter }) }, signal)}
+					open={({ course, messageId }: { course: string; messageId?: string }) => {
+						const row = rows.find(r => !r.origin && r.id === course);
+						if (row) void open(row, "title", messageId);
+						else setError(locale === "en" ? "Refresh the course list and try again." : "请刷新课程列表再试。");
+					}} />}
 				{filtered.map(r => {
 					const kind = r.origin ? "legacy" : "current";
 					const samePick = (pick: CoursePick) => pick.id === r.id && pick.kind === kind;

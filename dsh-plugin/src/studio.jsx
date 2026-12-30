@@ -4,6 +4,9 @@ import {ChevronDown, ChevronLeft, CircleHelp, ClipboardCheck, Download, External
 import {LhMark} from '../../components/lh-mark.tsx'
 import {Question, Discussion, Record} from './question.jsx'
 import {LessonComposer} from './lesson-composer.jsx'
+import {containImageIntake,useLessonImages} from './image-picker.jsx'
+import {promptImages} from './lesson-images.js'
+import imageSheet from './lesson-images.css'
 import {openingRequest} from './lesson-flow.js'
 import {awaitingLessonAction,confirmAnswer,endedSince,lessonAction} from './lesson-receipt.js'
 import {carryOpening,confirmOpening,openingReceipt,previousOpeningKey,retryOnly,withOpeningLock} from './opening-receipt.js'
@@ -68,11 +71,12 @@ export function createStudio(ctx, require, Library) {
         dialog.showModal()
       }
       const host=doc.createElement('div')
+      containImageIntake(dialog || doc.body)
       if (desktop) host.setAttribute('data-desktop','')
       ;(dialog || doc.body).append(host)
       const shadow=host.attachShadow({mode:'open'})
       const style=doc.createElement('style')
-      style.textContent=[sheet,exchangeSheet,questionSheet,retestSheet,statusSheet].join('\n')
+      style.textContent=[sheet,exchangeSheet,questionSheet,retestSheet,statusSheet,imageSheet].join('\n')
       const rootElement=doc.createElement('div')
       rootElement.className='lh-root'
       shadow.append(style,rootElement)
@@ -148,7 +152,7 @@ export function createStudio(ctx, require, Library) {
             if(!meta || !stillOwned(ctx,info.workspace,id))throw Error('无法确认原课，请从 DSH 核对。')
             if(meta.course!==target.course || (target.directory && meta.directory!==target.directory))
               throw Error('课程目录已变更。请刷新课程列表，核对后再进入。')
-            info={...info,sessionId:id,meta,action:null,initial:'',topic:'',models:ctx.modelDirectories.directoryFor(id)}
+            info={...info,sessionId:id,meta,searchAnchor:target.searchAnchor,action:null,initial:'',topic:'',models:ctx.modelDirectories.directoryFor(id)}
           }
           // Keep the displayed binding until the actual retained session is
           // ready. Some hosts finish an earlier request despite its abort.
@@ -257,8 +261,19 @@ function Models({directory,state,disabled,report}) {
   </div>
 }
 
-function Journal({scroll,asking,state,streaming,running,blocked,send,course,initial,shared}) {
+function Journal({scroll,asking,state,streaming,running,blocked,send,course,initial,shared,searchAnchor}) {
   const follow=useRef(true)
+  const located=useRef(false)
+  useLayoutEffect(()=>{
+    if(located.current||!Number.isInteger(searchAnchor))return
+    const box=scroll.current
+    const hit=box?.querySelector('[data-search-hit]')
+    if(!hit)return
+    located.current=true
+    follow.current=false
+    box.scrollTop+=hit.getBoundingClientRect().top-box.getBoundingClientRect().top-Math.max(12,(box.clientHeight-hit.offsetHeight)/2)
+    hit.animate?.([{backgroundColor:'rgba(75,157,255,.22)'},{backgroundColor:'transparent'}],{duration:2100})
+  },[searchAnchor,state.transcript.length])
   useLayoutEffect(()=>{
     const box=scroll.current
     if(box && follow.current) box.scrollTop=box.scrollHeight
@@ -279,14 +294,15 @@ function Journal({scroll,asking,state,streaming,running,blocked,send,course,init
     <div className="paper">
       {shared?.offline&&<p className="hint" role="status">暂时无法更新本机同步记录，原会话仍可使用。</p>}
       <SharedLesson value={shared?.value} expanded={!state.transcript.length}/>
-      {state.transcript.map(row=>{
+      {state.transcript.map((row,index)=>{
+        const hit=index===searchAnchor||undefined
         if(asking && state.pending && row.hintFor===state.pending.id) return null
-        if(row.start) return row.start.topic?<div key={row.id} className="learner">{learnerText(row.start.topic)}</div>:null
-        if(row.who==='user')return <div key={row.id} className="learner">{learnerText(row.text)}</div>
+        if(row.start) return row.start.topic?<div data-search-hit={hit} key={row.id} className="learner">{learnerText(row.start.topic)}</div>:null
+        if(row.who==='user')return <div data-search-hit={hit} key={row.id} className="learner">{learnerText(row.text)}</div>
         const current=row.question && state.pending===row.question
         const showManual=row===last && !row.question && !state.pending && !running && !row.interrupted && row.canPractice
         if(current && !row.question.intro)return null
-        return <section className="teacher" key={row.id}>
+        return <section className="teacher" data-search-hit={hit} key={row.id}>
           <Prose text={row.question?row.question.intro:row.text}/>
           {row.question&&!current&&<Record q={row.question}/>}
           {row.interrupted&&<small>本次讲解已停止</small>}
@@ -373,7 +389,7 @@ function VerifiedStudy(props) {
   return <Study {...props} snapshot={snapshot}/>
 }
 
-function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers,practiceDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded,catalogHints,snapshot}) {
+function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers,practiceDrafts,workspace,sessionId,meta,models,description,go,close,switchTo,initial,action,topic,embedded,catalogHints,snapshot,searchAnchor}) {
   const {session,eventSource}=binding
   const native=useStore(session)
   const ownsLesson=()=>stillOwned(ctx,workspace,sessionId) && !changedDirectory(workspace,sessionId,meta) &&
@@ -400,6 +416,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
   const [theme,setTheme]=useState(defaultTheme)
   const [chart,setChart]=useState(false)
   const [tab,setTab]=useState(action==='错题复测'?'review':action==='整理课堂笔记'?'notes':'class')
+  const [anchor,setAnchor]=useState(searchAnchor)
   const [ledgerTarget,setLedgerTarget]=useState(null)
   const [sidebar,setSidebar]=useState(false)
   const [error,setError]=useState('')
@@ -423,6 +440,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
   const receipt=useSyncExternalStore(receipts.subscribe,()=>receipts.get(lessonKey))
   const [asking,setAsking]=useState(false)
   const [writingChat,setWritingChat]=useState(false)
+  const images=useLessonImages(session)
   const [unstarted,setSetup]=useState(initial)
   const setup=rows.length?'':unstarted
   const continuation=useMemo(()=>setup?openingReceipt(workspace,meta):null,
@@ -533,7 +551,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
     [departingAnswers,ctx,lessonKey,meta.directory,card,slot,view,sessionId,draftKey,receipts])
   const exchange=useAnswerExchange({
     lifetime:answerLifetime,liveSave:desktopSurface(),
-    docked:true,preferPeer:!pending&&!busy&&!draft.thought&&!draft.format&&!writingChat&&!ticket.other&&!approval,
+    docked:true,preferPeer:!pending&&!busy&&!draft.thought&&!draft.format&&!images.items.length&&!writingChat&&!ticket.other&&!approval,
     // DSH can allocate a different blank local session after a restart.
     // The foreign row already binds its original classroom and occurrence.
     peerScope:JSON.stringify([workspace.workspaceId,workspace.path,meta.directory]),
@@ -607,7 +625,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
     if(!setup)return send(text)
     return send(openingRequest(setup,text),undefined,{opening:true,variant:true})
   }
-  async function send(text,question,{opening=false,chat=false,queued=false,advance=false,variant=false}={}) {
+  async function send(text,question,{opening=false,chat=false,queued=false,advance=false,variant=false,pictures}={}) {
     if(lock.current || (queued?localBlocked:blocked) || !text.trim() || slot.getSnapshot()!==ticket || receipts.get(lessonKey)?.key===draftKey)return false
     const action=lessonAction(text)
     if(action&&awaitingAction)return false
@@ -660,6 +678,16 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
       if(!current())return
       marker?.verify()
       verify()
+      const content=[{type:'text',text}]
+      if(pictures){
+        content.push(...await promptImages(pictures,session,signal))
+        signal.throwIfAborted()
+        if(!current())return
+        // Encoding a long screenshot can outlive the displayed draft,
+        // model selection, or even this retained lesson.
+        marker?.verify()
+        verify()
+      }
       if(answer && exchangeable && !queued){
         claimed=await exchange.claim(value)
         if(!claimed)return
@@ -673,7 +701,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
       // The native journal, not navigation, confirms the final delivery.
       const token=answer?{card,before}:{...action,tail,before,failure}
       const response=await receipts.dispatch(answer?draftKey:action?actionKey:null,token,{signal,parent},
-        ()=>session.prompt([{type:'text',text}], 'queue',signal),()=>{
+        ()=>session.prompt(content, 'queue',signal),()=>{
           if(!ownsLesson())return
           const latest=eventSource.getSnapshot()
           if(answer)confirmAnswer(receipts,lessonKey,{key:draftKey,id:question.id,text,card,slot,ticket,before},latest,rows)
@@ -693,6 +721,12 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
             setRestoredChat(true)
         })
       signal.throwIfAborted()
+      if(pictures&&response?.error?.code==='session/attachment-invalid'){
+        dispatched=false
+        throw Error(response.error.details?.reason==='MODEL_DOES_NOT_SUPPORT_IMAGES'
+          ?'当前模型不支持图片。图片和文字已保留，请切换到支持图片的模型。'
+          :'DSH 未接收图片。请检查图片格式和大小，或先移除图片再发送文字。')
+      }
       if(response?.ok && response.value?.accepted===false)dispatched=false
       if(!response?.ok || response.value?.accepted!==true) throw Error('未能确认发送结果，请先查看 DSH 原会话，避免重复提交。')
       return true
@@ -707,6 +741,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
           return deliver()
         }):await deliver()
       if(!confirmed || !current() || !ownsLesson())return dispatched
+      if(pictures)images.clear(pictures)
       if(setup && (text===setup || opening)) {
         remember(workspace,meta,sessionId)
         setSetup('')
@@ -740,6 +775,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
     setTimeout(()=>URL.revokeObjectURL(url),15000)
   }
   function navigate(next,key=null){
+    setAnchor(next==='class'&&Number.isInteger(key)?key:undefined)
     if(view.id===sessionId)view.cancelSwitch()
     setLedgerTarget((next==='review'||next==='history')&&typeof key==='string'?key:null)
     setTab(next)
@@ -829,7 +865,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
         resolve={keep=>{slot.resolve(ticket,keep);setError('')}}/>}
       <WaitingGrade.Provider value={waitingGrade}>
       {tab==='class'?<>
-        <Journal scroll={journalRef} asking={asking} state={state} running={responding&&!asking} streaming={asking?'':streaming} course={shared?.value?.title||meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
+        <Journal searchAnchor={anchor} scroll={journalRef} asking={asking} state={state} running={responding&&!asking} streaming={asking?'':streaming} course={shared?.value?.title||meta.course} initial={setup} shared={shared} send={send} blocked={blocked}/>
         <div className="dock">
           {exchange.panel}
           {topicNotice&&(topicNotice.unsaved||topicNotice.card===card)&&<div className="waiting-note" role="status">
@@ -848,7 +884,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
             <Question journal={journalRef} key={card} q={pending} draft={draft} update={update} holdInput={exchange.holdInput} blocked={blocked} send={send} frozen={frozen} accepted={accepted}
               repair={repair} conflictPending={!!ticket.other||exchangeBlocked}
               asking={asking} setAsking={setAsking} running={native.running} stop={stop}/>:
-            !exchange.answering&&<LessonComposer state={state} setup={setup} meta={meta} reviewKey={latestReview}
+            !exchange.answering&&<LessonComposer state={state} setup={setup} meta={meta} reviewKey={latestReview} images={images}
               pauseAdvance={!!alert||!!awaitingAction?.advance}
               kind={shared?.value?.kind||display.find(r=>r.sessionId===sessionId)?.kind}
               draft={draft} update={update} blocked={blocked} busy={busy} conflict={!!ticket.other||sending?.openingKey===draftKey} send={send}

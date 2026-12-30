@@ -12,6 +12,20 @@ const stamp = (value: number | null) => value && Number.isSafeInteger(value) && 
 const joined = (...items: (string | undefined)[]) => items.filter(Boolean).join("\n");
 const position = (e: { messageIndex: number; partIndex: number }) => e.messageIndex + "/" + e.partIndex;
 
+// A projection may outlive its native conversation. Revalidate the displayed
+// text and derive the assistant anchor only when the reader expands a hit.
+export function desktopSearchTarget(record: ChatRecord, row: Row) {
+	const snap = desktopProjection(record, "");
+	if (!snap?.rows.some(r => r.id === row.id && r.text === row.text)) return;
+	const projected = projectSessionEvidence(record);
+	const event = projected?.events.find(e =>
+		hashText(snap.source + "/" + position(e) + (row.tag === "feedback" ? "/grade" : "")) === row.id);
+	const messageId = event ? event.pose?.messageId ??
+		record.messages.slice(event.messageIndex).find(m => m.role === "assistant")?.id :
+		projected?.sideMessages.find(m => hashText(snap.source + "/side/" + m.threadId + "/" + m.messageId) === row.id)?.anchorMessageId;
+	return { course: record.id, messageId };
+}
+
 function answer(e: SessionEvidenceEvent) {
 	if (e.dismissed) return "跳过这道题";
 	// These two fields are the learner's submitted notes on the answer card.

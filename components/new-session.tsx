@@ -23,6 +23,7 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
 import { useOpeningImages } from "./opening-images";
 import type { LearnerImageClipboard } from "./learner-image-clipboard";
+import type { ClipboardImage } from "./clipboard-images";
 import { useWorkspace, type Birth } from "./dsh/workspace";
 import { CourseToolbar, CourseActions, DraftIntro } from "./dsh/course-controls";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
@@ -75,7 +76,7 @@ export async function startDraftSession(
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
 	workspace?: Birth,
-	files: readonly File[] = [],
+	files: readonly (File | ClipboardImage)[] = [],
 	signal?: AbortSignal,
 	imageTitle = "",
 ): Promise<string | null> {
@@ -389,7 +390,7 @@ export function NewSession({ initialConfigured, mode = "teach", managedDshBeta =
 
 	const send = useCallback(async () => {
 		const draft = textRef.current.trim();
-		const files = clipboard?.capture().files ?? [];
+		const files = clipboard?.images ?? [];
 		if ((!draft && !files.length) || startingRef.current) return;
 		if (!managedDshBeta && !files.length && workspace?.permissionCommand(draft)) { applyText(""); return; }
 		if (!managedDshBeta) {

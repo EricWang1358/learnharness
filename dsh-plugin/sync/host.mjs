@@ -2,7 +2,7 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {courseFromText, initialRequest, messages} from '../src/lesson.js'
 import {validBinding,validRoot} from '../src/course-files.js'
-import {allLearningHeatmap,digest,exerciseVersion,learningHeatmap,withBook,workspaceKey} from './store.mjs'
+import {allLearningHeatmap,classroomSearch,digest,exerciseVersion,learningHeatmap,withBook,workspaceKey} from './store.mjs'
 import {createCatalog} from './catalog.mjs'
 import {activeSharedReview,attemptSequence,lessonProjection,pluginSource} from './plugin.mjs'
 import {createSessionProjections} from './session-projections.mjs'
@@ -81,8 +81,26 @@ export function createSync(ctx,base) {
   }
 
   const catalog=createCatalog(read,fromSession,publishPlugin,confirmedHash,base)
+  async function searchTarget({space,source,channel,row}){
+    if(channel!=='plugin')return
+    const ws=registry.get(space.id)
+    if(!ws||location(registry,ws)!==space.root)return
+    const sessionId=ws.sessionIds.find(id=>own(registry,ws,id)&&pluginSource(id)===source)
+    if(!sessionId)return
+    const snap=await fromSession(ws,space.root,sessionId)
+    const index=snap?.rows.findIndex(r=>r.id===row.id&&r.text===row.text)
+    if(!(index>=0))return
+    return {sessionId,directory:snap.directory,course:snap.directory.split('/').at(-1),searchAnchor:index,workspaceId:space.id}
+  }
   async function request(payload,signal) {
     signal?.throwIfAborted()
+    if(payload.action==='classroom-search'){
+      const scoped=payload.workspaceId!==undefined||payload.workspacePath!==undefined
+      const spaces=(scoped?[rootOf(registry,payload).ws]:registry.list()).map(ws=>{
+        try{return {id:ws.id,root:location(registry,ws)}}catch{return {id:ws.id}}
+      })
+      return classroomSearch(spaces,payload,base,signal,searchTarget)
+    }
     if(payload.action==='learning-heatmap-all'){
       const roots=registry.list().map(ws=>{
         try{return location(registry,ws)}catch{return null}

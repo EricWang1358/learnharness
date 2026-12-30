@@ -67,9 +67,22 @@ test("an explicit retry resumes only the saved DSH answer through a model change
 		kind: "explain", mode: "text", options: [], committedAnswer: recall.correctAnswer }, { text: long }, first.tool);
 	answer.images = { answer: [{ type: "image", mimeType: "image/png",
 		data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }] };
-	assert.equal(send({ type: "answer", toolCallId: first.toolCallId, answer, occurrence: {
+	const withImage: TurnInput = { type: "answer", toolCallId: first.toolCallId, answer, occurrence: {
 		messageId: first.messageId, toolCallId: first.toolCallId, contentIndex: first.contentIndex, toolName: first.tool,
-	} }).status, 200);
+	} };
+	const beforeImages = history();
+	assert.equal(send({ ...withImage, answer: { ...answer, images: { answer: Array(20).fill(answer.images.answer![0]),
+		thinking: answer.images.answer } } }).status, 400, "all image channels count against one DSH prompt");
+	assert.deepEqual(history(), beforeImages);
+	assert.equal(requests.length, 1);
+	await release();
+	release = await open("tutor", "unsupported");
+	assert.equal(send(withImage).status, 400, "a text-only model must refuse before the answer is saved");
+	assert.deepEqual(history(), beforeImages);
+	assert.equal(requests.length, 1);
+	await release();
+	release = await open("tutor");
+	assert.equal(send(withImage).status, 200);
 	await settled();
 	const original = history();
 	const action = retry();
