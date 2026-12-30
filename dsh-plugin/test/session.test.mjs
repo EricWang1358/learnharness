@@ -297,7 +297,7 @@ test('legacy DSH releases keep session-relative workspace file RPCs',()=>{
   }
 })
 
-for (const version of ['0.4.0-rc.1+desktop', '0.4.0-rc.2+desktop', '0.4.0-rc.2']) test(version+' previews use an absolute location for each marker and page and do not change scope on denial',async()=>{
+for (const version of ['0.4.0-rc.1+desktop', '0.4.0-rc.2+desktop', '0.4.0-rc.2', '0.4.1-alpha.1+desktop', '0.4.1-alpha.1']) test(version+' previews use an absolute location for each marker and page and do not change scope on denial',async()=>{
   const calls=[]
   const ctrl=signal()
   const ctx={modules:{manifest:{release:{version}}},remote:{workspaceFiles:{

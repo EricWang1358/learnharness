@@ -212,7 +212,7 @@ function mount(t, {
 }
 
 const legacyHosts = ['0.3.0-rc.4', '0.4.0-alpha.1']
-const multiRootHosts = ['0.4.0-rc.1', '0.4.0-rc.2']
+const multiRootHosts = ['0.4.0-rc.1', '0.4.0-rc.2', '0.4.1-alpha.1']
 
 test('the plugin and lockfile declare exactly the tested DSH hosts', () => {
   const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'))
