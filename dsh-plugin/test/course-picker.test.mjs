@@ -60,6 +60,28 @@ test('search debounces, escapes markup, clears stale hits and returns to the sam
   assert.equal(app.prompts.length,0)
 })
 
+test('adjacent hits share one course heading without joining namesakes or changing reading order',async t=>{
+  const rows=['one','one','other','one','one'].map((group,i)=>({
+    group,key:'k'+i,space:'work',title:'同名课',channel:i===4?'plugin':'desktop',
+    time:1700000000000,who:'teacher',snippet:'练习 '+i,
+  }))
+  const app=await classroom(t,{search:()=>({items:rows,total:rows.length,more:false})})
+  await library(app)
+  const root=listing(app)
+  await input(root.querySelector('input[type=search]'),'练习')
+  await act(()=>new Promise(resolve=>setTimeout(resolve,300)))
+  const groups=[...root.querySelectorAll('.lh-find-group')]
+  assert.deepEqual(groups.map(g=>g.querySelectorAll('.lh-find-hit').length),[2,1,1,1])
+  assert.deepEqual([...root.querySelectorAll('.lh-find-excerpt')].map(el=>el.textContent),rows.map(row=>row.snippet))
+  assert.ok(groups.every(g=>g.querySelectorAll('.lh-find-meta').length===1))
+  assert.equal(groups[0].querySelectorAll('.lh-find-role').length,0)
+  assert.match(groups[0].querySelector('.lh-find-meta').textContent,/老师/)
+  assert.equal(groups[1].querySelector('.lh-find-role').textContent,'老师')
+  assert.equal(root.querySelector('#lh-space').getAttribute('aria-label'),'工作区')
+  assert.equal(root.querySelector('#lh-space').title,'C:/Synthetic')
+  assert.doesNotMatch(root.querySelector('.lh-library-space span').textContent,/C:\//)
+})
+
 test('content search follows both cursors past page 100 and restarts explicitly after a correction',async t=>{
   const queries=[]
   let corrected=false

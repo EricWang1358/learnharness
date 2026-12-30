@@ -1,9 +1,13 @@
 // Search only the visible classroom projection. No note files, raw sessions,
 // draft tables, model calls or persistent secondary index are needed.
 import {createHash} from 'node:crypto'
+import {retryBusy} from './busy.mjs'
 
 const pageSize=10
 const legacyWindow=100
+// Each individual source lookup (including open) and focus check gets a
+// short, cancellable retry window. SQLite itself never sleeps on this thread.
+const readTimeout=300
 const tags=['question','answer','feedback','side']
 const validId=value=>typeof value==='string'&&/^[a-f0-9-]{32,64}$/u.test(value)
 const visible=row=>validId(row?.id)&&Number.isSafeInteger(row.time)&&row.time>=0&&
@@ -67,6 +71,37 @@ function currentSource(access,{root,workspace,id,hash,course}){
   }finally{db?.close()}
 }
 
+// Resume exactly after the last successful immutable ID. A failed open,
+// prepare or get releases its handle before retryBusy yields. The match
+// count, page and fingerprint are changed only outside this retry boundary.
+function sources(access,root,workspace,kind,signal){
+  let db,next
+  function close(){
+    next=undefined
+    db?.close()
+    db=undefined
+  }
+  function read(after){
+    try{
+      if(!db){
+        if(access.workspaceKey(root)!==workspace)throw Error('工作区已变更。')
+        db=access.open(root)
+        if(!db){
+          if(after)throw Error('工作区记录已变更。')
+          return
+        }
+        db.exec('PRAGMA busy_timeout=0')
+        next=db.prepare("SELECT s.id,s.channel,s.body,s.hash,c.id AS course,c.title FROM source s JOIN course c ON c.id=s.course WHERE s.id>? AND s.channel IN ('desktop','plugin') AND (?='all' OR c.kind=?) ORDER BY s.id LIMIT 1")
+      }
+      return next.get(after,kind,kind)
+    }catch(error){
+      close()
+      throw error
+    }
+  }
+  return {close,get:after=>retryBusy(()=>read(after),{signal,timeout:readTimeout})}
+}
+
 // The first page fixes the newest included hit. Newer arrivals wait for a
 // refresh. An edit, removal or insertion *inside* that range invalidates the
 // cursor instead of mixing pages. Hash only matches, so unrelated syncs
@@ -103,26 +138,24 @@ async function readPage(spaces,{terms,offset:skip,kind,focus,cursor},access,sign
   let unavailable=0,total=0,detail,anchor,stamp,newer=0,through=0,foundEdge=false
   for(const space of spaces){
     signal?.throwIfAborted()
-    let db
+    let reader
     try{
       const key=access.workspaceKey(space.root)
       if(seen.has(key))continue
       seen.add(key)
-      db=access.open(space.root)
-      if(!db)continue
       // INSERT OR REPLACE can move an already scanned source to a later
       // rowid. Walk its immutable identity instead. get() finishes before
       // yielding, so no read transaction is held while writers are active.
-      db.exec('PRAGMA busy_timeout=0')
-      const next=db.prepare("SELECT s.id,s.channel,s.body,s.hash,c.id AS course,c.title FROM source s JOIN course c ON c.id=s.course WHERE s.id>? AND s.channel IN ('desktop','plugin') AND (?='all' OR c.kind=?) ORDER BY s.id LIMIT 1")
+      reader=sources(access,space.root,key,kind,signal)
       let source='',deadline=Date.now()+10
       for(;;){
         if(Date.now()>=deadline){await pause();deadline=Date.now()+10}
         signal?.throwIfAborted()
-        const item=next.get(source,kind,kind)
+        const item=await reader.get(source)
+        signal?.throwIfAborted()
         if(!item)break
         source=item.id
-        let rows
+        let rows,group
         try{rows=transcript(JSON.parse(item.body))}catch{unavailable++;continue}
         for(const [i,row] of rows.entries()){
           if((i&63)===0&&Date.now()>=deadline){
@@ -155,7 +188,10 @@ async function readPage(spaces,{terms,offset:skip,kind,focus,cursor},access,sign
             if(backward?side>=0:side<=0)continue
           }
           if(matches.length===limit&&compare(matches.at(-1),hit)<0)continue
-          keep(matches,{...hit,space:space.id,title:String(item.title).slice(0,512),
+          // Same-named courses stay separate. Main and plugin projections
+          // of one course share this opaque ID without disclosing its path.
+          group??=access.digest(JSON.stringify([key,item.course]))
+          keep(matches,{...hit,group,space:space.id,title:String(item.title).slice(0,512),
             channel:item.channel,who:row.who,tag:row.tag,snippet:excerpt(text,offset,210)},limit,compare)
         }
         if(detail)break
@@ -163,7 +199,7 @@ async function readPage(spaces,{terms,offset:skip,kind,focus,cursor},access,sign
     }catch{
       signal?.throwIfAborted()
       unavailable++
-    }finally{db?.close()}
+    }finally{reader?.close()}
     if(detail)break
     await pause()
   }
@@ -174,8 +210,10 @@ async function readPage(spaces,{terms,offset:skip,kind,focus,cursor},access,sign
       signal?.throwIfAborted()
     }
     if(stamp){
-      try{if(!currentSource(access,stamp))detail=undefined}
-      catch{unavailable++;detail=undefined}
+      try{
+        if(!await retryBusy(()=>currentSource(access,stamp),{signal,timeout:readTimeout}))detail=undefined
+      }catch{signal?.throwIfAborted();unavailable++;detail=undefined}
+      signal?.throwIfAborted()
     }
     return {detail,unavailable}
   }

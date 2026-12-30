@@ -115,11 +115,13 @@ test('replacing a source during a yielded scan never counts two versions or pins
     // Advance time only after the first match so the actual loop yields
     // during the source. No machine-speed or setTimeout assumptions.
     let clock=0
+    const entered=Promise.withResolvers()
     const timer=t.mock.method(Date,'now',()=>clock)
     const pending=searchClassrooms([spaces[0]],{query:'唯一命中'},{
       workspaceKey,open:()=>new DatabaseSync(file,{readOnly:true}),
-      digest:value=>{clock=20;return digest(value)},
+      digest:value=>{clock=20;entered.resolve();return digest(value)},
     })
+    await entered.promise
     timer.mock.restore()
     assert.equal(clock,20)
     const updated=[edit?row(0,'唯一命中订正'):original[0],...original.slice(1),row(200,'追加背景')]
@@ -233,4 +235,91 @@ test('legacy offsets beyond the first window are bounded, including a huge out-o
   assert.deepEqual(last.items.map(hit=>hit.snippet),['查找 1','查找 0'])
   assert.equal(last.more,false)
   assert.equal(scans,4)
+})
+
+test('a temporary exclusive writer does not hide a hit or its lesson link; waiting can be cancelled',async t=>{
+  const {base,spaces,file,publish,read}=fixture(t)
+  publish(0,{rows:[row(0,'唯一命中')]})
+  const writer=new DatabaseSync(file)
+  let release
+  function hold(){
+    writer.exec('BEGIN EXCLUSIVE')
+    release=setTimeout(()=>writer.exec('COMMIT'),30)
+  }
+  try{
+    hold()
+    const found=await read('唯一命中')
+    assert.equal(found.unavailable,0)
+    assert.equal(found.total,1)
+    const focus=found.items[0].key
+    let resolves=0
+    const detail=await classroomSearch(spaces,{query:'唯一命中',focus},base,undefined,()=>{
+      resolves++
+      hold()
+      return {sessionId:'lesson'}
+    })
+    assert.equal(resolves,1,'only the read-only stamp is retried')
+    assert.equal(detail.unavailable,0)
+    assert.equal(detail.detail.target.sessionId,'lesson')
+    for(const stamp of [false,true]){
+      const ctrl=new AbortController()
+      const lock=()=>{
+        writer.exec('BEGIN EXCLUSIVE')
+        setImmediate(()=>ctrl.abort())
+      }
+      if(!stamp)lock()
+      await assert.rejects(classroomSearch(spaces,{query:'唯一命中',...(stamp&&{focus})},base,ctrl.signal,lock),{name:'AbortError'})
+      writer.exec('ROLLBACK')
+    }
+    writer.exec('BEGIN EXCLUSIVE')
+    const locked=await read('唯一命中')
+    assert.equal(locked.unavailable,1,'persistent locks still report incomplete results')
+    writer.exec('ROLLBACK')
+    assert.equal((await read('唯一命中')).total,1)
+  }finally{clearTimeout(release);writer.close()}
+})
+
+test('busy between sources releases the reader and retries the exact boundary without replaying hits',async t=>{
+  const {spaces,file,publish,read}=fixture(t)
+  const first='a'.repeat(64)
+  publish(0,{source:first,rows:[row(1,'共同关键词 1')]})
+  publish(0,{source:'b'.repeat(64),rows:[row(2,'共同关键词 2')]})
+  const expected=await read('共同关键词')
+  const after=[]
+  let open=0,duringWait
+  const result=await searchClassrooms(spaces.slice(0,1),{query:'共同关键词'},{
+    workspaceKey,digest,open(){
+      const db=new DatabaseSync(file,{readOnly:true})
+      open++
+      return {exec:sql=>db.exec(sql),close(){db.close();open--},prepare(sql){
+        const statement=db.prepare(sql)
+        return {get(...params){
+          after.push(params[0])
+          if(after.length===2){
+            queueMicrotask(()=>{duringWait=open})
+            throw Object.assign(Error('writer has the lock'),{code:'ERR_SQLITE_ERROR',errcode:5})
+          }
+          return statement.get(...params)
+        }}
+      }}
+    },
+  })
+  assert.equal(duringWait,0)
+  assert.equal(open,0)
+  assert.deepEqual(after,['',first,first,'b'.repeat(64)])
+  assert.deepEqual(result,expected)
+})
+
+test('opaque groups join both channels of one course, never same titles in other courses or roots',async t=>{
+  const {publish,read}=fixture(t)
+  publish(0,{rows:[row(1,'共同关键词 1')]})
+  publish(0,{source:digest('plugin'),channel:'plugin',rows:[row(2,'共同关键词 2')]})
+  publish(0,{source:digest('other'),directory:'另一目录/同名',rows:[row(3,'共同关键词 3')]})
+  publish(1,{rows:[row(4,'共同关键词 4')]})
+  const {items}=await read('共同关键词')
+  assert.equal(items.length,4)
+  assert.ok(items.every(r=>/^[a-f0-9]{64}$/.test(r.group)&&r.title==='同名'))
+  assert.equal(items[2].group,items[3].group)
+  assert.equal(new Set(items.map(r=>r.group)).size,3)
+  assert.deepEqual((await read('共同关键词')).items,items)
 })
