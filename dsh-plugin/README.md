@@ -1,6 +1,12 @@
 # LearnHarness 学习课堂 · DSH 插件
 
-版本 `0.0.6`，支持 DeepSeek Harness Web 和 Desktop 的 `0.3.0-rc.4`、`0.4.0-alpha.1`、`0.4.0-rc.1` 和 `0.4.0-rc.2`。课堂使用原来的 DSH 会话、模型和思考档位。无需另装 LearnHarness 桌面应用或给插件配置密钥。
+版本 `0.0.7`，支持 DeepSeek Harness Web 和 Desktop 的 `0.3.0-rc.4`、`0.4.0-alpha.1`、`0.4.0-rc.1` 和 `0.4.0-rc.2`。课堂使用原来的 DSH 会话、模型和思考档位。无需另装 LearnHarness 桌面应用或给插件配置密钥。
+
+## 0.0.7 更新
+
+- 搜索结果按课程分组，点一行可展开前后文。结果超过 1,000 条时可以继续翻页。翻页期间有新内容时，点刷新查看。已显示的内容有更改时，请按提示重新搜索。
+- 得到关键提示后答对，正确记录仍保留，错题留待独立复测。只问题意、格式或单位不影响独立判定。
+- 修复较旧记录迟到覆盖新记录、同步期间搜索结果重复的问题。课堂库暂时被占用时会自动重试，等看到保存成功再退出。
 
 ## 搜索和长截图
 
@@ -10,12 +16,12 @@
 
 ## 安装
 
-在 DSH「插件」→「添加插件」里粘贴[插件包地址](https://github.com/EricWang1358/learnharness/releases/download/dsh-learn-plugin-v0.0.6/dsh-learnharness-0.0.6.tgz)，按提示安装或更新，重启宿主后确认「学习课堂」已启用。Web 和 Desktop 的插件配置彼此独立，两边都用时请分别安装。无需开启版本豁免。
+在 DSH「插件」→「添加插件」里粘贴[插件包地址](https://github.com/EricWang1358/learnharness/releases/download/dsh-learn-plugin-v0.0.7/dsh-learnharness-0.0.7.tgz)，按提示安装或更新，重启宿主后确认「学习课堂」已启用。Web 和 Desktop 的插件配置彼此独立，两边都用时请分别安装。无需开启版本豁免。
 
-也可以从 [Release](https://github.com/EricWang1358/learnharness/releases/tag/dsh-learn-plugin-v0.0.6) 下载插件包或按下方步骤从源码构建。使用 Web 命令行时，把安装包保存在稳定的本机路径，在其所在目录运行下列命令。Desktop 的插件由桌面应用管理，请使用应用内的「添加插件」。
+也可以从 [Release](https://github.com/EricWang1358/learnharness/releases/tag/dsh-learn-plugin-v0.0.7) 下载插件包或按下方步骤从源码构建。使用 Web 命令行时，把安装包保存在稳定的本机路径，在其所在目录运行下列命令。Desktop 的插件由桌面应用管理，请使用应用内的「添加插件」。
 
 ```powershell
-dsh plugin --profile web add .\dsh-learnharness-0.0.6.tgz
+dsh plugin --profile web add .\dsh-learnharness-0.0.7.tgz
 ```
 
 ## 同一台电脑上续学

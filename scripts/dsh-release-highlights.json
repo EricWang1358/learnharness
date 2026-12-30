@@ -1,4 +1,16 @@
 {
+  "1.0.13": {
+    "zh": [
+      "全局课程按课程分组展示搜索结果，可翻阅超过一千条的记录",
+      "防止旧记录覆盖较新进度，减少同步期间的卡顿和重复结果",
+      "保留提示后答对的记录，留待下一次独立复测"
+    ],
+    "en": [
+      "Browse search results by course and read beyond the first 1,000 matches.",
+      "Keep newer progress intact and avoid duplicate results during sync.",
+      "Keep credit for correct answers after a hint and schedule an independent retry."
+    ]
+  },
   "1.0.12": {
     "zh": [
       "在全局课程搜题目、回答和讲解，展开查看上下文",
