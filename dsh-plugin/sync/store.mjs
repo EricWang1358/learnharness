@@ -15,6 +15,7 @@ import {indexReviewWrites,reviewVersions} from './review-versions.mjs'
 import {editDraft,finishDraft,finishPublishedDrafts,listDrafts} from './answer-drafts.mjs'
 import {previousProjections} from './confidence-replay.mjs'
 import {retestAnswerLimit} from '../src/answer-limits.js'
+import {searchClassrooms} from './classroom-search.mjs'
 export {validReview}
 
 // Sources, row IDs and question IDs are already whole strings or bytes.
@@ -142,6 +143,10 @@ function heatmapReport({ignored,records},now){
     hours.set(key,bucket)
   }
   return {today:localDay(now),zone:Intl.DateTimeFormat().resolvedOptions().timeZone,ignored,hours:[...hours.values()]}
+}
+
+export function classroomSearch(spaces,request,base=privateDirectory(),signal,resolveTarget){
+  return searchClassrooms(spaces,request,{workspaceKey,digest,open:root=>database(root,base,true)},signal,resolveTarget)
 }
 
 export function learningHeatmap(root,base=privateDirectory()){

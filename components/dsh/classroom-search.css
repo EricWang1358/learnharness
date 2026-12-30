@@ -1,0 +1,26 @@
+.lh-find {
+  --find-line:color-mix(in srgb,currentColor 16%,transparent);
+  color:inherit; min-width:0; font-size:14px; line-height:1.55;
+  margin:4px 0 12px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+}
+.lh-find .lh-find-heading,.lh-find .lh-find-meta,.lh-find .lh-find-pages {
+  display:flex; gap:4px 12px; align-items:baseline; flex-wrap:wrap;
+}
+.lh-find .lh-find-heading { padding:6px 0 10px }
+.lh-find .lh-find-meta b { font-size:14px; font-weight:600 }
+.lh-find .lh-find-heading>span,.lh-find .lh-find-meta>span { font-size:13px; opacity:.84 }
+.lh-find .lh-find-pages,.lh-find .lh-find-meta>span { margin-inline-start:auto }
+.lh-find .lh-find-entry { border-top:1px solid var(--find-line) }
+.lh-find button { color:inherit; background:transparent; font:inherit; border:1px solid var(--find-line); border-radius:7px;
+  padding:4px 10px; min-height:30px; cursor:pointer; white-space:normal; height:auto }
+.lh-find button:disabled { opacity:.55; cursor:default }
+.lh-find button:focus-visible { outline:2px solid #4299ee; outline-offset:-2px }
+.lh-find button:not(:disabled):hover,.lh-find button[aria-expanded=true] { background:color-mix(in srgb,currentColor 6%,transparent) }
+.lh-find button.lh-find-hit { text-align:start; width:100%; display:grid; gap:5px; padding:11px 8px; border:0; border-radius:4px; overflow-wrap:anywhere }
+.lh-find .lh-find-excerpt { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+.lh-find mark { background:rgba(80,164,255,.28); color:inherit; font-weight:600; border-radius:2px }
+.lh-find .lh-find-detail { padding:8px; display:grid; justify-items:start; gap:12px; font-size:13px }
+.lh-find .lh-find-context { overflow:auto; max-height:min(46vh,420px); width:100%; font-size:14px }
+.lh-find .lh-find-context>div { padding:6px 10px; white-space:pre-wrap; border-left:2px solid transparent }
+.lh-find .lh-find-context>div[data-hit] { border-color:#4299ee; background:color-mix(in srgb,#4299ee 7%,transparent) }
+.lh-find .lh-find-context b { display:block; font-size:13px; margin-bottom:3px }

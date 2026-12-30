@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { LONG_IMAGE_MAX_PARTS } from "../../dsh-plugin/src/long-image.js";
 import { composeInstructions, type AgentKind } from "../agent/teacher-agent.ts";
 import { questionResult } from "../agent/tool-execute.ts";
 import { probeQuizTool, probeExplainTool, teachQuizToolFor, teachExplainToolFor } from "../agent/tools.ts";
@@ -445,8 +446,22 @@ export function handleDshChat(record: ChatRecord, event: TurnInput | LessonSave,
 	try {
 		const id = input.type === "text" ? dshTextInputId(input) : undefined;
 		if (practice && isPracticeInput(input)) assertPracticeImageInput(input, binding.imageInput, record);
-		// The Strong pin may change between creating a course and its first send.
-		if (!practice && input.type === "text" && input.images?.length && binding.imageInput === "unsupported") {
+		// A model may change before the first send or while a question is open.
+		// Refuse before persisting an answer that would lose its image channels.
+		let imageCount = input.type === "answer" ? Object.values(input.answer.images ?? {}).reduce((n, images) => n + images.length, 0)
+			: input.type === "text" || input.type === "thinking" ? input.images?.length ?? 0 : 0;
+		if (input.type === "answer") {
+			// DSH sends sibling answers in a single message, even though the
+			// editor saves them individually. Count only this pending batch.
+			const owner = record.messages.findLastIndex(m => m.role === "assistant");
+			for (const m of record.messages.slice(owner + 1)) {
+				if (m.role === "toolResult" && m.dshInput) imageCount += m.content.filter(block => block.type === "image").length;
+			}
+		}
+		if (imageCount > LONG_IMAGE_MAX_PARTS) {
+			throw new ChatInputError("Use up to 20 images per message, including other answers in this group. Your input has been kept.");
+		}
+		if (!practice && imageCount && binding.imageInput === "unsupported") {
 			throw new ChatInputError("The selected DSH model does not support images. Choose an image model and resend. Your input has been kept.");
 		}
 		const appended = retry ? [] : practice && isPracticeInput(input) ? validatePracticeInput(record, input)

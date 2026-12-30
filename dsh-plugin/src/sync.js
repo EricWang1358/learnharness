@@ -4,7 +4,8 @@ export const hasSync=ctx=>ctx.connection?.isLoopback===true && typeof ctx.connec
 
 export async function localCourses(ctx,ws,params,signal){
   if(!hasSync(ctx))throw Error('请在本机 DSH 打开课堂。')
-  const payload=params.action==='learning-heatmap-all'?params:{...params,workspaceId:ws.workspaceId,workspacePath:ws.path}
+  const global=params.action==='learning-heatmap-all'||(params.action==='classroom-search'&&!ws)
+  const payload=global?params:{...params,workspaceId:ws.workspaceId,workspacePath:ws.path}
   const result=await ctx.connection.rpc.call('/api','learnharness/sync',payload,signal)
   signal.throwIfAborted()
   if(!result.ok)throw Error('暂时无法读取本机课程记录。')

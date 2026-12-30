@@ -9,9 +9,10 @@ import { browseWorkspace, workspaceFile, workspaceFolder, workspacePreview, writ
 import { activity, changed } from "./dsh-activity.ts";
 import { mastery } from "./dsh-evidence.ts";
 import { classroomSync } from "./dsh-classroom-sync.ts";
-import { sharedHistory, useCourseBook } from "./dsh-sync-book.ts";
+import { desktopSource, sharedHistory, useCourseBook } from "./dsh-sync-book.ts";
+import { desktopSearchTarget } from "./dsh-sync-projection.ts";
 import { desktopPending } from "./dsh-answer-drafts.ts";
-import { allLearningHeatmap, learningHeatmap } from "../../dsh-plugin/sync/store.mjs";
+import { allLearningHeatmap, classroomSearch, learningHeatmap } from "../../dsh-plugin/sync/store.mjs";
 import type { DraftCommand } from "../../dsh-plugin/sync/answer-drafts.mjs";
 import { coursePhoneRequest, exportRetestQuestions, retestCandidates, retestRequest } from "./dsh-retest.ts";
 import { suggestRetest } from "./dsh-retest-order.ts";
@@ -88,6 +89,19 @@ async function handle(req: Request, b: Record<string, unknown>) {
 		return respond({ idle: !busy && reserveIdleRestart() });
 	}
 	requireCourse(!restartPending(), "应用即将重启，请稍后再试。", 409);
+	if (action === "classroom-search") {
+		const index = courses.read();
+		const spaces = b.space === undefined ? index.spaces : [spaceById(index, checkedString(b.space))];
+		return respond(await classroomSearch(spaces, b, courses.syncRoot, req.signal, ({ space, channel, source, row }) => {
+			if (channel !== "desktop") return;
+			const current = courses.read();
+			if (!current.spaces.some(s => s.id === space.id && s.root === space.root)) return;
+			const id = Object.keys(current.courses).find(key => validId(key) && current.courses[key]?.spaceId === space.id &&
+				!current.moving?.[key] && desktopSource(key) === source);
+			const record = id && stores.chatStore.getChat(id);
+			if (record && record.id === id) return desktopSearchTarget(record, row);
+		}));
+	}
 	if (action === "learning-heatmap-all") {
 		return respond(await allLearningHeatmap(courses.read().spaces.map(s => s.root), courses.syncRoot, req.signal));
 	}

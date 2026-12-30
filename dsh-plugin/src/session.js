@@ -362,7 +362,7 @@ export async function startClass(ctx, windowManager, workspace, text, signal, on
       const catalogHints = (options.catalogHints || []).map(({directory,title,course,kind})=>({
         directory,title:title || course,kind,
       }))
-      const info = {ctx, workspace, sessionId, meta, description, catalogHints, recovered:!!old, initial: pendingSetup ? initial : '',
+      const info = {ctx, workspace, sessionId, meta, description, catalogHints, recovered:!!old, searchAnchor:old?options.searchAnchor:undefined, initial: pendingSetup ? initial : '',
         action: old || options.synced ? target.intent : null, topic:old ? target.topic : '', models}
       // The host may acknowledge after the waiting window was dismissed.
       // Keep the accepted session discoverable without changing the user's current page.

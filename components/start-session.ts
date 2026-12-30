@@ -1,5 +1,5 @@
 import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "./opening-prompt";
-import { ClipboardImageDraft } from "./clipboard-images";
+import { ClipboardImageDraft, type ClipboardImage } from "./clipboard-images";
 
 interface SessionCreation {
 	title: string;
@@ -19,7 +19,7 @@ interface SessionCreation {
 export class SessionStarter {
 	private created?: { identity: string; id: string };
 
-	async start(request: SessionCreation, fetchLike: typeof fetch, settingsIdentity?: string, files: readonly File[] = [], signal?: AbortSignal): Promise<string> {
+	async start(request: SessionCreation, fetchLike: typeof fetch, settingsIdentity?: string, files: readonly (File | ClipboardImage)[] = [], signal?: AbortSignal): Promise<string> {
 		signal?.throwIfAborted();
 		const { openingText, ...body } = request;
 		const identity = JSON.stringify([request, settingsIdentity]);
@@ -47,6 +47,7 @@ export class SessionStarter {
 		// destination owns this opening snapshot across the client navigation.
 		const imageDraft = files.length ? new ClipboardImageDraft() : undefined;
 		imageDraft?.add(files);
+		if (imageDraft?.notice) throw new Error(OPENING_PROMPT_FAILURE);
 		if (!stashOpeningPrompt(this.created.id, openingText ?? body.title, false, imageDraft)) throw new Error(OPENING_PROMPT_FAILURE);
 		return `/chat/${this.created.id}`;
 	}

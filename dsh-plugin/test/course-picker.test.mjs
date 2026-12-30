@@ -23,6 +23,7 @@ async function classroom(t,options={}){
   const calls=[]
   const connection={isLoopback:true,rpc:{async call(_,method,payload){
     calls.push(payload)
+    if (payload.action==='classroom-search' && options.search) return {ok:true,value:await options.search(payload)}
     if (payload.action==='list') return options.list?.(payload) ?? result(courses)
     if (payload.action==='view') return {ok:true,value:{rows:[],mastery:[],passed:[]}}
     throw Error('unexpected write')
@@ -30,6 +31,34 @@ async function classroom(t,options={}){
   const app=await fixture(t,{connection,viaLauncher:options.viaLauncher})
   return {...app,calls}
 }
+
+test('search debounces, escapes markup, clears stale hits and returns to the same class without submitting',async t=>{
+  const hit={space:'work',channel:'plugin',key:'key',title:'甲',time:1,who:'teacher',snippet:'<img> a[0]'}
+  const app=await classroom(t,{search:payload=>payload.focus?
+    {detail:{lines:[{who:'teacher',text:hit.snippet,selected:true}],target:{sessionId:'甲',searchAnchor:0}}}:
+    {items:[hit],total:1}})
+  await library(app)
+  const root=listing(app)
+  const field=root.querySelector('input[type=search]')
+  await input(field,'a')
+  await input(field,'a[0]')
+  await act(()=>new Promise(resolve=>setTimeout(resolve,300)))
+  const queries=app.calls.filter(x=>x.action==='classroom-search')
+  assert.deepEqual(queries.map(x=>x.query),['a[0]'])
+  assert.ok(queries[0].workspaceId)
+  assert.equal(root.querySelector('.lh-find img'),null)
+  assert.equal(root.querySelector('.lh-find mark').textContent,'a[0]')
+  await click(root.querySelector('.lh-find-hit'))
+  assert.ok(byText(root,'回到原课'))
+  await input(field,'别的')
+  assert.equal(byText(root,'回到原课'),undefined)
+  await input(field,'a[0]')
+  await act(()=>new Promise(resolve=>setTimeout(resolve,300)))
+  await click(root.querySelector('.lh-find-hit'))
+  await click(byText(root,'回到原课'))
+  assert.equal(listing(app),null)
+  assert.equal(app.prompts.length,0)
+})
 
 test('Main-compatible search preserves native identity and never joins same-named courses by title',()=>{
   const room=[

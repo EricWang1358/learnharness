@@ -78,7 +78,8 @@ function publicMessage(message: string): string {
 export function DshMessageError({ message }: { message: string }) {
 	const t = useUiText();
 	const description = publicMessage(message);
-	const text = safeDiagnosticText(description.startsWith("Answer saved.") || description === "DSH could not complete this turn." ? t(description) : description).trim();
+	const appMessage = description.startsWith("Answer saved.") || description.endsWith("Your input has been kept.") || description === "DSH could not complete this turn.";
+	const text = safeDiagnosticText(appMessage ? t(description) : description).trim();
 	const details = text.includes("\n") || text.length > 100;
 	return <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]" data-testid="dsh-message-error">
 		<div className="flex flex-wrap items-start justify-between gap-2">

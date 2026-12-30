@@ -123,6 +123,44 @@ test("DSH screenshot opening preserves the draft through a model switch and send
 			assert.equal(sent.length, index, "only explicit send submits the screenshot");
 			assert.equal(await page.$eval(editor, element => element.textContent), text);
 			assert.equal(await page.$eval(strip + " img", image => image.getAttribute("alt")), "题目.png");
+			if (label === "teach") {
+				// Keep the pasted image first. The explicit picker adds a long
+				// screenshot to the same draft without inserting its path.
+				await page.$eval('[data-testid="attach-images-input"]', async node => {
+					const canvas = document.createElement("canvas");
+					canvas.width = 960;
+					canvas.height = 12000;
+					const context = canvas.getContext("2d")!;
+					for (const [i, color] of ["#f6eaea", "#eaf6ea", "#eaeaf6"].entries()) {
+						context.fillStyle = color;
+						context.fillRect(0, 4000 * i, 960, 4000);
+						context.fillStyle = "#202020";
+						context.font = "32px sans-serif";
+						context.fillText("第 " + (i + 1) + " 题   2 + 3 = ?", 40, 4000 * i + 180);
+					}
+					const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), "image/png"));
+					const transfer = new DataTransfer();
+					transfer.items.add(new File([blob], "长截图.png", { type: "image/png" }));
+					(node as HTMLInputElement).files = transfer.files;
+					node.dispatchEvent(new Event("change", { bubbles: true }));
+				});
+				const badge = '[data-testid="long-image-badge"]';
+				const parts = '[data-testid="long-image-scroll"] figure img';
+				await page.locator(badge).click();
+				assert.equal(await page.$eval('[data-testid="long-image-original"]', b => b.getAttribute("aria-pressed")), "true");
+				await page.locator('[data-testid="long-image-split"]').click();
+				await page.waitForFunction(selector => {
+					const images = Array.from(document.querySelectorAll<HTMLImageElement>(selector));
+					return images.length === 3 && images.every(img => img.naturalWidth === 960 && img.naturalHeight === 4040);
+				}, {}, parts);
+				await capture("long-preview");
+				await page.locator('[data-testid="long-image-apply"]').click();
+				await page.waitForSelector('[data-testid="long-image-preview"]', { hidden: true });
+				assert.match(await page.$eval(badge, el => el.textContent), /已分 3 段/);
+				assert.equal(await page.$eval(editor, element => element.textContent), text);
+				assert.equal(created.length, index);
+				assert.equal(sent.length, index);
+			}
 			await capture(label + "-draft");
 			// A second signal from the embedded DSH runtime can invalidate
 			// the just-saved slot right as the learner presses Enter.
@@ -159,10 +197,18 @@ test("DSH screenshot opening preserves the draft through a model switch and send
 			assert.ok(!page.url().includes(image) && !await page.evaluate(data => JSON.stringify(sessionStorage).includes(data), image));
 			assert.equal(sent[index]!.type, "text");
 			assert.equal(sent[index]!.text, text);
-			assert.deepEqual(sent[index]!.images, [{ mimeType: "image/png", data: image, type: "image" }]);
+			const submitted = sent[index]!.images!;
+			assert.deepEqual(submitted[0], { mimeType: "image/png", data: image, type: "image" });
+			assert.equal(submitted.length, label === "teach" ? 4 : 1);
+			if (label === "teach") {
+				assert.ok(submitted.slice(1).every(part => part.mimeType === "image/png"));
+				assert.equal(new Set(submitted.map(part => part.data)).size, 4);
+				assert.ok(!submitted.some(part => page.url().includes(part.data) || JSON.stringify(created).includes(part.data)));
+			}
 			const visual = fixture.requests.filter(request => JSON.stringify(request.messages).includes('"image_url"'));
 			assert.equal(visual.length, index + 1);
 			assert.equal(visual[index]!.model, "screen-vision");
+			assert.equal(JSON.stringify(visual[index]!.messages).split('"image_url":').length - 1, submitted.length);
 			assert.match(JSON.stringify(visual[index]!.messages), /data:image\/.+;base64,/);
 		}
 	} finally {

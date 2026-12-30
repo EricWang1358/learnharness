@@ -9,7 +9,7 @@ import { ClassroomSync } from "../../src/server/dsh-classroom-sync.ts";
 import { getRetestBatch, retestCandidates, retestRequest } from "../../src/server/dsh-retest.ts";
 import { CourseDirectory } from "../../src/server/dsh-workspaces.ts";
 import { desktopSource, sharedHistory } from "../../src/server/dsh-sync-book.ts";
-import { desktopProjection } from "../../src/server/dsh-sync-projection.ts";
+import { desktopProjection, desktopSearchTarget } from "../../src/server/dsh-sync-projection.ts";
 import { exerciseVersion, withBook, type Book } from "../../dsh-plugin/sync/store.mjs";
 import { lessonProjection } from "../../dsh-plugin/sync/plugin.mjs";
 import { teacherContext } from "../../dsh-plugin/sync/context.mjs";
@@ -17,6 +17,16 @@ import type { Submission } from "../../dsh-plugin/sync/schema.mjs";
 import { assistedPractice, cuedCheck } from "../helpers/session-query-fixtures.ts";
 
 const opening = '/learnharness 续学\n课程名："微积分"\n课程目录："DSHLearn/微积分"\n本次主题："复合函数"';
+test("desktop search verifies the saved text and returns to the question for submitted answers", () => {
+	const projection = desktopProjection(cuedCheck, "DSHLearn/微积分")!;
+	const question = projection.rows.find(r => r.tag === "question")!;
+	const answer = projection.rows.find(r => r.tag === "answer")!;
+	const target = desktopSearchTarget(cuedCheck, question);
+	assert.ok(target?.messageId && target.course === cuedCheck.id);
+	assert.deepEqual(desktopSearchTarget(cuedCheck, answer), target);
+	assert.equal(desktopSearchTarget(cuedCheck, { ...answer, text: "changed" }), undefined);
+	assert.equal(desktopSearchTarget(assistedPractice, answer), undefined);
+});
 const user = (seq: number, text: string) => ({ seq, time: 100 + seq, type: "user/message", data: { source: { kind: "user" }, content: text } });
 const teacher = (seq: number, text: string) => ({ seq, time: 100 + seq, type: "assistant/message", data: { message: { content: [{ type: "text", text }] } } });
 const plugin = () => lessonProjection("plugin-test", [

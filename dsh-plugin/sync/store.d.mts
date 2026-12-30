@@ -2,6 +2,10 @@ import type { Attempt, History, Review, Submission, Summary } from "./schema.mjs
 import type { DraftCommand, DraftList, DraftMutation, DraftNative, DraftResult } from "./answer-drafts.mjs";
 
 export const reviewBatchSize: number;
+type SearchSpace = { id: string; root: string };
+export function classroomSearch(spaces: SearchSpace[], request: Record<string, unknown>, base?: string,
+  signal?: AbortSignal, resolveTarget?: (anchor: { space: SearchSpace; source: string;
+    channel: "desktop" | "plugin"; row: import("./schema.mjs").Row }) => unknown): Promise<unknown>;
 export function learningHeatmap(root: string, base?: string): {
   today: string; zone: string; ignored: number;
   hours: { day: string; hour: number; channel: "desktop" | "plugin"; total: number; correct: number; ungraded: number }[];
