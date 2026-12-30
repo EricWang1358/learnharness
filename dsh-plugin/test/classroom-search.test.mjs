@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {classroomSearch,withBook,digest,workspaceKey} from '../sync/store.mjs'
+import {searchClassrooms} from '../sync/classroom-search.mjs'
 import {createSync} from '../sync/host.mjs'
 import {lessonProjection} from '../sync/plugin.mjs'
 
@@ -36,7 +37,7 @@ test('read-only search does not create books, leak hidden data, or return stale 
   assert.equal((await read('anything')).total,0)
   assert.equal(fs.existsSync(base),false)
   for(const q of ['',null,' ','a'.repeat(129)])await assert.rejects(read(q))
-  for(const page of [100,-1,0.5,'1'])await assert.rejects(read('a',{page}))
+  for(const page of [Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER+1,-1,0.5,'1'])await assert.rejects(read('a',{page}))
   publish(0,{rows:[row(1,'前文'),{...row(2,'Café 计算 a[0] + c++ <b>测试</b>'),tool:'HIDDEN'},
     row(3,'后文','answer'),row(4,'HIDDEN','note')],progress:'HIDDEN',mastery:[{time:123,name:'HIDDEN',correct:true}]})
   const before=fs.readFileSync(file)
@@ -103,4 +104,133 @@ test('the local plugin resolves only owning, non-archived sessions, with validat
   ws.archivedSessionIds.push('lesson')
   assert.equal((await search({focus})).detail.target,undefined)
   assert.equal(reads,1)
+})
+
+test('replacing a source during a yielded scan never counts two versions or pins the writer',async t=>{
+  const {spaces,file,publish,read}=fixture(t)
+  const original=[row(0,'唯一命中原题'),...Array.from({length:130},(_,i)=>row(i+1,'背景材料'))]
+  publish(0,{rows:original})
+  const first=await read('唯一命中')
+  for(const edit of [false,true]){
+    // Advance time only after the first match so the actual loop yields
+    // during the source. No machine-speed or setTimeout assumptions.
+    let clock=0
+    const timer=t.mock.method(Date,'now',()=>clock)
+    const pending=searchClassrooms([spaces[0]],{query:'唯一命中'},{
+      workspaceKey,open:()=>new DatabaseSync(file,{readOnly:true}),
+      digest:value=>{clock=20;return digest(value)},
+    })
+    timer.mock.restore()
+    assert.equal(clock,20)
+    const updated=[edit?row(0,'唯一命中订正'):original[0],...original.slice(1),row(200,'追加背景')]
+    publish(0,{revision:edit?3:2,rows:updated})
+    const during=await pending
+    assert.equal(during.total,1)
+    assert.deepEqual(during.items,first.items)
+    assert.equal(during.unavailable,0)
+    assert.equal((await read('唯一命中')).items[0].snippet,updated[0].text)
+  }
+  assert.equal((await read('唯一命中',{focus:first.items[0].key})).detail,undefined)
+})
+
+test('a new head result cannot displace a page boundary; changed hits require an explicit restart',async t=>{
+  const {publish,read,base,spaces}=fixture(t)
+  const rows=Array.from({length:25},(_,i)=>row(i,'全局关键词 '+(i+1)))
+  publish(0,{rows})
+  const first=await read('全局关键词')
+  const secondBefore=await read('全局关键词',{page:1})
+  const latest=row(25,'全局关键词 26')
+  publish(0,{revision:2,rows:[...rows,latest,row(27,'无关文字')]})
+  const second=await read('全局关键词',{cursor:first.nextCursor})
+  assert.deepEqual(second.items,secondBefore.items)
+  assert.equal(second.total,25)
+  assert.equal(second.newer,1)
+  assert.equal((await read('全局关键词')).total,26)
+  assert.deepEqual((await read('全局关键词',{cursor:second.previousCursor})).items,first.items)
+  const tail=await read('全局关键词',{cursor:second.nextCursor})
+  assert.equal(tail.more,false)
+  assert.equal(tail.items.length,5)
+  assert.equal(new Set([...first.items,...second.items,...tail.items].map(hit=>hit.key)).size,25)
+  assert.doesNotMatch(JSON.stringify(second.nextCursor),/全局关键词|DSHLearn|\.sqlite|同名/)
+  const cursor=second.nextCursor
+  for(const invalid of [null,{},'next',{...cursor,direction:'sideways'},{...cursor,first:{key:'?',time:1}}])
+    await assert.rejects(read('全局关键词',{cursor:invalid}))
+  await assert.rejects(read('全局关键词',{cursor,focus:first.items[0].key}))
+  assert.equal((await read('关键词',{cursor})).changed,true)
+  assert.equal((await classroomSearch([spaces[0]],{query:'全局关键词',cursor},base)).changed,true)
+  publish(0,{revision:3,rows:[row(0,'全局关键词 订正'),...rows.slice(1),latest]})
+  const changed=await read('全局关键词',{cursor})
+  assert.equal(changed.changed,true)
+  assert.deepEqual(changed.items,[])
+  const restarted=await read('全局关键词')
+  publish(0,{revision:4,rows:[...rows.slice(1),latest]})
+  assert.equal((await read('全局关键词',{cursor:restarted.nextCursor})).changed,true)
+})
+
+test('a late lesson link cannot outlive cancellation or a concurrent correction to the selected source',async t=>{
+  const {base,spaces,publish,read}=fixture(t)
+  publish(0,{rows:[row(0,'原题内容')]})
+  const focus=(await read('原题')).items[0].key
+  for(const cancel of [true,false]){
+    const gate=Promise.withResolvers(),entered=Promise.withResolvers()
+    const ctrl=new AbortController()
+    const pending=classroomSearch(spaces,{query:'原题',focus},base,ctrl.signal,()=>{
+      entered.resolve()
+      return gate.promise
+    })
+    await entered.promise
+    if(cancel)ctrl.abort()
+    else publish(0,{revision:2,rows:[row(0,'原题已更正')]})
+    gate.resolve({sessionId:'outdated'})
+    if(cancel)await assert.rejects(pending,{name:'AbortError'})
+    else assert.equal((await pending).detail,undefined)
+  }
+})
+
+test('more than 1,000 tied hits can be read in both directions without gaps, duplicates or oversized pages',async t=>{
+  const {publish,read}=fixture(t)
+  const rows=Array.from({length:1013},(_,i)=>({...row(i,'同一秒 '+i),time:10}))
+  publish(0,{rows})
+  const keys=[]
+  let result=await read('同一秒')
+  for(;;){
+    assert.equal(result.total,rows.length)
+    assert.ok(result.items.length>0&&result.items.length<=10)
+    keys.push(...result.items.map(item=>item.key))
+    if(!result.more)break
+    assert.ok(result.nextCursor)
+    assert.ok(keys.length<rows.length)
+    result=await read('同一秒',{cursor:result.nextCursor})
+  }
+  assert.equal(keys.length,rows.length)
+  assert.equal(new Set(keys).size,rows.length)
+  assert.deepEqual(keys,[...keys].sort())
+  assert.equal(result.nextCursor,undefined)
+  const previous=await read('同一秒',{cursor:result.previousCursor})
+  assert.deepEqual(previous.items.map(item=>item.key),keys.slice(1000,1010))
+  const hundredth=await read('同一秒',{page:99})
+  assert.equal(hundredth.more,true)
+  assert.deepEqual((await read('同一秒',{page:100})).items,previous.items)
+  assert.deepEqual((await read('同一秒',{page:101})).items,result.items)
+  assert.deepEqual((await read('同一秒',{page:100,cursor:hundredth.nextCursor})).items,previous.items)
+  assert.deepEqual((await read('同一秒',{cursor:previous.previousCursor})).items,hundredth.items)
+  const ctrl=new AbortController()
+  const pending=read('同一秒',{cursor:hundredth.nextCursor},ctrl.signal)
+  ctrl.abort()
+  await assert.rejects(pending,{name:'AbortError'})
+})
+
+test('legacy offsets beyond the first window are bounded, including a huge out-of-range page',async t=>{
+  const {publish,file,spaces}=fixture(t)
+  publish(0,{rows:Array.from({length:2012},(_,i)=>row(i,'查找 '+i))})
+  let scans=0
+  const page=n=>searchClassrooms([spaces[0]],{query:'查找',page:n},{
+    workspaceKey,digest,open:()=>{scans++;return new DatabaseSync(file,{readOnly:true})},
+  })
+  assert.deepEqual(await page(10**12),{items:[],total:2012,unavailable:0,more:false})
+  assert.equal(scans,1)
+  const last=await page(201)
+  assert.deepEqual(last.items.map(hit=>hit.snippet),['查找 1','查找 0'])
+  assert.equal(last.more,false)
+  assert.equal(scans,4)
 })

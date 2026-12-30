@@ -14,6 +14,7 @@ import { desktopSearchTarget } from "./dsh-sync-projection.ts";
 import { desktopPending } from "./dsh-answer-drafts.ts";
 import { allLearningHeatmap, classroomSearch, learningHeatmap } from "../../dsh-plugin/sync/store.mjs";
 import type { DraftCommand } from "../../dsh-plugin/sync/answer-drafts.mjs";
+import { retryBusy } from "../../dsh-plugin/sync/busy.mjs";
 import { coursePhoneRequest, exportRetestQuestions, retestCandidates, retestRequest } from "./dsh-retest.ts";
 import { suggestRetest } from "./dsh-retest-order.ts";
 import { creatorHistory, creatorRevisions, interludesRunning } from "./dsh-interlude.ts";
@@ -116,14 +117,17 @@ async function handle(req: Request, b: Record<string, unknown>) {
 	}
 	if (action === "answer-drafts") {
 		const id = courseId(course);
-		const index = courses.read();
-		requireCourse(spaceForCourse(index, id).id === b.space, "工作区已更改，请刷新。", 409);
-		const record = stores.chatStore.getChat(id);
-		requireCourse(record && record.id === id, "没有找到这节课。", 404);
-		const native = b.native === undefined ? undefined : desktopPending(record, b.native);
-		requireCourse(b.native === undefined || native, "原题已变更，请重新进入课堂。", 409);
-		const result = useCourseBook(courses, id, (book, key) =>
-			book.drafts(key, b.command as DraftCommand, native), index);
+		const result = await retryBusy(() => {
+			requireCourse(!restartPending(), "应用即将重启，请稍后再试。", 409);
+			const index = courses.read();
+			requireCourse(spaceForCourse(index, id).id === b.space, "工作区已更改，请刷新。", 409);
+			const record = stores.chatStore.getChat(id);
+			requireCourse(record && record.id === id, "没有找到这节课。", 404);
+			const native = b.native === undefined ? undefined : desktopPending(record, b.native);
+			requireCourse(b.native === undefined || native, "原题已变更，请重新进入课堂。", 409);
+			return useCourseBook(courses, id, (book, key) =>
+				book.drafts(key, b.command as DraftCommand, native), index);
+		}, { signal: req.signal });
 		requireCourse(result, "课程正在同步，请稍后重试。", 409);
 		return respond(result);
 	}

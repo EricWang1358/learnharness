@@ -16,6 +16,7 @@ import {editDraft,finishDraft,finishPublishedDrafts,listDrafts} from './answer-d
 import {previousProjections} from './confidence-replay.mjs'
 import {retestAnswerLimit} from '../src/answer-limits.js'
 import {searchClassrooms} from './classroom-search.mjs'
+import {advanceReplay,currentReceipt} from './source-revision.mjs'
 export {validReview}
 
 // Sources, row IDs and question IDs are already whole strings or bytes.
@@ -79,7 +80,9 @@ function database(root, base, readOnly=false) {
   try {
     if(readOnly)db.exec('PRAGMA query_only=ON')
     else if (process.platform!=='win32') fs.chmodSync(file,0o600)
-    db.exec('PRAGMA busy_timeout=1250; PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;')
+    // DatabaseSync waits on the host thread. Retry only at async boundaries,
+    // after the current operation has committed or rolled back and closed.
+    db.exec('PRAGMA busy_timeout=0; PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;')
     const version=db.prepare('PRAGMA user_version').get().user_version
     check((!readOnly && version===0) || version===1)
     if (!version) {
@@ -147,6 +150,13 @@ function heatmapReport({ignored,records},now){
 
 export function classroomSearch(spaces,request,base=privateDirectory(),signal,resolveTarget){
   return searchClassrooms(spaces,request,{workspaceKey,digest,open:root=>database(root,base,true)},signal,resolveTarget)
+}
+
+// A background recovery can wait for a writer without repeatedly loading
+// native transcripts. The actual export still takes its own transaction.
+export function checkWriter(root,base=privateDirectory()){
+  const db=database(root,base)
+  try{db.exec('BEGIN IMMEDIATE; ROLLBACK')}finally{db.close()}
 }
 
 export function learningHeatmap(root,base=privateDirectory()){
@@ -339,17 +349,6 @@ function publishNoteBatch(db,root,directories,registeredNote){
   return results
 }
 
-// The public digest intentionally ignores invisible native events. They
-// still advance the journal high-water mark. Record that fact without
-// rewriting the payload or invalidating an unchanged classroom view.
-function confirmOffset(db,old,snap) {
-  if(old.revision>snap.revision)return
-  if(old.revision<snap.revision)check(db.prepare(
-    "UPDATE source SET revision=? WHERE id=? AND channel='plugin' AND hash=? AND revision<?"
-  ).run(snap.revision,snap.source,old.hash,snap.revision).changes===1)
-  return old.hash
-}
-
 function normalizeSubmission(snap) {
   const {source, channel, directory, title, kind='teach', updated, revision, rows, attempts, mastery, reviews=[]}=snap
   check(channels.includes(channel) && validId(source) && directoryOK(directory) && typeof title==='string' && title.length>0 &&
@@ -388,26 +387,22 @@ function publish(db, snap, target, root, receipt) {
   // writer for unchanged snapshots. Re-check all bindings under the lock.
   const cached=lookup()
   const serialized=serialize(submission,cached)
-  if(cached && cached.hash===serialized.hash && cached.channel===channel && (!target || cached.course===target) &&
+  if(cached && cached.revision>=submission.revision && cached.hash===serialized.hash && cached.channel===channel && (!target || cached.course===target) &&
     !needsReviewLinks(db,cached,submission)){
-    if(channel==='plugin'){
-      const confirmed=confirmOffset(db,cached,snap)
-      if(receipt)receipt.hash=confirmed
-    }else if(receipt)receipt.hash=cached.hash
-    finishPublishedDrafts(db,cached.course,submission,cached.hash)
+    const confirmed=currentReceipt(cached,submission,serialized.hash)
+    if(receipt)receipt.hash=confirmed
+    finishPublishedDrafts(db,cached.course,submission,confirmed)
     return cached.course
   }
   return change(db,()=>{
     const current=compare && lookup()
     const {payload,hash}=compare && current?.hash!==cached?.hash ? serialize(submission,current) : serialized
     const course=put(db,submission,payload,hash,target,receipt?.replacedHash)
-    finishPublishedDrafts(db,course,submission,hash)
     // A stale writer may have been rejected. Only attest this exact input,
     // inside the transaction, never a later publication from another host.
-    if(receipt){
-      const stored=lookup()
-      if(stored?.hash===hash)receipt.hash=channel==='plugin'?confirmOffset(db,stored,snap):hash
-    }
+    const confirmed=currentReceipt(db.prepare('SELECT channel,hash,revision FROM source WHERE id=?').get(source),submission,hash)
+    if(receipt)receipt.hash=confirmed
+    finishPublishedDrafts(db,course,submission,confirmed)
     return course
   },receipt?.batch)
 }
@@ -430,12 +425,13 @@ function put(db, snap, payload, hash, target, replacedHash) {
   if(old){
     check(old.channel===channel)
     if(old.hash===hash){
+      advanceReplay(db,old,snap)
       // Older books can have the exact source hash but no shared review.
       // Backfill only the associations, without replacing the source body.
       if(channel!=='notes' && needsReviewLinks(db,old,snap))publishLinks(db,old.course,snap,hash,origin)
       return old.course
     }
-    if (old.revision>revision) return old.course
+    if(old.revision>revision)return old.course
     if(channel==='plugin'){
       if(replacedHash && old.hash!==replacedHash)return old.course
       if(snap.projection){
@@ -739,12 +735,12 @@ export function withBook(root,callback,base=privateDirectory()){
     const owner=noteQuery.get(group(directory))
     if(owner && (owner.registered || group(owner.directory)!==group(directory)))return owner
   }
-  const pluginMatch=(source,hash)=>db.prepare("SELECT course,hash,revision FROM source WHERE id=? AND channel='plugin' AND hash=?").get(source,hash)
+  const pluginMatch=(source,hash)=>db.prepare("SELECT course,channel,hash,revision FROM source WHERE id=? AND channel='plugin' AND hash=?").get(source,hash)
   function publishPlugin(snap,previousHash,replacedHash,batch=false){
     check(snap.channel==='plugin' && validId(snap.source))
     const match=previousHash && pluginMatch(snap.source,previousHash)
-    if(match && !needsReviewLinks(db,match,snap)){
-      const hash=confirmOffset(db,match,snap)
+    if(match && match.revision>=snap.revision && !needsReviewLinks(db,match,snap)){
+      const hash=currentReceipt(match,snap,previousHash)
       finishPublishedDrafts(db,match.course,snap,hash)
       return {course:match.course,hash}
     }
@@ -831,8 +827,8 @@ export function withBook(root,callback,base=privateDirectory()){
       }),
       list:()=>readCatalog(db),
       publish:(snap,target)=>publish(db,snap,target,root),
-      desktopIndex:()=>new Map(db.prepare("SELECT id,course,hash FROM source WHERE channel='desktop'").all()
-        .map(({id,course,hash})=>[id,{course,hash}])),
+      desktopIndex:()=>new Map(db.prepare("SELECT id,course,hash,revision FROM source WHERE channel='desktop'").all()
+        .map(({id,course,hash,revision})=>[id,{course,hash,revision}])),
       publishDesktop:(snap,target)=>{
         check(snap.channel==='desktop')
         const receipt={}

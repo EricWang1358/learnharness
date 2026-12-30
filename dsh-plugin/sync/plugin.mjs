@@ -6,6 +6,7 @@ import {digest} from './store.mjs'
 import {draftCard} from '../src/draft.js'
 import {bindDraftReceipts} from './answer-drafts.mjs'
 import {bindPreviousReading} from './confidence-replay.mjs'
+import {bindAssistance} from './assistance-replay.mjs'
 
 export const pluginSource=id=>digest('plugin/'+id)
 const clock=value=>Number.isSafeInteger(value)&&value>=0 ? value : 0
@@ -237,10 +238,11 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
   }
   // A later reply can close an earlier original or variation. Index the
   // first match in journal order, including roots shared from another client.
-  const byId=new Map(),firstPass=new Map()
+  const byId=new Map(),firstPass=new Map(),firstAssisted=new Map()
   for(const q of state.questions){
     if(!byId.has(q.id))byId.set(q.id,q)
     if(q.parent && q.status==='正确' && !firstPass.has(q.parent))firstPass.set(q.parent,q)
+    if(q.parent && q.assisted && !firstAssisted.has(q.parent))firstAssisted.set(q.parent,q)
   }
   const legacyReviews=[],ignoredReviews=[]
   for(const q of state.questions) {
@@ -253,7 +255,7 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
     }
     if(!q.answer)continue
     const helped=q.answer.startsWith('【我还不会 ')
-    const grade=q.status==='正确'?'correct':q.status==='待复测'?(helped?'unknown':'incorrect'):
+    const grade=q.assisted?'assisted':q.status==='正确'?'correct':q.status==='待复测'?(helped?'unknown':'incorrect'):
       q.status==='已跳过'?'skipped':'ungraded'
     const time=clock(q.gradedAt)||clock(q.answeredAt)||clock(q.time)
     const confidence=q.confidence===undefined?undefined:Number(q.confidence)
@@ -267,19 +269,26 @@ function projectLesson(id,{meta,rows,revision},cache,old) {
     if(q.passed){
       const pass=firstPass.get(q.parent||q.id)
       if(pass)attempt.review={time:clock(pass.gradedAt)||clock(pass.time),outcome:'independent',answer:learnerText(pass.answer)}
+    }else if(firstAssisted.has(q.id)){
+      const pass=firstAssisted.get(q.id)
+      attempt.review={time:clock(pass.gradedAt)||clock(pass.time),outcome:'assisted',answer:learnerText(pass.answer)}
+      bindAssistance(attempt.review)
     }
     let evidence
     if(grade!=='ungraded' && grade!=='skipped'){
-      evidence={name:topic,time,correct:grade==='unknown'?null:grade==='correct',
-        ...(grade==='unknown'&&{dontKnow:true}),confidence:attempt.confidence,detail:q.stem}
+      evidence={name:topic,time,correct:grade==='unknown'?null:grade==='correct'||grade==='assisted',
+        ...(grade==='unknown'&&{dontKnow:true}),...(q.assisted&&{weak:true}),confidence:attempt.confidence,detail:q.stem}
       snap.mastery.push(evidence)
+      if(q.assisted)bindAssistance(attempt,evidence)
     }
     bindPreviousReading(q.answer,attempt,evidence,priorFeedback.get(q.id))
     // Keep retry dialogue and its mastery evidence, but don't manufacture a
     // second unresolved question for the very same mistake.
     if (original && grade!=='ungraded'){
-      snap.reviews.push({id:original,review:{time,answer,outcome:grade==='correct'?'independent':
-        grade==='skipped'?'skipped':helped?'assisted':'incorrect'}})
+      const review={time,answer,outcome:grade==='correct'?'independent':
+        grade==='skipped'?'skipped':helped||q.assisted?'assisted':'incorrect'}
+      if(q.assisted)bindAssistance(review)
+      snap.reviews.push({id:original,review})
       if(ignored.size && !old)legacyReviews.push(snap.reviews.at(-1))
     }
     if(!q.parent && !q.sharedRetry){

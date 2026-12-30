@@ -1,10 +1,8 @@
 import {setImmediate as yieldTurn} from 'node:timers/promises'
 import {inspectNotes,notePlan,noteBatches,confirmNotes} from './note-index.mjs'
 import {noteWriter} from './note-writer.mjs'
+import {locked,retryBusy} from './busy.mjs'
 
-// SQLite reports BUSY and LOCKED as primary codes 5 and 6. Do not spend
-// the busy timeout again on every subsequent source in the same request.
-const locked=error=>error?.code==='ERR_SQLITE_ERROR' && [5,6].includes(error.errcode & 255)
 const retryable=error=>!(error instanceof RangeError ||
   ['ERR_INVALID_ARG_TYPE','ERR_INVALID_ARG_VALUE','ERR_OUT_OF_RANGE'].includes(error?.code))
 const retryLimit=12
@@ -78,14 +76,15 @@ async function scan(state,{root,output,sessionIds,diagnostics,owner,confirm,sign
       // existing sources first so unchanged ones take the read-only fast
       // path before the first new course encounters a competing writer.
       const existing=[],fresh=[]
-      read(root,book=>{
-        const states=book.checkPluginPage(snapshots.map(({snap})=>({snap,hash:confirmedHash(snap,{replay:true})})))
-        for(const [i,item] of snapshots.entries()){
-          if(states[i]==='confirmed')pending.delete(item.id)
-          else if(states[i]==='stored')existing.push(item)
-          else fresh.push(item)
-        }
-      })
+      const states=await retryBusy(()=>{
+        confirm()
+        return read(root,book=>book.checkPluginPage(snapshots.map(({snap})=>({snap,hash:confirmedHash(snap,{replay:true})}))))
+      },{signal})
+      for(const [i,item] of snapshots.entries()){
+        if(states[i]==='confirmed')pending.delete(item.id)
+        else if(states[i]==='stored')existing.push(item)
+        else fresh.push(item)
+      }
       for(const group of [existing,fresh]){
         for(let i=0;i<group.length && !busy;i+=8){
           await yieldTurn()
@@ -93,6 +92,7 @@ async function scan(state,{root,output,sessionIds,diagnostics,owner,confirm,sign
           const slice=group.slice(i,i+8)
           const write=book=>{
             for(const {id,snap} of slice){
+              if(!pending.has(id))continue
               if(!owner(id)){pending.delete(id);continue}
               try{
                 publishPlugin(book,snap)
@@ -100,14 +100,16 @@ async function scan(state,{root,output,sessionIds,diagnostics,owner,confirm,sign
                 if(book.afterCommit)book.afterCommit(acknowledge)
                 else acknowledge()
               }catch(error){
-                busy=locked(error)
+                if(locked(error))throw error
                 pending.set(id,retryable(error))
-                if(busy)break
               }
             }
           }
           try{
-            read(root,book=>group===fresh?book.batchPlugins(write):write(book))
+            await retryBusy(()=>{
+              confirm()
+              return read(root,book=>group===fresh?book.batchPlugins(write):write(book))
+            },{signal})
           }catch(error){
             if(!locked(error))throw error
             busy=true
@@ -132,7 +134,12 @@ async function scan(state,{root,output,sessionIds,diagnostics,owner,confirm,sign
           await yieldTurn()
           confirm()
           let results
-          try{results=await writer.write(batch.map(item=>item.directory))}
+          try{
+            results=await retryBusy(()=>{
+              confirm()
+              return writer.write(batch.map(item=>item.directory))
+            },{signal})
+          }
           catch(error){busy=locked(error);results=new Map()}
           await confirmNotes(batch,results,next,noteFailure)
         }

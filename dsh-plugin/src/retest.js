@@ -10,6 +10,7 @@ export const reviewLabels={independent:'复测通过',assisted:'在帮助下答�
 const source={desktop:'Main · 桌面课堂',plugin:'DSH · 同步课堂',notes:'课程笔记'}
 
 function localGrade(q){
+  if(q.assisted)return 'assisted'
   return q.status==='待复测'?(q.answer?.startsWith('【我还不会 ')?'unknown':'incorrect'):statuses[q.status]
 }
 

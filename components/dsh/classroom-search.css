@@ -3,10 +3,12 @@
   color:inherit; min-width:0; font-size:14px; line-height:1.55;
   margin:4px 0 12px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
 }
-.lh-find .lh-find-heading,.lh-find .lh-find-meta,.lh-find .lh-find-pages {
+.lh-find .lh-find-heading,.lh-find .lh-find-meta,.lh-find .lh-find-pages,.lh-find .lh-find-update {
   display:flex; gap:4px 12px; align-items:baseline; flex-wrap:wrap;
 }
 .lh-find .lh-find-heading { padding:6px 0 10px }
+.lh-find .lh-find-update { align-items:center; padding-block:0 10px; font-size:13px }
+.lh-find .lh-find-update button { margin-inline-start:auto }
 .lh-find .lh-find-meta b { font-size:14px; font-weight:600 }
 .lh-find .lh-find-heading>span,.lh-find .lh-find-meta>span { font-size:13px; opacity:.84 }
 .lh-find .lh-find-pages,.lh-find .lh-find-meta>span { margin-inline-start:auto }

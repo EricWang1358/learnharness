@@ -3,7 +3,9 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { withBook, type Book } from "../../dsh-plugin/sync/store.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as wait } from "node:timers/promises";
+import { withBook, workspaceKey, type Book } from "../../dsh-plugin/sync/store.mjs";
 import type { Submission } from "../../dsh-plugin/sync/schema.mjs";
 import { lessonProjection } from "../../dsh-plugin/sync/plugin.mjs";
 import type { ChatRecord } from "../../src/core/contracts/chat.ts";
@@ -66,7 +68,7 @@ function fixture(t: TestContext) {
 	const book = <T,>(fn: (b: Book) => T) => withBook(root, fn, directory.syncRoot);
 	const history = () => book(b => b.view(b.byPath(address)!)!);
 	const learner = () => history().rows.find(row => row.channel === "desktop" && row.who === "user")?.text;
-	return { directory, chats, file, write, bridge, book, learner, history };
+	return { directory, root, chats, file, write, bridge, book, learner, history };
 }
 
 test("overlapping desktop refreshes import just one read-only shell and notice its first native turn", async t => {
@@ -108,6 +110,29 @@ async function seeded(t: TestContext) {
 	return f;
 }
 
+test("busy desktop publications return immediately and recover the latest native message after unlock", async t => {
+	const { bridge, directory, root, write, learner, history } = await seeded(t);
+	const db = new DatabaseSync(join(directory.syncRoot!, workspaceKey(root) + ".sqlite"));
+	const before = history().attempts;
+	try {
+		db.exec("BEGIN IMMEDIATE");
+		write("during");
+		const started = performance.now();
+		bridge.publish(course);
+		bridge.publish(course);
+		assert.ok(performance.now() - started < 1000, "no synchronous lock timeout per publication");
+		await wait(70);
+		assert.equal(learner(), "alpha");
+		write("after");
+		db.exec("COMMIT");
+		for (let i = 0; i < 50 && learner() !== "after"; i++) await wait(25);
+		assert.equal(learner(), "after");
+		assert.deepEqual(history().attempts, before);
+	} finally {
+		db.close();
+	}
+});
+
 test("a same-size same-time native rewrite updates the projection without a restart or duplicate attempt", async t => {
 	const { bridge, file, write, history, learner } = await seeded(t);
 	const before = fs.statSync(file);
@@ -134,6 +159,27 @@ test("desktop refresh reconciles a restored same-revision library against unchan
 	assert.equal(learner(), "alpha");
 	assert.deepEqual(history().attempts, attempts);
 	assert.deepEqual(fs.readFileSync(file), bytes);
+});
+
+test("a hot desktop cache restores the native high-water mark even when a restored v1 body is identical", async t => {
+	const now = Date.now;
+	t.mock.method(Date, "now", () => now() + 3000);
+	const { bridge, history, chats, directory, root } = await seeded(t);
+	const before = history();
+	const db = new DatabaseSync(join(directory.syncRoot!, workspaceKey(root) + ".sqlite"));
+	try {
+		const revision = () => db.prepare("SELECT revision FROM source WHERE channel='desktop'").get()!.revision;
+		const high = revision();
+		assert.ok(Number(high) > 1);
+		db.exec("UPDATE source SET revision=1 WHERE channel='desktop'");
+		const reads = chats.reads;
+		assert.equal((await bridge.refresh()).unavailable, 0);
+		assert.equal(revision(), high);
+		assert.equal(chats.reads, reads + 1);
+		assert.deepEqual(history(), before);
+		await bridge.refresh();
+		assert.equal(chats.reads, reads + 1);
+	} finally { db.close(); }
 });
 
 test("a rewrite during the native read is picked up by the next queued refresh", async t => {

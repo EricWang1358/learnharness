@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { reviewBatchSize, validReview, type Book } from "../../dsh-plugin/sync/store.mjs";
+import { locked } from "../../dsh-plugin/sync/busy.mjs";
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import type { RetestAttempt, RetestOutcome } from "../core/dsh-workspace.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "../store/atomic-write.ts";
@@ -144,7 +145,7 @@ function sameAttempt(a: RetestAttempt, b: RetestAttempt) {
 /** No chat export is needed. Book.deliverReviews verifies the question in this
  * course, rechecks for competing writes under lock and returns the winner.
  * A crash before the second atomic write leaves a safe, idempotent retry. */
-export function deliverRetests(directory: CourseDirectory, course: string, journal: Journal, book: Book, key: string) {
+export function deliverRetests(directory: CourseDirectory, course: string, journal: Journal, book: Book, key: string, onBusy?: () => void) {
 	const shared = book.reviews(key);
 	const delivered = new Set<string>();
 	// Do not hold a writer lock across the entire offline backlog. Only
@@ -160,8 +161,9 @@ export function deliverRetests(directory: CourseDirectory, course: string, journ
 				else delete shared[id];
 				delivered.add(id);
 			}
-		} catch {
-			// Stop on a failed transaction, including SQLite's busy timeout.
+		} catch (error) {
+			if (locked(error)) onBusy?.();
+			// A failed group cannot advance the durable delivery receipt.
 			break;
 		}
 	}

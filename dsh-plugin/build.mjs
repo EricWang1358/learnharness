@@ -2,6 +2,7 @@ import { build } from 'esbuild'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import {browserAliases} from './src/build-aliases.mjs'
 
 const root = import.meta.dirname
 const require = createRequire(import.meta.url)
@@ -10,16 +11,7 @@ const out = await build({
   tsconfigRaw: {compilerOptions: {alwaysStrict:true}},
   external: ['react', 'react-dom/client'], format: 'cjs', platform: 'browser',
   target: ['chrome112', 'safari17', 'firefox120'], jsx: 'automatic',
-  alias: {
-    // Shared views use the plugin's pinned icon package in this bundle.
-    'lucide-react': './node_modules/lucide-react',
-    '@/src/core': './src/desktop-bridge.jsx',
-    '@/components/ui/hint': './src/desktop-bridge.jsx',
-    '@/components/ui-effects/hooks': './src/desktop-bridge.jsx',
-    '@/components/ui-effects/primitives': './src/desktop-bridge.jsx',
-    '@/lib/utils': './src/desktop-bridge.jsx',
-    '@/components/ui/glyph-mark': '../components/ui/glyph-mark.tsx',
-  },
+  alias: browserAliases,
   loader: { '.css': 'text' }, legalComments: 'none', minify: true, charset: 'utf8',
 })
 function emit(file, body) {

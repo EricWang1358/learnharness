@@ -2,6 +2,7 @@ import type { Attempt, History, Review, Submission, Summary } from "./schema.mjs
 import type { DraftCommand, DraftList, DraftMutation, DraftNative, DraftResult } from "./answer-drafts.mjs";
 
 export const reviewBatchSize: number;
+export function checkWriter(root: string, base?: string): void;
 type SearchSpace = { id: string; root: string };
 export function classroomSearch(spaces: SearchSpace[], request: Record<string, unknown>, base?: string,
   signal?: AbortSignal, resolveTarget?: (anchor: { space: SearchSpace; source: string;
@@ -35,7 +36,7 @@ export interface Book {
     time: number; question: string; alternate: string; answer?: string }[];
   decide(id: string, version: string, serial: number, decision: "correct" | "keep" | "undo"): void;
   publish(snap: Submission, target?: string): string;
-  desktopIndex(): Map<string, { course: string; hash: string }>;
+  desktopIndex(): Map<string, { course: string; hash: string; revision: number }>;
   publishDesktop(snap: Submission, target?: string): { course: string; hash?: string };
   publishPlugin(snap: Submission, previousHash?: string, replacedHash?: string): { course: string; hash?: string };
   pluginMatches(source: string, hash?: string): boolean;
