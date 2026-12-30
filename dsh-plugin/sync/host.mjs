@@ -2,10 +2,11 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {courseFromText, initialRequest, messages} from '../src/lesson.js'
 import {validBinding,validRoot} from '../src/course-files.js'
-import {allLearningHeatmap,classroomSearch,digest,exerciseVersion,learningHeatmap,withBook,workspaceKey} from './store.mjs'
+import {allLearningHeatmap,checkWriter,classroomSearch,digest,exerciseVersion,learningHeatmap,withBook,workspaceKey} from './store.mjs'
 import {createCatalog} from './catalog.mjs'
 import {activeSharedReview,attemptSequence,lessonProjection,pluginSource} from './plugin.mjs'
 import {createSessionProjections} from './session-projections.mjs'
+import {retryBusy} from './busy.mjs'
 import {lessonContext,teacherContext} from './context.mjs'
 import {draftTextLimit,retestAnswerLimit} from '../src/answer-limits.js'
 
@@ -55,6 +56,7 @@ export function createSync(ctx,base) {
   const registry=ctx.workspaceRegistry
   const bound=new WeakMap()
   const delivered=new WeakMap()
+  const publishing=new WeakMap()
   const read=(root,fn)=>withBook(root,fn,base)
   const {load,publishPlugin,confirmedHash}=createSessionProjections()
 
@@ -126,12 +128,23 @@ export function createSync(ctx,base) {
     const drafts=action==='answer-drafts'
     requireValue((action==='view'||action==='review-decision'||action==='retest-record'||drafts) && typeof directory==='string' &&
       validBinding({course:directory.split('/').at(-1),topic:'',directory}))
-    const snap=sessionId ? await fromSession(ws,root,sessionId) : undefined
-    signal?.throwIfAborted()
-    requireValue(!sessionId || snap?.directory===directory)
-    const current=rootOf(registry,payload)
-    requireValue(current.root===root && (!sessionId || own(registry,current.ws,sessionId)))
-    return read(root,book=>{
+    let committed,retrying=false
+    return retryBusy(async()=>{
+      const current=rootOf(registry,payload)
+      requireValue(current.key===key && current.root===root)
+      // While another writer still owns the book, do not reload the entire
+      // native journal on every timer tick. Re-read once it can be published.
+      if(retrying)checkWriter(root,base)
+      retrying=true
+      const snap=sessionId ? await fromSession(current.ws,root,sessionId) : undefined
+      signal?.throwIfAborted()
+      requireValue(!sessionId || snap?.directory===directory)
+      const latest=rootOf(registry,payload)
+      requireValue(latest.key===key && latest.root===root && (!sessionId || own(registry,latest.ws,sessionId)))
+      return read(root,book=>lessonRequest(book,snap))
+    },{signal})
+
+    function lessonRequest(book,snap){
       const id=snap ? publishPlugin(book,snap) : book.byPath(directory)
       if(action==='retest-record')requireValue(id)
       if(!id)return null
@@ -143,12 +156,18 @@ export function createSync(ctx,base) {
         return book.drafts(id,command,native?snap.pendingDraft.native:undefined)
       }
       let notesUnavailable=false
-      if(action==='review-decision'){
+      // A reader might encounter a lock after the decision committed. In
+      // that case retry just the read, never the learner's mutation.
+      if(committed){
+        requireValue(committed===id && !sourceUnconfirmed)
+      }else if(action==='review-decision'){
         requireValue(snap && !sourceUnconfirmed && payload.courseId===id && isId(payload.version))
         book.decide(id,payload.version,payload.serial,payload.decision)
+        committed=id
       }else if(action==='retest-record'){
         requireValue(!sourceUnconfirmed && payload.courseId===id && payload.retest)
         book.recordRetest(id,payload.version,payload.retest)
+        committed=id
       }else{
         try{book.refreshNotes(id,directory)}catch{notesUnavailable=true}
         if(!sourceUnconfirmed && !notesUnavailable && payload.version && book.version(id)===payload.version)return {unchanged:true}
@@ -173,7 +192,7 @@ export function createSync(ctx,base) {
           if(history.reviews[id]?.outcome==='independent')passed.push(seq)
           else if(revoked.has(id))reopened.push({seq,id})
           else continue
-          cards.push([seq,q.question,q.options??[],!!q.multiple,!!q.review])
+          cards.push([seq,q.question,q.options??[],!!q.multiple,q.review?.outcome==='independent'])
         }
       }
       // Bind the overlay to the host's exercises, not just a journal offset.
@@ -188,17 +207,20 @@ export function createSync(ctx,base) {
       return {...visible,passed,answerDrafts:true,...(!sourceUnconfirmed && {originals}),
         ...(notesUnavailable && {notesUnavailable}),...(sourceUnconfirmed && {sourceUnconfirmed}),
         ...(snap && !sourceUnconfirmed && {corrections:book.corrections(id)})}
-    })
+    }
   }
 
-  async function publish(session) {
+  async function publish(session,signal) {
     const root=member(registry,session)
     if(!root || bound.get(session)===false)return
     const id=session.header.id
     const snap=await load(root,id,()=>session.readEvents())
     if(!snap || session.header.id!==id || member(registry,session)!==root)return
     bound.set(session,snap.directory)
-    read(root,book=>publishPlugin(book,snap))
+    await retryBusy(()=>{
+      if(session.header?.id!==id || member(registry,session)!==root)return
+      return read(root,book=>publishPlugin(book,snap))
+    },{signal})
   }
 
   function observe(session,event) {
@@ -208,7 +230,14 @@ export function createSync(ctx,base) {
       const start=courseFromText(messages([{event}]).rows[0]?.text||'')
       if(!validBinding(start) && !bound.get(session))return
     }else if(!bound.get(session))return
-    void publish(session).catch(()=>{}) // Never reject, retry or interrupt a native turn.
+    // Coalesce bursts of native events. Only a shared-book write retries,
+    // never the original turn, and no superseded snapshot can win later.
+    publishing.get(session)?.abort()
+    const controller=new AbortController()
+    publishing.set(session,controller)
+    void publish(session,controller.signal).catch(()=>{}).finally(()=>{
+      if(publishing.get(session)===controller)publishing.delete(session)
+    })
   }
 
   async function before({agent,signal},next) {
@@ -255,7 +284,7 @@ export function createSync(ctx,base) {
         const live=lessonProjection(session.header.id,events)
         if(signal.aborted || member(registry,session)!==root)return decision
         if(live?.directory===directory){
-          const versions=new Set(live.attempts.filter(q=>q.review).map(exerciseVersion))
+          const versions=new Set(live.attempts.filter(q=>q.review?.outcome==='independent').map(exerciseVersion))
           for(const q of history.reopened)if(versions.has(exerciseVersion(q)))history.attempts.push(q)
         }
       }

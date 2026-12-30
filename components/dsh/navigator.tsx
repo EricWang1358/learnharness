@@ -353,9 +353,13 @@ function Library({ selected }: { selected: string }) {
 				{archive.length > 0 && <p>{uiText("导入所选旧课的可见对话，续课时使用最近 32,000 字的上下文。原始课程保留在原处。")}</p>}
 				<p id={actionStatusId} role="status" aria-atomic="true" className={!actionStatus ? "sr-only" : busy ? undefined : "ds-error"}>{actionStatus || (previewPending ? uiText("正在读取旧课预览…") : "")}</p>
 				<div className="ds-row">
-					<DshPicker label={uiText("目标工作区")} busy={busy} value={target} onChange={setTarget} options={[
+					<DshPicker label={uiText("目标工作区")} busy={busy} value={target} onChange={setTarget}
+						description={workspaceById.get(target)?.root} options={[
 						{ value: "", label: uiText("选择目标工作区") },
-						...(w.state?.spaces ?? []).map(s => ({ value: s.id, label: s.root })),
+						...(w.state?.spaces ?? []).map(s => ({
+							value: s.id, label: picked.length ? s.root : s.name,
+							hint: !picked.length && s.name !== s.root ? s.root : undefined,
+						})),
 					]} />
 					<Hint label={uiText("选择新工作区")} side="top">
 						<button className="ds-icon" aria-label={uiText("选择新工作区")} disabled={busy} onClick={() => void w.pick().then(id => { if (id) setTarget(id); })}><CirclePlus size={18} /></button>

@@ -1,5 +1,6 @@
 import {gradeFeedback,gradeResponse,legacySupplement,noteRequest} from './grading.js'
 import {extendsRows} from './message-rows.js'
+import {helpEvidence} from './help-evidence.js'
 export {containsGrade} from './grading.js'
 
 // The journal is DSH's. Rebuild the entire teaching view from committed, visible messages.
@@ -229,7 +230,9 @@ export function learnerText(text) {
 }
 
 export function resultLabel(q) {
-  return q.passed ? '复测通过' : q.status
+  if(q.passed)return '复测通过'
+  if(q.assisted)return q.help?.kind==='reference'?'参考后答对 · 待复测':'提示后答对 · 待复测'
+  return q.help?.kind==='uncertain'&&q.status==='正确'?'原判正确 · 帮助情况待核对':q.status
 }
 
 export function actionText(kind, question, {picks=[], thought='', confidence=50, pendingId} = {}) {
@@ -274,7 +277,7 @@ function resumeLesson(prior) {
     pending:card(prior.pending),awaiting:card(prior.awaiting),parked:card(prior.parked),helped:card(prior.helped),
     gradeRequest:prior.gradeRequest && {...prior.gradeRequest,target:card(prior.gradeRequest.target)},
     request:prior.request && {...prior.request,park:card(prior.request.park)},
-    hintFor:prior.hintFor,ask:prior.ask,takingNotes:prior.takingNotes,legacyShared:prior.legacyShared,
+    hintFor:prior.hintFor,helpRequest:prior.helpRequest,ask:prior.ask,takingNotes:prior.takingNotes,legacyShared:prior.legacyShared,
   }
 }
 
@@ -302,12 +305,13 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint, onFe
   for(const q of questions)if(q.status==='待复测' && !q.passed)rememberFailure(q)
   // A question may remain ungraded for many turns. Only the specific
   // user event requesting a grade can authorize a reply to resolve it.
-  let {pending,awaiting,gradeRequest,helped,parked,hintFor,ask=false,takingNotes=false,request,legacyShared}=saved
+  let {pending,awaiting,gradeRequest,helped,parked,hintFor,helpRequest,ask=false,takingNotes=false,request,legacyShared}=saved
   for (const row of added) {
     const copy = {...row}
     transcript.push(copy)
     if (row.who === 'user') {
       hintFor = undefined
+      helpRequest = undefined
       request = undefined
       gradeRequest = undefined
       helped = undefined
@@ -332,7 +336,10 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint, onFe
           if(awaiting && !pending)gradeRequest={source:row.id,target:awaiting}
           continue
         }
-        if(pending && !row.text.startsWith('【'))gradeRequest={source:row.id,target:pending,native:row}
+        if(pending && !row.text.startsWith('【')){
+          gradeRequest={source:row.id,target:pending,native:row}
+          helpRequest={source:row.id,target:pending.id,text:row.text}
+        }
         ask = !!pending
         continue
       }
@@ -356,6 +363,7 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint, onFe
       } else if (target && target === pending) {
         if (kind === '先问老师') {
           copy.hintFor = hintFor = pending.id
+          helpRequest={source:row.id,target:pending.id,text:row.text,tagged:true}
           ask = true
           continue
         }
@@ -379,6 +387,7 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint, onFe
     // reply, but never infer a retest from a later answer or a generic quiz.
     if (row.interrupted || (row.replyTo !== undefined && row.replyTo !== request?.source)) request = undefined
     if (row.interrupted || (row.replyTo !== undefined && row.replyTo !== gradeRequest?.source)) gradeRequest = undefined
+    if (row.interrupted || (row.replyTo !== undefined && row.replyTo !== helpRequest?.source)) helpRequest = undefined
     if (row.interrupted) {
       takingNotes=false
       continue
@@ -389,6 +398,17 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint, onFe
     const masked = teachingText(row.text)
     const result = gradeResponse(row,masked)
     const isNote = result.note || takingNotes
+    // Only the complete, visible reply to this question can establish
+    // assistance. A tool preamble, note or later turn cannot inherit it.
+    if(helpRequest&&!row.continues){
+      if(pending?.id===helpRequest.target&&!isNote&&!row.indented&&!result.example&&result.index===undefined){
+        const reply=masked.slice(row.gradeStart??0)
+        const kind=helpEvidence(helpRequest.text,reply,helpRequest.tagged)
+        if(kind&&(!pending.help||pending.help.kind==='uncertain'||kind==='reference'))
+          pending.help={kind,question:learnerText(helpRequest.text),reply:row.text.slice(row.gradeStart??0)}
+      }
+      helpRequest=undefined
+    }
     if(!row.continues)takingNotes=false
     const valid = grading && result.eligible && !isNote
     if(result.previous!==undefined && (!valid || result.previous!==result.passed) && onIgnoredGrade){
@@ -414,13 +434,14 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint, onFe
         pending=undefined
         ask=false
       }
-      target.status = result.passed ? '正确' : '待复测'
+      if(result.passed && target.help && target.help.kind!=='uncertain')target.assisted=true
+      target.status = result.passed && !target.assisted ? '正确' : '待复测'
       lastOutcomeId=target.id
       target.gradedAt = row.time
       const raw=row.text.slice(result.index)
       target.feedback = gradeFeedback(raw,masked.slice(result.index),quizHeader,option)
       onFeedback?.(target,raw)
-      if (!result.passed) rememberFailure(target)
+      if (target.status==='待复测') rememberFailure(target)
       else if (target.parent) {
         for (const q of failures.get(target.parent) ?? []) q.passed = true
         failures.delete(target.parent)
@@ -470,7 +491,7 @@ export function project(rows, onDetachedReview, onIgnoredGrade, checkpoint, onFe
   if(checkpoint){
     checkpoint.current={
       rows:prior?prior.rows.concat(added):added,questions,transcript,notes,
-      pending,awaiting,gradeRequest,helped,parked,hintFor,ask,takingNotes,request,legacyShared,lastOutcomeId,
+      pending,awaiting,gradeRequest,helped,parked,hintFor,helpRequest,ask,takingNotes,request,legacyShared,lastOutcomeId,
     }
     checkpoint.offset=offset
   }

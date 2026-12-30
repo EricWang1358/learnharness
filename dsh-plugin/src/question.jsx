@@ -270,6 +270,11 @@ export function Record({q}) {
       <summary>无法确认所选项，查看原始作答</summary>
       <p className="quoted">{q.answer}</p>
     </details>}
+    {q.help&&q.answer&&<details>
+      <summary>{q.help.kind==='uncertain'?'追问是否包含关键提示尚不明确，查看原文':'核对答题前的帮助'}</summary>
+      <p className="quoted">{q.help.question}</p>
+      <Prose text={q.help.reply} passive/>
+    </details>}
     {q.confidence&&<ConfidenceReadout data-testid="answered-confidence" value={Number(q.confidence)}/>}
   </div>
 }

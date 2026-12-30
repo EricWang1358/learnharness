@@ -1,3 +1,5 @@
+import {beforeAssistance} from './assistance-replay.mjs'
+
 // Projection 3 used the first percentage anywhere in a submitted answer.
 // A quoted option may precede the actual slider. Keep just those differing
 // readings, in memory, tied to the native projector's own output objects.
@@ -19,6 +21,12 @@ export function bindPreviousReading(answer,attempt,evidence,priorFeedback){
 // The two published v3 formats predate either the explanation fix alone
 // or both fixes. Never mix historical fields from different versions.
 export function* previousProjections(snap){
+  const legacy=beforeAssistance(snap,snap)
+  if(legacy)yield legacy
+  for(const variant of earlierReadings(snap))yield legacy?beforeAssistance(snap,variant):variant
+}
+
+function* earlierReadings(snap){
   if(snap.attempts.some(hasExplanation))
     yield {...snap,attempts:snap.attempts.map(restoreFeedback)}
   if(snap.attempts.some(hasReading)||snap.mastery.some(hasReading))

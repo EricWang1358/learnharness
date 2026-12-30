@@ -208,6 +208,14 @@ test("legacy preview failure is announced in the existing footer while focus sta
 	assert.equal(get(dialog + " pre")?.textContent, "Synthetic preview");
 });
 
+for (const selected of [false, true]) test("the workspace field shows " + (selected ? "the full destination before assignment" : "a short workspace name while browsing"), async t => {
+	const space = { ...target, name: "Algebra", root: "D:/Learning/Exercises/Algebra" };
+	const { get } = await mount(t, "en", selected, async () => assert.fail("no writes"), false,
+		(url, init) => url === "/api/dsh-workspace" && init?.method !== "POST"
+			? Response.json({ active: space.id, spaces: [space], approvals: [], tasks: [], courses: {} }) : undefined);
+	assert.equal(get(dialog + " footer .ds-picker")?.textContent, selected ? space.root : space.name);
+});
+
 test("pending and failed assignment preserve the focused control and permit one explicit retry", async t => {
 	const refused = deferredResponse(), succeeded = deferredResponse();
 	const requests: unknown[] = [];

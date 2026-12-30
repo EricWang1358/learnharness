@@ -1,7 +1,7 @@
 import {notesFile,progressFile,validSegment,validRoot,validate,isExpectedAbsolutePath,hasCourseMarker,courseFiles} from './course-files.js'
 import React from 'react'
 import {createStudio} from './studio.jsx'
-import {Grid2X2, Search} from 'lucide-react'
+import {ArrowLeft, ChevronDown, Folder, Grid2X2, Search} from 'lucide-react'
 import {HeatmapDialog} from './heatmap-dialog.jsx'
 import {ClassroomSearch} from '../../components/dsh/classroom-search.jsx'
 import searchStyles from '../../components/dsh/classroom-search.css'
@@ -1165,6 +1165,9 @@ export default function createClassroom(require) {
         const [busy,setBusy]=useState(false)
         const [notice,setNotice]=useState('')
         const selection=spaces.items.find(ws=>ws.workspaceId===picked)
+        const suffixes=useMemo(()=>distinguishingPathSuffixes(spaces.items),[spaces.items])
+        const spaceLabel=ws=>[ws.title?workspaceTitle(ws):ws.path.split(/[\\/]/u).filter(Boolean).at(-1)||ws.path,
+          suffixes.get(ws.workspaceId)].filter(Boolean).join(' · ')
         const here=selection?.workspaceId===workspace.workspaceId && selection.path===workspace.path
         const active=here && stillOwned(ctx,workspace,view.id) ? view.id : undefined
         useEffect(()=>{
@@ -1185,18 +1188,23 @@ export default function createClassroom(require) {
           get id(){return view.id},
           closed:view.closed,show:view.show,hasUnsavedOpening:view.hasUnsavedOpening,discard(){},
         })}
-        return <div className="lh-classroom library">
+        return <div className="lh-classroom library" data-library={firstMode}>
           <style>{styles+searchStyles}</style>
           <div className="lh-body">
-            <div className="bar">
+            <div className="lh-library-head">
               <h2>{firstMode==='new'?'新建课程':'全局课程'}</h2>
-              <button disabled={busy} onClick={()=>navigate('class')}>回到课堂</button>
-            </div>
-            <div className="lh-field">
-              <label htmlFor="lh-space">工作区</label>
-              <select id="lh-space" disabled={busy} value={picked} onChange={event=>{pick(event.target.value);setNotice('')}}>
-                {spaces.items.map(ws=><option key={ws.workspaceId} value={ws.workspaceId}>{workspaceTitle(ws)} · {ws.path}</option>)}
-              </select>
+              <label className="lh-library-space" title={selection?.path}>
+                <Folder size={15} aria-hidden="true"/>
+                <span>{selection?spaceLabel(selection):'选择工作区'}</span>
+                <ChevronDown size={14} aria-hidden="true"/>
+                <select id="lh-space" aria-label="工作区" title={selection?.path} disabled={busy} value={picked}
+                  onChange={event=>{pick(event.target.value);setNotice('')}}>
+                  {spaces.items.map(ws=><option key={ws.workspaceId} value={ws.workspaceId} title={ws.path}>{spaceLabel(ws)}</option>)}
+                </select>
+              </label>
+              <button className="lh-library-back" type="button" disabled={busy} onClick={()=>navigate('class')}>
+                <ArrowLeft aria-hidden="true" size={15}/>回到课堂
+              </button>
             </div>
             {notice&&<p role="alert">{notice}</p>}
             {selection?<Composer key={selection.workspaceId+'\0'+selection.path} inside firstMode={firstMode}

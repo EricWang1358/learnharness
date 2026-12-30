@@ -21,9 +21,9 @@ const result=items=>({ok:true,value:{courses:items,failures:[],retryIds:[]}})
 
 async function classroom(t,options={}){
   const calls=[]
-  const connection={isLoopback:true,rpc:{async call(_,method,payload){
+  const connection={isLoopback:true,rpc:{async call(_,method,payload,signal){
     calls.push(payload)
-    if (payload.action==='classroom-search' && options.search) return {ok:true,value:await options.search(payload)}
+    if (payload.action==='classroom-search' && options.search) return {ok:true,value:await options.search(payload,signal)}
     if (payload.action==='list') return options.list?.(payload) ?? result(courses)
     if (payload.action==='view') return {ok:true,value:{rows:[],mastery:[],passed:[]}}
     throw Error('unexpected write')
@@ -57,6 +57,91 @@ test('search debounces, escapes markup, clears stale hits and returns to the sam
   await click(root.querySelector('.lh-find-hit'))
   await click(byText(root,'回到原课'))
   assert.equal(listing(app),null)
+  assert.equal(app.prompts.length,0)
+})
+
+test('adjacent hits share one course heading without joining namesakes or changing reading order',async t=>{
+  const rows=['one','one','other','one','one'].map((group,i)=>({
+    group,key:'k'+i,space:'work',title:'同名课',channel:i===4?'plugin':'desktop',
+    time:1700000000000,who:'teacher',snippet:'练习 '+i,
+  }))
+  const app=await classroom(t,{search:()=>({items:rows,total:rows.length,more:false})})
+  await library(app)
+  const root=listing(app)
+  await input(root.querySelector('input[type=search]'),'练习')
+  await act(()=>new Promise(resolve=>setTimeout(resolve,300)))
+  const groups=[...root.querySelectorAll('.lh-find-group')]
+  assert.deepEqual(groups.map(g=>g.querySelectorAll('.lh-find-hit').length),[2,1,1,1])
+  assert.deepEqual([...root.querySelectorAll('.lh-find-excerpt')].map(el=>el.textContent),rows.map(row=>row.snippet))
+  assert.ok(groups.every(g=>g.querySelectorAll('.lh-find-meta').length===1))
+  assert.equal(groups[0].querySelectorAll('.lh-find-role').length,0)
+  assert.match(groups[0].querySelector('.lh-find-meta').textContent,/老师/)
+  assert.equal(groups[1].querySelector('.lh-find-role').textContent,'老师')
+  assert.equal(root.querySelector('#lh-space').getAttribute('aria-label'),'工作区')
+  assert.equal(root.querySelector('#lh-space').title,'C:/Synthetic')
+  assert.doesNotMatch(root.querySelector('.lh-library-space span').textContent,/C:\//)
+})
+
+test('content search follows both cursors past page 100 and restarts explicitly after a correction',async t=>{
+  const queries=[]
+  let corrected=false
+  const app=await classroom(t,{search:payload=>{
+    queries.push(payload)
+    if(corrected&&payload.cursor)return {items:[],changed:true,more:false}
+    const page=payload.cursor?.to??0
+    return {items:[{key:'hit'+page,title:'甲',snippet:'页码 '+(page+1)}],total:1010,more:page<100,
+      nextCursor:{to:page+1},previousCursor:{to:page-1},newer:page===100?1:0}
+  }})
+  await library(app)
+  const root=listing(app)
+  const page=()=>root.querySelector('.lh-find-pages span')?.textContent
+  const delayed=()=>act(()=>new Promise(resolve=>setTimeout(resolve,300)))
+  const turn=async label=>{
+    await click(byText(root,label))
+    await act(()=>new Promise(resolve=>setTimeout(resolve,1)))
+  }
+  await input(root.querySelector('input[type=search]'),'页码')
+  await delayed()
+  assert.equal(queries[0].page,0)
+  for(let i=1;i<=100;i++){
+    await turn('下一页')
+    assert.equal(queries.at(-1).cursor?.to,i)
+    assert.equal(page(),String(i+1))
+  }
+  assert.equal(byText(root,'下一页').disabled,true)
+  assert.match(root.querySelector('.lh-find-update').textContent,/1 条新结果/)
+  await turn('上一页')
+  assert.equal(queries.at(-1).cursor.to,99)
+  assert.equal(page(),'100')
+  corrected=true
+  await turn('下一页')
+  assert.equal(root.querySelector('.lh-find-hit'),null)
+  assert.equal(root.querySelector('.lh-find-pages'),null)
+  await click(byText(root,'重新搜索'))
+  await delayed()
+  assert.equal(queries.at(-1).cursor,undefined)
+  assert.equal(page(),'1')
+  assert.equal(app.prompts.length,0)
+})
+
+test('selecting a workspace aborts the global search and discards late results',async t=>{
+  const pending=Promise.withResolvers()
+  let globalSignal
+  const app=await classroom(t,{viaLauncher:true,search:async(payload,signal)=>{
+    if(payload.workspaceId)return {items:[],total:0}
+    globalSignal=signal
+    return pending.promise
+  }})
+  await act(async()=>document.querySelector('dialog').dispatchEvent(event('cancel')))
+  const home=document.querySelector('.lh-classroom')
+  await input(home.querySelector('input[type=search]'),'synthetic')
+  await act(()=>new Promise(resolve=>setTimeout(resolve,300)))
+  assert.equal(globalSignal.aborted,false)
+  await click(rows(home,'工作区列表')[0])
+  assert.equal(globalSignal.aborted,true)
+  await act(async()=>pending.resolve({items:[{key:'stale',title:'旧工作区',snippet:'旧数据'}],total:1}))
+  assert.equal(home.querySelector('.lh-find-hit'),null)
+  assert.equal(home.querySelector('input[type=search]').value,'')
   assert.equal(app.prompts.length,0)
 })
 

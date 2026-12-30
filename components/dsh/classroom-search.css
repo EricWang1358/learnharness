@@ -1,26 +1,75 @@
 .lh-find {
-  --find-line:color-mix(in srgb,currentColor 16%,transparent);
+  --find-rule:color-mix(in srgb,currentColor 11%,transparent);
+  --find-soft:color-mix(in srgb,currentColor 5%,transparent);
+  --find-active:color-mix(in srgb,#629ff1 11%,transparent);
+  --find-muted:var(--ds-muted,var(--dsw-alias-label-secondary,color-mix(in srgb,currentColor 76%,transparent)));
+  container-type:inline-size;
   color:inherit; min-width:0; font-size:14px; line-height:1.55;
-  margin:4px 0 12px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+  margin:8px 0 16px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
 }
-.lh-find .lh-find-heading,.lh-find .lh-find-meta,.lh-find .lh-find-pages {
-  display:flex; gap:4px 12px; align-items:baseline; flex-wrap:wrap;
+.lh-find .lh-find-heading,.lh-find .lh-find-meta,.lh-find .lh-find-pages,.lh-find .lh-find-update {
+  display:flex; gap:6px 10px; align-items:center; flex-wrap:wrap;
 }
-.lh-find .lh-find-heading { padding:6px 0 10px }
-.lh-find .lh-find-meta b { font-size:14px; font-weight:600 }
-.lh-find .lh-find-heading>span,.lh-find .lh-find-meta>span { font-size:13px; opacity:.84 }
-.lh-find .lh-find-pages,.lh-find .lh-find-meta>span { margin-inline-start:auto }
-.lh-find .lh-find-entry { border-top:1px solid var(--find-line) }
-.lh-find button { color:inherit; background:transparent; font:inherit; border:1px solid var(--find-line); border-radius:7px;
-  padding:4px 10px; min-height:30px; cursor:pointer; white-space:normal; height:auto }
-.lh-find button:disabled { opacity:.55; cursor:default }
+.lh-find .lh-find-heading { min-height:36px; margin-bottom:12px }
+.lh-find .lh-find-heading strong { font-weight:600; font-size:15px }
+.lh-find .lh-find-heading>span,.lh-find .lh-find-meta>span,.lh-find .lh-find-role,
+.lh-find .lh-find-pages em { color:var(--find-muted); font-size:13px; font-weight:400; font-style:normal }
+.lh-find .lh-find-update { padding-block:0 12px; font-size:13px }
+.lh-find .lh-find-update button { margin-inline-start:auto }
+.lh-find button { color:inherit; background:transparent; font:inherit; border:1px solid var(--find-rule); border-radius:8px;
+  padding:5px 11px; min-height:32px; cursor:pointer; white-space:normal; height:auto }
+.lh-find button:disabled { opacity:.52; cursor:default }
 .lh-find button:focus-visible { outline:2px solid #4299ee; outline-offset:-2px }
-.lh-find button:not(:disabled):hover,.lh-find button[aria-expanded=true] { background:color-mix(in srgb,currentColor 6%,transparent) }
-.lh-find button.lh-find-hit { text-align:start; width:100%; display:grid; gap:5px; padding:11px 8px; border:0; border-radius:4px; overflow-wrap:anywhere }
-.lh-find .lh-find-excerpt { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
-.lh-find mark { background:rgba(80,164,255,.28); color:inherit; font-weight:600; border-radius:2px }
-.lh-find .lh-find-detail { padding:8px; display:grid; justify-items:start; gap:12px; font-size:13px }
-.lh-find .lh-find-context { overflow:auto; max-height:min(46vh,420px); width:100%; font-size:14px }
-.lh-find .lh-find-context>div { padding:6px 10px; white-space:pre-wrap; border-left:2px solid transparent }
-.lh-find .lh-find-context>div[data-hit] { border-color:#4299ee; background:color-mix(in srgb,#4299ee 7%,transparent) }
-.lh-find .lh-find-context b { display:block; font-size:13px; margin-bottom:3px }
+.lh-find button:not(:disabled):hover { background:var(--find-soft) }
+.lh-find .lh-find-pages { margin-left:auto; gap:4px; flex-wrap:nowrap }
+.lh-find .lh-find-pages>div { min-width:8ch; font-size:13px; text-align:center; white-space:nowrap }
+.lh-find .lh-find-pages button { padding:0; width:32px; display:grid; place-items:center; border:0; background:var(--find-soft) }
+.lh-find .lh-find-pages button:hover:not(:disabled) { background:color-mix(in srgb,currentColor 12%,transparent) }
+.lh-find .lh-find-pages button b { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+.lh-find .lh-find-group { min-width:0; margin:0 0 18px }
+.lh-find .lh-find-meta { padding:9px 13px; background:var(--find-soft); border-radius:8px; gap:4px 9px }
+.lh-find .lh-find-meta svg { color:var(--find-muted); flex:none }
+.lh-find .lh-find-meta b { min-width:0; font-size:14px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.lh-find .lh-find-meta>span { margin-left:auto; min-width:0; text-align:right }
+.lh-find .lh-find-entry { position:relative; min-width:0 }
+.lh-find .lh-find-entry+.lh-find-entry::before { content:""; position:absolute; inset:0 12px auto 12px; height:1px; background:var(--find-rule); pointer-events:none }
+/* The native classroom centers all buttons. Give the result text a full
+   flexible column even when the snippet is only a few characters long. */
+.lh-find button.lh-find-hit {
+  display:grid; box-sizing:border-box; width:100%; min-width:0; min-height:50px;
+  grid-template-columns:4em minmax(0,1fr) 16px; justify-content:stretch;
+  align-items:center; justify-items:start; gap:12px; padding:12px 14px;
+  border:0; text-align:left; border-radius:7px; font-size:15px; line-height:1.6; font-weight:400;
+}
+.lh-find .lh-find-role { font-size:13px }
+.lh-find [data-shared-role] button.lh-find-hit { grid-template-columns:minmax(0,1fr) 16px; padding-inline-start:38px }
+.lh-find [data-shared-role] .lh-find-entry+.lh-find-entry::before { inset-inline-start:38px }
+.lh-find .lh-find-excerpt {
+  display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
+  min-width:0; max-width:100%; text-align:start; overflow-wrap:anywhere;
+}
+.lh-find .lh-find-hit svg { justify-self:end; color:var(--find-muted); transform:rotate(-90deg) }
+.lh-find .lh-find-hit[aria-expanded=true] svg { transform:none }
+.lh-find .lh-find-hit[aria-expanded=true] { background:var(--find-active) }
+.lh-find mark { background:color-mix(in srgb,#53a6ff 21%,transparent); color:inherit; font-weight:500;
+  border-radius:3px; padding:1px 2px; box-decoration-break:clone }
+.lh-find .lh-find-detail { padding:10px 14px 16px; display:grid; grid-template-columns:minmax(0,1fr);
+  justify-items:start; gap:12px; font-size:13px; color:var(--find-muted) }
+.lh-find .lh-find-detail>button { background:var(--find-active); color:var(--ds-ink,var(--dsw-alias-label-primary,CanvasText)); font-weight:500 }
+.lh-find .lh-find-context { overflow:auto; max-height:min(44vh,400px); width:100%; font-size:14px }
+.lh-find .lh-find-context>div { display:grid; grid-template-columns:4.2em minmax(0,1fr); gap:12px;
+  padding:9px 10px; white-space:pre-wrap; border-left:2px solid transparent }
+.lh-find .lh-find-context>div[data-hit] { color:var(--ds-ink,var(--dsw-alias-label-primary,CanvasText)); border-color:#4299ee; background:var(--find-active) }
+.lh-find .lh-find-context b { font-size:13px; font-weight:500 }
+@container (max-width:460px) {
+  .lh-find [data-shared-role] button.lh-find-hit { padding-inline-start:10px }
+  .lh-find [data-shared-role] .lh-find-entry+.lh-find-entry::before { inset-inline-start:10px }
+  .lh-find button.lh-find-hit { grid-template-columns:auto minmax(0,1fr) 15px; gap:9px; padding:10px 8px; font-size:14px }
+  .lh-find .lh-find-meta { padding:8px; gap:4px 6px }
+  .lh-find .lh-find-meta>span { font-size:12px }
+  .lh-find .lh-find-detail { padding-inline:3px }
+  .lh-find .lh-find-context>div { grid-template-columns:minmax(0,1fr); gap:3px }
+  .lh-find .lh-find-heading { gap:5px 8px }
+  .lh-find .lh-find-pages>div { min-width:5ch }
+}
+@media (prefers-reduced-motion:reduce) { .lh-find button { transition:none } }

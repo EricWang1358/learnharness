@@ -3,6 +3,7 @@ import {createRequire} from 'node:module'
 import {test} from 'node:test'
 import {runInNewContext} from 'node:vm'
 import {build} from 'esbuild'
+import {browserAliases} from '../src/build-aliases.mjs'
 import {parseHTML} from 'linkedom'
 import React, {act} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -66,12 +67,10 @@ test('Historical submitted answers remain verbatim when their cards are reclassi
 
 test('The real question dock blocks stale drafts and submits only deliberate replacements',async t=>{
   // Bundle the source in memory so this test does not read or replace client.js.
-  const bridge='./src/desktop-bridge.jsx'
   const {outputFiles}=await build({
     absWorkingDir:import.meta.dirname+'/..',entryPoints:['src/question.jsx'],bundle:true,write:false,
     format:'cjs',jsx:'automatic',external:['react'],tsconfigRaw:{},
-    alias:{'@/src/core':bridge,'@/components/ui/hint':bridge,'@/components/ui-effects/hooks':bridge,
-      '@/components/ui-effects/primitives':bridge,'@/lib/utils':bridge,'@/components/ui/glyph-mark':'../components/ui/glyph-mark.tsx'},
+    alias:browserAliases,
   })
   const {window,document}=parseHTML('<html><body><div></div></body></html>')
   const globals={window,document,IS_REACT_ACT_ENVIRONMENT:true}

@@ -3,6 +3,7 @@ import path from "node:path";
 import { inspectNotes, notePlan, noteBatches, confirmNotes, inspectNativeFiles,
 	type NoteCache, type NoteInspection } from "../../dsh-plugin/sync/note-index.mjs";
 import { withBook } from "../../dsh-plugin/sync/store.mjs";
+import { locked, retryBusy } from "../../dsh-plugin/sync/busy.mjs";
 import type { LearningSpace } from "../core/dsh-workspace.ts";
 import type { CourseDirectory } from "./dsh-workspaces.ts";
 
@@ -66,11 +67,13 @@ export async function publishClassroomNotes(
 			if (busy) { batch.forEach(fail); continue; }
 			confirm();
 			try {
-				const results = withBook(space.root, book => book.publishNoteBatch(batch.map(item => item.directory)), directory.syncRoot);
+				const results = await retryBusy(() => {
+					confirm();
+					return withBook(space.root, book => book.publishNoteBatch(batch.map(item => item.directory)), directory.syncRoot);
+				});
 				await confirmNotes(batch, results, plan.next, fail);
 			} catch (error) {
-				const code = (error as { errcode?: number })?.errcode;
-				busy = code !== undefined && [5, 6].includes(code & 255);
+				busy = locked(error);
 				batch.forEach(fail);
 			}
 		}

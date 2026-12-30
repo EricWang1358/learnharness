@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import type { NoteCache } from "../../dsh-plugin/sync/note-index.mjs";
 import { inspectClassroomFiles, publishClassroomNotes, scope } from "./dsh-classroom-files.ts";
-import { withBook, type Book } from "../../dsh-plugin/sync/store.mjs";
+import { checkWriter, withBook, type Book } from "../../dsh-plugin/sync/store.mjs";
+import { locked, retryBusy } from "../../dsh-plugin/sync/busy.mjs";
 import type { Summary } from "../../dsh-plugin/sync/schema.mjs";
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import type { LearningSpace } from "../core/dsh-workspace.ts";
@@ -38,9 +39,10 @@ function location(space: LearningSpace, id: string, prefs: CourseEntry, title: s
 // Native files are the authority. Cache only file signatures; no credential,
 // prompt or transcript content survives in the coordinator between requests.
 export class ClassroomSync {
-	private readonly published = new Map<string, { token: string; id: string; hash?: string }>();
+	private readonly published = new Map<string, { token: string; id: string; hash?: string; revision?: number }>();
 	private readonly notes = new Map<string, Map<string, NoteCache>>();
 	private tail = Promise.resolve();
+	private readonly recovering = new Set<string>();
 	constructor(private readonly directory: CourseDirectory, private readonly chats: Source) {}
 
 	private export(book: Book, space: LearningSpace, [course, prefs]: HostCourse,
@@ -54,7 +56,10 @@ export class ClassroomSync {
 		const old = this.published.get(course);
 		// Empty imported shells have no desktop source. They can skip the
 		// native read only while the binding and that absence are both stable.
-		if (token && id && old?.token === token && old.id === id && old.hash === row?.hash) return id;
+		// A restored v1 book may contain the right bytes but an earlier
+		// high-water mark. Replay the native file before trusting that cache.
+		if (token && id && old?.token === token && old.id === id && old.hash === row?.hash &&
+			(old.revision === undefined || (row && row.revision >= old.revision))) return id;
 		this.published.delete(course);
 		const record = this.chats.getChat(course);
 		if (!record || record.id !== course) return null;
@@ -72,7 +77,7 @@ export class ClassroomSync {
 		// into the mistake picker. Its result belongs to the original source.
 		if (prefs.retestBatch) submission.attempts = [];
 		const published = book.publishDesktop(submission, prefs.syncId);
-		if (token && published.hash) this.published.set(course, { token, id: published.course, hash: published.hash });
+		if (token && published.hash) this.published.set(course, { token, id: published.course, hash: published.hash, revision: submission.revision });
 		return published.course;
 	}
 
@@ -113,13 +118,35 @@ export class ClassroomSync {
 	/** Serialize overlapping windows. A refresh starts with current native
 	 * files even if another request was still reconciling when it arrived. */
 	refresh(exportOnly = false, force = false): Promise<Result> {
-		const start = () => this.reconcile(exportOnly, force);
+		return this.enqueue(exportOnly, force);
+	}
+
+	private enqueue(exportOnly: boolean, force: boolean, only?: string): Promise<Result> {
+		const start = () => this.reconcile(exportOnly, force, only);
 		const response = this.tail.then(start);
 		this.tail = response.then(() => {}, () => {});
 		return response;
 	}
 
-	private async reconcile(exportOnly: boolean, force: boolean): Promise<Result> {
+	// One bounded retry chain per workspace. Do not retain the failed snapshot,
+	// repeat a teacher turn, or restore a removed/moved workspace on unlock.
+	private recover(space: LearningSpace) {
+		const key = scope(space);
+		if (this.recovering.has(key)) return;
+		this.recovering.add(key);
+		void Promise.resolve().then(() => retryBusy(() => {
+			const index = this.directory.read();
+			if (!index.spaces.some(s => scope(s) === key) ||
+				Object.values(index.moving ?? {}).some(m => m.space === space.id)) return false;
+			checkWriter(space.root, this.directory.syncRoot);
+			return true;
+		})).then(async ready => {
+			if (ready) await this.enqueue(true, false, key);
+		}).catch(() => { /* Native messages and the durable review journal remain authoritative. */ })
+			.finally(() => this.recovering.delete(key));
+	}
+
+	private async reconcile(exportOnly: boolean, force: boolean, only?: string): Promise<Result> {
 		const result: Result = { versions: {}, added: 0, unavailable: 0, pendingRetests: {}, unavailableRetests: [], retiredRetests: [] };
 		if (!syncEnabled(this.directory)) return result;
 		const initial = this.directory.read();
@@ -128,6 +155,11 @@ export class ClassroomSync {
 		for (const id of this.published.keys()) if (!initial.courses[id]?.spaceId) this.published.delete(id);
 		const fail = () => { result.unavailable++; };
 		for (const space of initial.spaces) {
+			if (only && scope(space) !== only) continue;
+			const unavailable = (error: unknown) => {
+				if (locked(error)) this.recover(space);
+				fail();
+			};
 			const entries = (index: SpaceIndex) => Object.entries(index.courses).filter(([id, prefs]) => prefs.spaceId === space.id && validId(id));
 			const active = (index: SpaceIndex) => index.spaces.some(item => scope(item) === scope(space)) &&
 				!Object.values(index.moving ?? {}).some(m => m.space === space.id);
@@ -181,17 +213,17 @@ export class ClassroomSync {
 							// pending file and never creates a permanent retirement marker.
 							if (key === null && waiting.has(id)) { fail(); continue; }
 							if (key) map.set(key, id);
-						} catch { fail(); continue; }
+						} catch (error) { unavailable(error); continue; }
 						const journal = waiting.get(id);
 						if (!journal) continue;
 						try {
 							const key = boundCourse(book, id, prefs);
-							if (key) deliverRetests(this.directory, id, journal, book, key);
+							if (key) deliverRetests(this.directory, id, journal, book, key, () => this.recover(space));
 							if (journal.pending.length) {
 								result.pendingRetests[id] = journal.pending.length;
 								fail();
 							} else delete result.pendingRetests[id];
-						} catch { fail(); }
+						} catch (error) { unavailable(error); }
 					}
 					return map;
 				});
@@ -221,7 +253,7 @@ export class ClassroomSync {
 					});
 				});
 				if (!exportOnly) this.import(space, incoming, result);
-			} catch { fail(); }
+			} catch (error) { unavailable(error); }
 		}
 		return result;
 	}
@@ -234,7 +266,11 @@ export class ClassroomSync {
 			const space = index.spaces.find(s => s.id === prefs?.spaceId);
 			if (!prefs || !space || index.moving?.[course] || index.retiredRetests?.[course]) return;
 			this.published.delete(course);
-			withBook(space.root, book => this.export(book, space, [course, prefs]), this.directory.syncRoot);
+			try {
+				withBook(space.root, book => this.export(book, space, [course, prefs]), this.directory.syncRoot);
+			} catch (error) {
+				if (locked(error)) this.recover(space);
+			}
 		} catch { /* The next refresh retries from the unmodified native file. */ }
 	}
 }

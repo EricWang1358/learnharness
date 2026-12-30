@@ -234,6 +234,42 @@ textarea::placeholder,.search-row input::placeholder{color:var(--sub);opacity:1}
 }
 .library select{min-width:0;width:100%;border-radius:8px;background:var(--card);padding:7px;border:1px solid var(--line)}
 .library option{color:var(--foreground);background:var(--card)}
+.lh-classroom.library[data-library=courses] .lh-body {
+  max-width:916px;padding:32px clamp(20px,4.5%,48px) 40px;gap:22px
+}
+.lh-library-head {display:flex;align-items:center;gap:14px;min-width:0;flex-wrap:wrap}
+.library.lh-classroom .lh-library-head h2 {font-size:23px;font-weight:600;letter-spacing:-.025em}
+.lh-library-space {
+  position:relative;display:flex;align-items:center;gap:7px;max-width:min(42%,300px);min-width:0;
+  border-radius:8px;background:var(--ds-side);padding:6px 10px;
+  font-size:13px;color:var(--ds-ink);border:1px solid color-mix(in srgb,currentColor 12%,transparent)
+}
+.lh-library-space span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lh-library-space svg {flex:none;color:var(--ds-muted)}
+.lh-library-space select {position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.lh-library-space:focus-within {outline:2px solid #4299ee;outline-offset:2px}
+.lh-library-space:hover {background:var(--ds-hover)}
+.library .lh-library-back {margin-inline-start:auto;color:var(--ds-muted);font-size:13px;gap:6px}
+.library.lh-classroom .lh-course-filter {gap:14px}
+.library.lh-classroom .lh-course-filter .lh-course-search {
+  height:40px;border-radius:10px;gap:9px;padding:0 13px;background:var(--card);
+  border-color:color-mix(in srgb,currentColor 23%,transparent)
+}
+.library.lh-classroom .lh-course-filter .lh-course-search:focus-within {outline-color:#468dda;outline-width:1px}
+.library.lh-classroom .lh-course-filter .lh-course-kinds {
+  padding:3px;flex:0 1 206px;height:40px;background:var(--ds-side);border-radius:10px;
+  border-color:color-mix(in srgb,currentColor 10%,transparent)
+}
+.library.lh-classroom .lh-course-filter .lh-course-kinds button {border-radius:7px}
+.library.lh-classroom .lh-find {margin-top:12px}
+@container (max-width:580px){
+  .lh-classroom.library[data-library=courses] .lh-body {padding:18px 14px 32px;gap:14px}
+  .library.lh-classroom .lh-library-head h2 {font-size:19px}
+  .lh-library-head {gap:8px}
+  .lh-library-space {max-width:100%;order:3;flex:1 1 100%}
+  .library.lh-classroom .lh-course-filter {gap:8px}
+  .library.lh-classroom .lh-course-filter .lh-course-kinds {flex-basis:100%}
+}
 @media(max-width:1190px){
   .asking aside{display:none}
   .asking .menu{display:none}

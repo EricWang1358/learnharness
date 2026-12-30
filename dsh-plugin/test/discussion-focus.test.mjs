@@ -1,20 +1,25 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
+import {realpathSync} from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
 import {runInNewContext} from 'node:vm'
 import {build} from 'esbuild'
+import {browserAliases} from '../src/build-aliases.mjs'
 import {parseHTML} from 'linkedom'
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 
 test('Discussion wraps focus only over the classroom and returns it after each close',async t=>{
-  const bridge='./src/desktop-bridge.jsx'
-  const {outputFiles}=await build({
+  const {outputFiles,metafile}=await build({
     absWorkingDir:import.meta.dirname+'/..',entryPoints:['src/studio.jsx'],bundle:true,write:false,
     format:'cjs',jsx:'automatic',external:['react'],tsconfigRaw:{},loader:{'.css':'text'},
-    alias:{'@/src/core':bridge,'@/components/ui/hint':bridge,'@/components/ui-effects/hooks':bridge,
-      '@/components/ui-effects/primitives':bridge,'@/lib/utils':bridge,'@/components/ui/glyph-mark':'../components/ui/glyph-mark.tsx'},
+    alias:browserAliases,metafile:true,
   })
+  const pluginRoot=path.resolve(import.meta.dirname,'..')
+  const icons=Object.keys(metafile.inputs).filter(file=>file.includes('node_modules/lucide-react/'))
+  const pinned=realpathSync(path.resolve(pluginRoot,'node_modules/lucide-react'))+path.sep
+  assert.ok(icons.length && icons.every(file=>realpathSync(path.resolve(pluginRoot,file)).startsWith(pinned)))
   const {window,document}=parseHTML('<!doctype html><html><body></body></html>')
   Object.defineProperty(document,'compatMode',{value:'CSS1Compat'})
   // Linkedom has neither native focus traversal nor a viewport. Track focus
