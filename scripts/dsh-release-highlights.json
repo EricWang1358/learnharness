@@ -1,4 +1,16 @@
 {
+  "1.0.11": {
+    "zh": [
+      "在桌面、DSH Web 和桌面插件之间接着答题",
+      "学习热力图可查看全部工作区和每小时作答分布",
+      "切课与退出时保护草稿，遇到冲突可核对两版"
+    ],
+    "en": [
+      "Resume answers across LearnHarness, DSH Web and the DeepSeek Harness desktop plugin.",
+      "Explore hourly activity across all workspaces on the learning heatmap.",
+      "Keep drafts when switching courses or quitting, and compare conflicting edits."
+    ]
+  },
   "1.0.10": {
     "zh": [
       "长课按需渐进加载与代码块离屏回收，切课滚动更流畅",

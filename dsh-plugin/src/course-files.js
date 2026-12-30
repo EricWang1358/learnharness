@@ -46,12 +46,13 @@ export function hasCourseMarker(pageValue) {
     pageValue.text.replace(/\r$/u, '') === courseMarker
 }
 
-// RC.1 requires a local WorkspaceLocation. The older two hosts use the
+// Multi-root hosts require a local WorkspaceLocation. The legacy hosts use the
 // session's root implicitly. Select once from DSH's boot manifest, never
 // retry a failed read with a different scope or an additional directory.
 export function courseFiles(ctx, workspacePath) {
   const files = ctx.remote.workspaceFiles
-  if (ctx.modules.manifest.release?.version?.split('+', 1)[0] !== '0.4.0-rc.1') return files
+  const version = ctx.modules.manifest.release?.version?.split('+', 1)[0]
+  if (version !== '0.4.0-rc.1' && version !== '0.4.0-rc.2') return files
   function location(relative) {
     if (typeof workspacePath !== 'string' || !/^(?:[a-z]:[\\/]|\/(?!\/))/iu.test(workspacePath) ||
         /[\u0000-\u001f\u007f]/u.test(workspacePath) || workspacePath.split(/[\\/]/u).some(s => s === '.' || s === '..')) {

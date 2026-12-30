@@ -211,11 +211,22 @@ function mount(t, {
   }
 }
 
-test('RC.1 fallback search binds the primary directory, including marker reads, and rejects the extra root', async t => {
+const legacyHosts = ['0.3.0-rc.4', '0.4.0-alpha.1']
+const multiRootHosts = ['0.4.0-rc.1', '0.4.0-rc.2']
+
+test('the plugin and lockfile declare exactly the tested DSH hosts', () => {
+  const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'))
+  assert.deepEqual(manifest.engines.dsh.split(' || '), [...legacyHosts, ...multiRootHosts])
+  assert.deepEqual(lock.packages[''].engines, manifest.engines)
+  assert.equal(lock.packages[''].version, manifest.version)
+  assert.equal(lock.version, manifest.version)
+})
+
+for (const version of multiRootHosts) test(version + ' fallback search binds the primary directory, including marker reads, and rejects the extra root', async t => {
   const calls = []
   const primary = 'E:\\学习资料\\课程'
   const state = { ...ready, items: [{ ...workspace, path: primary, defaultEnvironmentId: 'env' }] }
-  const app = mount(t, { state, version: '0.4.0-rc.1', workspaceFiles: {
+  const app = mount(t, { state, version, workspaceFiles: {
     async search(id, location, query, signal) {
       calls.push([id, location.path, query?.query, signal])
       return defaultSearch('DSHLearn')
@@ -533,7 +544,7 @@ test('discovery limits read concurrency to 4 and candidate count to 40', async t
   assert.match(app.get('.lh-notice').textContent, /前 40 个候选目录/)
 })
 
-for (const version of ['0.4.0-rc.1', '0.4.0-alpha.1']) {
+for (const version of [...multiRootHosts, ...legacyHosts]) {
   for (const loss of ['moved','denied','missing']) test(version + ' cannot reopen a cached file course after verification failed: '+loss, async t => {
     let lost=false
     const app=mount(t,{
