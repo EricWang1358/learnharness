@@ -16,7 +16,7 @@ import {PracticeLedger} from './retest.jsx'
 import {pendingReviewCount,reviewTarget} from './retest.js'
 import questionSheet from './question-dock.css'
 import retestSheet from './retest.css'
-import {actionText, classroomStatus, learnerText, isSlash, messages, notebook} from './lesson.js'
+import {actionText, classroomStatus, hasPendingSubmission, learnerText, isSlash, messages, notebook} from './lesson.js'
 import {classroomProjection,withSharedPasses} from './classroom-projection.js'
 import {sameRows} from './message-rows.js'
 import {createReceipts,draftCard,draftRepair,draftVersions,lessonDraftKey,openDraft,withSubmissionDeadline} from './draft.js'
@@ -516,19 +516,20 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
     const handle=setTimeout(()=>setWaiting(true),5500)
     return ()=>clearTimeout(handle)
   },[native.running])
+  const pendingSend=hasPendingSubmission(native)
   useEffect(()=>{
-    if(!native.running && !native.awaitingFirstTurn && !native.pendingSubmissions.length && following) {
+    if(!native.running && !native.awaitingFirstTurn && !pendingSend && following) {
       const timeout=setTimeout(()=>setFollowing(false),1200)
       return ()=>clearTimeout(timeout)
     }
     if(native.running && following)setFollowing(false)
-  },[native.running, native.awaitingFirstTurn, native.pendingSubmissions, following])
+  },[native.running, native.awaitingFirstTurn, pendingSend, following])
   useEffect(()=>{
     if(!history.hasMore || native.loadingOlder || native.historyLoadStatus==='error') return
     void session.loadOlder().catch(()=>setUnavailable(true))
   },[native.loadingOlder,history.hasMore,history.entries[0]?.event?.seq,native.historyLoadStatus])
 
-  const busy=!!sending||following||native.running||!!native.pendingSubmissions.length||native.awaitingFirstTurn
+  const busy=!!sending||following||native.running||pendingSend||native.awaitingFirstTurn
   // A failed turn can arrive before the send receipt. Keep the submit
   // guard until the receipt settles, but stop showing reply progress now.
   const responding=busy&&!approval&&!failure&&owned&&native.openState==='open'
@@ -657,7 +658,7 @@ function Study({ctx,binding,Library,view,receipts,unsavedDrafts,departingAnswers
         throw Error('已发给老师，请等待课堂更新。')
       if(action && awaitingLessonAction(latest.entries,rows,receipts.get(actionKey)??receipts.sending(actionKey),failure))
         throw Error('已发给老师，请等待课堂更新。')
-      if(live.openState!=='open'||live.running||live.removed||live.pendingSubmissions.length||
+      if(live.openState!=='open'||live.running||live.removed||live.awaitingFirstTurn||hasPendingSubmission(live)||
         latestQuestion?.id!==pending?.id||latest.entries.at(-1)?.event?.seq!==before||
         (question && latestQuestion?.id!==question.id)) throw Error('会话已有变化，请确认最新记录再提交。')
       checkModel(models.store.getSnapshot(),model.current)

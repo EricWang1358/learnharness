@@ -118,6 +118,14 @@ export function messages(entries) {
   return {rows, streaming:[...streams.values()].at(-1) || ''}
 }
 
+// DSH 0.4.1 aggregates queued, admitting and steering messages in the inbox.
+// During a handover, either snapshot shape can still report an unsettled send.
+export function hasPendingSubmission(native) {
+  const inbox = native.inbox
+  return Boolean(native.pendingSubmissions?.length || inbox?.hasUnsettled ||
+    inbox?.queue?.length || inbox?.admitting?.length || inbox?.steering?.length)
+}
+
 // A reopened DSH session can retain an agent error from a previous operation.
 // The last durable turn boundary wins. Never render raw provider errors, tool
 // arguments, or the reason supplied by the model in an approval request.
@@ -148,7 +156,7 @@ export function classroomStatus(entries, native) {
     }
   }
   if (native.running) return {approval: approvals.size > 0}
-  if (native.awaitingFirstTurn || native.pendingSubmissions?.length || end?.kind === 'completed') return {}
+  if (native.awaitingFirstTurn || hasPendingSubmission(native) || end?.kind === 'completed') return {}
   if (end && !['failed','error'].includes(end.kind)) return {}
   const error = end?.error?.message || end?.error || native.lastAgentError
   if (!error && !end) return {}

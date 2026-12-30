@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {act} from 'react'
 import {awaitingLessonAction} from '../src/lesson-receipt.js'
+import {classroomStatus,hasPendingSubmission} from '../src/lesson.js'
 import {sharedQuestion} from '../src/sync.js'
 import {fixture} from './studio-fixture.mjs'
 
@@ -27,6 +28,31 @@ const submit=app=>act(async()=>{
 const locked=app=>app.shadow.querySelector('.quiz [type=submit]').disabled
 const pick=(app,index)=>click(app.shadow.querySelector('.quiz [data-kbdrow="'+index+'"]'))
 const sent=app=>app.prompts.at(-1).content[0].text
+
+test('a 0.4.1 inbox blocks duplicate answer sends until every queue is clear',async t=>{
+  const app=await fixture(t)
+  const session=app.bindings.get('甲').session
+  const change=inbox=>act(async()=>session.publish({pendingSubmissions:undefined,inbox}))
+  const idle={hasUnsettled:false,queue:[],admitting:[],steering:[]}
+  await change(idle)
+  await add(app,teacher(2,quiz))
+  await pick(app,0)
+  assert.equal(locked(app),false)
+  for(const pending of [{hasUnsettled:true},{queue:[{}]},{admitting:[{}]},{steering:[{}]}]){
+    await change({...idle,...pending})
+    assert.ok(locked(app))
+    await submit(app)
+    assert.equal(app.prompts.length,0)
+    assert.deepEqual(classroomStatus([],{...session.getSnapshot(),lastAgentError:'timeout'}),{})
+  }
+  assert.ok(hasPendingSubmission({pendingSubmissions:[{}],inbox:idle}))
+  await change(idle)
+  assert.equal(locked(app),false)
+  const gate=app.pause('甲','prompt')
+  await submit(app)
+  await settle(gate)
+  assert.equal(app.prompts.length,1)
+})
 
 for(const kind of ['choice','text']){
   test('a late accepted '+kind+' answer remains single-dispatch without a sync host',async t=>{

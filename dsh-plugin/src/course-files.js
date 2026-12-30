@@ -52,7 +52,7 @@ export function hasCourseMarker(pageValue) {
 export function courseFiles(ctx, workspacePath) {
   const files = ctx.remote.workspaceFiles
   const version = ctx.modules.manifest.release?.version?.split('+', 1)[0]
-  if (version !== '0.4.0-rc.1' && version !== '0.4.0-rc.2') return files
+  if (!['0.4.0-rc.1', '0.4.0-rc.2', '0.4.1-alpha.1'].includes(version)) return files
   function location(relative) {
     if (typeof workspacePath !== 'string' || !/^(?:[a-z]:[\\/]|\/(?!\/))/iu.test(workspacePath) ||
         /[\u0000-\u001f\u007f]/u.test(workspacePath) || workspacePath.split(/[\\/]/u).some(s => s === '.' || s === '..')) {
