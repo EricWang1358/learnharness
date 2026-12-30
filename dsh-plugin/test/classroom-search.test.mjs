@@ -242,12 +242,14 @@ test('a temporary exclusive writer does not hide a hit or its lesson link; waiti
   publish(0,{rows:[row(0,'唯一命中')]})
   const writer=new DatabaseSync(file)
   let release
-  function hold(){
+  function hold(duration=30){
     writer.exec('BEGIN EXCLUSIVE')
-    release=setTimeout(()=>writer.exec('COMMIT'),30)
+    release=setTimeout(()=>writer.exec('COMMIT'),duration)
   }
   try{
-    hold()
+    // A desktop sync of a 12,500-row projection was observed holding the
+    // writer beyond 400 ms. A partial response must not hide the only hit.
+    hold(500)
     const found=await read('唯一命中')
     assert.equal(found.unavailable,0)
     assert.equal(found.total,1)

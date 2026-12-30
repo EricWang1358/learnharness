@@ -7,7 +7,7 @@ export const locked=error=>error?.code==='ERR_SQLITE_ERROR' && [5,6].includes(er
 // Only for an atomic transaction or a replayable operation. The callback must
 // reopen the book and revalidate ownership on each attempt. No handle, lock,
 // native teacher request or in-progress draft command is held across sleeps.
-export async function retryBusy(attempt,{signal,timeout=2800}={}){
+export async function retryBusy(attempt,{signal,timeout=2800,maxDelay=180}={}){
   const end=performance.now()+timeout
   let delay=12
   for(;;){
@@ -17,7 +17,7 @@ export async function retryBusy(attempt,{signal,timeout=2800}={}){
       const left=end-performance.now()
       if(!locked(error)||left<=0)throw error
       await sleep(Math.min(left,delay),undefined,{signal})
-      delay=Math.min(180,delay*2)
+      delay=Math.min(maxDelay,delay*2)
     }
   }
 }

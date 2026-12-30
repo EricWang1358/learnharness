@@ -5,9 +5,10 @@ import {retryBusy} from './busy.mjs'
 
 const pageSize=10
 const legacyWindow=100
-// Each individual source lookup (including open) and focus check gets a
-// short, cancellable retry window. SQLite itself never sleeps on this thread.
-const readTimeout=300
+// A large projection can occupy a writer for several hundred milliseconds.
+// Check fairly often to catch gaps between consecutive syncs. The wait is
+// cancellable and entirely outside SQLite, including when checking a link.
+const readRetry={timeout:1500,maxDelay:32}
 const tags=['question','answer','feedback','side']
 const validId=value=>typeof value==='string'&&/^[a-f0-9-]{32,64}$/u.test(value)
 const visible=row=>validId(row?.id)&&Number.isSafeInteger(row.time)&&row.time>=0&&
@@ -99,7 +100,7 @@ function sources(access,root,workspace,kind,signal){
       throw error
     }
   }
-  return {close,get:after=>retryBusy(()=>read(after),{signal,timeout:readTimeout})}
+  return {close,get:after=>retryBusy(()=>read(after),{signal,...readRetry})}
 }
 
 // The first page fixes the newest included hit. Newer arrivals wait for a
@@ -211,7 +212,7 @@ async function readPage(spaces,{terms,offset:skip,kind,focus,cursor},access,sign
     }
     if(stamp){
       try{
-        if(!await retryBusy(()=>currentSource(access,stamp),{signal,timeout:readTimeout}))detail=undefined
+        if(!await retryBusy(()=>currentSource(access,stamp),{signal,...readRetry}))detail=undefined
       }catch{signal?.throwIfAborted();unavailable++;detail=undefined}
       signal?.throwIfAborted()
     }
